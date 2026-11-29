@@ -1,7 +1,10 @@
+import { personInitials } from "./personInitials";
+
 export interface DensePerson {
   key: string;
   name: string;
   avatarUrl: string | null;
+  userId?: string | null;
 }
 
 type NamedPerson = {
@@ -30,7 +33,46 @@ function pushUnique(people: DensePerson[], person: NamedPerson): void {
     key,
     name,
     avatarUrl: person.avatar_url || null,
+    userId: person.user_id || null,
   });
+}
+
+export function isViewerDensePerson(
+  person: DensePerson,
+  viewerUserId?: string | null,
+): boolean {
+  if (viewerUserId && person.userId && person.userId === viewerUserId) return true;
+  return person.name.trim().toLowerCase() === "you";
+}
+
+export function dedupeDenseStackPeople(
+  people: DensePerson[],
+  viewerUserId?: string | null,
+): DensePerson[] {
+  const result: DensePerson[] = [];
+  let viewerSeen = false;
+  for (const person of people) {
+    if (result.some((entry) => entry.key === person.key)) continue;
+    if (isViewerDensePerson(person, viewerUserId)) {
+      if (viewerSeen) continue;
+      viewerSeen = true;
+    }
+    result.push(person);
+  }
+  return result;
+}
+
+export function viewerAvatarCollides(
+  people: DensePerson[],
+  viewerUserId?: string | null,
+): boolean {
+  const viewer = people.find((person) => isViewerDensePerson(person, viewerUserId));
+  if (!viewer || viewer.name.trim().toLowerCase() === "you") return false;
+  const initials = personInitials(viewer.name);
+  return people.some((person) =>
+    !isViewerDensePerson(person, viewerUserId)
+    && personInitials(person.name) === initials
+  );
 }
 
 /** Group / 1:1 list avatars from already-loaded balance rows. */

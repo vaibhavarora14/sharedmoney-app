@@ -21,6 +21,7 @@ import {
   avatarInitialsFontSize,
   avatarToneFill,
   avatarToneInk,
+  denseCountChipPalette,
   denseStackReservedWidth,
 } from "./denseListTokens.ts";
 
@@ -31,7 +32,7 @@ Deno.test("dense cards use roomier row, gap, and avatar tokens", () => {
   assertEquals(DENSE_CARD_PADDING_V, 14);
   assertEquals(DENSE_AVATAR_SIZE, 36);
   assertEquals(DENSE_STACK_AVATAR_SIZE, 36);
-  assertEquals(DENSE_STACK_OVERLAP, 4);
+  assertEquals(DENSE_STACK_OVERLAP, 22);
   assertEquals(DENSE_AVATAR_TITLE_GAP, 12);
   assertEquals(DENSE_TITLE_SUBLINE_GAP, 4);
   assertEquals(DENSE_SECTION_HEADER_PADDING_TOP, 24);
@@ -43,13 +44,23 @@ Deno.test("dense cards use roomier row, gap, and avatar tokens", () => {
 Deno.test("transaction stacks cap at two faces plus a count chip", () => {
   assertEquals(DENSE_TX_STACK_MAX, 2);
   assertEquals(DENSE_TX_STACK_MAX < DENSE_STACK_MAX, true);
-  assertEquals(DENSE_STACK_OVERLAP < 8, true);
   assertEquals(DENSE_STACK_RING, 2);
   const reserved = denseStackReservedWidth(DENSE_AVATAR_SIZE);
   const step = DENSE_AVATAR_SIZE - DENSE_STACK_OVERLAP;
+  assertEquals(step, 14);
+  assertEquals(reserved, 64);
   assertEquals(reserved, DENSE_AVATAR_SIZE + DENSE_TX_STACK_MAX * step);
   const twoFaceWidth = DENSE_AVATAR_SIZE + step;
   assertEquals(reserved > twoFaceWidth, true);
+});
+
+Deno.test("count chip keeps a distinct fill and border in dark mode", () => {
+  const dark = denseCountChipPalette(true);
+  const light = denseCountChipPalette(false);
+  assertEquals(dark.fill === dark.ink, false);
+  assertEquals(dark.fill === dark.border, false);
+  assertEquals(light.fill === light.ink, false);
+  assertEquals(dark.fill === light.fill, false);
 });
 
 Deno.test("dark avatars keep a per-person tint, not one shared blue", () => {

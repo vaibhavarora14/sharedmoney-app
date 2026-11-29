@@ -3,11 +3,17 @@ import { StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import type { DensePerson } from "../utils/denseListPeople";
 import {
+  dedupeDenseStackPeople,
+  isViewerDensePerson,
+  viewerAvatarCollides,
+} from "../utils/denseListPeople";
+import {
   DENSE_STACK_AVATAR_SIZE,
   DENSE_STACK_MAX,
   DENSE_STACK_OVERLAP,
   DENSE_STACK_RING,
   denseCardSurface,
+  denseCountChipPalette,
   denseStackReservedWidth,
 } from "../utils/denseListTokens";
 import { PersonAvatar } from "./PersonAvatar";
@@ -16,6 +22,7 @@ interface AvatarStackProps {
   people: DensePerson[];
   size?: number;
   max?: number;
+  viewerUserId?: string | null;
 }
 
 /** Fixed column so 1-face, 2-face, and 2+chip rows start the title at the same x. */
@@ -44,16 +51,20 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
   people,
   size = DENSE_STACK_AVATAR_SIZE,
   max = DENSE_STACK_MAX,
+  viewerUserId = null,
 }) => {
   const theme = useTheme();
   const ringColor = denseCardSurface(theme).backgroundColor;
-  const visible = people.slice(0, max);
-  const extra = people.length - visible.length;
+  const chip = denseCountChipPalette(theme.dark);
+  const unique = dedupeDenseStackPeople(people, viewerUserId);
+  const visible = unique.slice(0, max);
+  const extra = unique.length - visible.length;
   const extraSlot = extra > 0 ? 1 : 0;
   const count = visible.length + extraSlot;
   const step = size - DENSE_STACK_OVERLAP;
   const width = count <= 1 ? size : size + (count - 1) * step;
   const inner = size - 2 * DENSE_STACK_RING;
+  const colliding = viewerAvatarCollides(visible, viewerUserId);
 
   return (
     <View
@@ -82,6 +93,8 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
             uri={person.avatarUrl}
             personKey={person.key}
             size={inner}
+            isViewer={isViewerDensePerson(person, viewerUserId)}
+            colliding={colliding}
           />
         </View>
       ))}
@@ -106,14 +119,16 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
               width: inner,
               height: inner,
               borderRadius: inner / 2,
-              backgroundColor: theme.colors.surfaceVariant,
+              backgroundColor: chip.fill,
+              borderWidth: 1.5,
+              borderColor: chip.border,
               alignItems: "center",
               justifyContent: "center",
             }}
           >
             <Text
               variant="labelSmall"
-              style={{ color: theme.colors.onSurfaceVariant, fontWeight: "700" }}
+              style={{ color: chip.ink, fontWeight: "700" }}
             >
               {`+${extra}`}
             </Text>

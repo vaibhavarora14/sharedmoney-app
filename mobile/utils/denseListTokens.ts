@@ -8,7 +8,8 @@ export const DENSE_CARD_PADDING_H = 16;
 export const DENSE_CARD_PADDING_V = 14;
 export const DENSE_AVATAR_SIZE = 36;
 export const DENSE_STACK_AVATAR_SIZE = 36;
-export const DENSE_STACK_OVERLAP = 4;
+/** Trailing faces step by 14pt (~12pt) so 2 faces + the +N chip fit in 64pt. */
+export const DENSE_STACK_OVERLAP = 22;
 export const DENSE_STACK_RING = 2;
 export const DENSE_AVATAR_TITLE_GAP = 12;
 export const DENSE_TITLE_SUBLINE_GAP = 4;
@@ -29,6 +30,17 @@ export function denseStackReservedWidth(
 ): number {
   const step = size - DENSE_STACK_OVERLAP;
   return size + maxVisible * step;
+}
+
+export function denseCountChipPalette(dark: boolean): {
+  fill: string;
+  ink: string;
+  border: string;
+} {
+  if (dark) {
+    return { fill: "#5C6674", ink: "#F2F4F7", border: "#E4EAF2" };
+  }
+  return { fill: "#D5DEE8", ink: "#17202A", border: "#8A97A8" };
 }
 
 export const AVATAR_TONES = [

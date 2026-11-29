@@ -137,12 +137,17 @@ export const LedgerRow: React.FC<LedgerRowProps> = ({
           testID={`ledger-payment-${settlement.id}`}
         >
           <DenseAvatarSlot size={DENSE_STACK_AVATAR_SIZE}>
-            <AvatarStack people={people} size={DENSE_STACK_AVATAR_SIZE} max={DENSE_TX_STACK_MAX} />
+            <AvatarStack
+              people={people}
+              size={DENSE_STACK_AVATAR_SIZE}
+              max={DENSE_TX_STACK_MAX}
+              viewerUserId={currentUserId}
+            />
           </DenseAvatarSlot>
           <View style={styles.content}>
             <Text
               variant="titleMedium"
-              numberOfLines={2}
+              numberOfLines={1}
               ellipsizeMode="tail"
               style={[styles.title, { color: theme.colors.onSurface }]}
             >
@@ -227,7 +232,12 @@ export const LedgerRow: React.FC<LedgerRowProps> = ({
         testID={`ledger-expense-${transaction.id}`}
       >
         <DenseAvatarSlot size={DENSE_STACK_AVATAR_SIZE}>
-          <AvatarStack people={people} size={DENSE_STACK_AVATAR_SIZE} max={DENSE_TX_STACK_MAX} />
+          <AvatarStack
+            people={people}
+            size={DENSE_STACK_AVATAR_SIZE}
+            max={DENSE_TX_STACK_MAX}
+            viewerUserId={currentUserId}
+          />
         </DenseAvatarSlot>
         <View style={styles.content}>
           <Text

@@ -74,7 +74,12 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             style={expandedText ? styles.expandedCard : undefined}
           >
             <DenseAvatarSlot size={DENSE_AVATAR_SIZE}>
-              <AvatarStack people={stack} size={DENSE_AVATAR_SIZE} max={DENSE_TX_STACK_MAX} />
+              <AvatarStack
+                people={stack}
+                size={DENSE_AVATAR_SIZE}
+                max={DENSE_TX_STACK_MAX}
+                viewerUserId={currentUserId}
+              />
             </DenseAvatarSlot>
             <View style={styles.info}>
               <View style={styles.titleRow}>

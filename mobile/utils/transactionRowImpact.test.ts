@@ -5,6 +5,7 @@ import {
   paymentAmountText,
   paymentInvolvesViewer,
   paymentRowTitle,
+  paymentTitleName,
   SAVING_PAYER_LINE,
 } from "./transactionRowImpact.ts";
 
@@ -123,7 +124,10 @@ Deno.test("unknown splits do not invent an impact", () => {
 });
 
 Deno.test("payment rows are an unsigned amount and never a Payment subtitle", () => {
+  assertEquals(paymentTitleName("Rohan Iyer"), "Rohan");
   assertEquals(paymentRowTitle("Rahul", "You"), "Rahul paid you");
+  assertEquals(paymentRowTitle("Rohan Iyer", "You"), "Rohan paid you");
+  assertEquals(paymentRowTitle("You", "Meera Shah"), "You paid Meera");
   assertEquals(paymentRowTitle("You", "Meera"), "You paid Meera");
   assertEquals(paymentRowTitle("Rahul", "Meera"), "Rahul paid Meera");
   assertEquals(paymentAmountText(1000, "INR"), "₹1,000");
