@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { Balance } from "../types.ts";
+import { calculateGroupNetsFromLedger } from "./groupLedgerNets.ts";
 import {
   partitionSettlePlan,
   paymentInvolvement,
@@ -113,6 +114,55 @@ Deno.test("already paid option subline is paid outside the app", () => {
   assertEquals(settlePayMethodSubline("upi"), "Open your UPI app");
   assertEquals(settlePayMethodSubline("cash"), "Record a cash payment");
   assertEquals(settlePayMethodSubline("already_paid"), "Paid outside the app");
+});
+
+Deno.test("simplest plan credits each payer's share on a multi-payer expense", () => {
+  const participants = [
+    { id: "p-you", user_id: "u-you", full_name: "You", type: "member" },
+    { id: "p-asha", user_id: "u-asha", full_name: "Asha Rao", type: "member" },
+    { id: "p-rohan", user_id: "u-rohan", full_name: "Rohan Iyer", type: "member" },
+    { id: "p-meera", user_id: "u-meera", full_name: "Meera Shah", type: "member" },
+  ];
+  const nets = calculateGroupNetsFromLedger({
+    expenses: [{
+      amount: 4800,
+      currency: "INR",
+      paid_by_participant_id: "p-asha",
+      payers: [
+        { participant_id: "p-asha", amount: 3000 },
+        { participant_id: "p-rohan", amount: 1800 },
+      ],
+      splits: [
+        { participant_id: "p-you", amount: 1200 },
+        { participant_id: "p-asha", amount: 1200 },
+        { participant_id: "p-rohan", amount: 1200 },
+        { participant_id: "p-meera", amount: 1200 },
+      ],
+    }],
+    settlements: [],
+    participants,
+  });
+  const balances: Balance[] = nets.map((row) => ({
+    user_id: row.user_id,
+    participant_id: row.participant_id,
+    full_name: row.full_name,
+    amount: row.amount,
+    currency: row.currency,
+  }));
+  assertEquals(
+    Object.fromEntries(balances.map((row) => [row.participant_id, row.amount])),
+    { "p-you": -1200, "p-asha": 1800, "p-rohan": 600, "p-meera": -1200 },
+  );
+
+  const payments = simplestSettlementPlan(balances);
+  const received = (id: string) =>
+    payments
+      .filter((row) => row.to.participantId === id)
+      .reduce((sum, row) => sum + row.amount, 0);
+  // A single paid_by would credit Asha 3,600. Each payer gets only what they fronted.
+  assertEquals(received("p-asha"), 1800);
+  assertEquals(received("p-rohan"), 600);
+  assertEquals(apply(payments, balances).every((net) => net === 0), true);
 });
 
 Deno.test("settle plan labels the viewer as You", () => {

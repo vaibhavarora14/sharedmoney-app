@@ -23,6 +23,15 @@ Deno.test("avatar glyph uses profile initials, never You or YO", () => {
   assertEquals(avatarGlyph("Asha Rao"), "AR");
 });
 
+Deno.test("a real name never paints a question mark", () => {
+  for (const name of ["Vaibhav Arora", "Asha Rao", "Rohan Iyer", "Meera Shah", "Rohan"]) {
+    assertEquals(avatarGlyph(name) === "?", false);
+    assertEquals(personInitials(name) === "?", false);
+  }
+  assertEquals(avatarGlyph("Vaibhav Arora"), "VA");
+  assertEquals(avatarGlyph("Asha Rao"), "AR");
+});
+
 Deno.test("viewer initials pick a distinguishing letter when they collide", () => {
   assertEquals(distinctAvatarGlyph("Vaibhav Arora", ["VA"]), "VR");
   assertEquals(avatarGlyph("Vaibhav Arora", { others: ["Vikram Ahuja"] }), "VR");

@@ -125,6 +125,10 @@ import {
   readDefaultSplitShot,
 } from "./screens/DefaultSplitPreviewScreen";
 import {
+  MultiPayerPreviewScreen,
+  readMultiPayerShot,
+} from "./screens/MultiPayerPreviewScreen";
+import {
   GroupExportPreviewScreen,
   readGroupExportShot,
 } from "./screens/GroupExportPreviewScreen";
@@ -1459,6 +1463,7 @@ function AppContent() {
   const showDenseCardsPreview = previewParam === "dense-cards";
   const showSettleUpPreview = previewParam === "settle-up";
   const showBalanceBreakdownPreview = previewParam === "balance-breakdown";
+  const showMultiPayerPreview = previewParam === "multi-payer";
 
   if (showCurrencyMergePreview) {
     return (
@@ -1513,6 +1518,17 @@ function AppContent() {
     return (
       <>
         <SettleUpPreviewScreen frame={readSettleUpFrame(href)} />
+        <StatusBar style={dark ? "light" : "dark"} />
+      </>
+    );
+  }
+
+  if (__DEV__ && showMultiPayerPreview) {
+    const href = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : "";
+    const dark = /(?:colorScheme|theme)=dark/i.test(href);
+    return (
+      <>
+        <MultiPayerPreviewScreen shot={readMultiPayerShot(href)} />
         <StatusBar style={dark ? "light" : "dark"} />
       </>
     );
