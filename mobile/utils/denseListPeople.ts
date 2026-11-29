@@ -152,6 +152,12 @@ export function densePeopleForExpense(input: {
   payerName: string;
   paidByParticipantId?: string | null;
   paidByUserId?: string | null;
+  payers?: Array<{
+    participant_id: string;
+    user_id?: string | null;
+    full_name?: string | null;
+    avatar_url?: string | null;
+  }> | null;
   splits?: Array<{
     participant_id: string;
     user_id?: string | null;
@@ -163,17 +169,32 @@ export function densePeopleForExpense(input: {
 }): DensePerson[] {
   const sources = [...(input.participants ?? []), ...(input.members ?? [])];
   const fromSplits = densePeopleFromBalances(input.splits ?? []);
-  const payer = personFromLookup(
-    lookupPerson(input.paidByParticipantId, input.paidByUserId, [
-      ...fromSplits.map((person) => ({
-        id: person.key,
-        user_id: person.userId,
-        full_name: person.name,
-        avatar_url: person.avatarUrl,
-      })),
-      ...sources,
-      ...(input.splits ?? []),
-    ]),
+  const payerSources: LedgerNameSource[] = [
+    ...fromSplits.map((person) => ({
+      id: person.key,
+      participant_id: person.key,
+      user_id: person.userId,
+      full_name: person.name,
+      avatar_url: person.avatarUrl,
+    })),
+    ...sources,
+    ...(input.payers ?? []),
+    ...(input.splits ?? []),
+  ];
+  const fromPayers = (input.payers ?? []).map((row) =>
+    personFromLookup(
+      lookupPerson(row.participant_id, row.user_id, payerSources),
+      row.participant_id || row.user_id || "payer",
+      row.full_name || input.payerName,
+    )
+  ).filter((person, index, list) =>
+    list.findIndex((other) => sameDensePerson(person, other)) === index
+  );
+  // First face is the first payer. Two or more payers stay payer-only so the
+  // +N chip matches the "Asha + 1 paid" subline.
+  if (fromPayers.length >= 2) return fromPayers;
+  const payer = fromPayers[0] ?? personFromLookup(
+    lookupPerson(input.paidByParticipantId, input.paidByUserId, payerSources),
     input.paidByParticipantId || input.paidByUserId || "payer",
     input.payerName,
   );

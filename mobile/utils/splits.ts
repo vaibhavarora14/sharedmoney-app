@@ -26,7 +26,7 @@ export function sanitizeAmountInput(text: string): string | null {
 }
 
 export function parseAmountInput(text: string): number | null {
-  const trimmed = text.trim();
+  const trimmed = text.trim().replace(/,/g, "");
   if (!trimmed) return null;
   if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) return null;
   const value = Number.parseFloat(trimmed);
@@ -36,6 +36,68 @@ export function parseAmountInput(text: string): number | null {
 
 export function formatAmountInput(amount: number): string {
   return roundMoney(amount).toFixed(2);
+}
+
+function groupEditorAmount(amount: number): string {
+  const abs = Math.abs(amount);
+  const formatted = abs.toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  if (/\.\d*[1-9]\d*$/.test(formatted)) return formatted;
+  return formatted.replace(/\.0+$/, "");
+}
+
+/** Grouped editor field: empty at zero, no trailing `.00`, keep typed paise. */
+export function formatEditorAmountField(text: string, _currencyCode: string): string {
+  const stripped = text.replace(/,/g, "").trim();
+  if (!stripped || stripped === ".") return "";
+  if (stripped.endsWith(".")) {
+    const whole = parseAmountInput(stripped.slice(0, -1));
+    if (whole === null) return "";
+    if (whole === 0) return "0.";
+    return `${groupEditorAmount(whole)}.`;
+  }
+  const parsed = parseAmountInput(stripped);
+  if (parsed === null || parsed === 0) return "";
+  return groupEditorAmount(parsed);
+}
+
+export type PayerSplitMode = "equal" | "unequal" | "shares";
+
+/** Save stays off until multiple payers add up to the expense total. */
+export function payerAllocationsReady(input: {
+  mode: "single" | "multiple";
+  splitMode: PayerSplitMode;
+  totalAmount: number | null;
+  selectedIds: string[];
+  amounts: Record<string, string>;
+  shares: Record<string, number>;
+}): boolean {
+  if (input.mode === "single") return true;
+  if (input.selectedIds.length === 0 || input.totalAmount == null) return false;
+  switch (input.splitMode) {
+    case "unequal": {
+      const splits = splitsFromAmountMap(input.amounts, input.selectedIds);
+      if (!splits) return false;
+      return Math.abs(
+        remainingSplitAmount(
+          input.totalAmount,
+          sumSelectedAmounts(input.amounts, input.selectedIds),
+        ),
+      ) <= SPLIT_SUM_TOLERANCE;
+    }
+    case "shares":
+      return calculateShareSplits(input.totalAmount, input.selectedIds, input.shares)
+        .every((row) => row.amount > 0);
+    case "equal":
+      return calculateEqualSplits(input.totalAmount, input.selectedIds)
+        .every((row) => row.amount > 0);
+    default: {
+      const _exhaustive: never = input.splitMode;
+      return _exhaustive;
+    }
+  }
 }
 
 function allocateLargestRemainderCents(
