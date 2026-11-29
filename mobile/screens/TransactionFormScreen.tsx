@@ -70,6 +70,7 @@ import {
     distributeRemaining,
     equalSplitAmountMap,
     formatAmountInput,
+    payerAllocationsReady,
     remainingSplitAmount,
     sharesAreUnequal,
     splitsFromAmountMap,
@@ -278,6 +279,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const paidByParticipant = useMemo(
     () => paidBy ? availableParticipants.find((p) => p.id === paidBy) : undefined,
     [availableParticipants, paidBy]
+  );
+
+  const currentUserParticipantId = useMemo(
+    () => availableParticipants.find((person) => person.user_id && person.user_id === user?.id)?.id,
+    [availableParticipants, user?.id],
   );
 
   // Use inline chips if 5 or fewer participants
@@ -852,24 +858,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     )) <= 0.01
   );
 
-  const unequalPayersReady = payerMode !== "multiple" || payerSplitMode !== "unequal" || (
-    !!parsedTotalAmount &&
-    !!splitsFromAmountMap(payerAmounts, paidAmong) &&
-    Math.abs(remainingSplitAmount(
-      parsedTotalAmount,
-      sumSelectedAmounts(payerAmounts, paidAmong),
-    )) <= 0.01
-  );
-  const sharePayersReady = payerMode !== "multiple" || payerSplitMode !== "shares" || (
-    !!parsedTotalAmount && paidAmong.length > 0 &&
-    calculateShareSplits(parsedTotalAmount, paidAmong, payerShares)
-      .every((row) => row.amount > 0)
-  );
-  const equalPayersReady = payerMode !== "multiple" || payerSplitMode !== "equal" || (
-    !!parsedTotalAmount && paidAmong.length > 0 &&
-    calculateEqualSplits(parsedTotalAmount, paidAmong)
-      .every((row) => row.amount > 0)
-  );
+  const payersReady = payerAllocationsReady({
+    mode: payerMode,
+    splitMode: payerSplitMode,
+    totalAmount: parsedTotalAmount,
+    selectedIds: paidAmong,
+    amounts: payerAmounts,
+    shares: payerShares,
+  });
 
   const isSaveDisabled = loading
     || (isGroupExpense && effectiveSplitIds.length === 0)
@@ -877,9 +873,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     || (isGroupExpense && !equalSplitsReady)
     || (isGroupExpense && !sharesReady)
     || (isGroupExpense && payerMode === "multiple" && paidAmong.length === 0)
-    || (isGroupExpense && !unequalPayersReady)
-    || (isGroupExpense && !sharePayersReady)
-    || (isGroupExpense && !equalPayersReady);
+    || (isGroupExpense && !payersReady);
 
   const filteredCurrencies = useMemo(
     () => filterCurrencies(currencySearch),
@@ -1255,20 +1249,22 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             <Card style={styles.card} mode="outlined">
               <Card.Content>
                 {/* Paid By Section */}
-                <View style={styles.sectionHeaderWithAction}>
-                  <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-                    Paid by
-                  </Text>
-                  <Button
-                    mode="text"
-                    compact
-                    onPress={payerMode === "single" ? switchToMultiplePayers : switchToSinglePayer}
-                    disabled={loading}
-                    testID="paid-by-mode-toggle"
-                  >
-                    {payerMode === "single" ? "Multiple people" : "One person"}
-                  </Button>
-                </View>
+                {payerMode === "single" ? (
+                  <View style={styles.sectionHeaderWithAction}>
+                    <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+                      Paid by
+                    </Text>
+                    <Button
+                      mode="text"
+                      compact
+                      onPress={switchToMultiplePayers}
+                      disabled={loading}
+                      testID="paid-by-mode-toggle"
+                    >
+                      Multiple people
+                    </Button>
+                  </View>
+                ) : null}
                 {paidByError && (
                   <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginBottom: 8 }}>
                     {paidByError}
@@ -1277,17 +1273,18 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
                 {payerMode === "multiple" ? (
                   <SplitAmongEditor
-                    title=""
+                    title="Paid by"
                     hideEqual
+                    hideSelectAll
+                    hideRowRemove
+                    quietSummary
+                    youIds={currentUserParticipantId ? [currentUserParticipantId] : []}
                     editorTestID="paid-by-editor"
                     remainingTestID="paid-by-remaining-label"
                     leftoverTestID="paid-by-leftover-button"
                     chipTestIDPrefix="paid-by-chip"
                     amountTestIDPrefix="paid-by-amount-input"
                     modeTestID="paid-by-mode-dropdown"
-                    exactLabel="Payers add up: "
-                    leftLabel="Left to assign: "
-                    overLabel="Over by: "
                     participants={availableParticipants}
                     selectedIds={paidAmong}
                     amounts={payerAmounts}
@@ -1304,6 +1301,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     onAmountChange={handlePayerAmountChange}
                     onShareChange={handlePayerShareChange}
                     onSplitRemaining={handlePayerRemaining}
+                    onSwitchToSingle={switchToSinglePayer}
                   />
                 ) : useInlineChipsForPaidBy ? (
                   <ScrollView 
@@ -1313,7 +1311,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   >
                     {availableParticipants.map((p) => {
                       const isSelected = paidBy === p.id;
-                      const displayName = p.full_name || p.email?.split("@")[0] || p.email || "Unknown";
+                      const displayName = p.user_id && p.user_id === user?.id
+                        ? "You"
+                        : (p.full_name || p.email?.split("@")[0] || p.email || "Unknown");
                       const isFormer = p.type === "former";
                       return (
                         <Chip
@@ -1373,6 +1373,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   error={splitAmongError}
                   disabled={loading}
                   areAllSelected={areAllParticipantsSelected}
+                  youIds={currentUserParticipantId ? [currentUserParticipantId] : []}
                   onToggleMember={handleToggleSplitMember}
                   onToggleAll={handleToggleAllMembers}
                   onModeChange={handleSplitModeChange}

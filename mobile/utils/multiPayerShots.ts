@@ -3,6 +3,8 @@
 export type MultiPayerShot =
   | "add-single"
   | "add-amount"
+  | "add-amount-short"
+  | "add-amount-balanced"
   | "add-shares"
   | "list"
   | "detail"
@@ -12,6 +14,8 @@ export type MultiPayerShot =
 const SHOTS: readonly MultiPayerShot[] = [
   "add-single",
   "add-amount",
+  "add-amount-short",
+  "add-amount-balanced",
   "add-shares",
   "list",
   "detail",

@@ -9,7 +9,6 @@ import {
   IconButton,
   Surface,
   Text,
-  TextInput,
   useTheme,
 } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -21,6 +20,10 @@ import { WEB_MAX_WIDTH } from "../constants/layout";
 import { useThemePreference } from "../contexts/ThemePreferenceContext";
 import type { Balance, Participant, Transaction } from "../types";
 import { getCurrencySymbol } from "../utils/currency";
+import {
+  distributeRemaining,
+  payerAllocationsReady,
+} from "../utils/splits";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { groupByLedgerDateSection } from "../utils/ledgerDateSections";
 import { readMultiPayerShot, type MultiPayerShot } from "../utils/multiPayerShots";
@@ -101,6 +104,8 @@ export function MultiPayerPreviewScreen({ shot }: { shot: MultiPayerShot }) {
       return <SettlePreview />;
     case "add-single":
     case "add-amount":
+    case "add-amount-short":
+    case "add-amount-balanced":
     case "add-shares":
       return <AddPreview shot={shot} />;
     default: {
@@ -110,12 +115,19 @@ export function MultiPayerPreviewScreen({ shot }: { shot: MultiPayerShot }) {
   }
 }
 
-function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares" }) {
+type AddShot = "add-single" | "add-amount" | "add-amount-short" | "add-amount-balanced" | "add-shares";
+
+function AddPreview({ shot }: { shot: AddShot }) {
   const theme = useTheme();
   const multiple = shot !== "add-single";
   const sharesMode = shot === "add-shares";
+  const shortAmounts = shot === "add-amount" || shot === "add-amount-short";
   const [amounts, setAmounts] = useState<Record<string, string>>(
-    shot === "add-amount" ? { [ASHA]: "3000.00", [ROHAN]: "" } : {},
+    shortAmounts
+      ? { [ASHA]: "3000", [ROHAN]: "" }
+      : shot === "add-amount-balanced"
+        ? { [ASHA]: "3000", [ROHAN]: "1800" }
+        : {},
   );
   const [shares, setShares] = useState<Record<string, number>>(
     sharesMode ? { [ASHA]: 2, [ROHAN]: 1 } : { [ASHA]: 1, [ROHAN]: 1 },
@@ -124,6 +136,14 @@ function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares"
     () => (multiple ? [ASHA, ROHAN] : [YOU]),
     [multiple],
   );
+  const saveDisabled = multiple && !payerAllocationsReady({
+    mode: "multiple",
+    splitMode: sharesMode ? "shares" : "unequal",
+    totalAmount: 4800,
+    selectedIds,
+    amounts,
+    shares,
+  });
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.background }]} edges={["top", "left", "right"]}>
@@ -142,47 +162,30 @@ function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares"
 
           <Card mode="outlined" style={styles.card}>
             <Card.Content>
-              <TextInput
-                label="Description"
-                value="Dinner at Thalassa"
-                mode="flat"
-                onChangeText={() => {}}
-                left={<TextInput.Icon icon="pencil-outline" />}
-              />
-              <Divider style={styles.divider} />
-              <View style={styles.row}>
-                <IconButton icon="calendar-outline" size={24} />
-                <View>
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>Date</Text>
-                  <Text variant="bodyLarge">Wed, Nov 12</Text>
+              {multiple ? null : (
+                <View style={styles.headerRow}>
+                  <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+                    Paid by
+                  </Text>
+                  <Button mode="text" compact testID="paid-by-mode-toggle">
+                    Multiple people
+                  </Button>
                 </View>
-              </View>
-            </Card.Content>
-          </Card>
-
-          <Card mode="outlined" style={styles.card}>
-            <Card.Content>
-              <View style={styles.headerRow}>
-                <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-                  Paid by
-                </Text>
-                <Button mode="text" compact testID="paid-by-mode-toggle">
-                  {multiple ? "One person" : "Multiple people"}
-                </Button>
-              </View>
+              )}
               {multiple ? (
                 <SplitAmongEditor
-                  title=""
+                  title="Paid by"
                   hideEqual
+                  hideSelectAll
+                  hideRowRemove
+                  quietSummary
+                  youIds={[YOU]}
                   editorTestID="paid-by-editor"
                   remainingTestID="paid-by-remaining-label"
                   leftoverTestID="paid-by-leftover-button"
                   chipTestIDPrefix="paid-by-chip"
                   amountTestIDPrefix="paid-by-amount-input"
                   modeTestID="paid-by-mode-dropdown"
-                  exactLabel="Payers add up: "
-                  leftLabel="Left to assign: "
-                  overLabel="Over by: "
                   participants={PEOPLE}
                   selectedIds={selectedIds}
                   amounts={amounts}
@@ -200,7 +203,10 @@ function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares"
                   onShareChange={(participantId, next) => {
                     setShares((current) => ({ ...current, [participantId]: next }));
                   }}
-                  onSplitRemaining={() => {}}
+                  onSplitRemaining={() => {
+                    setAmounts((current) => distributeRemaining(current, selectedIds, 4800));
+                  }}
+                  onSwitchToSingle={() => {}}
                 />
               ) : (
                 <View style={styles.chips}>
@@ -238,7 +244,7 @@ function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares"
           </Card>
         </ScrollView>
         <Surface style={[styles.footer, { backgroundColor: theme.colors.elevation.level2 }]} elevation={2}>
-          <Button mode="contained" testID="save-expense-button">Save expense</Button>
+          <Button mode="contained" disabled={saveDisabled} testID="save-expense-button">Save expense</Button>
         </Surface>
       </View>
     </SafeAreaView>
@@ -378,10 +384,6 @@ const styles = StyleSheet.create({
   },
   divider: {
     marginVertical: 8,
-  },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
   },
   headerRow: {
     flexDirection: "row",

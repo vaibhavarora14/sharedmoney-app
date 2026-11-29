@@ -51,7 +51,10 @@ Deno.test("equal split detail names people once and keeps your line secondary", 
   assertEquals(detail.amountText, "₹4,800");
   assertEquals(detail.metaLine, "Today · Food & drink");
   assertEquals(detail.yourLine, "You borrowed ₹1,200");
-  assertEquals(detail.paidBy, "Rahul");
+  assertEquals(detail.paidBy, null);
+  assertEquals(detail.payerPeople, [
+    { name: "Rahul", amountText: "₹4,800", isViewer: false },
+  ]);
   assertEquals(detail.split, {
     mode: "equal",
     line: "Split equally · ₹1,200 each",
@@ -87,7 +90,7 @@ Deno.test("unequal split keeps per-person amounts with You first", () => {
   assertEquals(detail.split.people[1].amountText, "₹1,000");
 });
 
-Deno.test("two payers are named together on the paid-by line", () => {
+Deno.test("two payers each get a paid-by row with their amount", () => {
   const detail = buildExpenseDetailModel({
     transaction: expense({
       payers: [
@@ -100,7 +103,11 @@ Deno.test("two payers are named together on the paid-by line", () => {
     participants,
     now,
   });
-  assertEquals(detail.paidBy, "Rahul and Meera");
+  assertEquals(detail.paidBy, null);
+  assertEquals(detail.payerPeople, [
+    { name: "Rahul", amountText: "₹3,000", isViewer: false },
+    { name: "Meera", amountText: "₹1,800", isViewer: false },
+  ]);
   assertEquals(detail.yourLine, "You borrowed ₹1,200");
 });
 
@@ -175,6 +182,7 @@ Deno.test("payment detail is a title and an unsigned amount", () => {
   assertEquals(detail.amountText, "₹1,000");
   assertEquals(detail.yourLine, null);
   assertEquals(detail.paidBy, "Rahul");
+  assertEquals(detail.payerPeople, null);
   assertEquals(detail.paidTo, "You");
   assertEquals(detail.split.mode, "none");
 });

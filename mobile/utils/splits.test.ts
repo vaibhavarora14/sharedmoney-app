@@ -5,8 +5,10 @@ import {
   distributeRemaining,
   equalSplitAmountMap,
   formatAmountInput,
+  formatEditorAmountField,
   isUnequalSplit,
   parseAmountInput,
+  payerAllocationsReady,
   remainingSplitAmount,
   sanitizeAmountInput,
   scaleSplitsToTotal,
@@ -49,8 +51,45 @@ Deno.test("amount input sanitizing rejects extra decimals", () => {
 Deno.test("amount parsing accepts money-shaped values", () => {
   assertEquals(parseAmountInput(""), null);
   assertEquals(parseAmountInput("10.50"), 10.5);
+  assertEquals(parseAmountInput("3,000"), 3000);
+  assertEquals(parseAmountInput("1,800"), 1800);
   assertEquals(parseAmountInput("10.5.0"), null);
   assertEquals(parseAmountInput("-1"), null);
+});
+
+Deno.test("editor amount fields group digits and stay empty at zero", () => {
+  assertEquals(formatEditorAmountField("", "INR"), "");
+  assertEquals(formatEditorAmountField("0", "INR"), "");
+  assertEquals(formatEditorAmountField("0.00", "INR"), "");
+  assertEquals(formatEditorAmountField("3000", "INR"), "3,000");
+  assertEquals(formatEditorAmountField("3000.00", "INR"), "3,000");
+  assertEquals(formatEditorAmountField("1800", "INR"), "1,800");
+  assertEquals(formatEditorAmountField("3200.00", "INR"), "3,200");
+});
+
+Deno.test("Save stays off until payer amounts add up to the total", () => {
+  const short = {
+    mode: "multiple" as const,
+    splitMode: "unequal" as const,
+    totalAmount: 4800,
+    selectedIds: ["asha", "rohan"],
+    amounts: { asha: "3000", rohan: "" },
+    shares: {},
+  };
+  assertEquals(payerAllocationsReady(short), false);
+  assertEquals(payerAllocationsReady({
+    ...short,
+    amounts: { asha: "3,000", rohan: "1,800" },
+  }), true);
+  assertEquals(payerAllocationsReady({ ...short, mode: "single" }), true);
+  assertEquals(payerAllocationsReady({
+    mode: "multiple",
+    splitMode: "shares",
+    totalAmount: 4800,
+    selectedIds: ["asha", "rohan"],
+    amounts: {},
+    shares: { asha: 2, rohan: 1 },
+  }), true);
 });
 
 Deno.test("remaining amount and leftover split keep the total exact", () => {

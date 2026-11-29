@@ -12,16 +12,16 @@ import {
   useTheme,
 } from "react-native-paper";
 import { Participant } from "../types";
-import { formatCurrency } from "../utils/currency";
+import { formatShareCurrency } from "../utils/settleShareMessage";
 import {
   calculateEqualSplits,
   calculateShareSplits,
   clampShareCount,
+  formatEditorAmountField,
   MAX_SHARE_COUNT,
   remainingSplitAmount,
   roundMoney,
   sanitizeAmountInput,
-  sharePercent,
   sumSelectedAmounts,
 } from "../utils/splits";
 
@@ -61,6 +61,13 @@ interface SplitAmongEditorProps {
   leftLabel?: string;
   overLabel?: string;
   equalSummaryPrefix?: string;
+  /** Label these people You without locking them in. */
+  youIds?: string[];
+  hideSelectAll?: boolean;
+  hideRowRemove?: boolean;
+  /** Quiet payer summary: "Adds up to ₹4,800" / "₹1,800 left". */
+  quietSummary?: boolean;
+  onSwitchToSingle?: () => void;
 }
 
 function displayName(participant: Participant): string {
@@ -68,6 +75,18 @@ function displayName(participant: Participant): string {
     || participant.email?.split("@")[0]
     || participant.email
     || "Unknown";
+}
+
+function isYouPerson(participantId: string, youIds: string[], requiredIds: string[]): boolean {
+  return requiredIds.includes(participantId) || youIds.includes(participantId);
+}
+
+function personLabel(
+  participant: Participant,
+  youIds: string[],
+  requiredIds: string[],
+): string {
+  return isYouPerson(participant.id, youIds, requiredIds) ? "You" : displayName(participant);
 }
 
 export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
@@ -101,7 +120,12 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
   exactLabel = "Splits add up: ",
   leftLabel = "Left to assign: ",
   overLabel = "Over by: ",
-  equalSummaryPrefix = "Each person pays: ",
+  equalSummaryPrefix = "",
+  youIds = [],
+  hideSelectAll = false,
+  hideRowRemove = false,
+  quietSummary = false,
+  onSwitchToSingle,
 }) => {
   const theme = useTheme();
   const [modeMenuVisible, setModeMenuVisible] = useState(false);
@@ -228,8 +252,19 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                 testID={`split-mode-${option.value}`}
               />
             ))}
+            {onSwitchToSingle ? (
+              <Menu.Item
+                title="One person"
+                disabled={disabled}
+                onPress={() => {
+                  setModeMenuVisible(false);
+                  onSwitchToSingle();
+                }}
+                testID="split-mode-single"
+              />
+            ) : null}
           </Menu>
-          {!areAllSelected && participants.length > 0 ? (
+          {!hideSelectAll && !areAllSelected && participants.length > 0 ? (
             <Button mode="text" compact onPress={onToggleAll} disabled={disabled} testID="split-select-all">
               Select all
             </Button>
@@ -248,26 +283,29 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
           const selected = selectedSet.has(participant.id);
           const isFormer = participant.type === "former";
           const isRequired = requiredIds.includes(participant.id);
-          // Required = current user, always included: label "You" and keep the check.
-          // Disabled only because the form is busy: keep the name, drop the check.
-          const chipDisabled = disabled || isRequired;
-          const showCheck = selected && (!disabled || isRequired);
+          const label = personLabel(participant, youIds, requiredIds);
+          // Locked You stays selected, not greyed-out. Drop the check so it
+          // reads as a plain locked chip; press is a no-op while included.
+          const showCheck = selected && !disabled && !isRequired;
           return (
             <Chip
               key={participant.id}
               selected={selected}
-              onPress={() => onToggleMember(participant.id)}
+              onPress={() => {
+                if (isRequired) return;
+                onToggleMember(participant.id);
+              }}
               style={[
                 styles.wrapChip,
                 isFormer && styles.formerChip,
                 !selected && { backgroundColor: theme.colors.surfaceVariant },
               ]}
               theme={selectionTheme}
-              disabled={chipDisabled}
+              disabled={disabled}
               showSelectedCheck={showCheck}
               testID={`${chipTestIDPrefix}-${participant.email || participant.id}`}
             >
-              {isRequired ? "You" : displayName(participant)}
+              {label}
               {!isRequired && isFormer ? " (Former)" : ""}
             </Chip>
           );
@@ -279,7 +317,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
           <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
             {equalSummaryPrefix}
             <Text style={{ color: theme.colors.primary, fontWeight: "600" }}>
-              {formatCurrency(totalAmount / selectedIds.length, currency)}
+              {`${formatShareCurrency(totalAmount / selectedIds.length, currency)} each`}
             </Text>
           </Text>
         </View>
@@ -294,11 +332,12 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
       {mode !== "equal" ? (
         <View style={styles.detailList}>
           {selectedParticipants.map((participant) => {
-            const name = displayName(participant);
+            const name = personLabel(participant, youIds, requiredIds);
             const personAmount = assignedAmounts[participant.id] ?? 0;
-            const percent = hasTotal ? sharePercent(personAmount, totalAmount) : 0;
             const shareCount = clampShareCount(shares[participant.id] ?? 1);
             const isExcluded = mode === "unequal" && excludedAmountIds.includes(participant.id);
+            const showShareAmount = mode === "shares" && hasTotal && personAmount > 0 && !isExcluded;
+            const amountText = formatShareCurrency(personAmount, currency);
 
             return (
               <View key={participant.id} style={styles.detailRow}>
@@ -311,9 +350,9 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                     <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
                       Not included
                     </Text>
-                  ) : hasTotal ? (
+                  ) : showShareAmount ? (
                     <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                      {percent}% · {formatCurrency(personAmount, currency)}
+                      {amountText}
                     </Text>
                   ) : null}
                 </View>
@@ -322,7 +361,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                   <TextInput
                     mode="outlined"
                     dense
-                    value={amounts[participant.id] ?? ""}
+                    value={formatEditorAmountField(amounts[participant.id] ?? "", currency)}
                     accessibilityLabel={`Amount for ${name}, ${currency}${isExcluded ? ", Not included" : ""}`}
                     onChangeText={(text) => {
                       const next = sanitizeAmountInput(text);
@@ -334,7 +373,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                     style={[styles.amountInput, { backgroundColor: theme.colors.surface }]}
                     outlineColor={theme.colors.outline}
                     activeOutlineColor={theme.colors.primary}
-                    placeholder="0.00"
+                    placeholder=""
                     testID={`${amountTestIDPrefix}-${participant.email || participant.id}`}
                   />
                 ) : (
@@ -365,7 +404,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                     <Text
                       variant="titleMedium"
                       accessibilityLiveRegion="polite"
-                      accessibilityLabel={`${name}, ${shareCount} shares${hasTotal ? `, ${percent}%, ${formatCurrency(personAmount, currency)}` : ""}`}
+                      accessibilityLabel={`${name}, ${shareCount} shares${showShareAmount ? `, ${amountText}` : ""}`}
                       style={{ color: theme.colors.onSurface, minWidth: 20, textAlign: "center" }}
                     >
                       {shareCount}
@@ -380,14 +419,16 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                     />
                   </View>
                 )}
-                <IconButton
-                  icon="account-remove"
-                  size={20}
-                  disabled={!!disabled || requiredIds.includes(participant.id)}
-                  onPress={() => onToggleMember(participant.id)}
-                  accessibilityLabel={`Remove ${name} from split`}
-                  testID={`split-remove-${participant.email || participant.id}`}
-                />
+                {hideRowRemove ? null : (
+                  <IconButton
+                    icon="account-remove"
+                    size={20}
+                    disabled={!!disabled || requiredIds.includes(participant.id)}
+                    onPress={() => onToggleMember(participant.id)}
+                    accessibilityLabel={`Remove ${name} from split`}
+                    testID={`split-remove-${participant.email || participant.id}`}
+                  />
+                )}
               </View>
             );
           })}
@@ -395,37 +436,66 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
       ) : null}
 
       {mode !== "equal" && hasTotal && effectiveIds.length > 0 ? (
-        <View
-          style={[styles.summary, { backgroundColor: theme.colors.surfaceVariant }]}
-          testID={remainingTestID}
-        >
-          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, textAlign: "center" }}>
-            {exact
-              ? exactLabel
-              : leftover
-                ? leftLabel
-                : overLabel}
-            <Text style={{ color: statusColor, fontWeight: "600" }}>
-              {exact
-                ? formatCurrency(totalAmount, currency)
-                : formatCurrency(Math.abs(remaining ?? 0), currency)}
-            </Text>
-          </Text>
-          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 4 }}>
-            {formatCurrency(assigned, currency)} of {formatCurrency(totalAmount, currency)}
-          </Text>
-          {mode === "unequal" && leftover ? (
-            <Button
-              mode="text"
-              compact
-              onPress={onSplitRemaining}
-              disabled={disabled}
-              testID={leftoverTestID}
+        quietSummary ? (
+          <View
+            style={[styles.quietSummary, leftover ? styles.quietLeftover : undefined]}
+            testID={remainingTestID}
+          >
+            <Text
+              variant="bodyMedium"
+              style={{ color: statusColor, flex: leftover ? 1 : undefined }}
             >
-              Split leftover
-            </Button>
-          ) : null}
-        </View>
+              {exact
+                ? `Adds up to ${formatShareCurrency(totalAmount, currency)}`
+                : leftover
+                  ? `${formatShareCurrency(Math.abs(remaining ?? 0), currency)} left`
+                  : `${formatShareCurrency(Math.abs(remaining ?? 0), currency)} over`}
+            </Text>
+            {mode === "unequal" && leftover ? (
+              <Button
+                mode="text"
+                compact
+                onPress={onSplitRemaining}
+                disabled={disabled}
+                testID={leftoverTestID}
+              >
+                Split leftover
+              </Button>
+            ) : null}
+          </View>
+        ) : (
+          <View
+            style={[styles.summary, { backgroundColor: theme.colors.surfaceVariant }]}
+            testID={remainingTestID}
+          >
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, textAlign: "center" }}>
+              {exact
+                ? exactLabel
+                : leftover
+                  ? leftLabel
+                  : overLabel}
+              <Text style={{ color: statusColor, fontWeight: "600" }}>
+                {exact
+                  ? formatShareCurrency(totalAmount, currency)
+                  : formatShareCurrency(Math.abs(remaining ?? 0), currency)}
+              </Text>
+            </Text>
+            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 4 }}>
+              {formatShareCurrency(assigned, currency)} of {formatShareCurrency(totalAmount, currency)}
+            </Text>
+            {mode === "unequal" && leftover ? (
+              <Button
+                mode="text"
+                compact
+                onPress={onSplitRemaining}
+                disabled={disabled}
+                testID={leftoverTestID}
+              >
+                Split leftover
+              </Button>
+            ) : null}
+          </View>
+        )
       ) : null}
     </View>
   );
@@ -471,6 +541,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderRadius: 8,
     alignItems: "center",
+  },
+  quietSummary: {
+    marginTop: 16,
+  },
+  quietLeftover: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
   },
   detailList: {
     marginTop: 8,
