@@ -32,7 +32,7 @@ Deno.test("dense cards use roomier row, gap, and avatar tokens", () => {
   assertEquals(DENSE_CARD_PADDING_V, 14);
   assertEquals(DENSE_AVATAR_SIZE, 36);
   assertEquals(DENSE_STACK_AVATAR_SIZE, 36);
-  assertEquals(DENSE_STACK_OVERLAP, 12);
+  assertEquals(DENSE_STACK_OVERLAP, 10);
   assertEquals(DENSE_AVATAR_TITLE_GAP, 12);
   assertEquals(DENSE_TITLE_SUBLINE_GAP, 4);
   assertEquals(DENSE_SECTION_HEADER_PADDING_TOP, 24);
@@ -47,17 +47,25 @@ Deno.test("transaction stacks cap at one face plus a count chip slot", () => {
   assertEquals(DENSE_STACK_RING, 2);
   const reserved = denseStackReservedWidth(DENSE_AVATAR_SIZE);
   const step = DENSE_AVATAR_SIZE - DENSE_STACK_OVERLAP;
-  assertEquals(step, 24);
-  assertEquals(reserved, 60);
+  assertEquals(step, 26);
+  assertEquals(reserved, 62);
   assertEquals(reserved, DENSE_AVATAR_SIZE + DENSE_TX_STACK_MAX * step);
 });
 
 Deno.test("count chip uses a soft fill with no stroke", () => {
-  const dark = denseCountChipPalette(true);
-  const light = denseCountChipPalette(false);
-  assertEquals(dark.fill === dark.ink, false);
-  assertEquals(light.fill === light.ink, false);
-  assertEquals(dark.fill === light.fill, false);
+  const dark = denseCountChipPalette({
+    dark: true,
+    colors: { onSurfaceVariant: "#C4C8D0", elevation: { level3: "#343A44" } },
+  });
+  const light = denseCountChipPalette({
+    dark: false,
+    colors: { onSurfaceVariant: "#5B6776" },
+  });
+  assertEquals(dark.fill, "#343A44");
+  assertEquals(dark.ink, "#C4C8D0");
+  assertEquals(light.fill, "#E4EAF1");
+  assertEquals(light.ink, "#17202A");
+  assertEquals(dark.fill === "#8B94A3", false);
   assertEquals("border" in dark, false);
   assertEquals("border" in light, false);
 });

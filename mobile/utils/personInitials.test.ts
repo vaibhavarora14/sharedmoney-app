@@ -1,5 +1,10 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { avatarGlyph, avatarToneIndex, personInitials } from "./personInitials.ts";
+import {
+  avatarGlyph,
+  avatarToneIndex,
+  distinctAvatarGlyph,
+  personInitials,
+} from "./personInitials.ts";
 
 Deno.test("person initials use first and last name letters", () => {
   assertEquals(personInitials("Asha Rao"), "AR");
@@ -10,10 +15,18 @@ Deno.test("person initials use first and last name letters", () => {
   assertEquals(personInitials("  "), "?");
 });
 
-Deno.test("avatar glyph is initials, never the word You", () => {
-  assertEquals(avatarGlyph("You"), "YO");
+Deno.test("avatar glyph uses profile initials, never You or YO", () => {
+  assertEquals(avatarGlyph("You"), "?");
+  assertEquals(avatarGlyph("You", { profileName: "You" }), "?");
+  assertEquals(avatarGlyph("You", { profileName: "Vaibhav Arora" }), "VA");
   assertEquals(avatarGlyph("Vaibhav Arora"), "VA");
   assertEquals(avatarGlyph("Asha Rao"), "AR");
+});
+
+Deno.test("viewer initials pick a distinguishing letter when they collide", () => {
+  assertEquals(distinctAvatarGlyph("Vaibhav Arora", ["VA"]), "VR");
+  assertEquals(avatarGlyph("Vaibhav Arora", { others: ["Vikram Ahuja"] }), "VR");
+  assertEquals(avatarGlyph("Vaibhav Arora", { others: ["Rohan Iyer"] }), "VA");
 });
 
 Deno.test("avatar tone index is stable for a key", () => {

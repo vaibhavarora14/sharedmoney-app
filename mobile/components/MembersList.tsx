@@ -20,6 +20,7 @@ import {
   denseCardSurface,
 } from "../utils/denseListTokens";
 import { canRemovePerson, memberRowShowsMenu } from "../utils/peoplePicker";
+import { isYouLabel } from "../utils/personInitials";
 import { PersonAvatar } from "./PersonAvatar";
 import { styles } from "./MembersList.styles";
 
@@ -163,7 +164,9 @@ export const MembersList: React.FC<MembersListProps> = ({
               ]}
             >
               <PersonAvatar
-                name={person.full_name?.trim() || personName}
+                name={person.full_name?.trim() && !isYouLabel(person.full_name)
+                  ? person.full_name.trim()
+                  : (person.email || personName)}
                 uri={person.avatar_url}
                 personKey={person.id}
                 style={{ opacity: isActive ? 1 : 0.7 }}

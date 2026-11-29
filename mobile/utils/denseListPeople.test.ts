@@ -20,6 +20,13 @@ Deno.test("balance people skip blanks and keep first avatar per person", () => {
   assertEquals(people[0].avatarUrl, "https://example.com/a.png");
 });
 
+Deno.test("avatar people prefer email over the You pronoun", () => {
+  const people = densePeopleFromBalances([
+    { user_id: "u-you", full_name: "You", email: "vaibhav@example.com" },
+  ]);
+  assertEquals(people[0].name, "vaibhav@example.com");
+});
+
 Deno.test("home stacks skip the viewer so titles show other people", () => {
   const people = densePeopleFromBalances([
     { user_id: "u-you", full_name: "You" },

@@ -21,7 +21,11 @@ function personKey(person: NamedPerson): string | null {
 }
 
 function personName(person: NamedPerson): string {
-  return (person.full_name || person.email || "").trim();
+  const fullName = (person.full_name || "").trim();
+  if (fullName && fullName.toLowerCase() !== "you") return fullName;
+  const email = (person.email || "").trim();
+  if (email) return email;
+  return fullName;
 }
 
 function pushUnique(people: DensePerson[], person: NamedPerson): void {

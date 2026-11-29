@@ -8,8 +8,8 @@ export const DENSE_CARD_PADDING_H = 16;
 export const DENSE_CARD_PADDING_V = 14;
 export const DENSE_AVATAR_SIZE = 36;
 export const DENSE_STACK_AVATAR_SIZE = 36;
-/** 12pt overlap on 36pt faces; 1 face + the +N chip share a 60pt column. */
-export const DENSE_STACK_OVERLAP = 12;
+/** ~10pt of the +N chip tucks behind the face; 1 face + chip share a 62pt column. */
+export const DENSE_STACK_OVERLAP = 10;
 export const DENSE_STACK_RING = 2;
 export const DENSE_AVATAR_TITLE_GAP = 12;
 export const DENSE_TITLE_SUBLINE_GAP = 4;
@@ -32,12 +32,21 @@ export function denseStackReservedWidth(
   return size + extraSlots * step;
 }
 
-export function denseCountChipPalette(dark: boolean): {
+export function denseCountChipPalette(theme: {
+  dark: boolean;
+  colors: {
+    onSurfaceVariant: string;
+    elevation?: { level3?: string };
+  };
+}): {
   fill: string;
   ink: string;
 } {
-  if (dark) {
-    return { fill: "#8B94A3", ink: "#F2F4F7" };
+  if (theme.dark) {
+    return {
+      fill: theme.colors.elevation?.level3 ?? "#3A424C",
+      ink: theme.colors.onSurfaceVariant,
+    };
   }
   return { fill: "#E4EAF1", ink: "#17202A" };
 }
