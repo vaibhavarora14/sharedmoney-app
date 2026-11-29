@@ -51,6 +51,42 @@ Deno.test("expense rows show the payer first, then remaining people", () => {
   assertEquals(people.map((person) => person.name).slice(1), ["You", "Asha Rao"]);
 });
 
+Deno.test("expense rows put the first payer first, then remaining payers", () => {
+  const people = densePeopleForExpense({
+    payerName: "Asha",
+    paidByParticipantId: "p-asha",
+    payers: [
+      { participant_id: "p-asha", user_id: "u-asha", full_name: "Asha Rao" },
+      { participant_id: "p-rohan", user_id: "u-rohan", full_name: "Rohan Iyer" },
+    ],
+    splits: [
+      { participant_id: "p-me", user_id: "me", full_name: "You" },
+      { participant_id: "p-asha", user_id: "u-asha", full_name: "Asha Rao" },
+      { participant_id: "p-rohan", user_id: "u-rohan", full_name: "Rohan Iyer" },
+      { participant_id: "p-meera", user_id: "u-meera", full_name: "Meera Shah" },
+    ],
+  });
+  assertEquals(people[0].name, "Asha Rao");
+  assertEquals(people.map((person) => person.name), ["Asha Rao", "Rohan Iyer"]);
+});
+
+Deno.test("multi-payer faces look up names when payer rows have none", () => {
+  const people = densePeopleForExpense({
+    payerName: "Asha",
+    paidByParticipantId: "p-asha",
+    payers: [
+      { participant_id: "p-rohan", user_id: "u-rohan" },
+      { participant_id: "p-asha", user_id: "u-asha" },
+    ],
+    participants: [
+      { id: "p-asha", user_id: "u-asha", full_name: "Asha Rao" },
+      { id: "p-rohan", user_id: "u-rohan", full_name: "Rohan Iyer" },
+    ],
+  });
+  assertEquals(people[0].name, "Rohan Iyer");
+  assertEquals(people.map((person) => person.name), ["Rohan Iyer", "Asha Rao"]);
+});
+
 Deno.test("expense row falls back to the payer when splits are missing", () => {
   const people = densePeopleForExpense({
     payerName: "Meera",

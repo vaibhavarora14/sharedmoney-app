@@ -85,15 +85,54 @@ function createForm(overrides = {}) {
     description: "Dinner", date: "2026-09-16", type: "expense", category: "",
     currency: "USD", effectiveDefaultCurrency: "USD", paidBy: "a", loading: false,
     isGroupExpense: true, areAllParticipantsSelected: false,
+    payerMode: "single", paidAmong: [], payerSplitMode: "unequal",
+    payerAmounts: {}, payerShares: {}, areAllPayersSelected: false,
+    availableParticipants: [], user: { id: "user-a" },
+    Alert: { alert() {} }, onDismiss() {},
+    getUserFriendlyErrorMessage: (error) => String(error),
+    receiptDrafts: [], removedReceiptIds: [],
+    setReceiptDrafts() {}, setRemovedReceiptIds() {},
+    queryClient: {},
+    normalizeTransactionReceipts: () => [],
+    resolveExpensePayers: (tx) => {
+      if (tx.payers?.length) return tx.payers;
+      if (tx.transaction_payers?.length) return tx.transaction_payers;
+      if (tx.paid_by_participant_id) {
+        return [{ participant_id: tx.paid_by_participant_id, amount: tx.amount }];
+      }
+      return [];
+    },
+    storedExpenseSplitState: (tx) => {
+      const splits = Array.isArray(tx.splits) ? tx.splits : [];
+      if (splits.length > 0) {
+        const selectedIds = splits.map((split) => split.participant_id).filter(Boolean);
+        const amounts = {};
+        for (const split of splits) {
+          if (split.participant_id) amounts[split.participant_id] = module.exports.formatAmountInput(split.amount);
+        }
+        return {
+          mode: "unequal",
+          selectedIds,
+          amounts,
+          shares: module.exports.defaultShareMap(selectedIds),
+        };
+      }
+      return {
+        mode: "equal",
+        selectedIds: tx.split_among_participant_ids || [],
+        shares: {},
+        amounts: {},
+      };
+    },
     onSave: async (payload) => saved.push(payload),
     ...overrides,
   };
-  for (const key of ["description", "amount", "date", "selectedDate", "type", "category", "useCustomCategoryInput", "currency", "paidBy", "splitMode", "splitAmong", "splitAmounts", "splitShares", "splitAmongError", "descriptionError", "amountError", "dateError", "paidByError", "loading"]) {
+  for (const key of ["description", "amount", "date", "selectedDate", "type", "category", "useCustomCategoryInput", "currency", "paidBy", "splitMode", "splitAmong", "splitAmounts", "splitShares", "splitAmongError", "descriptionError", "amountError", "dateError", "paidByError", "loading", "payerMode", "paidAmong", "payerSplitMode", "payerAmounts", "payerShares"]) {
     scope[`set${key[0].toUpperCase()}${key.slice(1)}`] = (value) => {
       scope[key] = typeof value === "function" ? value(scope[key]) : value;
     };
   }
-  const render = new Function("scope", `with (scope) { ${compile(block)}; return { handleToggleSplitMember, handleToggleAllMembers, handleSplitModeChange, handleSplitAmountChange, handleShareChange, handleSplitRemaining, handleSave, isSaveDisabled }; }`);
+  const render = new Function("scope", `with (scope) { ${compile(block)}; return { handleToggleSplitMember, handleToggleAllMembers, handleSplitModeChange, handleSplitAmountChange, handleShareChange, handleSplitRemaining, handlePayerRemaining, handlePayerAmountChange, handleSave, isSaveDisabled }; }`);
   const loadBlock = source.slice(source.indexOf("  const loadTransactionData ="), source.indexOf("  // Handle loading transaction data for editing"));
   const load = new Function("scope", `with (scope) { ${compile(loadBlock)}; loadTransactionData(transaction); }`);
   if (scope.transaction) load(scope);
@@ -120,10 +159,11 @@ test("bill editor keeps the creator included while reusing all expense modes", (
     const tree = editor.render();
     assert.equal(byId(tree, "split-mode-menu").props.anchor.props.testID, "split-bill-mode");
     const youChip = byId(tree, "split-among-chip-alice@example.com");
-    assert.equal(youChip.props.disabled, true);
-    assert.equal(youChip.props.showSelectedCheck, true);
+    assert.ok(!youChip.props.disabled);
+    assert.equal(youChip.props.selected, true);
+    assert.equal(youChip.props.showSelectedCheck, false);
     assert.match(text(youChip), /^You$/);
-    assert.equal(byId(tree, "split-among-chip-bob@example.com").props.disabled, false);
+    assert.ok(!byId(tree, "split-among-chip-bob@example.com").props.disabled);
     if (mode !== "equal") assert.equal(byId(tree, "split-remove-alice@example.com").props.disabled, true);
     if (mode === "shares") assert.equal(byId(tree, "split-share-minus-alice@example.com").props.disabled, true);
     if (mode === "equal") assert.equal(text(tree).includes("Each person pays:"), false);
@@ -141,7 +181,8 @@ test("busy form drops the check on non-required chips but keeps You checked", ()
   const tree = editor.render();
   const you = byId(tree, "split-among-chip-alice@example.com");
   const other = byId(tree, "split-among-chip-bob@example.com");
-  assert.equal(you.props.showSelectedCheck, true);
+  assert.equal(you.props.selected, true);
+  assert.equal(you.props.showSelectedCheck, false);
   assert.match(text(you), /^You$/);
   assert.equal(other.props.showSelectedCheck, false);
   assert.doesNotMatch(text(other), /You/);
@@ -212,7 +253,7 @@ test("Amounts only includes currently selected people and preserves Equal desele
   });
   const tree = editor.render();
   assert.equal(nodes(tree).filter((node) => node.type === "TextInput").length, 1);
-  assert.match(text(byId(tree, "split-remaining-label")), /Left to assign: \$80\.00/);
+  assert.match(text(byId(tree, "split-remaining-label")), /Left to assign: \$80/);
   const input = byId(tree, "split-amount-input-alice@example.com");
   input.props.onChangeText("$12.34");
   input.props.onChangeText("12.345");
@@ -225,7 +266,7 @@ test("Amounts only includes currently selected people and preserves Equal desele
   assert.match(text(byId(updated, "split-remaining-label")), /Splits add up/);
   assert.equal(nodes(updated).some((node) => node.props.testID === "split-leftover-button"), false);
   editor.props.amounts.a = "110";
-  assert.match(text(byId(editor.render(), "split-remaining-label")), /Over by: \$10\.00/);
+  assert.match(text(byId(editor.render(), "split-remaining-label")), /Over by: \$10/);
 });
 
 test("share changes expose live resulting count and allocation while preserving limits", () => {
@@ -239,7 +280,7 @@ test("share changes expose live resulting count and allocation while preserving 
   const live = nodes(tree).find(node => node.props.accessibilityLiveRegion === "polite" && node.props.accessibilityLabel?.startsWith("Bob,"));
   assert.ok(live);
   assert.equal(text(live), "2");
-  assert.match(live.props.accessibilityLabel, /Bob, 2 shares, 40%.*\$40.00/);
+  assert.match(live.props.accessibilityLabel, /Bob, 2 shares, \$40/);
   const minus = nodes(tree).find(node => node.props.accessibilityLabel === "Fewer shares for Bob");
   assert.equal(minus.props.accessibilityValue.now, 2);
   assert.equal(minus.props.accessibilityValue.min, 1);
@@ -253,8 +294,9 @@ test("shares only allocate among selected people and keep stepper limits", () =>
     shares: { a: 3 },
   });
   const tree = editor.render();
-  assert.match(text(tree), /100% · \$100\.00/);
-  assert.doesNotMatch(text(tree), /25% · \$25\.00/);
+  assert.match(text(tree), /\$100/);
+  assert.doesNotMatch(text(tree), /25% · \$25/);
+  assert.doesNotMatch(text(tree), /100%/);
   assert.equal(nodes(tree).some((node) => node.props.accessibilityLabel === "Fewer shares for Bob"), false);
   const control = (tree, label) => nodes(tree).find((node) => node.props.accessibilityLabel === label);
   control(tree, "Fewer shares for Alice").props.onPress();
@@ -593,13 +635,14 @@ test("equal split exposes participant inclusion/removal immediately", () => {
     chip.props.onPress();
   }
   assert.deepEqual(editor.calls, [["member", "a"], ["member", "b"]]);
-  assert.match(text(tree), /Each person pays: \$50\.00/);
+  assert.match(text(tree), /\$50 each/);
+  assert.doesNotMatch(text(tree), /Each person pays/);
   assert.doesNotMatch(text(tree), /Adjust split|Hide options/);
   editor.props.selectedIds = ["a"];
   editor.props.areAllSelected = false;
   const updated = editor.render();
   assert.equal(byId(updated, "split-among-chip-bob@example.com").props.selected, false);
-  assert.match(text(updated), /Each person pays: \$100\.00/);
+  assert.match(text(updated), /\$100 each/);
   const all = nodes(updated).find((node) => node.type === "Button" && text(node) === "Select all");
   assert.ok(all);
   all.props.onPress();
@@ -615,4 +658,115 @@ test("Amounts and Shares expose the same selection chips as Equal", () => {
     byId(tree, "split-among-chip-bob@example.com").props.onPress();
     assert.deepEqual(editor.calls.at(-1), ["member", "b"]);
   }
+});
+
+test("Save stays disabled until multiple payer amounts add up, leftover split enables it", async () => {
+  const form = createForm({
+    amount: "100",
+    splitAmong: ["a"],
+    payerMode: "multiple",
+    payerSplitMode: "unequal",
+    paidAmong: ["a", "b"],
+    payerAmounts: { a: "60", b: "" },
+  });
+  assert.equal(form.render().isSaveDisabled, true);
+  await form.render().handleSave();
+  assert.equal(form.saved.length, 0);
+  form.render().handlePayerRemaining();
+  assert.equal(form.render().isSaveDisabled, false);
+  await form.render().handleSave();
+  assert.equal(form.saved.length, 1);
+  assert.deepEqual(form.saved[0].payers, [
+    { participant_id: "a", amount: 80 },
+    { participant_id: "b", amount: 20 },
+  ]);
+});
+
+test("Paid by labels the current user You without locking the chip", () => {
+  const editor = createEditor({
+    youIds: ["a"],
+    hideSelectAll: true,
+    hideRowRemove: true,
+    quietSummary: true,
+    hideEqual: true,
+    mode: "unequal",
+    amounts: { a: "60", b: "40" },
+    chipTestIDPrefix: "paid-by-chip",
+  });
+  const tree = editor.render();
+  const you = byId(tree, "paid-by-chip-alice@example.com");
+  assert.match(text(you), /^You$/);
+  assert.ok(!you.props.disabled);
+  assert.equal(you.props.selected, true);
+  you.props.onPress();
+  assert.deepEqual(editor.calls.at(-1), ["member", "a"]);
+  assert.equal(nodes(tree).some((node) => node.props.testID?.startsWith("split-remove-")), false);
+  assert.equal(nodes(tree).some((node) => node.props.testID === "split-select-all"), false);
+});
+
+test("quiet payer summary shows leftover with Split leftover, then Adds up to", () => {
+  const editor = createEditor({
+    quietSummary: true,
+    hideEqual: true,
+    hideRowRemove: true,
+    hideSelectAll: true,
+    mode: "unequal",
+    selectedIds: ["a", "b"],
+    amounts: { a: "3000", b: "" },
+    totalAmount: 4800,
+    currency: "INR",
+    remainingTestID: "paid-by-remaining-label",
+    leftoverTestID: "paid-by-leftover-button",
+    amountTestIDPrefix: "paid-by-amount-input",
+  });
+  const tree = editor.render();
+  assert.match(text(byId(tree, "paid-by-remaining-label")), /₹1,800 left/);
+  assert.doesNotMatch(text(tree), /Left to assign|of ₹4,800|0%|₹0/);
+  assert.equal(byId(tree, "paid-by-amount-input-alice@example.com").props.value, "3,000");
+  assert.equal(byId(tree, "paid-by-amount-input-bob@example.com").props.value, "");
+  byId(tree, "paid-by-leftover-button").props.onPress();
+  assert.deepEqual(editor.calls.at(-1), ["remaining"]);
+  editor.props.amounts = { a: "3000", b: "1800" };
+  const balanced = editor.render();
+  assert.match(text(byId(balanced, "paid-by-remaining-label")), /Adds up to ₹4,800/);
+  assert.equal(nodes(balanced).some((node) => node.props.testID === "paid-by-leftover-button"), false);
+  assert.equal(byId(balanced, "paid-by-amount-input-bob@example.com").props.value, "1,800");
+});
+
+test("shares mode keeps the rupee subline and uses × at one share", () => {
+  const editor = createEditor({
+    quietSummary: true,
+    hideEqual: true,
+    hideRowRemove: true,
+    mode: "shares",
+    selectedIds: ["a", "b"],
+    shares: { a: 2, b: 1 },
+    totalAmount: 4800,
+    currency: "INR",
+  });
+  const tree = editor.render();
+  assert.match(text(tree), /₹3,200/);
+  assert.match(text(tree), /₹1,600/);
+  assert.doesNotMatch(text(tree), /67%|33%/);
+  assert.equal(byId(tree, "split-share-minus-bob@example.com").props.icon, "close");
+  assert.match(text(byId(tree, "split-remaining-label")), /Adds up to ₹4,800/);
+});
+
+test("mode menu can switch back to one person", () => {
+  const calls = [];
+  const editor = createEditor({
+    hideEqual: true,
+    hideSelectAll: true,
+    onSwitchToSingle: () => calls.push("single"),
+    mode: "unequal",
+  });
+  let menu = byId(editor.render(), "split-mode-menu");
+  menu.props.anchor.props.onPress();
+  menu = byId(editor.render(), "split-mode-menu");
+  assert.deepEqual(
+    nodes(menu).filter((node) => node.type === "Menu.Item").map((node) => node.props.title),
+    ["Amounts", "Shares", "One person"],
+  );
+  byId(menu, "split-mode-single").props.onPress();
+  assert.deepEqual(calls, ["single"]);
 });

@@ -71,7 +71,21 @@ export function TransactionDetailView({
         {model.receipts && model.receipts.length > 0 ? (
           <ExpenseReceiptGallery receipts={model.receipts} />
         ) : null}
-        {model.paidBy ? (
+        {model.payerPeople && model.payerPeople.length > 0 ? (
+          <View style={styles.splitBlock} testID="transaction-detail-payers">
+            <Text variant="bodySmall" style={muted}>Paid by</Text>
+            {model.payerPeople.map((person) => (
+              <View
+                key={`${person.name}-${person.amountText}`}
+                style={styles.splitRow}
+                testID="transaction-detail-payer-row"
+              >
+                <Text variant="bodyLarge">{person.name}</Text>
+                <Text variant="bodyLarge">{person.amountText}</Text>
+              </View>
+            ))}
+          </View>
+        ) : model.paidBy ? (
           <View style={[styles.pair, hairline]}>
             <Text variant="bodySmall" style={muted}>Paid by</Text>
             <Text variant="bodyLarge">{model.paidBy}</Text>

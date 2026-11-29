@@ -110,6 +110,52 @@ Deno.test("saving rows replace the payer line and still keep the impact", () => 
   assertEquals(row.impactText, "You're owed ₹600");
 });
 
+Deno.test("dense expense subline names the first payer plus remaining", () => {
+  const row = buildExpenseRowModel({
+    amount: 4800,
+    currency: "INR",
+    payerName: "Asha",
+    payerNames: ["Asha", "Rohan"],
+    paidByParticipantId: "p-asha",
+    payers: [
+      { participant_id: "p-asha", amount: 3000 },
+      { participant_id: "p-rohan", amount: 1800 },
+    ],
+    splits: [
+      { participant_id: "p-me", amount: 1200 },
+      { participant_id: "p-asha", amount: 1200 },
+      { participant_id: "p-rohan", amount: 1200 },
+      { participant_id: "p-meera", amount: 1200 },
+    ],
+    viewer,
+  });
+  assertEquals(row.payerLine, "Asha + 1 paid ₹4,800");
+  assertEquals(row.impactText, "You owe ₹1,200");
+});
+
+Deno.test("a co-payer is owed only the extra they fronted", () => {
+  const row = buildExpenseRowModel({
+    amount: 100,
+    currency: "INR",
+    payerName: "You",
+    payerNames: ["You", "Rahul"],
+    payers: [
+      { participant_id: "p-me", user_id: "me", amount: 60 },
+      { participant_id: "p-rahul", amount: 40 },
+    ],
+    splits: [
+      { participant_id: "p-me", user_id: "me", amount: 50 },
+      { participant_id: "p-rahul", amount: 30 },
+      { participant_id: "p-meera", amount: 20 },
+    ],
+    viewer,
+  });
+  assertEquals(row.payerLine, "You + 1 paid ₹100");
+  assertEquals(row.net, 10);
+  assertEquals(row.impactText, "You're owed ₹10");
+  assertEquals(row.involvesViewer, true);
+});
+
 Deno.test("unknown splits do not invent an impact", () => {
   const row = buildExpenseRowModel({
     amount: 100,
