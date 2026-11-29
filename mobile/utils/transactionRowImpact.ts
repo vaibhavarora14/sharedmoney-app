@@ -117,13 +117,24 @@ export function buildExpenseRowModel(input: {
   };
 }
 
+/** First name on settlement rows so the title fits one line at 390. */
+export function paymentTitleName(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed.toLowerCase() === "you") return "You";
+  const withoutFormer = trimmed.replace(/\s*\(Former\)\s*$/i, "").trim();
+  return withoutFormer.split(/\s+/)[0] || trimmed;
+}
+
 /** Title already says who paid whom. There is no Payment subtitle. */
 export function paymentRowTitle(fromName: string, toName: string): string {
-  const fromYou = fromName === "You";
-  const toYou = toName === "You";
-  if (toYou && !fromYou) return `${fromName} paid you`;
-  if (fromYou && !toYou) return `You paid ${toName}`;
-  return `${fromName} paid ${toName}`;
+  const fromYou = fromName === "You" || fromName.trim().toLowerCase() === "you";
+  const toYou = toName === "You" || toName.trim().toLowerCase() === "you";
+  const from = fromYou ? "You" : paymentTitleName(fromName);
+  const to = toYou ? "you" : paymentTitleName(toName);
+  if (toYou && !fromYou) return `${from} paid you`;
+  if (fromYou && !toYou) return `You paid ${to}`;
+  return `${from} paid ${to}`;
 }
 
 export function paymentAmountText(amount: number, currency: string): string {
