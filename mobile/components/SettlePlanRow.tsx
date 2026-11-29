@@ -13,6 +13,8 @@ import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
 
 const ACTION_MIN_HEIGHT = 44;
+// Keeps short labels pill-shaped: compact drops Paper's minWidth, so "Settle" renders near-circular.
+const ACTION_MIN_WIDTH = 88;
 
 interface SettlePlanRowProps {
   payment: SettlementPayment;
@@ -102,6 +104,7 @@ const styles = StyleSheet.create({
   },
   actionContent: {
     minHeight: ACTION_MIN_HEIGHT,
+    minWidth: ACTION_MIN_WIDTH,
     justifyContent: "center",
   },
   actionLabel: {
