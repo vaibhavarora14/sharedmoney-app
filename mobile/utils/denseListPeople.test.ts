@@ -4,6 +4,7 @@ import {
   densePeopleForExpense,
   densePeopleForHomeGroup,
   densePeopleForPayment,
+  densePeopleForTransfer,
   densePeopleFromBalances,
   fallbackDensePerson,
   viewerAvatarCollides,
@@ -107,4 +108,18 @@ Deno.test("home rows put the most recent other member first", () => {
   ], { excludeUserId: "u-you", recentName: "Rohan" });
   assertEquals(people[0].name, "Rohan Iyer");
   assertEquals(people.length, 3);
+});
+
+Deno.test("settle transfer shows the other person, or from plus remaining", () => {
+  const asha = { key: "p-asha", name: "Asha Rao", avatarUrl: null, userId: "u-asha" };
+  const rohan = { key: "p-rohan", name: "Rohan Iyer", avatarUrl: null, userId: "u-rohan" };
+  const you = { key: "p-you", name: "Vaibhav Arora", avatarUrl: null, userId: "u-you" };
+  assertEquals(
+    densePeopleForTransfer(you, asha, "u-you").map((person) => person.name),
+    ["Asha Rao"],
+  );
+  assertEquals(
+    densePeopleForTransfer(asha, rohan, "u-you").map((person) => person.name),
+    ["Asha Rao", "Rohan Iyer"],
+  );
 });

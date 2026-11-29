@@ -203,8 +203,17 @@ export function densePeopleForPayment(input: {
     input.toParticipantId || input.toUserId || "to",
     input.toName,
   );
-  const pair = dedupeDenseStackPeople([fromPerson, toPerson], input.viewerUserId);
-  const others = pair.filter((person) => !isViewerDensePerson(person, input.viewerUserId));
+  return densePeopleForTransfer(fromPerson, toPerson, input.viewerUserId);
+}
+
+/** Settlement-plan pair: other person when the viewer is in it, else from + remaining. */
+export function densePeopleForTransfer(
+  from: DensePerson,
+  to: DensePerson,
+  viewerUserId?: string | null,
+): DensePerson[] {
+  const pair = dedupeDenseStackPeople([from, to], viewerUserId);
+  const others = pair.filter((person) => !isViewerDensePerson(person, viewerUserId));
   return others.length > 0 ? others : pair;
 }
 
