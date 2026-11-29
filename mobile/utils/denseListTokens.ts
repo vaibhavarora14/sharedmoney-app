@@ -8,7 +8,7 @@ export const DENSE_CARD_PADDING_H = 16;
 export const DENSE_CARD_PADDING_V = 14;
 export const DENSE_AVATAR_SIZE = 36;
 export const DENSE_STACK_AVATAR_SIZE = 36;
-/** 12pt overlap on 36pt faces; 2 faces + the +N chip share an 84pt column. */
+/** 12pt overlap on 36pt faces; 1 face + the +N chip share a 60pt column. */
 export const DENSE_STACK_OVERLAP = 12;
 export const DENSE_STACK_RING = 2;
 export const DENSE_AVATAR_TITLE_GAP = 12;
@@ -20,27 +20,26 @@ export const DENSE_SECTION_HEADER_PADDING_BOTTOM = 8;
 export const DENSE_HOME_HEADER_LINE_GAP = 8;
 export const DENSE_HOME_HEADER_BOTTOM = 20;
 export const DENSE_STACK_MAX = 3;
-/** Home and ledger stacks cap at 2 faces plus a count chip. */
-export const DENSE_TX_STACK_MAX = 2;
+/** One face; a +N chip overlaps it when anyone else remains. */
+export const DENSE_TX_STACK_MAX = 1;
 
-/** Always reserve 2 faces + a count chip so every title starts at the same x. */
+/** Always reserve 1 face + a chip slot so every title starts at the same x. */
 export function denseStackReservedWidth(
   size: number,
-  maxVisible: number = DENSE_TX_STACK_MAX,
+  extraSlots: number = DENSE_TX_STACK_MAX,
 ): number {
   const step = size - DENSE_STACK_OVERLAP;
-  return size + maxVisible * step;
+  return size + extraSlots * step;
 }
 
 export function denseCountChipPalette(dark: boolean): {
   fill: string;
   ink: string;
-  border: string;
 } {
   if (dark) {
-    return { fill: "#5C6674", ink: "#F2F4F7", border: "#E4EAF2" };
+    return { fill: "#8B94A3", ink: "#F2F4F7" };
   }
-  return { fill: "#D5DEE8", ink: "#17202A", border: "#8A97A8" };
+  return { fill: "#E4EAF1", ink: "#17202A" };
 }
 
 export const AVATAR_TONES = [

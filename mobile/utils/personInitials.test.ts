@@ -5,14 +5,14 @@ Deno.test("person initials use first and last name letters", () => {
   assertEquals(personInitials("Asha Rao"), "AR");
   assertEquals(personInitials("Rohan"), "RO");
   assertEquals(personInitials("maya@example.com"), "MA");
-  assertEquals(personInitials("You"), "You");
+  assertEquals(personInitials("You"), "YO");
+  assertEquals(personInitials("Vaibhav Arora"), "VA");
   assertEquals(personInitials("  "), "?");
 });
 
-Deno.test("viewer glyph is You unless a unique profile name is present", () => {
-  assertEquals(avatarGlyph("You", { isViewer: true }), "You");
-  assertEquals(avatarGlyph("Vaibhav Arora", { isViewer: true }), "VA");
-  assertEquals(avatarGlyph("Vaibhav Arora", { isViewer: true, colliding: true }), "You");
+Deno.test("avatar glyph is initials, never the word You", () => {
+  assertEquals(avatarGlyph("You"), "YO");
+  assertEquals(avatarGlyph("Vaibhav Arora"), "VA");
   assertEquals(avatarGlyph("Asha Rao"), "AR");
 });
 

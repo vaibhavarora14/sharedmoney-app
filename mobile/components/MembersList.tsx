@@ -132,7 +132,6 @@ export const MembersList: React.FC<MembersListProps> = ({
         const {
           person,
           personName,
-          isCurrentUser,
           isActive,
           canRemove,
           isRemoving,
@@ -167,7 +166,6 @@ export const MembersList: React.FC<MembersListProps> = ({
                 name={person.full_name?.trim() || personName}
                 uri={person.avatar_url}
                 personKey={person.id}
-                isViewer={isCurrentUser}
                 style={{ opacity: isActive ? 1 : 0.7 }}
               />
               <View style={styles.memberLeft}>

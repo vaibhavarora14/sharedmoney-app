@@ -124,6 +124,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = ({
       fromUserId: settlement.from_user_id,
       toParticipantId: settlement.to_participant_id,
       toUserId: settlement.to_user_id,
+      viewerUserId: currentUserId,
       participants,
       members,
     });

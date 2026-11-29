@@ -41,26 +41,25 @@ Deno.test("dense cards use roomier row, gap, and avatar tokens", () => {
   assertEquals(DENSE_HOME_HEADER_BOTTOM, 20);
 });
 
-Deno.test("transaction stacks cap at two faces plus a count chip", () => {
-  assertEquals(DENSE_TX_STACK_MAX, 2);
+Deno.test("transaction stacks cap at one face plus a count chip slot", () => {
+  assertEquals(DENSE_TX_STACK_MAX, 1);
   assertEquals(DENSE_TX_STACK_MAX < DENSE_STACK_MAX, true);
   assertEquals(DENSE_STACK_RING, 2);
   const reserved = denseStackReservedWidth(DENSE_AVATAR_SIZE);
   const step = DENSE_AVATAR_SIZE - DENSE_STACK_OVERLAP;
   assertEquals(step, 24);
-  assertEquals(reserved, 84);
+  assertEquals(reserved, 60);
   assertEquals(reserved, DENSE_AVATAR_SIZE + DENSE_TX_STACK_MAX * step);
-  const twoFaceWidth = DENSE_AVATAR_SIZE + step;
-  assertEquals(reserved > twoFaceWidth, true);
 });
 
-Deno.test("count chip keeps a distinct fill and border in dark mode", () => {
+Deno.test("count chip uses a soft fill with no stroke", () => {
   const dark = denseCountChipPalette(true);
   const light = denseCountChipPalette(false);
   assertEquals(dark.fill === dark.ink, false);
-  assertEquals(dark.fill === dark.border, false);
   assertEquals(light.fill === light.ink, false);
   assertEquals(dark.fill === light.fill, false);
+  assertEquals("border" in dark, false);
+  assertEquals("border" in light, false);
 });
 
 Deno.test("dark avatars keep a per-person tint, not one shared blue", () => {

@@ -4,7 +4,7 @@ import { Text, useTheme } from "react-native-paper";
 import { Balance, Group } from "../types";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import {
-  densePeopleFromBalances,
+  densePeopleForHomeGroup,
   fallbackDensePerson,
 } from "../utils/denseListPeople";
 import {
@@ -47,7 +47,10 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   accessibilityExtra = "",
 }) => {
   const theme = useTheme();
-  const people = densePeopleFromBalances(balances, { excludeUserId: currentUserId });
+  const people = densePeopleForHomeGroup(balances, {
+    excludeUserId: currentUserId,
+    recentName: group.last_activity?.actor ?? null,
+  });
   const stack = people.length > 0
     ? people
     : [fallbackDensePerson(group.id, group.name)];

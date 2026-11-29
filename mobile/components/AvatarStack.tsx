@@ -2,16 +2,12 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import type { DensePerson } from "../utils/denseListPeople";
-import {
-  dedupeDenseStackPeople,
-  isViewerDensePerson,
-  viewerAvatarCollides,
-} from "../utils/denseListPeople";
+import { dedupeDenseStackPeople } from "../utils/denseListPeople";
 import {
   DENSE_STACK_AVATAR_SIZE,
-  DENSE_STACK_MAX,
   DENSE_STACK_OVERLAP,
   DENSE_STACK_RING,
+  DENSE_TX_STACK_MAX,
   denseCardSurface,
   denseCountChipPalette,
   denseStackReservedWidth,
@@ -25,7 +21,7 @@ interface AvatarStackProps {
   viewerUserId?: string | null;
 }
 
-/** Fixed column so 1-face, 2-face, and 2+chip rows start the title at the same x. */
+/** Fixed column so every title starts at the same x (one face + optional +N). */
 export function DenseAvatarSlot({
   children,
   size = DENSE_STACK_AVATAR_SIZE,
@@ -50,21 +46,21 @@ export function DenseAvatarSlot({
 export const AvatarStack: React.FC<AvatarStackProps> = ({
   people,
   size = DENSE_STACK_AVATAR_SIZE,
-  max = DENSE_STACK_MAX,
+  max = DENSE_TX_STACK_MAX,
   viewerUserId = null,
 }) => {
   const theme = useTheme();
   const ringColor = denseCardSurface(theme).backgroundColor;
   const chip = denseCountChipPalette(theme.dark);
   const unique = dedupeDenseStackPeople(people, viewerUserId);
-  const visible = unique.slice(0, max);
-  const extra = unique.length - visible.length;
-  const extraSlot = extra > 0 ? 1 : 0;
-  const count = visible.length + extraSlot;
+  const face = unique[0];
+  const extra = Math.max(0, unique.length - max);
+  const overlapping = extra > 0;
   const step = size - DENSE_STACK_OVERLAP;
-  const width = count <= 1 ? size : size + (count - 1) * step;
-  const inner = size - 2 * DENSE_STACK_RING;
-  const colliding = viewerAvatarCollides(visible, viewerUserId);
+  const width = overlapping ? size + step : size;
+  const inner = overlapping ? size - 2 * DENSE_STACK_RING : size;
+
+  if (!face) return <View style={[styles.stack, { width: size, height: size }]} />;
 
   return (
     <View
@@ -72,40 +68,35 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      {visible.map((person, index) => (
-        <View
-          key={person.key}
-          style={[
-            styles.slot,
-            {
-              left: index * step,
-              zIndex: index + 1,
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              backgroundColor: ringColor,
-              padding: DENSE_STACK_RING,
-            },
-          ]}
-        >
-          <PersonAvatar
-            name={person.name}
-            uri={person.avatarUrl}
-            personKey={person.key}
-            size={inner}
-            isViewer={isViewerDensePerson(person, viewerUserId)}
-            colliding={colliding}
-          />
-        </View>
-      ))}
-      {extra > 0 ? (
+      <View
+        style={[
+          styles.slot,
+          {
+            left: 0,
+            zIndex: 1,
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: overlapping ? ringColor : "transparent",
+            padding: overlapping ? DENSE_STACK_RING : 0,
+          },
+        ]}
+      >
+        <PersonAvatar
+          name={face.name}
+          uri={face.avatarUrl}
+          personKey={face.key}
+          size={inner}
+        />
+      </View>
+      {overlapping ? (
         <View
           style={[
             styles.slot,
             styles.extra,
             {
-              left: visible.length * step,
-              zIndex: visible.length + 1,
+              left: step,
+              zIndex: 2,
               width: size,
               height: size,
               borderRadius: size / 2,
@@ -120,8 +111,6 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
               height: inner,
               borderRadius: inner / 2,
               backgroundColor: chip.fill,
-              borderWidth: 1.5,
-              borderColor: chip.border,
               alignItems: "center",
               justifyContent: "center",
             }}

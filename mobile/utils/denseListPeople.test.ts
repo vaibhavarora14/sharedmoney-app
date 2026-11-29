@@ -2,6 +2,7 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   dedupeDenseStackPeople,
   densePeopleForExpense,
+  densePeopleForHomeGroup,
   densePeopleForPayment,
   densePeopleFromBalances,
   fallbackDensePerson,
@@ -28,17 +29,18 @@ Deno.test("home stacks skip the viewer so titles show other people", () => {
   assertEquals(people.map((person) => person.name), ["Asha Rao", "Rohan Iyer"]);
 });
 
-Deno.test("expense rows stack split people when there are two or more", () => {
+Deno.test("expense rows show the payer first, then remaining people", () => {
   const people = densePeopleForExpense({
     payerName: "Rohan",
     paidByParticipantId: "p-rohan",
     splits: [
       { participant_id: "p-me", user_id: "me", full_name: "You" },
       { participant_id: "p-rohan", user_id: "rohan", full_name: "Rohan Iyer" },
+      { participant_id: "p-asha", user_id: "asha", full_name: "Asha Rao" },
     ],
   });
-  assertEquals(people.length, 2);
-  assertEquals(people[1].name, "Rohan Iyer");
+  assertEquals(people[0].name, "Rohan Iyer");
+  assertEquals(people.map((person) => person.name).slice(1), ["You", "Asha Rao"]);
 });
 
 Deno.test("expense row falls back to the payer when splits are missing", () => {
@@ -72,16 +74,30 @@ Deno.test("stack people keep the viewer once and flag colliding initials", () =>
   ], "me"), false);
 });
 
-Deno.test("payment rows show from and to people", () => {
+Deno.test("payment rows show the other person, not the viewer", () => {
   const people = densePeopleForPayment({
-    fromName: "Asha",
-    toName: "Rohan",
-    fromParticipantId: "p-asha",
-    toParticipantId: "p-rohan",
+    fromName: "Rohan Iyer",
+    toName: "You",
+    fromParticipantId: "p-rohan",
+    fromUserId: "rohan",
+    toParticipantId: "p-you",
+    toUserId: "u-you",
+    viewerUserId: "u-you",
     participants: [
-      { id: "p-asha", full_name: "Asha Rao", avatar_url: null },
-      { id: "p-rohan", full_name: "Rohan Iyer", avatar_url: null },
+      { id: "p-rohan", user_id: "rohan", full_name: "Rohan Iyer", avatar_url: null },
+      { id: "p-you", user_id: "u-you", full_name: "You", avatar_url: null },
     ],
   });
-  assertEquals(people.map((person) => person.name), ["Asha Rao", "Rohan Iyer"]);
+  assertEquals(people.map((person) => person.name), ["Rohan Iyer"]);
+});
+
+Deno.test("home rows put the most recent other member first", () => {
+  const people = densePeopleForHomeGroup([
+    { user_id: "u-you", full_name: "You" },
+    { user_id: "u-asha", full_name: "Asha Rao" },
+    { user_id: "u-rohan", full_name: "Rohan Iyer" },
+    { user_id: "u-meera", full_name: "Meera Shah" },
+  ], { excludeUserId: "u-you", recentName: "Rohan" });
+  assertEquals(people[0].name, "Rohan Iyer");
+  assertEquals(people.length, 3);
 });
