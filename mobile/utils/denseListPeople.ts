@@ -1,3 +1,4 @@
+import { personDisplayName } from "./memberDisplayName";
 import { personInitials } from "./personInitials";
 
 export interface DensePerson {
@@ -22,10 +23,12 @@ function personKey(person: NamedPerson): string | null {
 
 function personName(person: NamedPerson): string {
   const fullName = (person.full_name || "").trim();
-  if (fullName && fullName.toLowerCase() !== "you") return fullName;
-  const email = (person.email || "").trim();
-  if (email) return email;
-  return fullName;
+  const isPronoun = fullName.toLowerCase() === "you";
+  // The You pronoun yields to the email; it stays only when there is no email.
+  return personDisplayName(
+    { full_name: isPronoun ? "" : fullName, email: person.email },
+    fullName,
+  );
 }
 
 function pushUnique(people: DensePerson[], person: NamedPerson): void {
@@ -181,11 +184,14 @@ export function densePeopleForExpense(input: {
     ...(input.payers ?? []),
     ...(input.splits ?? []),
   ];
+  // payerName belongs to one person, so with several payers a nameless row must
+  // not borrow it (and paint someone else's initials).
+  const sharedPayerName = (input.payers?.length ?? 0) > 1 ? "Someone" : input.payerName;
   const fromPayers = (input.payers ?? []).map((row) =>
     personFromLookup(
       lookupPerson(row.participant_id, row.user_id, payerSources),
       row.participant_id || row.user_id || "payer",
-      row.full_name || input.payerName,
+      row.full_name || sharedPayerName,
     )
   ).filter((person, index, list) =>
     list.findIndex((other) => sameDensePerson(person, other)) === index

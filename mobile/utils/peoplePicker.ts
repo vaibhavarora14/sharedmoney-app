@@ -1,3 +1,5 @@
+import { personDisplayName } from "./memberDisplayName";
+
 export interface ExistingPerson {
   id: string;
   full_name: string;
@@ -52,11 +54,7 @@ function normalizeName(name: string): string {
 }
 
 export function existingPersonLabel(person: ExistingPerson): string {
-  const name = (person.full_name ?? "").trim();
-  if (name) return name;
-  const email = normalizeEmail(person.email);
-  if (!email) return "";
-  return email.split("@")[0] || email;
+  return personDisplayName(person, "");
 }
 
 function identityKey(person: ExistingPerson): string {

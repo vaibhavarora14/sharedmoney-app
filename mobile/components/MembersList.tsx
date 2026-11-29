@@ -19,6 +19,7 @@ import {
   DENSE_ROW_MIN_HEIGHT,
   denseCardSurface,
 } from "../utils/denseListTokens";
+import { personDisplayName } from "../utils/memberDisplayName";
 import { canRemovePerson, memberRowShowsMenu } from "../utils/peoplePicker";
 import { isYouLabel } from "../utils/personInitials";
 import { PersonAvatar } from "./PersonAvatar";
@@ -61,10 +62,10 @@ export const MembersList: React.FC<MembersListProps> = ({
 
   const rows = React.useMemo(() => {
     return sortedPeople.map((person) => {
-      const personName =
-        person.full_name ||
-        person.email ||
-        `Person ${person.id.substring(0, 8)}`;
+      const personName = personDisplayName(
+        person,
+        `Person ${person.id.substring(0, 8)}`,
+      );
       const isCurrentUser = person.user_id === currentUserId;
       const isActive = person.type !== "former";
       const canRemove = !isCurrentUser && canRemovePerson(person, {
