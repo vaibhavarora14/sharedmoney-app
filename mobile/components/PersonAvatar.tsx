@@ -15,6 +15,8 @@ interface PersonAvatarProps {
   size?: number;
   personKey?: string;
   glyph?: string;
+  /** Own name when `name` is the You pronoun. Initials never come from "You". */
+  profileName?: string | null;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -24,6 +26,7 @@ export const PersonAvatar: React.FC<PersonAvatarProps> = ({
   size = DENSE_AVATAR_SIZE,
   personKey,
   glyph,
+  profileName,
   style,
 }) => {
   const theme = useTheme();
@@ -31,10 +34,11 @@ export const PersonAvatar: React.FC<PersonAvatarProps> = ({
     return <Avatar.Image source={{ uri }} size={size} style={style} />;
   }
   const tone = avatarToneFill(theme.dark, avatarToneIndex(personKey || name));
+  const label = glyph ?? avatarGlyph(name, { profileName });
   return (
     <Avatar.Text
       size={size}
-      label={glyph ?? avatarGlyph(name)}
+      label={label}
       style={StyleSheet.flatten([
         { backgroundColor: tone },
         style,

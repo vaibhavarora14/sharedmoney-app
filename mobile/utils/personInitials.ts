@@ -69,12 +69,15 @@ export function avatarGlyph(
   const source = isYouLabel(name)
     ? (profile && !isYouLabel(profile) ? profile : "")
     : name.trim();
+  // The You pronoun is not a name. Empty and You-without-profile stay "?".
+  // A real name never paints "?".
   if (!source || isYouLabel(source)) return "?";
   const others = options?.others ?? [];
   const taken = others
     .filter((other) => other.trim() && !isYouLabel(other) && other.trim() !== source)
     .map((other) => personInitials(other));
-  return distinctAvatarGlyph(source, taken);
+  const glyph = distinctAvatarGlyph(source, taken);
+  return glyph === "?" ? personInitials(source) : glyph;
 }
 
 const AVATAR_TONE_COUNT = 5;

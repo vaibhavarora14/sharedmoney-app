@@ -33,6 +33,7 @@ export type { MultiPayerShot };
 export { readMultiPayerShot };
 
 const VIEWER = "u-you";
+const VIEWER_NAME = "Vaibhav Arora";
 const NOW = new Date(2026, 10, 12, 15, 0, 0);
 const YOU = "p-you";
 const ASHA = "p-asha";
@@ -41,10 +42,10 @@ const MEERA = "p-meera";
 const GROUP = "g-goa";
 
 const PEOPLE: Participant[] = [
-  { id: YOU, group_id: GROUP, user_id: VIEWER, type: "member", full_name: "You", email: "you@example.com" },
-  { id: ASHA, group_id: GROUP, user_id: "u-asha", type: "member", full_name: "Asha", email: "asha@example.com" },
-  { id: ROHAN, group_id: GROUP, user_id: "u-rohan", type: "member", full_name: "Rohan", email: "rohan@example.com" },
-  { id: MEERA, group_id: GROUP, user_id: "u-meera", type: "member", full_name: "Meera", email: "meera@example.com" },
+  { id: YOU, group_id: GROUP, user_id: VIEWER, type: "member", full_name: VIEWER_NAME, email: "you@example.com" },
+  { id: ASHA, group_id: GROUP, user_id: "u-asha", type: "member", full_name: "Asha Rao", email: "asha@example.com" },
+  { id: ROHAN, group_id: GROUP, user_id: "u-rohan", type: "member", full_name: "Rohan Iyer", email: "rohan@example.com" },
+  { id: MEERA, group_id: GROUP, user_id: "u-meera", type: "member", full_name: "Meera Shah", email: "meera@example.com" },
 ];
 
 const dinner: Transaction = {
@@ -58,22 +59,22 @@ const dinner: Transaction = {
   paid_by: "u-asha",
   paid_by_participant_id: ASHA,
   payers: [
-    { participant_id: ASHA, user_id: "u-asha", amount: 3000, full_name: "Asha" },
-    { participant_id: ROHAN, user_id: "u-rohan", amount: 1800, full_name: "Rohan" },
+    { participant_id: ASHA, user_id: "u-asha", amount: 3000, full_name: "Asha Rao" },
+    { participant_id: ROHAN, user_id: "u-rohan", amount: 1800, full_name: "Rohan Iyer" },
   ],
   splits: [
-    { participant_id: YOU, user_id: VIEWER, amount: 1200, full_name: "You" },
-    { participant_id: ASHA, user_id: "u-asha", amount: 1200, full_name: "Asha" },
-    { participant_id: ROHAN, user_id: "u-rohan", amount: 1200, full_name: "Rohan" },
-    { participant_id: MEERA, user_id: "u-meera", amount: 1200, full_name: "Meera" },
+    { participant_id: YOU, user_id: VIEWER, amount: 1200, full_name: VIEWER_NAME },
+    { participant_id: ASHA, user_id: "u-asha", amount: 1200, full_name: "Asha Rao" },
+    { participant_id: ROHAN, user_id: "u-rohan", amount: 1200, full_name: "Rohan Iyer" },
+    { participant_id: MEERA, user_id: "u-meera", amount: 1200, full_name: "Meera Shah" },
   ],
 };
 
 const goaBalances: Balance[] = [
-  { user_id: VIEWER, participant_id: YOU, full_name: "You", amount: -1200, currency: "INR" },
-  { user_id: "u-asha", participant_id: ASHA, full_name: "Asha", amount: 1800, currency: "INR" },
-  { user_id: "u-rohan", participant_id: ROHAN, full_name: "Rohan", amount: 600, currency: "INR" },
-  { user_id: "u-meera", participant_id: MEERA, full_name: "Meera", amount: -1200, currency: "INR" },
+  { user_id: VIEWER, participant_id: YOU, full_name: VIEWER_NAME, amount: -1200, currency: "INR" },
+  { user_id: "u-asha", participant_id: ASHA, full_name: "Asha Rao", amount: 1800, currency: "INR" },
+  { user_id: "u-rohan", participant_id: ROHAN, full_name: "Rohan Iyer", amount: 600, currency: "INR" },
+  { user_id: "u-meera", participant_id: MEERA, full_name: "Meera Shah", amount: -1200, currency: "INR" },
 ];
 
 export function MultiPayerPreviewScreen({ shot }: { shot: MultiPayerShot }) {
@@ -210,7 +211,7 @@ function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares"
                       showSelectedCheck
                       testID={`paid-by-chip-${person.email || person.id}`}
                     >
-                      {person.full_name}
+                      {person.user_id === VIEWER ? "You" : person.full_name}
                     </Chip>
                   ))}
                 </View>
@@ -225,6 +226,7 @@ function AddPreview({ shot }: { shot: "add-single" | "add-amount" | "add-shares"
                 totalAmount={4800}
                 currency="INR"
                 areAllSelected
+                requiredIds={[YOU]}
                 onToggleMember={() => {}}
                 onToggleAll={() => {}}
                 onModeChange={() => {}}
