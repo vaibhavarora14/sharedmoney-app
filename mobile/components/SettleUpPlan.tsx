@@ -47,19 +47,21 @@ export const SettleUpPlan: React.FC<SettleUpPlanProps> = ({
         </Appbar.Header>
       )}
       <ScrollView contentContainerStyle={styles.body}>
-        <Text
-          variant="titleMedium"
-          style={{ color: theme.colors.onSurface, paddingHorizontal: 16, marginBottom: 8 }}
-        >
-          {groupName}
-        </Text>
+        {embedded || allTicked ? null : (
+          <Text
+            variant="titleMedium"
+            style={{ color: theme.colors.onSurface, paddingHorizontal: 16, marginBottom: 8 }}
+          >
+            {groupName}
+          </Text>
+        )}
         {allTicked ? (
           <Text
-            variant="bodyMedium"
+            variant="titleMedium"
             testID="settle-up-plan-settled"
-            style={{ color: theme.colors.onSurfaceVariant, paddingHorizontal: 16, marginBottom: 12 }}
+            style={{ color: theme.colors.onSurface, paddingHorizontal: 16, marginBottom: 12 }}
           >
-            Settled
+            All settled
           </Text>
         ) : null}
         {yours.length > 0 ? (

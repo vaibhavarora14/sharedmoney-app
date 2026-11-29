@@ -1,5 +1,4 @@
 import type { Balance } from "../types";
-import type { DensePerson } from "./denseListPeople";
 import { settleFirstName } from "./settleShareMessage";
 
 const PAISE = 100;
@@ -205,17 +204,23 @@ export function settlePayMethodNote(method: SettlePayMethod): string {
   }
 }
 
-export function paymentArrowLabel(payment: SettlementPayment): string {
-  return `${payment.from.name} → ${payment.to.name}`;
+export function settlePayMethodSubline(method: SettlePayMethod): string {
+  switch (method) {
+    case "upi":
+      return "Open your UPI app";
+    case "cash":
+      return "Record a cash payment";
+    case "already_paid":
+      return "Paid outside the app";
+    default: {
+      const _exhaustive: never = method;
+      return _exhaustive;
+    }
+  }
 }
 
-export function settlePersonToDense(person: SettlementPerson): DensePerson {
-  return {
-    key: person.key,
-    name: person.name,
-    avatarUrl: person.avatarUrl,
-    userId: person.userId,
-  };
+export function paymentArrowLabel(payment: SettlementPayment): string {
+  return `${payment.from.name} → ${payment.to.name}`;
 }
 
 export function settlePlanPersonLabel(

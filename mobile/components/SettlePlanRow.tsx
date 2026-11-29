@@ -1,21 +1,18 @@
 import React from "react";
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { Button, Icon, Text, useTheme } from "react-native-paper";
-import { densePeopleForTransfer } from "../utils/denseListPeople";
-import {
-  DENSE_STACK_AVATAR_SIZE,
-  DENSE_TX_STACK_MAX,
-} from "../utils/denseListTokens";
+import { DENSE_AVATAR_SIZE } from "../utils/denseListTokens";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import type { SettlementPayment, SettlePlanInvolvement } from "../utils/simplestSettlementPlan";
 import {
   paymentArrowLabel,
-  settlePersonToDense,
   settlePlanActionLabel,
   settlePlanPersonLabel,
 } from "../utils/simplestSettlementPlan";
-import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
 import { DenseListCard } from "./DenseListCard";
+import { PersonAvatar } from "./PersonAvatar";
+
+const ACTION_MIN_HEIGHT = 44;
 
 interface SettlePlanRowProps {
   payment: SettlementPayment;
@@ -42,26 +39,19 @@ export const SettlePlanRow: React.FC<SettlePlanRowProps> = ({
   const title = `${fromLabel} → ${toLabel}`;
   const amount = formatShareCurrency(payment.amount, payment.currency);
   const action = settlePlanActionLabel(involvement);
-  const people = densePeopleForTransfer(
-    settlePersonToDense(payment.from),
-    settlePersonToDense(payment.to),
-    viewerUserId,
-  );
 
   return (
     <DenseListCard
       testID={`settle-plan-row-${payment.key}`}
       accessibilityLabel={ticked ? `${title}, ${amount}, done` : `${title}, ${amount}, ${action}`}
     >
-      <DenseAvatarSlot size={DENSE_STACK_AVATAR_SIZE}>
-        <AvatarStack
-          people={people}
-          size={DENSE_STACK_AVATAR_SIZE}
-          max={DENSE_TX_STACK_MAX}
-          viewerUserId={viewerUserId}
-        />
-      </DenseAvatarSlot>
-      <View style={{ flex: 1, minWidth: 0 }}>
+      <PersonAvatar
+        name={payment.from.name}
+        uri={payment.from.avatarUrl}
+        personKey={payment.from.key}
+        size={DENSE_AVATAR_SIZE}
+      />
+      <View style={styles.copy}>
         <Text
           variant="titleMedium"
           numberOfLines={1}
@@ -86,7 +76,9 @@ export const SettlePlanRow: React.FC<SettlePlanRowProps> = ({
           disabled={disabled}
           testID={`settle-plan-action-${payment.key}`}
           accessibilityLabel={action}
-          contentStyle={{ minHeight: 36 }}
+          style={styles.action}
+          contentStyle={styles.actionContent}
+          labelStyle={styles.actionLabel}
         >
           {action}
         </Button>
@@ -98,3 +90,21 @@ export const SettlePlanRow: React.FC<SettlePlanRowProps> = ({
 export function settlePlanRowTitle(payment: SettlementPayment): string {
   return paymentArrowLabel(payment);
 }
+
+const styles = StyleSheet.create({
+  copy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  action: {
+    marginVertical: 0,
+    justifyContent: "center",
+  },
+  actionContent: {
+    minHeight: ACTION_MIN_HEIGHT,
+    justifyContent: "center",
+  },
+  actionLabel: {
+    marginVertical: 0,
+  },
+});

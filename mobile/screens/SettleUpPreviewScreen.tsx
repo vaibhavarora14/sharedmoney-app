@@ -1,8 +1,7 @@
 import React, { useEffect } from "react";
-import { Platform, ScrollView, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
 import { Appbar, useTheme } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { GroupDashboard } from "../components/GroupDashboard";
 import { HomeSettleUpList } from "../components/HomeSettleUpList";
 import { SettlePayStep } from "../components/SettlePayStep";
 import { SettleUpPlan } from "../components/SettleUpPlan";
@@ -36,8 +35,6 @@ const goaBalances: Balance[] = [
   { user_id: "u-rohan", participant_id: "p-rohan", full_name: "Rohan Iyer", amount: 800, currency: "INR" },
   { user_id: "u-meera", participant_id: "p-meera", full_name: "Meera Shah", amount: -800, currency: "INR" },
 ];
-
-const goaSettled: Balance[] = goaBalances.map((row) => ({ ...row, amount: 0 }));
 
 const flatBalances: Balance[] = [
   { user_id: VIEWER, participant_id: "p-you", full_name: VIEWER_NAME, amount: -640, currency: "INR" },
@@ -179,30 +176,16 @@ function AfterSettleFrame() {
         <Appbar.BackAction />
         <Appbar.Content title="Goa trip" titleStyle={{ fontWeight: "bold" }} />
       </Appbar.Header>
-      <ScrollView>
-        <GroupDashboard
-          groupName="Goa trip"
-          balances={goaSettled}
-          currentUserId={VIEWER}
-          currentUserParticipantId="p-you"
-          loading={false}
-          settleListOpen
-          activeMemberCount={4}
-          membersKnown
-          participants={participants}
-          defaultCurrency="INR"
-        />
-        <SettleUpPlan
-          groupName="Goa trip"
-          payments={goaPayments}
-          currentUserId={VIEWER}
-          currentParticipantId="p-you"
-          tickedKeys={ticked}
-          embedded
-          onBack={() => {}}
-          onAction={() => {}}
-        />
-      </ScrollView>
+      <SettleUpPlan
+        groupName="Goa trip"
+        payments={goaPayments}
+        currentUserId={VIEWER}
+        currentParticipantId="p-you"
+        tickedKeys={ticked}
+        embedded
+        onBack={() => {}}
+        onAction={() => {}}
+      />
     </View>
   );
 }

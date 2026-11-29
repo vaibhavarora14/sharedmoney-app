@@ -3,6 +3,7 @@ import type { Balance } from "../types.ts";
 import {
   partitionSettlePlan,
   paymentInvolvement,
+  settlePayMethodSubline,
   settlePlanPersonLabel,
   simplestSettlementPlan,
   viewerPlanLine,
@@ -106,6 +107,12 @@ Deno.test("own payments pin on top of other people's payments", () => {
   const line = viewerPlanLine(payments, "u-you", "p-you");
   assertEquals(line?.from.name, "Asha Rao");
   assertEquals(line?.to.name, "You");
+});
+
+Deno.test("already paid option subline is paid outside the app", () => {
+  assertEquals(settlePayMethodSubline("upi"), "Open your UPI app");
+  assertEquals(settlePayMethodSubline("cash"), "Record a cash payment");
+  assertEquals(settlePayMethodSubline("already_paid"), "Paid outside the app");
 });
 
 Deno.test("settle plan labels the viewer as You", () => {

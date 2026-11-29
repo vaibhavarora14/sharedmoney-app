@@ -2,17 +2,12 @@ import React from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Appbar, Text, useTheme } from "react-native-paper";
 import { WEB_MAX_WIDTH } from "../constants/layout";
-import { densePeopleForTransfer } from "../utils/denseListPeople";
-import {
-  DENSE_CARD_GAP,
-  DENSE_STACK_AVATAR_SIZE,
-  DENSE_TX_STACK_MAX,
-} from "../utils/denseListTokens";
+import { DENSE_AVATAR_SIZE, DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import type { SettlementPayment } from "../utils/simplestSettlementPlan";
-import { settlePersonToDense, settlePlanPersonLabel } from "../utils/simplestSettlementPlan";
-import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
+import { settlePlanPersonLabel } from "../utils/simplestSettlementPlan";
 import { DenseListCard } from "./DenseListCard";
+import { PersonAvatar } from "./PersonAvatar";
 
 export type HomeSettleGroupRow = {
   groupId: string;
@@ -56,11 +51,6 @@ export const HomeSettleUpList: React.FC<HomeSettleUpListProps> = ({
               const title = row.groupName;
               const subline = `${settlePlanPersonLabel(payment.from, viewerUserId)} → ${settlePlanPersonLabel(payment.to, viewerUserId)}`;
               const amount = formatShareCurrency(payment.amount, payment.currency);
-              const people = densePeopleForTransfer(
-                settlePersonToDense(payment.from),
-                settlePersonToDense(payment.to),
-                viewerUserId,
-              );
               return (
                 <DenseListCard
                   key={row.groupId}
@@ -69,15 +59,13 @@ export const HomeSettleUpList: React.FC<HomeSettleUpListProps> = ({
                   accessibilityRole="button"
                   accessibilityLabel={`${title}, ${subline}, ${amount}`}
                 >
-                  <DenseAvatarSlot size={DENSE_STACK_AVATAR_SIZE}>
-                    <AvatarStack
-                      people={people}
-                      size={DENSE_STACK_AVATAR_SIZE}
-                      max={DENSE_TX_STACK_MAX}
-                      viewerUserId={viewerUserId}
-                    />
-                  </DenseAvatarSlot>
-                  <View style={{ flex: 1, minWidth: 0 }}>
+                  <PersonAvatar
+                    name={payment.from.name}
+                    uri={payment.from.avatarUrl}
+                    personKey={payment.from.key}
+                    size={DENSE_AVATAR_SIZE}
+                  />
+                  <View style={styles.copy}>
                     <Text variant="titleMedium" numberOfLines={1} style={{ color: theme.colors.onSurface }}>
                       {title}
                     </Text>
@@ -109,5 +97,9 @@ const styles = StyleSheet.create({
   list: {
     gap: DENSE_CARD_GAP,
     paddingHorizontal: 16,
+  },
+  copy: {
+    flex: 1,
+    minWidth: 0,
   },
 });
