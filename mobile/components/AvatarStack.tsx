@@ -2,35 +2,71 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import type { DensePerson } from "../utils/denseListPeople";
+import { dedupeDenseStackPeople, isViewerDensePerson } from "../utils/denseListPeople";
 import {
   DENSE_STACK_AVATAR_SIZE,
-  DENSE_STACK_MAX,
   DENSE_STACK_OVERLAP,
   DENSE_STACK_RING,
+  DENSE_TX_STACK_MAX,
   denseCardSurface,
+  denseCountChipPalette,
+  denseStackReservedWidth,
 } from "../utils/denseListTokens";
+import { avatarGlyph } from "../utils/personInitials";
 import { PersonAvatar } from "./PersonAvatar";
 
 interface AvatarStackProps {
   people: DensePerson[];
   size?: number;
   max?: number;
+  viewerUserId?: string | null;
+}
+
+/** Fixed column so every title starts at the same x (one face + optional +N). */
+export function DenseAvatarSlot({
+  children,
+  size = DENSE_STACK_AVATAR_SIZE,
+}: {
+  children: React.ReactNode;
+  size?: number;
+}) {
+  return (
+    <View
+      style={{
+        width: denseStackReservedWidth(size),
+        height: size,
+        flexShrink: 0,
+        justifyContent: "center",
+        overflow: "visible",
+      }}
+    >
+      {children}
+    </View>
+  );
 }
 
 export const AvatarStack: React.FC<AvatarStackProps> = ({
   people,
   size = DENSE_STACK_AVATAR_SIZE,
-  max = DENSE_STACK_MAX,
+  max = DENSE_TX_STACK_MAX,
+  viewerUserId = null,
 }) => {
   const theme = useTheme();
   const ringColor = denseCardSurface(theme).backgroundColor;
-  const visible = people.slice(0, max);
-  const extra = people.length - visible.length;
-  const extraSlot = extra > 0 ? 1 : 0;
-  const count = visible.length + extraSlot;
+  const chip = denseCountChipPalette(theme);
+  const unique = dedupeDenseStackPeople(people, viewerUserId);
+  const face = unique[0];
+  const extra = Math.max(0, unique.length - max);
+  const overlapping = extra > 0;
   const step = size - DENSE_STACK_OVERLAP;
-  const width = count <= 1 ? size : size + (count - 1) * step;
-  const inner = size - 2 * DENSE_STACK_RING;
+  const width = overlapping ? size + step : size;
+
+  if (!face) return <View style={[styles.stack, { width: size, height: size }]} />;
+
+  const viewerFace = isViewerDensePerson(face, viewerUserId);
+  const glyph = avatarGlyph(face.name, {
+    others: viewerFace ? unique.slice(1).map((person) => person.name) : [],
+  });
 
   return (
     <View
@@ -38,65 +74,61 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      {visible.map((person, index) => (
-        <View
-          key={person.key}
-          style={[
-            styles.slot,
-            {
-              left: index * step,
-              zIndex: index + 1,
-              width: size,
-              height: size,
-              borderRadius: size / 2,
-              backgroundColor: ringColor,
-              padding: DENSE_STACK_RING,
-            },
-          ]}
-        >
-          <PersonAvatar
-            name={person.name}
-            uri={person.avatarUrl}
-            personKey={person.key}
-            size={inner}
-          />
-        </View>
-      ))}
-      {extra > 0 ? (
+      {overlapping ? (
         <View
           style={[
             styles.slot,
-            styles.extra,
+            styles.chip,
             {
-              left: visible.length * step,
-              zIndex: visible.length + 1,
+              left: step,
+              zIndex: 1,
               width: size,
               height: size,
               borderRadius: size / 2,
-              backgroundColor: ringColor,
-              padding: DENSE_STACK_RING,
+              backgroundColor: chip.fill,
             },
           ]}
         >
-          <View
-            style={{
-              width: inner,
-              height: inner,
-              borderRadius: inner / 2,
-              backgroundColor: theme.colors.surfaceVariant,
-              alignItems: "center",
-              justifyContent: "center",
-            }}
+          <Text
+            variant="labelSmall"
+            style={{ color: chip.ink, fontWeight: "700" }}
           >
-            <Text
-              variant="labelSmall"
-              style={{ color: theme.colors.onSurfaceVariant, fontWeight: "700" }}
-            >
-              {`+${extra}`}
-            </Text>
-          </View>
+            {`+${extra}`}
+          </Text>
         </View>
       ) : null}
+      <View
+        style={[
+          styles.slot,
+          {
+            left: 0,
+            zIndex: 2,
+            width: size,
+            height: size,
+          },
+        ]}
+      >
+        <PersonAvatar
+          name={face.name}
+          uri={face.avatarUrl}
+          personKey={face.key}
+          size={size}
+          glyph={glyph}
+        />
+        {overlapping ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.ring,
+              {
+                borderRadius: size / 2,
+                borderWidth: DENSE_STACK_RING,
+                borderColor: ringColor,
+              },
+            ]}
+          />
+        ) : null}
+      </View>
     </View>
   );
 };
@@ -105,13 +137,21 @@ const styles = StyleSheet.create({
   stack: {
     position: "relative",
     flexShrink: 0,
+    overflow: "visible",
   },
   slot: {
     position: "absolute",
     top: 0,
   },
-  extra: {
+  chip: {
     alignItems: "center",
     justifyContent: "center",
+  },
+  ring: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
 });

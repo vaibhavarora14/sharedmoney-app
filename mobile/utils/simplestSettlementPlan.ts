@@ -1,4 +1,6 @@
 import type { Balance } from "../types";
+import type { DensePerson } from "./denseListPeople";
+import { settleFirstName } from "./settleShareMessage";
 
 const PAISE = 100;
 
@@ -205,6 +207,24 @@ export function settlePayMethodNote(method: SettlePayMethod): string {
 
 export function paymentArrowLabel(payment: SettlementPayment): string {
   return `${payment.from.name} → ${payment.to.name}`;
+}
+
+export function settlePersonToDense(person: SettlementPerson): DensePerson {
+  return {
+    key: person.key,
+    name: person.name,
+    avatarUrl: person.avatarUrl,
+    userId: person.userId,
+  };
+}
+
+export function settlePlanPersonLabel(
+  person: SettlementPerson,
+  viewerUserId?: string | null,
+): string {
+  if (viewerUserId && person.userId === viewerUserId) return "You";
+  if (person.name.trim().toLowerCase() === "you") return "You";
+  return settleFirstName(person.name);
 }
 
 export function settlementInputFromPayment(

@@ -20,17 +20,18 @@ export type { SettleUpFrame };
 export { readSettleUpFrame };
 
 const VIEWER = "u-you";
+const VIEWER_NAME = "Vaibhav Arora";
 const NOW = new Date(2026, 10, 12, 15, 0, 0);
 
 const participants: Participant[] = [
-  { id: "p-you", group_id: "g-goa", user_id: VIEWER, type: "member", full_name: "You" },
+  { id: "p-you", group_id: "g-goa", user_id: VIEWER, type: "member", full_name: VIEWER_NAME },
   { id: "p-asha", group_id: "g-goa", user_id: "u-asha", type: "member", full_name: "Asha Rao" },
   { id: "p-rohan", group_id: "g-goa", user_id: "u-rohan", type: "member", full_name: "Rohan Iyer" },
   { id: "p-meera", group_id: "g-goa", user_id: "u-meera", type: "member", full_name: "Meera Shah" },
 ];
 
 const goaBalances: Balance[] = [
-  { user_id: VIEWER, participant_id: "p-you", full_name: "You", amount: 2250, currency: "INR" },
+  { user_id: VIEWER, participant_id: "p-you", full_name: VIEWER_NAME, amount: 2250, currency: "INR" },
   { user_id: "u-asha", participant_id: "p-asha", full_name: "Asha Rao", amount: -2250, currency: "INR" },
   { user_id: "u-rohan", participant_id: "p-rohan", full_name: "Rohan Iyer", amount: 800, currency: "INR" },
   { user_id: "u-meera", participant_id: "p-meera", full_name: "Meera Shah", amount: -800, currency: "INR" },
@@ -39,7 +40,7 @@ const goaBalances: Balance[] = [
 const goaSettled: Balance[] = goaBalances.map((row) => ({ ...row, amount: 0 }));
 
 const flatBalances: Balance[] = [
-  { user_id: VIEWER, participant_id: "p-you", full_name: "You", amount: -640, currency: "INR" },
+  { user_id: VIEWER, participant_id: "p-you", full_name: VIEWER_NAME, amount: -640, currency: "INR" },
   { user_id: "u-asha", participant_id: "p-asha", full_name: "Asha Rao", amount: 640, currency: "INR" },
 ];
 
@@ -53,7 +54,7 @@ const dinner: Transaction = {
   paid_by: "u-rohan",
   paid_by_participant_id: "p-rohan",
   splits: [
-    { participant_id: "p-you", user_id: VIEWER, amount: 1200, full_name: "You" },
+    { participant_id: "p-you", user_id: VIEWER, amount: 1200, full_name: VIEWER_NAME },
     { participant_id: "p-asha", user_id: "u-asha", amount: 1200, full_name: "Asha Rao" },
     { participant_id: "p-rohan", user_id: "u-rohan", amount: 1200, full_name: "Rohan Iyer" },
     { participant_id: "p-meera", user_id: "u-meera", amount: 1200, full_name: "Meera Shah" },
@@ -70,7 +71,7 @@ const scooter: Transaction = {
   paid_by: VIEWER,
   paid_by_participant_id: "p-you",
   splits: [
-    { participant_id: "p-you", user_id: VIEWER, amount: 700, full_name: "You" },
+    { participant_id: "p-you", user_id: VIEWER, amount: 700, full_name: VIEWER_NAME },
     { participant_id: "p-rohan", user_id: "u-rohan", amount: 700, full_name: "Rohan Iyer" },
     { participant_id: "p-meera", user_id: "u-meera", amount: 700, full_name: "Meera Shah" },
   ],
@@ -145,6 +146,7 @@ export function SettleUpPreviewScreen({ frame }: { frame: SettleUpFrame }) {
         {frame === "home" ? (
           <HomeSettleUpList
             rows={homeRows}
+            viewerUserId={VIEWER}
             onBack={() => {}}
             onOpenGroup={() => {}}
           />
@@ -152,6 +154,7 @@ export function SettleUpPreviewScreen({ frame }: { frame: SettleUpFrame }) {
         {frame === "pay" ? (
           <SettlePayStep
             payment={flatPayments[0]}
+            viewerUserId={VIEWER}
             onBack={() => {}}
             onChoose={() => {}}
           />

@@ -3,6 +3,7 @@ import type { Balance } from "../types.ts";
 import {
   partitionSettlePlan,
   paymentInvolvement,
+  settlePlanPersonLabel,
   simplestSettlementPlan,
   viewerPlanLine,
 } from "./simplestSettlementPlan.ts";
@@ -105,4 +106,21 @@ Deno.test("own payments pin on top of other people's payments", () => {
   const line = viewerPlanLine(payments, "u-you", "p-you");
   assertEquals(line?.from.name, "Asha Rao");
   assertEquals(line?.to.name, "You");
+});
+
+Deno.test("settle plan labels the viewer as You", () => {
+  assertEquals(
+    settlePlanPersonLabel(
+      { key: "p-you", name: "Vaibhav Arora", avatarUrl: null, userId: "u-you", participantId: "p-you" },
+      "u-you",
+    ),
+    "You",
+  );
+  assertEquals(
+    settlePlanPersonLabel(
+      { key: "p-asha", name: "Asha Rao", avatarUrl: null, userId: "u-asha", participantId: "p-asha" },
+      "u-you",
+    ),
+    "Asha",
+  );
 });

@@ -1,18 +1,26 @@
 import React from "react";
 import { View } from "react-native";
 import { Button, Icon, Text, useTheme } from "react-native-paper";
+import { densePeopleForTransfer } from "../utils/denseListPeople";
+import {
+  DENSE_STACK_AVATAR_SIZE,
+  DENSE_TX_STACK_MAX,
+} from "../utils/denseListTokens";
+import { formatShareCurrency } from "../utils/settleShareMessage";
 import type { SettlementPayment, SettlePlanInvolvement } from "../utils/simplestSettlementPlan";
 import {
   paymentArrowLabel,
+  settlePersonToDense,
   settlePlanActionLabel,
+  settlePlanPersonLabel,
 } from "../utils/simplestSettlementPlan";
-import { formatShareCurrency, settleFirstName } from "../utils/settleShareMessage";
-import { PersonAvatar } from "./PersonAvatar";
+import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
 import { DenseListCard } from "./DenseListCard";
 
 interface SettlePlanRowProps {
   payment: SettlementPayment;
   involvement: SettlePlanInvolvement;
+  viewerUserId?: string | null;
   ticked?: boolean;
   actionPrimary?: boolean;
   onAction?: () => void;
@@ -22,33 +30,37 @@ interface SettlePlanRowProps {
 export const SettlePlanRow: React.FC<SettlePlanRowProps> = ({
   payment,
   involvement,
+  viewerUserId = null,
   ticked = false,
   actionPrimary = false,
   onAction,
   disabled = false,
 }) => {
   const theme = useTheme();
-  const fromLabel = settleFirstName(payment.from.name);
-  const toLabel = settleFirstName(payment.to.name);
+  const fromLabel = settlePlanPersonLabel(payment.from, viewerUserId);
+  const toLabel = settlePlanPersonLabel(payment.to, viewerUserId);
   const title = `${fromLabel} → ${toLabel}`;
   const amount = formatShareCurrency(payment.amount, payment.currency);
   const action = settlePlanActionLabel(involvement);
+  const people = densePeopleForTransfer(
+    settlePersonToDense(payment.from),
+    settlePersonToDense(payment.to),
+    viewerUserId,
+  );
 
   return (
     <DenseListCard
       testID={`settle-plan-row-${payment.key}`}
       accessibilityLabel={ticked ? `${title}, ${amount}, done` : `${title}, ${amount}, ${action}`}
     >
-      <PersonAvatar
-        name={payment.from.name}
-        uri={payment.from.avatarUrl}
-        personKey={payment.from.key}
-      />
-      <PersonAvatar
-        name={payment.to.name}
-        uri={payment.to.avatarUrl}
-        personKey={payment.to.key}
-      />
+      <DenseAvatarSlot size={DENSE_STACK_AVATAR_SIZE}>
+        <AvatarStack
+          people={people}
+          size={DENSE_STACK_AVATAR_SIZE}
+          max={DENSE_TX_STACK_MAX}
+          viewerUserId={viewerUserId}
+        />
+      </DenseAvatarSlot>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text
           variant="titleMedium"

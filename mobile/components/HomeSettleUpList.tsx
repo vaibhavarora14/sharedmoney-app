@@ -2,11 +2,17 @@ import React from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Appbar, Text, useTheme } from "react-native-paper";
 import { WEB_MAX_WIDTH } from "../constants/layout";
-import { DENSE_CARD_GAP } from "../utils/denseListTokens";
-import { formatShareCurrency, settleFirstName } from "../utils/settleShareMessage";
+import { densePeopleForTransfer } from "../utils/denseListPeople";
+import {
+  DENSE_CARD_GAP,
+  DENSE_STACK_AVATAR_SIZE,
+  DENSE_TX_STACK_MAX,
+} from "../utils/denseListTokens";
+import { formatShareCurrency } from "../utils/settleShareMessage";
 import type { SettlementPayment } from "../utils/simplestSettlementPlan";
+import { settlePersonToDense, settlePlanPersonLabel } from "../utils/simplestSettlementPlan";
+import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
 import { DenseListCard } from "./DenseListCard";
-import { PersonAvatar } from "./PersonAvatar";
 
 export type HomeSettleGroupRow = {
   groupId: string;
@@ -16,12 +22,14 @@ export type HomeSettleGroupRow = {
 
 interface HomeSettleUpListProps {
   rows: HomeSettleGroupRow[];
+  viewerUserId?: string | null;
   onBack: () => void;
   onOpenGroup: (groupId: string) => void;
 }
 
 export const HomeSettleUpList: React.FC<HomeSettleUpListProps> = ({
   rows,
+  viewerUserId = null,
   onBack,
   onOpenGroup,
 }) => {
@@ -46,8 +54,13 @@ export const HomeSettleUpList: React.FC<HomeSettleUpListProps> = ({
             {rows.map((row) => {
               const payment = row.payment;
               const title = row.groupName;
-              const subline = `${settleFirstName(payment.from.name)} → ${settleFirstName(payment.to.name)}`;
+              const subline = `${settlePlanPersonLabel(payment.from, viewerUserId)} → ${settlePlanPersonLabel(payment.to, viewerUserId)}`;
               const amount = formatShareCurrency(payment.amount, payment.currency);
+              const people = densePeopleForTransfer(
+                settlePersonToDense(payment.from),
+                settlePersonToDense(payment.to),
+                viewerUserId,
+              );
               return (
                 <DenseListCard
                   key={row.groupId}
@@ -56,16 +69,14 @@ export const HomeSettleUpList: React.FC<HomeSettleUpListProps> = ({
                   accessibilityRole="button"
                   accessibilityLabel={`${title}, ${subline}, ${amount}`}
                 >
-                  <PersonAvatar
-                    name={payment.from.name}
-                    uri={payment.from.avatarUrl}
-                    personKey={payment.from.key}
-                  />
-                  <PersonAvatar
-                    name={payment.to.name}
-                    uri={payment.to.avatarUrl}
-                    personKey={payment.to.key}
-                  />
+                  <DenseAvatarSlot size={DENSE_STACK_AVATAR_SIZE}>
+                    <AvatarStack
+                      people={people}
+                      size={DENSE_STACK_AVATAR_SIZE}
+                      max={DENSE_TX_STACK_MAX}
+                      viewerUserId={viewerUserId}
+                    />
+                  </DenseAvatarSlot>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text variant="titleMedium" numberOfLines={1} style={{ color: theme.colors.onSurface }}>
                       {title}

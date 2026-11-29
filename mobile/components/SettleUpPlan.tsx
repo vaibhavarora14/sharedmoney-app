@@ -71,6 +71,7 @@ export const SettleUpPlan: React.FC<SettleUpPlanProps> = ({
                   key={payment.key}
                   payment={payment}
                   involvement={involvement}
+                  viewerUserId={currentUserId}
                   ticked={tickedKeys?.has(payment.key)}
                   actionPrimary
                   disabled={recordingKey === payment.key}
@@ -101,6 +102,7 @@ export const SettleUpPlan: React.FC<SettleUpPlanProps> = ({
                   key={payment.key}
                   payment={payment}
                   involvement="other"
+                  viewerUserId={currentUserId}
                   ticked={tickedKeys?.has(payment.key)}
                   disabled={recordingKey === payment.key}
                   onAction={() => onAction(payment)}
