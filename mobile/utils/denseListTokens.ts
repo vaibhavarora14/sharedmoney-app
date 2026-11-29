@@ -1,24 +1,54 @@
 /**
- * Dense list cards (#549 slice a): compact rows, soft/elevated surfaces, no heavy dividers.
+ * Dense list cards (#549): roomier rows, soft/elevated surfaces, no heavy dividers.
  */
-export const DENSE_ROW_MIN_HEIGHT = 64;
-export const DENSE_CARD_GAP = 8;
+export const DENSE_ROW_MIN_HEIGHT = 76;
+export const DENSE_CARD_GAP = 12;
 export const DENSE_CARD_RADIUS = 14;
-export const DENSE_AVATAR_SIZE = 40;
-export const DENSE_STACK_AVATAR_SIZE = 32;
-export const DENSE_STACK_OVERLAP = 8;
+export const DENSE_CARD_PADDING_H = 16;
+export const DENSE_CARD_PADDING_V = 14;
+export const DENSE_AVATAR_SIZE = 36;
+export const DENSE_STACK_AVATAR_SIZE = 36;
+/** ~10pt of the +N chip tucks behind the face; 1 face + chip share a 62pt column. */
+export const DENSE_STACK_OVERLAP = 10;
 export const DENSE_STACK_RING = 2;
+export const DENSE_AVATAR_TITLE_GAP = 12;
+export const DENSE_TITLE_SUBLINE_GAP = 4;
+export const DENSE_TITLE_LINE_HEIGHT = 24;
+export const DENSE_SUBLINE_LINE_HEIGHT = 20;
+export const DENSE_SECTION_HEADER_PADDING_TOP = 24;
+export const DENSE_SECTION_HEADER_PADDING_BOTTOM = 8;
+export const DENSE_HOME_HEADER_LINE_GAP = 8;
+export const DENSE_HOME_HEADER_BOTTOM = 20;
 export const DENSE_STACK_MAX = 3;
-/** Home and ledger stacks cap at 2 faces plus a count chip. */
-export const DENSE_TX_STACK_MAX = 2;
+/** One face; a +N chip overlaps it when anyone else remains. */
+export const DENSE_TX_STACK_MAX = 1;
 
-/** Always reserve 2 faces + a count chip so every title starts at the same x. */
+/** Always reserve 1 face + a chip slot so every title starts at the same x. */
 export function denseStackReservedWidth(
   size: number,
-  maxVisible: number = DENSE_TX_STACK_MAX,
+  extraSlots: number = DENSE_TX_STACK_MAX,
 ): number {
   const step = size - DENSE_STACK_OVERLAP;
-  return size + maxVisible * step;
+  return size + extraSlots * step;
+}
+
+export function denseCountChipPalette(theme: {
+  dark: boolean;
+  colors: {
+    onSurfaceVariant: string;
+    elevation?: { level3?: string };
+  };
+}): {
+  fill: string;
+  ink: string;
+} {
+  if (theme.dark) {
+    return {
+      fill: theme.colors.elevation?.level3 ?? "#3A424C",
+      ink: theme.colors.onSurfaceVariant,
+    };
+  }
+  return { fill: "#E4EAF1", ink: "#17202A" };
 }
 
 export const AVATAR_TONES = [

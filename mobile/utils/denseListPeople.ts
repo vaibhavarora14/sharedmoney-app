@@ -1,7 +1,10 @@
+import { personInitials } from "./personInitials";
+
 export interface DensePerson {
   key: string;
   name: string;
   avatarUrl: string | null;
+  userId?: string | null;
 }
 
 type NamedPerson = {
@@ -18,7 +21,11 @@ function personKey(person: NamedPerson): string | null {
 }
 
 function personName(person: NamedPerson): string {
-  return (person.full_name || person.email || "").trim();
+  const fullName = (person.full_name || "").trim();
+  if (fullName && fullName.toLowerCase() !== "you") return fullName;
+  const email = (person.email || "").trim();
+  if (email) return email;
+  return fullName;
 }
 
 function pushUnique(people: DensePerson[], person: NamedPerson): void {
@@ -30,7 +37,46 @@ function pushUnique(people: DensePerson[], person: NamedPerson): void {
     key,
     name,
     avatarUrl: person.avatar_url || null,
+    userId: person.user_id || null,
   });
+}
+
+export function isViewerDensePerson(
+  person: DensePerson,
+  viewerUserId?: string | null,
+): boolean {
+  if (viewerUserId && person.userId && person.userId === viewerUserId) return true;
+  return person.name.trim().toLowerCase() === "you";
+}
+
+export function dedupeDenseStackPeople(
+  people: DensePerson[],
+  viewerUserId?: string | null,
+): DensePerson[] {
+  const result: DensePerson[] = [];
+  let viewerSeen = false;
+  for (const person of people) {
+    if (result.some((entry) => entry.key === person.key)) continue;
+    if (isViewerDensePerson(person, viewerUserId)) {
+      if (viewerSeen) continue;
+      viewerSeen = true;
+    }
+    result.push(person);
+  }
+  return result;
+}
+
+export function viewerAvatarCollides(
+  people: DensePerson[],
+  viewerUserId?: string | null,
+): boolean {
+  const viewer = people.find((person) => isViewerDensePerson(person, viewerUserId));
+  if (!viewer || viewer.name.trim().toLowerCase() === "you") return false;
+  const initials = personInitials(viewer.name);
+  return people.some((person) =>
+    !isViewerDensePerson(person, viewerUserId)
+    && personInitials(person.name) === initials
+  );
 }
 
 /** Group / 1:1 list avatars from already-loaded balance rows. */
@@ -83,6 +129,25 @@ function lookupPerson(
   });
 }
 
+function personFromLookup(
+  found: LedgerNameSource | undefined,
+  fallbackKey: string,
+  fallbackName: string,
+): DensePerson {
+  if (found) {
+    const people: DensePerson[] = [];
+    pushUnique(people, found);
+    if (people[0]) return people[0];
+  }
+  return fallbackDensePerson(fallbackKey, fallbackName);
+}
+
+function sameDensePerson(left: DensePerson, right: DensePerson): boolean {
+  if (left.key && right.key && left.key === right.key) return true;
+  if (left.userId && right.userId && left.userId === right.userId) return true;
+  return false;
+}
+
 export function densePeopleForExpense(input: {
   payerName: string;
   paidByParticipantId?: string | null;
@@ -98,25 +163,22 @@ export function densePeopleForExpense(input: {
 }): DensePerson[] {
   const sources = [...(input.participants ?? []), ...(input.members ?? [])];
   const fromSplits = densePeopleFromBalances(input.splits ?? []);
-  if (fromSplits.length >= 2) return fromSplits;
-  const payer = lookupPerson(input.paidByParticipantId, input.paidByUserId, [
-    ...fromSplits.map((person) => ({
-      id: person.key,
-      full_name: person.name,
-      avatar_url: person.avatarUrl,
-    })),
-    ...sources,
-    ...(input.splits ?? []),
-  ]);
-  if (payer) {
-    const people: DensePerson[] = [];
-    pushUnique(people, payer);
-    if (people.length > 0) return people;
-  }
-  return [fallbackDensePerson(
+  const payer = personFromLookup(
+    lookupPerson(input.paidByParticipantId, input.paidByUserId, [
+      ...fromSplits.map((person) => ({
+        id: person.key,
+        user_id: person.userId,
+        full_name: person.name,
+        avatar_url: person.avatarUrl,
+      })),
+      ...sources,
+      ...(input.splits ?? []),
+    ]),
     input.paidByParticipantId || input.paidByUserId || "payer",
     input.payerName,
-  )];
+  );
+  const rest = fromSplits.filter((person) => !sameDensePerson(person, payer));
+  return [payer, ...rest];
 }
 
 export function densePeopleForPayment(input: {
@@ -126,22 +188,46 @@ export function densePeopleForPayment(input: {
   fromUserId?: string | null;
   toParticipantId?: string | null;
   toUserId?: string | null;
+  viewerUserId?: string | null;
   participants?: LedgerNameSource[];
   members?: LedgerNameSource[];
 }): DensePerson[] {
   const sources = [...(input.participants ?? []), ...(input.members ?? [])];
-  const people: DensePerson[] = [];
-  const from = lookupPerson(input.fromParticipantId, input.fromUserId, sources);
-  const to = lookupPerson(input.toParticipantId, input.toUserId, sources);
-  if (from) pushUnique(people, from);
-  else people.push(fallbackDensePerson(
+  const fromPerson = personFromLookup(
+    lookupPerson(input.fromParticipantId, input.fromUserId, sources),
     input.fromParticipantId || input.fromUserId || "from",
     input.fromName,
-  ));
-  if (to) pushUnique(people, to);
-  else people.push(fallbackDensePerson(
+  );
+  const toPerson = personFromLookup(
+    lookupPerson(input.toParticipantId, input.toUserId, sources),
     input.toParticipantId || input.toUserId || "to",
     input.toName,
-  ));
-  return people;
+  );
+  const pair = dedupeDenseStackPeople([fromPerson, toPerson], input.viewerUserId);
+  const others = pair.filter((person) => !isViewerDensePerson(person, input.viewerUserId));
+  return others.length > 0 ? others : pair;
+}
+
+function namesMatchRecent(personName: string, recentName: string): boolean {
+  const person = personName.trim().toLowerCase();
+  const recent = recentName.trim().toLowerCase();
+  if (!person || !recent) return false;
+  if (person === recent) return true;
+  const personFirst = person.split(/\s+/)[0];
+  const recentFirst = recent.split(/\s+/)[0];
+  return personFirst === recentFirst;
+}
+
+/** Home rows: most recent other member first, then everyone else. */
+export function densePeopleForHomeGroup(
+  balances: NamedPerson[] | undefined,
+  options?: { excludeUserId?: string; recentName?: string | null },
+): DensePerson[] {
+  const others = densePeopleFromBalances(balances, { excludeUserId: options?.excludeUserId });
+  const recentName = options?.recentName?.trim();
+  if (!recentName || others.length < 2) return others;
+  const index = others.findIndex((person) => namesMatchRecent(person.name, recentName));
+  if (index <= 0) return others;
+  const chosen = others[index];
+  return [chosen, ...others.filter((_, i) => i !== index)];
 }

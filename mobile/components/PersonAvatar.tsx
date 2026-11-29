@@ -7,13 +7,14 @@ import {
   avatarToneFill,
   avatarToneInk,
 } from "../utils/denseListTokens";
-import { avatarToneIndex, personInitials } from "../utils/personInitials";
+import { avatarGlyph, avatarToneIndex } from "../utils/personInitials";
 
 interface PersonAvatarProps {
   name: string;
   uri?: string | null;
   size?: number;
   personKey?: string;
+  glyph?: string;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -22,6 +23,7 @@ export const PersonAvatar: React.FC<PersonAvatarProps> = ({
   uri,
   size = DENSE_AVATAR_SIZE,
   personKey,
+  glyph,
   style,
 }) => {
   const theme = useTheme();
@@ -32,7 +34,7 @@ export const PersonAvatar: React.FC<PersonAvatarProps> = ({
   return (
     <Avatar.Text
       size={size}
-      label={personInitials(name)}
+      label={glyph ?? avatarGlyph(name)}
       style={StyleSheet.flatten([
         { backgroundColor: tone },
         style,
