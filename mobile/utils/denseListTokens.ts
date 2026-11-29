@@ -8,8 +8,8 @@ export const DENSE_CARD_PADDING_H = 16;
 export const DENSE_CARD_PADDING_V = 14;
 export const DENSE_AVATAR_SIZE = 36;
 export const DENSE_STACK_AVATAR_SIZE = 36;
-/** Trailing faces step by 14pt (~12pt) so 2 faces + the +N chip fit in 64pt. */
-export const DENSE_STACK_OVERLAP = 22;
+/** 12pt overlap on 36pt faces; 2 faces + the +N chip share an 84pt column. */
+export const DENSE_STACK_OVERLAP = 12;
 export const DENSE_STACK_RING = 2;
 export const DENSE_AVATAR_TITLE_GAP = 12;
 export const DENSE_TITLE_SUBLINE_GAP = 4;

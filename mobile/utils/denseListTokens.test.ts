@@ -32,7 +32,7 @@ Deno.test("dense cards use roomier row, gap, and avatar tokens", () => {
   assertEquals(DENSE_CARD_PADDING_V, 14);
   assertEquals(DENSE_AVATAR_SIZE, 36);
   assertEquals(DENSE_STACK_AVATAR_SIZE, 36);
-  assertEquals(DENSE_STACK_OVERLAP, 22);
+  assertEquals(DENSE_STACK_OVERLAP, 12);
   assertEquals(DENSE_AVATAR_TITLE_GAP, 12);
   assertEquals(DENSE_TITLE_SUBLINE_GAP, 4);
   assertEquals(DENSE_SECTION_HEADER_PADDING_TOP, 24);
@@ -47,8 +47,8 @@ Deno.test("transaction stacks cap at two faces plus a count chip", () => {
   assertEquals(DENSE_STACK_RING, 2);
   const reserved = denseStackReservedWidth(DENSE_AVATAR_SIZE);
   const step = DENSE_AVATAR_SIZE - DENSE_STACK_OVERLAP;
-  assertEquals(step, 14);
-  assertEquals(reserved, 64);
+  assertEquals(step, 24);
+  assertEquals(reserved, 84);
   assertEquals(reserved, DENSE_AVATAR_SIZE + DENSE_TX_STACK_MAX * step);
   const twoFaceWidth = DENSE_AVATAR_SIZE + step;
   assertEquals(reserved > twoFaceWidth, true);
