@@ -19,8 +19,10 @@ import {
 
 Deno.test("guest captcha is requested only on web when a site key exists", () => {
   assertEquals(shouldRequestGuestCaptcha(undefined, "web"), false);
+  assertEquals(shouldRequestGuestCaptcha("", "web"), false);
   assertEquals(shouldRequestGuestCaptcha("  ", "web"), false);
   assertEquals(shouldRequestGuestCaptcha("site-key", "ios"), false);
+  assertEquals(shouldRequestGuestCaptcha("site-key", "android"), false);
   assertEquals(shouldRequestGuestCaptcha("site-key", "web"), true);
 });
 
