@@ -119,13 +119,12 @@ jobs:
           echo "Project URL: $SUPABASE_URL"
           echo ""
           
-          # List of functions to check
-          FUNCTIONS=("groups" "transactions" "balances" "settlements" "invitations" "group-members" "activity" "moderation" "profile" "import-splitwise" "monthly-reminders" "notifications" "notification-worker" "rates" "whatsapp-dry-run" "whatsapp-otp" "whatsapp-monthly-reminders")
-          
           echo "**Function Health Status:**" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           
-          for func in "${FUNCTIONS[@]}"; do
+          for func_dir in supabase/functions/*/; do
+            func=$(basename "$func_dir")
+            [ "$func" = "_shared" ] && continue
             echo "Testing $func..."
             # Test OPTIONS preflight (should return 200/204)
             HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
@@ -171,21 +170,11 @@ jobs:
           echo "All Supabase Edge Functions have been deployed to production." >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Deployed Functions:**" >> $GITHUB_STEP_SUMMARY
-          echo "- activity" >> $GITHUB_STEP_SUMMARY
-          echo "- balances" >> $GITHUB_STEP_SUMMARY
-          echo "- group-members" >> $GITHUB_STEP_SUMMARY
-          echo "- groups" >> $GITHUB_STEP_SUMMARY
-          echo "- import-splitwise" >> $GITHUB_STEP_SUMMARY
-          echo "- invitations" >> $GITHUB_STEP_SUMMARY
-          echo "- monthly-reminders" >> $GITHUB_STEP_SUMMARY
-          echo "- moderation" >> $GITHUB_STEP_SUMMARY
-          echo "- notification-worker" >> $GITHUB_STEP_SUMMARY
-          echo "- notifications" >> $GITHUB_STEP_SUMMARY
-          echo "- rates" >> $GITHUB_STEP_SUMMARY
-          echo "- settlements" >> $GITHUB_STEP_SUMMARY
-          echo "- transactions" >> $GITHUB_STEP_SUMMARY
-          echo "- whatsapp-dry-run" >> $GITHUB_STEP_SUMMARY
-          echo "- whatsapp-otp" >> $GITHUB_STEP_SUMMARY
+          for func_dir in supabase/functions/*/; do
+            func=$(basename "$func_dir")
+            [ "$func" = "_shared" ] && continue
+            echo "- $func" >> $GITHUB_STEP_SUMMARY
+          done
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Project ID:** \`$SUPABASE_PROJECT_REF\`" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

@@ -15,12 +15,13 @@ SharedMoney/
 │   ├── functions/        # Supabase Edge Functions
 │   └── migrations/       # Database migrations
 ├── scripts/              # Utility scripts
-└── mobile/               # React Native Expo app
+├── mobile/               # React Native Expo app
+└── web/                  # Vite marketing site
 ```
 
 ## Prerequisites
 
-- Node.js (v18+)
+- Node.js (v20 or v22 LTS; CI uses 22)
 - npm/yarn
 - Supabase account
 - Expo CLI (via npx or global)
@@ -34,13 +35,14 @@ SharedMoney/
 This project uses **npm workspaces** for monorepo management. Install all dependencies from the root:
 
 ```bash
-# Install all dependencies (root and mobile workspaces)
+# Install all dependencies (root, mobile, and web workspaces)
 npm install
 ```
 
 This will automatically install dependencies for:
 - Root workspace
 - `mobile/` workspace
+- `web/` workspace
 
 **Note:** All dependencies are installed in a single `node_modules` at the root, with workspace-specific dependencies hoisted appropriately.
 
