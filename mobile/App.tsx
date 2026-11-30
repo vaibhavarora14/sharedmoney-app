@@ -33,6 +33,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BottomNavBar } from "./components/BottomNavBar";
 import { CrashErrorFallback } from "./components/CrashErrorFallback";
 import {
+  readWebPreviewParam,
   resolveDevPreview,
   type DevPreviewKind,
 } from "./utils/devPreview";
@@ -1452,10 +1453,12 @@ function AppContent() {
     </NotificationsPanel>
   ) : null;
 
-  const previewParam =
+  const previewParam = readWebPreviewParam(
     Platform.OS === "web" && typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("preview")
-      : null;
+      ? window.location.search
+      : null,
+    __DEV__,
+  );
   const showCurrencyMergePreview = previewParam === "currency-merge";
   const showPeopleSettlementsPreview = previewParam === "people-settlements";
   const showTodayRefinedPreview = previewParam === "today-refined";
@@ -1895,7 +1898,9 @@ function AppContent() {
             setCurrentRoute("groups");
             setGroupRefreshTrigger((prev) => prev + 1);
           }}
-          onOpenCurrencyPreview={() => setCurrentRoute("currency-merge-preview")}
+          onOpenCurrencyPreview={
+            __DEV__ ? () => setCurrentRoute("currency-merge-preview") : undefined
+          }
         />
         <BottomNavBar
           currentRoute={currentRoute}

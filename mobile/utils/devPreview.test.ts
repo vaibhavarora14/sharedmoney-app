@@ -1,5 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { resolveDevPreview } from "./devPreview.ts";
+import { readWebPreviewParam, resolveDevPreview } from "./devPreview.ts";
 
 Deno.test("production (isDev=false) never resolves crash-first or other preview kinds", () => {
   const urls = [
@@ -33,4 +33,39 @@ Deno.test("dev resolves preview kinds from path and ?preview= query", () => {
 Deno.test("null/empty URLs stay null even in dev", () => {
   assertEquals(resolveDevPreview(null, true), null);
   assertEquals(resolveDevPreview("", true), null);
+});
+
+const DESIGN_PREVIEW_PARAMS = [
+  "currency-merge",
+  "people-settlements",
+  "today-refined",
+  "home-polish",
+  "dense-cards",
+  "settle-up",
+  "balance-breakdown",
+  "multi-payer",
+  "invite-prompt",
+  "quick-settle",
+  "groups-phase1",
+  "groups-phase2",
+  "groups-phase3",
+];
+
+Deno.test("production web ignores design-review ?preview= values", () => {
+  for (const value of DESIGN_PREVIEW_PARAMS) {
+    assertEquals(readWebPreviewParam(`?preview=${value}`, false), null);
+  }
+  assertEquals(readWebPreviewParam("?preview=crash-first", false), null);
+  assertEquals(readWebPreviewParam(null, false), null);
+});
+
+Deno.test("dev web keeps design-review ?preview= values", () => {
+  for (const value of DESIGN_PREVIEW_PARAMS) {
+    assertEquals(readWebPreviewParam(`?preview=${value}`, true), value);
+  }
+});
+
+Deno.test("guest-mode ?preview= still reaches App in production (env-gated there)", () => {
+  assertEquals(readWebPreviewParam("?preview=guest-mode", false), "guest-mode");
+  assertEquals(readWebPreviewParam("?preview=guest-mode", true), "guest-mode");
 });
