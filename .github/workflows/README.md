@@ -75,18 +75,7 @@ Automatically deploys all Supabase Edge Functions to production on any push to t
 
 ### Deployed Functions
 
-The workflow deploys all functions in `supabase/functions/`:
-- `activity` - Activity feed endpoint
-- `balances` - User balances endpoint
-- `group-members` - Group member management
-- `groups` - Group management
-- `invitations` - Group invitations
-- `monthly-reminders` - Scheduled pending balance email reminders
-- `notifications` - Authenticated notification inbox, reads, preferences, and device tokens
-- `notification-worker` - Service-only Expo push outbox and receipt processor
-- `settlements` - Settlement management
-- `transactions` - Transaction management
-- `whatsapp-dry-run` - Admin/debug Meta Cloud API template dry-run (OTP/reminder)
+The workflow deploys every directory in `supabase/functions/` except `_shared`. Health checks and the job summary use that same directory list.
 
 ### Notes
 
