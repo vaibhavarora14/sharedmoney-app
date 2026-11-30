@@ -40,8 +40,11 @@ jobs:
 
       - name: Detect fork
         id: repo
+        env:
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
         run: |
-          if [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+          if [ "$PR_HEAD_REPO" = "$REPO" ]; then
             echo "can_push=true" >> $GITHUB_OUTPUT
           else
             echo "can_push=false" >> $GITHUB_OUTPUT
@@ -118,6 +121,8 @@ jobs:
         if: steps.repo.outputs.can_push == 'true' && steps.diff.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           # The commit AUTHOR must be a Vercel-authorized identity (the repo
           # owner): Vercel blocks deployments for commits by unknown authors
@@ -133,7 +138,7 @@ jobs:
           # push uses the default GITHUB_TOKEN (such pushes never trigger new
           # workflow runs), and the diff guard above is a no-op on re-runs.
           git commit -m "chore: auto-sync version with PR title [bot]"
-          git push https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }} HEAD:${{ github.head_ref }}
+          git push https://x-access-token:${GH_TOKEN}@github.com/${REPO} HEAD:${HEAD_REF}
 
       - name: Fail for forks without maintainer access
         if: steps.repo.outputs.can_push != 'true' && steps.diff.outputs.changed == 'true'
