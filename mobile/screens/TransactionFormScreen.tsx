@@ -61,6 +61,7 @@ import {
   storedExpenseSplitState,
 } from "../utils/groupSplit";
 import { getWebHeroAmountInputWidth } from "../utils/heroAmountLayout";
+import { FIRST_RUN_COPY } from "../utils/firstRunOnboarding";
 import { resolveExpensePayers } from "../utils/expensePayers";
 import {
     amountsFromShares,
@@ -98,6 +99,10 @@ interface TransactionFormScreenProps {
    * When omitted, a local SplitBillScreen modal is used.
    */
   onOpenOneTimeSplit?: (draft: SplitBillDraft) => void;
+  /** First-run onboarding step 2: shows a clear Skip action and step hint. */
+  firstRun?: boolean;
+  /** Called when the user taps "Skip for now" during first-run onboarding. */
+  onSkipFirstRun?: () => void;
 }
 
 const CATEGORY_OPTIONS = [
@@ -132,6 +137,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   defaultSplitAmong,
   groupId,
   onOpenOneTimeSplit,
+  firstRun = false,
+  onSkipFirstRun,
 }) => {
   const effectiveDefaultCurrency = defaultCurrency || getDefaultCurrency();
   const queryClient = useQueryClient();
@@ -970,6 +977,18 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           title={transaction ? "Edit Expense" : "Add Expense"}
           titleStyle={{ fontWeight: "600" }}
         />
+        {firstRun && !transaction ? (
+          <Button
+            mode="text"
+            compact
+            onPress={onSkipFirstRun ?? onDismiss}
+            disabled={loading}
+            testID="first-run-skip-expense"
+            contentStyle={styles.firstRunSkipContent}
+          >
+            {FIRST_RUN_COPY.skipLabel}
+          </Button>
+        ) : null}
         {transaction && onDelete && (
           <Appbar.Action
             icon="delete-outline"
@@ -992,6 +1011,15 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {firstRun && !transaction ? (
+            <Text
+              variant="labelMedium"
+              testID="first-run-expense-step-hint"
+              style={[styles.firstRunStepHint, { color: theme.colors.onSurfaceVariant }]}
+            >
+              {FIRST_RUN_COPY.step2Hint}
+            </Text>
+          ) : null}
           {/* HERO AMOUNT SECTION */}
           <View
             style={styles.heroAmountContainer}
@@ -1813,6 +1841,14 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
+  },
+  firstRunSkipContent: {
+    minHeight: 44,
+  },
+  firstRunStepHint: {
+    textAlign: "center",
+    fontWeight: "600",
+    marginTop: 4,
   },
   
   // Hero Amount

@@ -38,6 +38,7 @@ import {
 } from "./utils/devPreview";
 import { requestGuestSignIn } from "./utils/guestGate";
 import { guestSignInCopy, isGuestUser } from "./utils/guestMode";
+import { readStashedGuestUpgrade } from "./utils/guestUpgrade";
 import { ExpenseFormOverlay } from "./components/ExpenseFormOverlay";
 import { ForceUpdateModal } from "./components/ForceUpdateModal";
 import { BannerNotice, InAppBanner } from "./components/InAppBanner";
@@ -100,6 +101,7 @@ import { usePeopleSettlements } from "./hooks/usePeopleSettlements";
 import { AddMemberScreen } from "./screens/AddMemberScreen";
 import { AllSettlementsScreen } from "./screens/AllSettlementsScreen";
 import { AuthScreen } from "./screens/AuthScreen";
+import { CreateGroupScreen } from "./screens/CreateGroupScreen";
 import { GroupDetailsScreen } from "./screens/GroupDetailsScreen";
 import { GroupStatsMode, GroupStatsScreen } from "./screens/GroupStatsScreen";
 import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen";
@@ -190,6 +192,16 @@ import {
 import { log, logError } from "./utils/logger";
 import { isBenignConnectivityError } from "./utils/networkErrors";
 import { needsTermsAcceptance } from "./utils/onboardingFlow";
+import {
+  firstRunOnboardingCompletedProperties,
+  firstRunOnboardingSeenKey,
+  firstRunOnboardingShownProperties,
+  firstRunOnboardingSkippedProperties,
+  isDevForceFirstRunEnabled,
+  isFirstRunOnboardingSeenValue,
+  shouldStartFirstRunOnboarding,
+  type FirstRunStep,
+} from "./utils/firstRunOnboarding";
 import {
   NotificationGroupReference,
   openNotificationGroupImmediately,
@@ -405,9 +417,38 @@ function AppContent() {
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
   const [showAddMember, setShowAddMember] = useState(false);
   /** Defer global /balances until groups list can paint first. */
-  const { data: homeGroups, isLoading: homeGroupsLoading } = useGroups({
+  const {
+    data: homeGroups,
+    isLoading: homeGroupsLoading,
+    isFetching: homeGroupsFetching,
+    isSuccess: homeGroupsSuccess,
+    error: homeGroupsError,
+  } = useGroups({
     enabled: profileQueriesEnabled,
   });
+  const [firstRunStep, setFirstRunStep] = useState<FirstRunStep | null>(null);
+  const [initialUrlProcessed, setInitialUrlProcessed] = useState(false);
+  const [inviteRedeemInFlight, setInviteRedeemInFlight] = useState(false);
+  const [groupDeepLinkInFlight, setGroupDeepLinkInFlight] = useState(false);
+  const [consumedInviteUserId, setConsumedInviteUserId] = useState<string | null>(null);
+  const [firstRunStorage, setFirstRunStorage] = useState<{
+    userId: string | null;
+    seen: boolean | null;
+    hasPendingInvite: boolean;
+    hasPendingGroup: boolean;
+    hasPendingProfile: boolean;
+    hasPendingGuestUpgrade: boolean;
+  }>({
+    userId: null,
+    seen: null,
+    hasPendingInvite: false,
+    hasPendingGroup: false,
+    hasPendingProfile: false,
+    hasPendingGuestUpgrade: false,
+  });
+  const firstRunShownForUserRef = React.useRef<string | null>(null);
+  const firstRunEvaluatedForUserRef = React.useRef<string | null>(null);
+  const firstRunExpenseSavedRef = React.useRef(false);
   // Stamp groups_home_loaded when the wait begins. The list screen often
   // mounts with a warm cache; stamping Date.now() in its ready effect logged 0.
   const homeLoadClockRef = React.useRef(
@@ -532,6 +573,16 @@ function AppContent() {
   useEffect(() => {
     const userId = session?.user?.id ?? null;
     if (userId) {
+      if (signedInUserIdRef.current && signedInUserIdRef.current !== userId) {
+        // Switching directly between accounts (e.g. guest merge/sign-in) must
+        // drop the previous user's groups before first-run eligibility evaluates.
+        queryClientInstance.removeQueries({ queryKey: queryKeys.groups });
+        setFirstRunStep(null);
+        firstRunShownForUserRef.current = null;
+        firstRunEvaluatedForUserRef.current = null;
+        firstRunExpenseSavedRef.current = false;
+        setConsumedInviteUserId(null);
+      }
       signedInUserIdRef.current = userId;
       void hydrateGroupOpenCache(userId, AsyncStorage).then(() => {
         seedAllBalancesQuery(queryClientInstance, userId);
@@ -542,11 +593,54 @@ function AppContent() {
       return;
     }
     queryClientInstance.clear();
+    setFirstRunStep(null);
+    firstRunShownForUserRef.current = null;
+    firstRunEvaluatedForUserRef.current = null;
+    firstRunExpenseSavedRef.current = false;
+    setConsumedInviteUserId(null);
     const previousUserId = signedInUserIdRef.current;
     if (!previousUserId) return;
     signedInUserIdRef.current = null;
     void clearSavedGroupMoney(previousUserId, AsyncStorage);
   }, [queryClientInstance, session?.user?.id]);
+
+  // Read per-user first-run flag and pending deep-link flags once cold-start URL
+  // handling settles (and refresh if onboarding just completed).
+  useEffect(() => {
+    const userId = session?.user?.id ?? null;
+    if (!userId || !initialUrlProcessed) {
+      setFirstRunStorage({
+        userId: null,
+        seen: null,
+        hasPendingInvite: false,
+        hasPendingGroup: false,
+        hasPendingProfile: false,
+        hasPendingGuestUpgrade: false,
+      });
+      return;
+    }
+    let cancelled = false;
+    void Promise.all([
+      AsyncStorage.getItem(firstRunOnboardingSeenKey(userId)).catch(() => null),
+      AsyncStorage.getItem(PENDING_INVITE_TOKEN_KEY).catch(() => null),
+      AsyncStorage.getItem(PENDING_GROUP_DEEP_LINK_KEY).catch(() => null),
+      AsyncStorage.getItem(PENDING_PROFILE_DEEP_LINK_KEY).catch(() => null),
+      readStashedGuestUpgrade().catch(() => null),
+    ]).then(([seenValue, pendingInvite, pendingGroup, pendingProfile, stashedGuest]) => {
+      if (cancelled) return;
+      setFirstRunStorage({
+        userId,
+        seen: isFirstRunOnboardingSeenValue(seenValue),
+        hasPendingInvite: Boolean(pendingInvite),
+        hasPendingGroup: Boolean(pendingGroup),
+        hasPendingProfile: Boolean(pendingProfile),
+        hasPendingGuestUpgrade: Boolean(stashedGuest),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.user?.id, initialUrlProcessed, hasAcceptedCurrentTerms]);
 
   /**
    * Redeems an invite-link token for the signed-in user immediately — no
@@ -557,6 +651,12 @@ function AppContent() {
     // Guard against double-processing (initial URL + url event, re-renders)
     if (redeemingTokenRef.current === token) return;
     redeemingTokenRef.current = token;
+    setInviteRedeemInFlight(true);
+    setFirstRunStep(null);
+    firstRunExpenseSavedRef.current = false;
+    if (authUserIdRef.current) {
+      setConsumedInviteUserId(authUserIdRef.current);
+    }
 
     // Land on the groups screen, where the banner lives.
     setSelectedGroup(null);
@@ -565,13 +665,34 @@ function AppContent() {
 
     if (user?.is_anonymous) {
       redeemingTokenRef.current = null;
+      setInviteRedeemInFlight(false);
       requestGuestSignIn(guestSignInCopy("join"));
       return;
     }
 
     try {
       const result = await redeemGroupInviteLinkRPC(token);
-      groupsListRefetchRef.current?.();
+      if (
+        shouldCaptureGroupJoinedFromRedeem(result.status) ||
+        result.status === "already_member"
+      ) {
+        const inviteeUserId = await resolveAnalyticsUserId();
+        if (inviteeUserId) {
+          setConsumedInviteUserId(inviteeUserId);
+          await AsyncStorage.setItem(
+            firstRunOnboardingSeenKey(inviteeUserId),
+            "1",
+          ).catch(() => {});
+          setFirstRunStorage((prev) =>
+            prev.userId === inviteeUserId ? { ...prev, seen: true } : prev,
+          );
+        }
+      }
+      if (groupsListRefetchRef.current) {
+        await groupsListRefetchRef.current();
+      } else {
+        await queryClientInstance.refetchQueries({ queryKey: queryKeys.groups });
+      }
       setGroupRefreshTrigger((prev) => prev + 1);
 
       if (result.status === "expired") {
@@ -605,8 +726,9 @@ function AppContent() {
       redeemingTokenRef.current = null;
       await AsyncStorage.removeItem(PENDING_INVITE_TOKEN_KEY).catch(() => {});
       clearJoinPathFromWebUrl();
+      setInviteRedeemInFlight(false);
     }
-  }, [resolveAnalyticsUserId, user?.is_anonymous]);
+  }, [queryClientInstance, resolveAnalyticsUserId, user?.is_anonymous]);
 
   const openGroupDeepLink = React.useCallback(async (
     groupId: string,
@@ -615,6 +737,9 @@ function AppContent() {
   ) => {
     if (openingGroupDeepLinkRef.current === groupId) return;
     openingGroupDeepLinkRef.current = groupId;
+    setGroupDeepLinkInFlight(true);
+    setFirstRunStep(null);
+    firstRunExpenseSavedRef.current = false;
 
     try {
       const group = await queryClientInstance.fetchQuery({
@@ -647,6 +772,7 @@ function AppContent() {
         () => {}
       );
       openingGroupDeepLinkRef.current = null;
+      setGroupDeepLinkInFlight(false);
     }
   }, [queryClientInstance]);
 
@@ -721,6 +847,8 @@ function AppContent() {
   const handleNotificationResponse = React.useCallback((data: Record<string, unknown>) => {
     const destination = resolveNotificationRoute(data);
     if (!destination) return;
+    setFirstRunStep(null);
+    firstRunExpenseSavedRef.current = false;
     if (destination.screen === "settle") {
       setPendingSettleGroupId(destination.groupId);
       void openGroupDeepLink(destination.groupId);
@@ -896,6 +1024,7 @@ function AppContent() {
           await AsyncStorage.setItem(PENDING_INVITE_TOKEN_KEY, token).catch(
             () => {}
           );
+          setFirstRunStorage((prev) => ({ ...prev, hasPendingInvite: true }));
           clearJoinPathFromWebUrl();
         }
         return;
@@ -903,6 +1032,7 @@ function AppContent() {
 
       if (isProfileDeepLink(url)) {
         if (session?.user?.id && hasAcceptedCurrentTerms) {
+          setFirstRunStep(null);
           setSelectedGroup(null);
           setStatsContext(null);
           setCurrentRoute("profile");
@@ -910,6 +1040,7 @@ function AppContent() {
           await AsyncStorage.setItem(PENDING_PROFILE_DEEP_LINK_KEY, "1").catch(
             () => {}
           );
+          setFirstRunStorage((prev) => ({ ...prev, hasPendingProfile: true }));
         }
         return;
       }
@@ -923,6 +1054,7 @@ function AppContent() {
         await AsyncStorage.setItem(PENDING_GROUP_DEEP_LINK_KEY, groupId).catch(
           () => {}
         );
+        setFirstRunStorage((prev) => ({ ...prev, hasPendingGroup: true }));
       }
     };
 
@@ -945,6 +1077,8 @@ function AppContent() {
           await handleUrl(url);
         } catch (err) {
           logError(err, { context: "deep link initial URL" });
+        } finally {
+          setInitialUrlProcessed(true);
         }
       })();
     }
@@ -1275,6 +1409,210 @@ function AppContent() {
     captureScreenView(currentRoute);
   }, [currentRoute]);
 
+  const currentUserId = session?.user?.id ?? null;
+  const guestNameMissing =
+    isGuestUser(user) && !!profile && !profile.full_name?.trim();
+  const devForceFirstRun = isDevForceFirstRunEnabled(__DEV__);
+  const firstRunStorageReady =
+    !!currentUserId && firstRunStorage.userId === currentUserId;
+  const onboardingReadyForFirstRun =
+    !!currentUserId &&
+    !loading &&
+    !profileLoading &&
+    !profileError &&
+    !!profile &&
+    !needsTermsAcceptance(profile) &&
+    !guestNameMissing &&
+    initialUrlProcessed &&
+    firstRunStorageReady &&
+    !inviteRedeemInFlight &&
+    !groupDeepLinkInFlight;
+
+  const firstRunEligibleNow =
+    onboardingReadyForFirstRun &&
+    firstRunEvaluatedForUserRef.current !== currentUserId &&
+    shouldStartFirstRunOnboarding({
+      forceDevOverride: devForceFirstRun,
+      userId: currentUserId,
+      authLoading: loading,
+      profileLoading,
+      profileError: !!profileError,
+      hasProfile: !!profile,
+      needsTerms: !!profile && needsTermsAcceptance(profile),
+      guestNameMissing,
+      route: currentRoute,
+      hasSelectedGroup: !!selectedGroup,
+      hasBillSplitToken: !!billSplitToken,
+      groupsLoaded: homeGroupsSuccess,
+      groupsLoading: homeGroupsLoading,
+      groupsFetching: homeGroupsFetching,
+      groupsError: !!homeGroupsError,
+      groupCount: homeGroups.length,
+      initialUrlProcessed,
+      hasPendingInviteLink:
+        firstRunStorage.hasPendingInvite || redeemingTokenRef.current !== null,
+      hasPendingGroupLink:
+        firstRunStorage.hasPendingGroup || openingGroupDeepLinkRef.current !== null,
+      hasPendingProfileLink: firstRunStorage.hasPendingProfile,
+      hasPendingGuestUpgrade: firstRunStorage.hasPendingGuestUpgrade,
+      hasConsumedInviteThisSession: consumedInviteUserId === currentUserId,
+      alreadyShownForUser: firstRunStorage.seen,
+    });
+
+  useEffect(() => {
+    if (!currentUserId || !firstRunStorageReady) return;
+    if (firstRunStep !== null) return;
+    if (inviteRedeemInFlight || groupDeepLinkInFlight) return;
+
+    // Mark existing users with groups as seen so leaving/archiving later
+    // never treats them as brand-new first-run users.
+    if (
+      homeGroupsSuccess &&
+      !homeGroupsLoading &&
+      !homeGroupsError &&
+      homeGroups.length > 0 &&
+      !firstRunStorage.seen
+    ) {
+      void AsyncStorage.setItem(
+        firstRunOnboardingSeenKey(currentUserId),
+        "1",
+      ).catch(() => {});
+      setFirstRunStorage((prev) =>
+        prev.userId === currentUserId ? { ...prev, seen: true } : prev,
+      );
+    }
+
+    if (!onboardingReadyForFirstRun) return;
+    if (firstRunEvaluatedForUserRef.current === currentUserId) return;
+
+    if (!firstRunEligibleNow) {
+      if (
+        homeGroupsSuccess &&
+        !homeGroupsLoading &&
+        !homeGroupsFetching &&
+        !homeGroupsError &&
+        firstRunStorage.seen !== null
+      ) {
+        firstRunEvaluatedForUserRef.current = currentUserId;
+      }
+      return;
+    }
+
+    firstRunEvaluatedForUserRef.current = currentUserId;
+    if (firstRunShownForUserRef.current === currentUserId) return;
+    firstRunShownForUserRef.current = currentUserId;
+    firstRunExpenseSavedRef.current = false;
+
+    setFirstRunStep("group");
+    void AsyncStorage.setItem(
+      firstRunOnboardingSeenKey(currentUserId),
+      "1",
+    ).catch(() => {});
+    setFirstRunStorage((prev) =>
+      prev.userId === currentUserId ? { ...prev, seen: true } : prev,
+    );
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SHOWN,
+      firstRunOnboardingShownProperties({
+        platform: Platform.OS,
+        isGuest: isGuestUser(user),
+      }),
+    );
+  }, [
+    currentUserId,
+    firstRunEligibleNow,
+    firstRunStep,
+    firstRunStorage.seen,
+    firstRunStorageReady,
+    groupDeepLinkInFlight,
+    homeGroups.length,
+    homeGroupsError,
+    homeGroupsFetching,
+    homeGroupsLoading,
+    homeGroupsSuccess,
+    inviteRedeemInFlight,
+    onboardingReadyForFirstRun,
+    user,
+  ]);
+
+  const handleFirstRunCreateGroup = async (groupData: {
+    name: string;
+    description?: string;
+  }) => {
+    const createdGroup = await createGroupMutation.mutate({
+      ...groupData,
+      analytics: { source: "first_run" },
+    });
+    if (groupsListRefetchRef.current) {
+      groupsListRefetchRef.current();
+    }
+
+    if (createdGroup?.id) {
+      void prefetchGroupData(createdGroup.id).catch((err) =>
+        logError(err, { context: "prefetchFirstRunGroupData", groupId: createdGroup.id }),
+      );
+      firstRunExpenseSavedRef.current = false;
+      setFirstRunStep("expense");
+      setSelectedGroup(createdGroup);
+      setGroupInitialListMode("transactions");
+      setHighlightedTransactionId(null);
+      setStatsContext(null);
+      setEditingTransaction(null);
+      setTransactionReturnRoute("group-details");
+      setTransactionFormDefaultCurrency(
+        getGroupFormDefaultCurrency(queryClientInstance, createdGroup.id),
+      );
+      setTransactionFormDefaultSplitAmong(undefined);
+      setCurrentRoute("transaction-form");
+    } else {
+      setFirstRunStep(null);
+      setCurrentRoute("groups");
+    }
+  };
+
+  const handleFirstRunSkipGroup = React.useCallback(() => {
+    const analyticsUserId = session?.user?.id ?? user?.id;
+    captureIdentifiedAnalyticsEvent(
+      analyticsUserId,
+      ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SKIPPED,
+      firstRunOnboardingSkippedProperties({
+        step: "group",
+        platform: Platform.OS,
+      }),
+    );
+    setFirstRunStep(null);
+    setSelectedGroup(null);
+    setStatsContext(null);
+    setCurrentRoute("groups");
+  }, [session?.user?.id, user?.id]);
+
+  const handleFirstRunSkipExpense = React.useCallback(
+    (destination: "groups" | "group-details" = "groups") => {
+      const analyticsUserId = session?.user?.id ?? user?.id;
+      captureIdentifiedAnalyticsEvent(
+        analyticsUserId,
+        ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SKIPPED,
+        firstRunOnboardingSkippedProperties({
+          step: "expense",
+          platform: Platform.OS,
+        }),
+      );
+      firstRunExpenseSavedRef.current = false;
+      setFirstRunStep(null);
+      setEditingTransaction(null);
+      if (destination === "groups") {
+        setSelectedGroup(null);
+        setStatsContext(null);
+        setCurrentRoute("groups");
+        setGroupRefreshTrigger((prev) => prev + 1);
+      } else {
+        setCurrentRoute("group-details");
+      }
+    },
+    [session?.user?.id, user?.id],
+  );
+
   const handleCreateGroup = async (groupData: {
     name: string;
     description?: string;
@@ -1401,11 +1739,29 @@ function AppContent() {
         currency: transactionData.currency || getDefaultCurrency(),
       });
     }
-    return createTx.mutate({
+
+    const isFirstRunExpense = firstRunStep === "expense";
+    const saved = await createTx.mutate({
       ...transactionData,
       group_id: selectedGroup.id,
       currency: transactionData.currency || getDefaultCurrency(),
+      ...(isFirstRunExpense ? { analytics: { source: "first_run" } } : {}),
     });
+
+    if (isFirstRunExpense) {
+      firstRunExpenseSavedRef.current = true;
+      setFirstRunStep(null);
+      captureIdentifiedAnalyticsEvent(
+        session?.user?.id ?? user?.id,
+        ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_COMPLETED,
+        firstRunOnboardingCompletedProperties({
+          platform: Platform.OS,
+          isGuest: isGuestUser(user),
+        }),
+      );
+    }
+
+    return saved;
   };
 
   const handleDeleteTransaction = async () => {
@@ -2058,6 +2414,12 @@ function AppContent() {
                 transaction={editingTransaction}
                 onSave={handleSaveTransaction}
                 onDismiss={() => {
+                  if (firstRunExpenseSavedRef.current) {
+                    firstRunExpenseSavedRef.current = false;
+                  } else if (firstRunStep === "expense" && !editingTransaction) {
+                    handleFirstRunSkipExpense("group-details");
+                    return;
+                  }
                   setCurrentRoute(transactionReturnRoute || "group-details");
                   setEditingTransaction(null);
                 }}
@@ -2065,9 +2427,62 @@ function AppContent() {
                 defaultCurrency={transactionFormDefaultCurrency}
                 defaultSplitAmong={transactionFormDefaultSplitAmong}
                 groupId={selectedGroup.id}
+                firstRun={firstRunStep === "expense" && !editingTransaction}
+                onSkipFirstRun={() => handleFirstRunSkipExpense("groups")}
               />
             </ExpenseFormOverlay>
           )}
+        </View>
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </>
+    );
+  }
+
+  if (firstRunStep === "group") {
+    return (
+      <>
+        <CreateGroupScreen
+          visible
+          firstRun
+          presentation="screen"
+          onCreateGroup={handleFirstRunCreateGroup}
+          onDismiss={handleFirstRunSkipGroup}
+        />
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </>
+    );
+  }
+
+  // Avoid flashing the empty Home state while cold-start URL/storage checks settle
+  // or on the single commit before first-run onboarding activates.
+  const holdingHomeForFirstRunCheck =
+    firstRunStep === null &&
+    currentRoute === "groups" &&
+    !selectedGroup &&
+    !!currentUserId &&
+    hasAcceptedCurrentTerms &&
+    !guestNameMissing &&
+    !homeGroupsError &&
+    firstRunEvaluatedForUserRef.current !== currentUserId &&
+    (devForceFirstRun ||
+      (homeGroupsSuccess &&
+        !homeGroupsLoading &&
+        !homeGroupsFetching &&
+        homeGroups.length === 0)) &&
+    (!initialUrlProcessed || !firstRunStorageReady || firstRunEligibleNow);
+
+  if (holdingHomeForFirstRunCheck) {
+    return (
+      <>
+        <GroupsHomeSkeleton />
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <BottomNavBar
+            currentRoute="groups"
+            onGroupsPress={() => {}}
+            onSettlementsPress={() => {}}
+            onProfilePress={() => {}}
+            onLogoutPress={() => {}}
+          />
         </View>
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>

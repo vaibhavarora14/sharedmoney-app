@@ -29,10 +29,16 @@ export function useCreateGroup(onSuccess?: () => void) {
   const { user } = useAuth();
 
   const mutation = useMutation({
-    mutationFn: async (groupData: { name: string; description?: string }) => {
+    mutationFn: async (groupData: {
+      name: string;
+      description?: string;
+      /** Stripped before the request. First-run onboarding sets source='first_run'. */
+      analytics?: Record<string, string | number | boolean>;
+    }) => {
+      const { analytics: _analytics, ...payload } = groupData;
       const response = await fetchWithAuth("/groups", {
         method: "POST",
-        body: JSON.stringify(groupData),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
@@ -50,6 +56,7 @@ export function useCreateGroup(onSuccess?: () => void) {
       captureIdentifiedAnalyticsEvent(user?.id, ANALYTICS_EVENTS.GROUP_CREATED, {
         has_description: Boolean(variables.description),
         ...(result?.id ? { group_id: result.id } : {}),
+        ...variables.analytics,
         ...guestEventProps(user),
       });
       onSuccess?.();
