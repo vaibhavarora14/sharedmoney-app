@@ -1,4 +1,5 @@
 import { Platform, Share } from "react-native";
+import { type ExportFileSystem, shareNamedFile } from "./groupExportFile";
 
 /**
  * expo-print and expo-sharing are native modules. A static import crashes a
@@ -18,8 +19,7 @@ type SharingModule = {
   }) => Promise<void>;
 };
 
-type LegacyFileSystem = {
-  cacheDirectory: string | null;
+type LegacyFileSystem = ExportFileSystem & {
   writeAsStringAsync: (uri: string, contents: string, options?: { encoding?: string }) => Promise<void>;
   EncodingType: { UTF8: string };
 };
@@ -85,7 +85,7 @@ function downloadTextFile(filename: string, mimeType: string, body: string): voi
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function printHtmlDocument(html: string): void {
+function printHtmlDocument(html: string, title: string): void {
   const iframe = document.createElement("iframe");
   iframe.setAttribute("title", "Export");
   iframe.style.position = "fixed";
@@ -104,6 +104,7 @@ function printHtmlDocument(html: string): void {
   doc.open();
   doc.write(html);
   doc.close();
+  doc.title = title;
   win.onafterprint = () => {
     setTimeout(() => iframe.remove(), 400);
   };
@@ -155,7 +156,7 @@ export async function deliverGroupCsv(filename: string, csv: string): Promise<vo
 
 export async function deliverGroupPdf(filename: string, html: string): Promise<void> {
   if (Platform.OS === "web") {
-    printHtmlDocument(html);
+    printHtmlDocument(html, filename.replace(/\.pdf$/i, ""));
     return;
   }
   const printModule = await loadPrint();
@@ -163,11 +164,14 @@ export async function deliverGroupPdf(filename: string, html: string): Promise<v
     throw new Error("PDF export needs an app update");
   }
   const file = await printModule.printToFileAsync({ html, width: 595, height: 842 });
-  const shared = await shareFile(file.uri, filename, "application/pdf", "com.adobe.pdf");
-  if (!shared) {
-    await Share.share(
-      { title: filename, url: file.uri, message: filename },
-      Platform.OS === "android" ? { dialogTitle: filename } : undefined,
-    );
-  }
+  await shareNamedFile(file.uri, filename, {
+    loadFiles: loadLegacyFileSystem,
+    shareFile: (uri) => shareFile(uri, filename, "application/pdf", "com.adobe.pdf"),
+    shareFallback: async (uri) => {
+      await Share.share(
+        { title: filename, url: uri, message: filename },
+        Platform.OS === "android" ? { dialogTitle: filename } : undefined,
+      );
+    },
+  });
 }
