@@ -1,12 +1,15 @@
 /**
  * Pure eligibility rules for the native in-app review prompt.
  *
- * Trigger: current user's 3rd successfully saved expense in a group with
- * 2+ members. Ask at most once per install from our side; the OS still
- * throttles further (iOS ~3/year, Play quota).
+ * Triggers:
+ * - Current user's 2nd successfully saved expense in a group with 2+ members.
+ * - Current user's 1st successfully recorded settlement (non-guest).
+ *
+ * Ask at most once per install from our side; the OS still throttles further
+ * (iOS ~3/year, Play quota).
  */
 
-export const REVIEW_QUALIFYING_EXPENSE_THRESHOLD = 3;
+export const REVIEW_QUALIFYING_EXPENSE_THRESHOLD = 2;
 
 export const MIN_GROUP_MEMBERS_FOR_REVIEW = 2;
 
@@ -40,6 +43,15 @@ export function shouldCountCreatedExpense(input: {
   );
 }
 
+function canRequestReviewPrompt(
+  hasRequestedReview: boolean,
+  platform: ReviewPromptPlatform,
+): boolean {
+  if (platform === "web") return false;
+  if (hasRequestedReview) return false;
+  return true;
+}
+
 /**
  * Whether we should attempt the native review API after a qualifying save.
  * Web is always a no-op. Once-per-install flag blocks further attempts.
@@ -49,9 +61,24 @@ export function shouldRequestReviewPrompt(input: {
   hasRequestedReview: boolean;
   platform: ReviewPromptPlatform;
 }): boolean {
-  if (input.platform === "web") return false;
-  if (input.hasRequestedReview) return false;
+  if (!canRequestReviewPrompt(input.hasRequestedReview, input.platform)) {
+    return false;
+  }
   return input.qualifyingExpenseCount >= REVIEW_QUALIFYING_EXPENSE_THRESHOLD;
+}
+
+/**
+ * Whether we should attempt the native review API after a recorded settlement.
+ * Web and guest sessions are always no-ops. Once-per-install flag blocks
+ * further attempts.
+ */
+export function shouldRequestReviewPromptAfterSettlement(input: {
+  hasRequestedReview: boolean;
+  platform: ReviewPromptPlatform;
+  isGuest?: boolean;
+}): boolean {
+  if (input.isGuest) return false;
+  return canRequestReviewPrompt(input.hasRequestedReview, input.platform);
 }
 
 /** Install-scoped: one ask from our side regardless of account. */

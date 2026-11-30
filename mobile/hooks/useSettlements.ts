@@ -6,7 +6,8 @@ import { Settlement, SettlementsResponse } from "../types";
 import { fetchWithAuth } from "../utils/api";
 import type { SettlementCreateInput } from "../utils/peopleSettlements";
 import { recordSettlementBatch } from "../utils/settlementBatch";
-import { guestEventProps } from "../utils/guestMode";
+import { guestEventProps, isGuestUser } from "../utils/guestMode";
+import { maybeRequestInAppReviewAfterSettlement } from "../utils/inAppReviewPrompt";
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { queryKeys } from "./queryKeys";
@@ -118,6 +119,12 @@ export function useCreateSettlements(onSuccess?: () => void) {
         },
       );
       onSuccess?.();
+      if (_data.length > 0) {
+        void maybeRequestInAppReviewAfterSettlement({
+          userId: user?.id,
+          isGuest: isGuestUser(user),
+        });
+      }
     },
   });
 
@@ -194,6 +201,10 @@ export function useCreateSettlement(onSuccess?: () => void) {
         },
       );
       onSuccess?.();
+      void maybeRequestInAppReviewAfterSettlement({
+        userId: user?.id,
+        isGuest: isGuestUser(user),
+      });
     },
   });
 
