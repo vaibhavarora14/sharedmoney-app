@@ -12,9 +12,11 @@ const VIEWER_ID = "first-run-preview-viewer";
 const GROUP_ID = "first-run-preview-group";
 const CREATED_AT = "2026-01-01T00:00:00.000Z";
 
+const DEFAULT_PREVIEW_GROUP_NAME = "Goa trip";
+
 const GROUP: GroupWithMembers = {
   id: GROUP_ID,
-  name: "Trip",
+  name: DEFAULT_PREVIEW_GROUP_NAME,
   created_by: VIEWER_ID,
   created_at: CREATED_AT,
   updated_at: CREATED_AT,
@@ -25,8 +27,6 @@ const GROUP: GroupWithMembers = {
 
 const PEOPLE: Participant[] = [
   { id: "first-run-preview-you", group_id: GROUP_ID, user_id: VIEWER_ID, type: "member", full_name: "You" },
-  { id: "first-run-preview-alex", group_id: GROUP_ID, type: "member", full_name: "Alex" },
-  { id: "first-run-preview-sam", group_id: GROUP_ID, type: "member", full_name: "Sam" },
 ];
 
 /** Serves the seeded rows only. Queries never fetch and mutations never send. */
@@ -56,6 +56,7 @@ function createOfflineQueryClient(): QueryClient {
  */
 export function FirstRunPreviewScreen({ step: initialStep }: { step: FirstRunStep }) {
   const [step, setStep] = useState(initialStep);
+  const [groupName, setGroupName] = useState(DEFAULT_PREVIEW_GROUP_NAME);
   const [client] = useState(createOfflineQueryClient);
   const auth = useAuth();
 
@@ -64,7 +65,14 @@ export function FirstRunPreviewScreen({ step: initialStep }: { step: FirstRunSte
       <CreateGroupScreen
         visible
         firstRun
-        onCreateGroup={async () => setStep("expense")}
+        onCreateGroup={async ({ name }) => {
+          const nextName = name.trim() || DEFAULT_PREVIEW_GROUP_NAME;
+          const nextGroup: GroupWithMembers = { ...GROUP, name: nextName };
+          client.setQueryData(queryKeys.groups, [nextGroup]);
+          client.setQueryData(queryKeys.group(GROUP_ID), nextGroup);
+          setGroupName(nextName);
+          setStep("expense");
+        }}
         onDismiss={() => {}}
       />
     );
@@ -77,6 +85,7 @@ export function FirstRunPreviewScreen({ step: initialStep }: { step: FirstRunSte
       <QueryClientProvider client={client}>
         <TransactionFormScreen
           groupId={GROUP_ID}
+          groupName={groupName}
           onSave={async () => null}
           onDismiss={() => {}}
           onSkipFirstRun={() => setStep("group")}

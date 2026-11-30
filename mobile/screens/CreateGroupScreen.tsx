@@ -100,20 +100,25 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
         edges={firstRun ? ["top", "bottom", "left", "right"] : ["top", "left", "right"]}
       >
         {firstRun ? (
-          <Appbar.Header
-            style={[styles.header, { backgroundColor: theme.colors.background }]}
-          >
-            <View style={styles.firstRunHeaderSpacer} />
+          <View style={styles.firstRunHeaderRow} testID="first-run-group-header">
+            <Text
+              variant="labelMedium"
+              testID="first-run-group-step-label"
+              style={[styles.stepLabel, { color: theme.colors.primary }]}
+            >
+              {FIRST_RUN_COPY.step1Label}
+            </Text>
             <Button
               mode="text"
               compact
               onPress={handleDismiss}
               testID="first-run-skip-group"
+              style={styles.firstRunSkipButton}
               contentStyle={styles.skipButtonContent}
             >
               {FIRST_RUN_COPY.skipLabel}
             </Button>
-          </Appbar.Header>
+          </View>
         ) : (
           <Appbar.Header
             style={[styles.header, { backgroundColor: theme.colors.surface }]}
@@ -134,19 +139,16 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
           <ScrollView
             ref={scrollViewRef}
             style={styles.scrollView}
-            contentContainerStyle={styles.scrollContent}
+            contentContainerStyle={[
+              styles.scrollContent,
+              firstRun && styles.firstRunScrollContent,
+            ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             nestedScrollEnabled={true}
           >
             {firstRun ? (
               <View style={styles.firstRunIntro}>
-                <Text
-                  variant="labelMedium"
-                  style={[styles.stepLabel, { color: theme.colors.primary }]}
-                >
-                  {FIRST_RUN_COPY.step1Label}
-                </Text>
                 <Text
                   variant="headlineSmall"
                   testID="first-run-group-title"
@@ -165,7 +167,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
             ) : null}
 
             <TextInput
-              label="Group Name"
+              label={firstRun ? FIRST_RUN_COPY.groupNameLabel : "Group Name"}
               value={name}
               onChangeText={setName}
               mode="outlined"
@@ -175,7 +177,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
               onSubmitEditing={firstRun ? () => { void handleCreate(); } : undefined}
               style={styles.input}
               left={<TextInput.Icon icon="account-group" />}
-              placeholder={firstRun ? "e.g., Goa trip, Flat 4B" : "e.g., Weekend Trip, Roommates"}
+              placeholder={firstRun ? FIRST_RUN_COPY.groupNamePlaceholder : "e.g., Weekend Trip, Roommates"}
               testID={firstRun ? "first-run-group-name-input" : undefined}
             />
 
@@ -243,7 +245,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
               loading={loading}
               style={styles.createButton}
               contentStyle={firstRun ? styles.firstRunButtonContent : undefined}
-              icon={firstRun ? "arrow-right" : "account-plus"}
+              icon={firstRun ? undefined : "account-plus"}
               testID={
                 firstRun
                   ? "create-group-and-add-expense"
@@ -288,8 +290,16 @@ const styles = StyleSheet.create({
   header: {
     elevation: 0,
   },
-  firstRunHeaderSpacer: {
-    flex: 1,
+  firstRunHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    minHeight: 44,
+  },
+  firstRunSkipButton: {
+    marginRight: -8,
   },
   skipButtonContent: {
     minHeight: 44,
@@ -304,12 +314,14 @@ const styles = StyleSheet.create({
     padding: 20,
     paddingBottom: 32,
   },
+  firstRunScrollContent: {
+    paddingTop: 4,
+  },
   firstRunIntro: {
     marginBottom: 20,
   },
   stepLabel: {
     fontWeight: "600",
-    marginBottom: 6,
   },
   firstRunTitle: {
     fontWeight: "700",

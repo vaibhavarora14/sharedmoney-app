@@ -7,6 +7,7 @@ import {
   firstRunOnboardingSeenKey,
   firstRunOnboardingShownProperties,
   firstRunOnboardingSkippedProperties,
+  firstRunStep2GroupLabel,
   isDevForceFirstRunEnabled,
   isFirstRunOnboardingSeenValue,
   readFirstRunOpen,
@@ -234,11 +235,25 @@ Deno.test("analytics property builders contain only safe enums/booleans and no P
 });
 
 Deno.test("first-run copy and suggestions are short and defined", () => {
+  assertEquals(FIRST_RUN_COPY.step1Label, "Step 1 of 2");
   assertEquals(FIRST_RUN_COPY.title, "Start with one group");
   assertEquals(
     FIRST_RUN_COPY.subtitle,
     "Name it, then add the first expense. Takes a minute.",
   );
+  assertEquals(FIRST_RUN_COPY.groupNameLabel, "Group name");
+  assertEquals(FIRST_RUN_COPY.groupNamePlaceholder, "Goa trip");
+  assertEquals(FIRST_RUN_COPY.ctaLabel, "Create and add expense");
   assertEquals(FIRST_RUN_COPY.skipLabel, "Skip for now");
+  assertEquals(FIRST_RUN_COPY.step2Label, "Step 2 of 2");
+  assertEquals(FIRST_RUN_COPY.step2Title, "Add your first expense");
+  assertEquals(
+    FIRST_RUN_COPY.soloSplitHint,
+    "Just you for now. You can invite people after saving.",
+  );
+  assertEquals(firstRunStep2GroupLabel("Goa trip"), "in Goa trip");
+  assertEquals(firstRunStep2GroupLabel("  Flat 4B  "), "in Flat 4B");
+  assertEquals(firstRunStep2GroupLabel(""), null);
+  assertEquals(firstRunStep2GroupLabel(null), null);
   assertEquals(FIRST_RUN_GROUP_SUGGESTIONS.length > 0, true);
 });

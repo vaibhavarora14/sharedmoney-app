@@ -10,10 +10,19 @@ export const FIRST_RUN_COPY = {
   step1Label: "Step 1 of 2",
   title: "Start with one group",
   subtitle: "Name it, then add the first expense. Takes a minute.",
-  ctaLabel: "Create & add expense",
+  groupNameLabel: "Group name",
+  groupNamePlaceholder: "Goa trip",
+  ctaLabel: "Create and add expense",
   skipLabel: "Skip for now",
-  step2Hint: "Step 2 of 2 · Add your first expense",
+  step2Label: "Step 2 of 2",
+  step2Title: "Add your first expense",
+  soloSplitHint: "Just you for now. You can invite people after saving.",
 } as const;
+
+export function firstRunStep2GroupLabel(groupName?: string | null): string | null {
+  const trimmed = groupName?.trim();
+  return trimmed ? `in ${trimmed}` : null;
+}
 
 export const FIRST_RUN_GROUP_SUGGESTIONS = [
   "Trip",

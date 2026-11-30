@@ -2308,6 +2308,7 @@ function AppContent() {
                 defaultCurrency={transactionFormDefaultCurrency}
                 defaultSplitAmong={transactionFormDefaultSplitAmong}
                 groupId={selectedGroup.id}
+                groupName={selectedGroup.name}
                 onSkipFirstRun={
                   firstRunPhase === "expense" ? handleFirstRunSkipExpense : undefined
                 }
