@@ -145,7 +145,7 @@ SharedMoney/
 │   ├── hooks/            # React hooks
 │   └── utils/            # Utilities
 ├── web/                  # Landing page (Vite/React)
-├── docs/                 # Hosted static pages
+├── docs/                 # Internal documentation (legal pages live in web/public/)
 └── .github/workflows/    # CI/CD workflows
 ```
 
