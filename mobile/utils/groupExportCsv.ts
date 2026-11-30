@@ -216,13 +216,40 @@ export function buildGroupCsvDocument(input: {
   return buildGroupCsv({ members, rows });
 }
 
+/** 60 code points is at most 240 bytes, under the 255 a file name may use. */
+const MAX_BASENAME_LENGTH = 60;
+
+/** Code points of emoji, their modifiers, and emoji-like symbols. */
+const EMOJI_RANGES = [
+  [0x20e3, 0x20e3],
+  [0x2300, 0x23ff],
+  [0x2600, 0x27bf],
+  [0x2b00, 0x2bff],
+  [0xfe0e, 0xfe0f],
+  [0x1f000, 0x1fbff],
+  [0xe0000, 0xe007f],
+];
+const ZERO_WIDTH_JOINER = 0x200d;
+
+/** A joiner goes only when it follows an emoji, since Indic text uses it too. */
+function replaceEmoji(text: string): string {
+  let inEmoji = false;
+  return Array.from(text, (char) => {
+    const code = char.codePointAt(0) ?? 0;
+    inEmoji = EMOJI_RANGES.some(([first, last]) => code >= first && code <= last)
+      || (inEmoji && code === ZERO_WIDTH_JOINER);
+    return inEmoji ? "-" : char;
+  }).join("");
+}
+
+/** Shared by CSV and PDF. `#` and `%` go as well because the name ends up in a file uri. */
 export function groupExportBasename(groupName: string): string {
-  const cleaned = groupName
-    .trim()
-    .replace(/[\\/:*?"<>|\s]+/g, "-")
+  const cleaned = replaceEmoji(groupName)
+    .replace(/[\\/:*?"<>|#%\s\u0000-\u001F\u007F]+/g, "-")
     .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-  return cleaned || "Group";
+    .replace(/^[-.]+/, "");
+  const capped = Array.from(cleaned).slice(0, MAX_BASENAME_LENGTH).join("").replace(/[-.]+$/, "");
+  return capped || "SharedMoney-export";
 }
 
 export function groupExportFilename(groupName: string, kind: "csv" | "pdf"): string {
