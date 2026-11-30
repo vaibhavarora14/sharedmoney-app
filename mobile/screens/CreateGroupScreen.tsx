@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
     Alert,
     BackHandler,
@@ -28,10 +28,11 @@ interface CreateGroupScreenProps {
     description?: string;
   }) => Promise<void>;
   onDismiss: () => void;
-  /** First-run onboarding step 1: focused group name + Skip for now. */
+  /**
+   * First-run onboarding step 1: focused group name + Skip for now. Renders
+   * inline as a root screen instead of a Modal.
+   */
   firstRun?: boolean;
-  /** Render inline as a root screen (used by first-run onboarding) instead of a Modal. */
-  presentation?: "modal" | "screen";
 }
 
 export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
@@ -39,7 +40,6 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
   onCreateGroup,
   onDismiss,
   firstRun = false,
-  presentation = "modal",
 }) => {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -48,21 +48,21 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
   const theme = useTheme();
   const { signOut } = useAuth();
 
-  const handleDismiss = useCallback(() => {
-    if (loading) return;
+  const handleDismiss = () => {
     setName("");
     setDescription("");
     onDismiss();
-  }, [loading, onDismiss]);
+  };
 
+  // The Modal gets hardware Back from onRequestClose; the inline screen does not.
   useEffect(() => {
-    if (!visible || presentation !== "screen") return;
+    if (!visible || !firstRun) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       handleDismiss();
       return true;
     });
     return () => subscription.remove();
-  }, [visible, presentation, handleDismiss]);
+  });
 
   const handleCreate = async () => {
     // Validation
@@ -89,7 +89,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
     }
   };
 
-  if (!visible && presentation === "screen") {
+  if (firstRun && !visible) {
     return null;
   }
 
@@ -97,7 +97,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
     <View style={[styles.rootContainer, { backgroundColor: theme.colors.background }]}>
       <SafeAreaView
         style={styles.container}
-        edges={presentation === "screen" ? ["top", "bottom", "left", "right"] : ["top", "left", "right"]}
+        edges={firstRun ? ["top", "bottom", "left", "right"] : ["top", "left", "right"]}
       >
         {firstRun ? (
           <Appbar.Header
@@ -108,7 +108,6 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
               mode="text"
               compact
               onPress={handleDismiss}
-              disabled={loading}
               testID="first-run-skip-group"
               contentStyle={styles.skipButtonContent}
             >
@@ -172,7 +171,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
               mode="outlined"
               disabled={loading}
               autoFocus={firstRun}
-              returnKeyType={firstRun ? "done" : "default"}
+              returnKeyType={firstRun ? "done" : undefined}
               onSubmitEditing={firstRun ? () => { void handleCreate(); } : undefined}
               style={styles.input}
               left={<TextInput.Icon icon="account-group" />}
@@ -259,7 +258,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
     </View>
   );
 
-  if (presentation === "screen") {
+  if (firstRun) {
     return content;
   }
 

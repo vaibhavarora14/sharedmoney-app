@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1";
+import { assertEquals, assertRejects } from "jsr:@std/assert@1";
 import {
   FIRST_RUN_COPY,
   FIRST_RUN_GROUP_SUGGESTIONS,
@@ -9,7 +9,9 @@ import {
   firstRunOnboardingSkippedProperties,
   isDevForceFirstRunEnabled,
   isFirstRunOnboardingSeenValue,
+  readFirstRunOpen,
   shouldStartFirstRunOnboarding,
+  watchFirstRunCheck,
 } from "./firstRunOnboarding.ts";
 
 function baseEligibleInput(
@@ -17,7 +19,7 @@ function baseEligibleInput(
 ): FirstRunEligibilityInput {
   return {
     forceDevOverride: false,
-    userId: "user-123",
+    phase: "open",
     authLoading: false,
     profileLoading: false,
     profileError: false,
@@ -28,168 +30,133 @@ function baseEligibleInput(
     hasSelectedGroup: false,
     hasBillSplitToken: false,
     groupsLoaded: true,
-    groupsLoading: false,
     groupsFetching: false,
-    groupsError: false,
     groupCount: 0,
-    initialUrlProcessed: true,
-    hasPendingInviteLink: false,
-    hasPendingGroupLink: false,
-    hasPendingProfileLink: false,
-    hasPendingGuestUpgrade: false,
-    hasConsumedInviteThisSession: false,
-    alreadyShownForUser: false,
     ...overrides,
   };
 }
 
+function starts(overrides: Partial<FirstRunEligibilityInput>): boolean {
+  return shouldStartFirstRunOnboarding(baseEligibleInput(overrides));
+}
+
+const USER = "user-123";
+const PENDING_KEYS = ["pending_invite_token", "pending_group_deep_link"];
+
+function readOpen(
+  stored: Record<string, string>,
+  overrides: Partial<Parameters<typeof readFirstRunOpen>[0]> = {},
+): Promise<boolean> {
+  return readFirstRunOpen({
+    userId: USER,
+    getItem: (key) => Promise.resolve(stored[key] ?? null),
+    pendingLinkKeys: PENDING_KEYS,
+    hasPendingGuestUpgrade: () => Promise.resolve(false),
+    ...overrides,
+  });
+}
+
 Deno.test("eligible new user with zero groups starts first-run onboarding", () => {
-  assertEquals(shouldStartFirstRunOnboarding(baseEligibleInput()), true);
+  assertEquals(starts({}), true);
 });
 
 Deno.test("does not trigger while auth, profile, or groups are loading or errored", () => {
+  assertEquals(starts({ authLoading: true }), false);
+  assertEquals(starts({ profileLoading: true }), false);
+  assertEquals(starts({ profileError: true }), false);
+  assertEquals(starts({ hasProfile: false }), false);
+  // A failed, paused, or first-loading groups query is not a success.
+  assertEquals(starts({ groupsLoaded: false }), false);
+  assertEquals(starts({ groupsFetching: true }), false);
+});
+
+Deno.test("waits for terms, guest name, and the storage answer", () => {
+  assertEquals(starts({ needsTerms: true }), false);
+  assertEquals(starts({ guestNameMissing: true }), false);
+  assertEquals(starts({ phase: null }), false);
+});
+
+Deno.test("existing users and finished or running flows never start again", () => {
+  assertEquals(starts({ groupCount: 1 }), false);
+  assertEquals(starts({ phase: "closed" }), false);
+  assertEquals(starts({ phase: "group" }), false);
+  assertEquals(starts({ phase: "expense" }), false);
+});
+
+Deno.test("only triggers from Home (groups) route without a selected group or bill", () => {
+  assertEquals(starts({ route: "profile" }), false);
+  assertEquals(starts({ route: "settlements" }), false);
+  assertEquals(starts({ hasSelectedGroup: true }), false);
+  assertEquals(starts({ hasBillSplitToken: true }), false);
+});
+
+Deno.test("dev force override bypasses group count but respects onboarding and links", () => {
+  const forced = { forceDevOverride: true };
+  assertEquals(starts({ ...forced, groupCount: 4, groupsLoaded: false }), true);
+  assertEquals(starts({ ...forced, needsTerms: true }), false);
+  assertEquals(starts({ ...forced, phase: "closed" }), false);
+});
+
+Deno.test("storage opens the flow for a user with no flag and no saved links", async () => {
+  assertEquals(await readOpen({}), true);
+});
+
+Deno.test("storage closes the flow for a seen user, only for that user", async () => {
+  assertEquals(await readOpen({ [firstRunOnboardingSeenKey(USER)]: "1" }), false);
+  assertEquals(await readOpen({ [firstRunOnboardingSeenKey("someone-else")]: "1" }), true);
+});
+
+Deno.test("a saved link or a waiting guest merge closes the flow", async () => {
+  for (const key of PENDING_KEYS) {
+    assertEquals(await readOpen({ [key]: "value" }), false);
+  }
   assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ userId: null })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ authLoading: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ profileLoading: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ profileError: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasProfile: false })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ groupsLoaded: false })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ groupsLoading: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ groupsFetching: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ groupsError: true })),
+    await readOpen({}, { hasPendingGuestUpgrade: () => Promise.resolve(true) }),
     false,
   );
 });
 
-Deno.test("waits for terms, guest name, initial URL, and AsyncStorage flag", () => {
+Deno.test("dev override ignores the seen flag but not a saved link", async () => {
+  const seen = { [firstRunOnboardingSeenKey(USER)]: "1" };
+  assertEquals(await readOpen(seen, { ignoreSeen: true }), true);
   assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ needsTerms: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ guestNameMissing: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ initialUrlProcessed: false })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ alreadyShownForUser: null })),
+    await readOpen({ ...seen, [PENDING_KEYS[0]]: "value" }, { ignoreSeen: true }),
     false,
   );
 });
 
-Deno.test("existing users and already-shown users never see first-run onboarding", () => {
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ groupCount: 1 })),
-    false,
+Deno.test("unreadable storage rejects instead of looking like a new user", async () => {
+  await assertRejects(() =>
+    readOpen({}, { getItem: () => Promise.reject(new Error("storage down")) })
   );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ alreadyShownForUser: true })),
-    false,
+  await assertRejects(() =>
+    readOpen({}, { hasPendingGuestUpgrade: () => Promise.reject(new Error("storage down")) })
   );
 });
 
-Deno.test("pending invite, group, profile, bill split, or guest merge blocks onboarding", () => {
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasPendingInviteLink: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasPendingGroupLink: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasPendingProfileLink: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasBillSplitToken: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasPendingGuestUpgrade: true })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(
-      baseEligibleInput({ hasConsumedInviteThisSession: true }),
-    ),
-    false,
-  );
+Deno.test("the check reports the storage answer once", async () => {
+  const results: boolean[] = [];
+  watchFirstRunCheck(Promise.resolve(true), (open) => results.push(open), 5);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assertEquals(results, [true]);
 });
 
-Deno.test("only triggers from Home (groups) route without a selected group", () => {
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ route: "profile" })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ route: "settlements" })),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(baseEligibleInput({ hasSelectedGroup: true })),
-    false,
-  );
+Deno.test("the check falls through to Home on error, on no answer, and when it cannot start", async () => {
+  const results: boolean[] = [];
+  const record = (open: boolean) => results.push(open);
+  watchFirstRunCheck(Promise.reject(new Error("storage down")), record, 5);
+  watchFirstRunCheck(new Promise<boolean>(() => {}), record, 5);
+  watchFirstRunCheck(null, record, 5);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assertEquals(results, [false, false, false]);
 });
 
-Deno.test("dev force override bypasses group count and seen flag but respects onboarding and deep links", () => {
-  assertEquals(
-    shouldStartFirstRunOnboarding(
-      baseEligibleInput({
-        forceDevOverride: true,
-        groupCount: 4,
-        alreadyShownForUser: true,
-        groupsLoaded: false,
-      }),
-    ),
-    true,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(
-      baseEligibleInput({
-        forceDevOverride: true,
-        needsTerms: true,
-      }),
-    ),
-    false,
-  );
-  assertEquals(
-    shouldStartFirstRunOnboarding(
-      baseEligibleInput({
-        forceDevOverride: true,
-        hasPendingInviteLink: true,
-      }),
-    ),
-    false,
-  );
+Deno.test("a cancelled check never reports", async () => {
+  const results: boolean[] = [];
+  const cancel = watchFirstRunCheck(Promise.resolve(true), (open) => results.push(open), 5);
+  cancel();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assertEquals(results, []);
 });
 
 Deno.test("isDevForceFirstRunEnabled only honors env var when __DEV__ is true", () => {

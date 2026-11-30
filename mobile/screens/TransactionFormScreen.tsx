@@ -99,10 +99,11 @@ interface TransactionFormScreenProps {
    * When omitted, a local SplitBillScreen modal is used.
    */
   onOpenOneTimeSplit?: (draft: SplitBillDraft) => void;
-  /** First-run onboarding step 2: shows a clear Skip action and step hint. */
-  firstRun?: boolean;
-  /** Called when the user taps "Skip for now" during first-run onboarding. */
-  onSkipFirstRun?: () => void;
+  /**
+   * First-run onboarding step 2: shows a Skip action and step hint. Called when
+   * the user leaves without saving. A save still ends in onDismiss.
+   */
+  onSkipFirstRun?: (via: "skip" | "back") => void;
 }
 
 const CATEGORY_OPTIONS = [
@@ -137,7 +138,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   defaultSplitAmong,
   groupId,
   onOpenOneTimeSplit,
-  firstRun = false,
   onSkipFirstRun,
 }) => {
   const effectiveDefaultCurrency = defaultCurrency || getDefaultCurrency();
@@ -893,6 +893,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     }
   }, [showCurrencyPicker]);
 
+  const handleBack = useCallback(() => {
+    if (onSkipFirstRun) {
+      onSkipFirstRun("back");
+    } else {
+      onDismiss();
+    }
+  }, [onDismiss, onSkipFirstRun]);
+
   const handleHardwareBack = useCallback(() => {
     if (showCurrencyPicker) {
       setShowCurrencyPicker(false);
@@ -913,9 +921,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setShowDatePicker(false);
       return true;
     }
-    onDismiss();
+    handleBack();
     return true;
-  }, [onDismiss, showCurrencyPicker, showPaidByPicker, showCategoryPicker, showDatePicker]);
+  }, [handleBack, showCurrencyPicker, showPaidByPicker, showCategoryPicker, showDatePicker]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", handleHardwareBack);
@@ -969,7 +977,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         <IconButton
           icon="arrow-left"
           iconColor={theme.colors.onSurface}
-          onPress={onDismiss}
+          onPress={handleBack}
           accessibilityLabel="Navigate back"
           testID="transaction-form-back-button"
         />
@@ -977,11 +985,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           title={transaction ? "Edit Expense" : "Add Expense"}
           titleStyle={{ fontWeight: "600" }}
         />
-        {firstRun && !transaction ? (
+        {onSkipFirstRun ? (
           <Button
             mode="text"
             compact
-            onPress={onSkipFirstRun ?? onDismiss}
+            onPress={() => onSkipFirstRun("skip")}
             disabled={loading}
             testID="first-run-skip-expense"
             contentStyle={styles.firstRunSkipContent}
@@ -1011,7 +1019,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {firstRun && !transaction ? (
+          {onSkipFirstRun ? (
             <Text
               variant="labelMedium"
               testID="first-run-expense-step-hint"
