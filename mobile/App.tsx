@@ -205,6 +205,7 @@ import {
   captureScreenView,
   initializePostHog,
 } from "./utils/posthogAnalytics";
+import { isExpectedAuthErrorEvent } from "./utils/expectedAuthErrors";
 import { enableSpeedInsights } from "./utils/speedInsights";
 import { dismissWebAuthShell } from "./utils/webAuthShell";
 import { dismissWebJoinShell } from "./utils/webJoinShell";
@@ -2155,6 +2156,8 @@ if (!process.env.EXPO_PUBLIC_SENTRY_DSN) {
     tracePropagationTargets: resolveSentryTracePropagationTargets(),
     // Keep URLs; strip Authorization / tokens from span + breadcrumb payloads.
     beforeSend(event) {
+      // supabaseIntegration can capture auth errors before our call sites see them.
+      if (isExpectedAuthErrorEvent(event)) return null;
       return scrubSentryErrorEvent(event);
     },
     beforeSendTransaction(event) {
