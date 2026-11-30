@@ -42,7 +42,7 @@ Once started, local endpoints will be available:
 - **API URL**: `http://127.0.0.1:54321`
 - **Database URL**: `postgresql://postgres:postgres@127.0.0.1:54322/postgres`
 - **Studio Dashboard**: `http://127.0.0.1:54323`
-- **Inbucket Local Mailbox**: `http://127.0.0.1:54324`
+- **Mailpit Local Mailbox**: `http://127.0.0.1:54324`
 
 ### 3. Reset and Seed Database
 
