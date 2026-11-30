@@ -314,9 +314,6 @@ function harnessWithFormer(loading = false) {
     skeleton() {
       return load(path.join(__dirname, "../screens/GroupsListScreen.tsx")).GroupsHomeSkeleton();
     },
-    skeletonRows() {
-      return load(path.join(__dirname, "../screens/GroupsListScreen.tsx")).GroupsHomeSkeletonRows();
-    },
     setFormerExpanded(expanded) {
       // showCreateGroup, quickSettleOpen, quickSettleSource, showSplitBill,
       // splitBillToken, recentBills, formerGroupsExpanded

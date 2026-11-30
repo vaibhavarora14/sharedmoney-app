@@ -1,7 +1,7 @@
 const SECRET_TOKEN = /[a-f0-9]{64}/i;
 
 /** Invite links and guest bill links are 64-hex bearer secrets. */
-export function redactSecretTokens(value: string): string {
+function redactSecretTokens(value: string): string {
   return value.replace(/[a-f0-9]{64}/gi, ":token");
 }
 

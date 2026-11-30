@@ -58,9 +58,7 @@ export function buildUpiPayNote(groupName: string): string {
   const group = groupName.trim() || "group";
   const prefix = "SharedMoney · ";
   const budget = UPI_NOTE_MAX_LENGTH - prefix.length;
-  if (budget <= 0) return "SharedMoney".slice(0, UPI_NOTE_MAX_LENGTH);
   if (group.length <= budget) return `${prefix}${group}`;
-  if (budget <= 1) return `${prefix}${group.slice(0, budget)}`;
   return `${prefix}${group.slice(0, Math.max(0, budget - 3))}...`;
 }
 
@@ -72,7 +70,7 @@ export type UpiPayUriInput = {
 };
 
 /** Shared query string for `upi://` and per-app pay deep links. */
-export function buildUpiPayQuery(input: UpiPayUriInput): string {
+function buildUpiPayQuery(input: UpiPayUriInput): string {
   const vpa = normalizeUpiId(input.vpa);
   if (!vpa) {
     throw new Error(UPI_ID_FORMAT_ERROR);
