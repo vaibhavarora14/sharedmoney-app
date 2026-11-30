@@ -13,6 +13,7 @@ import {
     TextInput as RNTextInput,
     ScrollView,
     StyleSheet,
+    type TextInputInstance,
     TouchableOpacity,
     View,
 } from "react-native";
@@ -138,7 +139,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const theme = useTheme();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
-  const amountInputRef = useRef<RNTextInput>(null);
+  const amountInputRef = useRef<TextInputInstance>(null);
   const didDefaultSplitRef = useRef(false);
   const isGlobalAddExpense = !groupId && !transaction;
 

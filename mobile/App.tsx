@@ -14,7 +14,6 @@ import React, { useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import {
   AppState,
-  InteractionManager,
   Platform,
   LogBox,
   Text as RNText,
@@ -49,6 +48,7 @@ import {
   WEB_MAX_WIDTH,
 } from "./constants/layout";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { scheduleIdleTask } from "./hooks/useDeferUntilIdle";
 import {
   ThemePreferenceProvider,
   useThemePreference,
@@ -436,10 +436,9 @@ function AppContent() {
     }
     // Wait for groups request to finish (or warm cache) before all-balances.
     if (homeGroupsLoading && homeGroups.length === 0) return;
-    const task = InteractionManager.runAfterInteractions(() => {
+    return scheduleIdleTask(() => {
       setHomeBalancesEnabled(true);
     });
-    return () => task.cancel();
   }, [session?.user?.id, homeGroupsLoading, homeGroups.length, currentRoute]);
   const peopleSettlements = usePeopleSettlements({
     enabled: homeBalancesEnabled || currentRoute === "settlements",

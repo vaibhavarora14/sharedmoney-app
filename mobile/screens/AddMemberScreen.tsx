@@ -7,6 +7,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   View,
   type LayoutChangeEvent,
@@ -122,7 +123,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
   );
   const [followerGap, setFollowerGap] = useState<FollowerGap | null>(null);
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollOffset = useRef(0);
   const lockedScrollOffset = useRef(0);
   const layoutEpoch = useRef(0);
