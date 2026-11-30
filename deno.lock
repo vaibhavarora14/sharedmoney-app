@@ -86,11 +86,8 @@
     "packageJson": {
       "dependencies": [
         "npm:@electric-sql/pglite@~0.3.14",
-        "npm:imagemin-pngquant@10",
-        "npm:imagemin@^9.0.1",
         "npm:patch-package@^8.0.1",
         "npm:postinstall-postinstall@^2.1.0",
-        "npm:sharp@~0.35.4",
         "npm:supabase@^2.117.0"
       ],
       "overrides": {
