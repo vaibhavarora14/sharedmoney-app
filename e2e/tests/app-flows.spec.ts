@@ -49,9 +49,16 @@ test("groups: create a group from the home list", async ({ page }) => {
   await page.getByTestId("create-group-and-add-people").click();
   const res = await created;
   expect(res.status(), await res.text()).toBeLessThan(300);
-  await dump(page, "after create group");
-  await page.goto("/app");
+  // Create lands on the new group's "Add people" step.
   await expect(page.getByText(name).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Add people").first()).toBeVisible();
+  // Back on Home, a new group with no balance sits in the collapsed
+  // "Settled, N groups" fold; open it and find the group.
+  await page.goto("/app");
+  await expect(page.getByText("Summer Vacation 2024").first()).toBeVisible({ timeout: 30_000 });
+  const fold = page.getByLabel(/^Settled, \d+ groups?$/);
+  if (await fold.count()) await fold.first().click();
+  await expect(page.getByText(name).first()).toBeVisible({ timeout: 15_000 });
 });
 
 test("expense: add an expense in a group", async ({ page }, testInfo) => {
