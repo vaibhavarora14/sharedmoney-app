@@ -29,7 +29,16 @@ fi
 # Containers the tests do not need. Keep db, auth (gotrue), rest, kong and edge runtime.
 EXCLUDE="${SUPABASE_EXCLUDE:-studio,imgproxy,vector,logflare,supavisor,postgres-meta,realtime,mailpit}"
 
-supabase start -x "$EXCLUDE"
+# The db container sometimes fails to bind 54322 on a fresh runner
+# ("address already in use"); clean up and retry rather than going red.
+for attempt in 1 2 3; do
+  if supabase start -x "$EXCLUDE"; then break; fi
+  if [ "$attempt" = 3 ]; then echo "supabase start failed 3 times" >&2; exit 1; fi
+  echo "::warning::supabase start failed (attempt $attempt); retrying"
+  (sudo ss -ltnp 2>/dev/null || true) | grep -E ':5432[0-9]' || true
+  supabase stop --no-backup || true
+  sleep $((attempt * 10))
+done
 supabase status -o env \
   | grep -E '^(API_URL|ANON_KEY|SERVICE_ROLE_KEY|DB_URL)=' \
   | sed 's/"//g' > "${RUNNER_TEMP:-/tmp}/supabase-local.env"
