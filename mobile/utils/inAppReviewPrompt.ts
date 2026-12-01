@@ -2,9 +2,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import {
   maybeRequestInAppReviewAfterExpense as maybeRequestInAppReviewAfterExpenseLogic,
+  maybeRequestInAppReviewAfterSettlement as maybeRequestInAppReviewAfterSettlementLogic,
   requestNativeStoreReview as requestNativeStoreReviewLogic,
   type InAppReviewPromptDependencies,
+  type MaybeRequestInAppReviewAfterSettlementInput,
   type MaybeRequestInAppReviewInput,
+  type ReviewPromptTrigger,
   type StoreReviewModule,
 } from "./inAppReviewPromptLogic";
 import { loadStoreReview } from "./loadStoreReview";
@@ -13,7 +16,9 @@ import { ANALYTICS_EVENTS } from "./posthogEvents";
 
 export type {
   InAppReviewPromptDependencies,
+  MaybeRequestInAppReviewAfterSettlementInput,
   MaybeRequestInAppReviewInput,
+  ReviewPromptTrigger,
   StoreReviewModule,
 } from "./inAppReviewPromptLogic";
 
@@ -50,6 +55,21 @@ export async function maybeRequestInAppReviewAfterExpense(
   deps: Partial<InAppReviewPromptDependencies> = {},
 ): Promise<void> {
   return maybeRequestInAppReviewAfterExpenseLogic(
+    input,
+    defaultDependencies(deps),
+  );
+}
+
+/**
+ * App entry point after a successful settlement create. Uses AsyncStorage +
+ * expo-store-review with safe no-ops for guests, on web, and when the native
+ * module is missing.
+ */
+export async function maybeRequestInAppReviewAfterSettlement(
+  input: MaybeRequestInAppReviewAfterSettlementInput,
+  deps: Partial<InAppReviewPromptDependencies> = {},
+): Promise<void> {
+  return maybeRequestInAppReviewAfterSettlementLogic(
     input,
     defaultDependencies(deps),
   );
