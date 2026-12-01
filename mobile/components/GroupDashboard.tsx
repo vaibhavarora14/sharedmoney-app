@@ -7,6 +7,7 @@ import {
   useTheme
 } from "react-native-paper";
 import { DenseListCard } from "./DenseListCard";
+import { CountUpText, FirstExpenseCard } from "./FirstExpenseMoment";
 import { PersonAvatar } from "./PersonAvatar";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import {
@@ -18,6 +19,12 @@ import { resolveGroupDashboardSlots } from "../utils/groupDashboardReservation";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { Balance, GroupStatsResponse, Participant } from "../types";
 import { useCurrencyPreferences } from "../hooks/useCurrencyPreferences";
+import { useReduceMotion } from "../hooks/useReduceMotion";
+import {
+  FIRST_EXPENSE_SQUARE_BODY,
+  firstExpenseCardTitle,
+  firstExpenseCardVariant,
+} from "../utils/firstExpenseMoment";
 import { getDefaultCurrency } from "../utils/currency";
 import {
   collectCurrencies,
@@ -99,6 +106,11 @@ interface GroupDashboardProps {
   participants?: Participant[];
   /** Synchronous fallback when effective cached currency settings are absent. */
   unifyBalances?: boolean;
+  /**
+   * True once the viewer's first expense in this group lands (see
+   * `observeFirstExpense`). Plays the count-up + card moment once.
+   */
+  celebrateFirstExpense?: boolean;
 }
 
 function presenceForBalance(
@@ -138,6 +150,7 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
   hasNonZeroBalance = false,
   participants = [],
   unifyBalances: groupUnifyBalances,
+  celebrateFirstExpense = false,
 }) => {
   const theme = useTheme();
   const {
@@ -157,6 +170,9 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
       : groupUnifyBalances,
   }));
   const dashboardLoading = loading;
+  // Read on mount so the preference is known before the first-expense moment plays.
+  const reduceMotion = useReduceMotion();
+  const [momentDismissed, setMomentDismissed] = useState(false);
 
   const usedCurrencies = useMemo(
     () => collectCurrencies([...balances, ...currenciesFromGroupStats(groupStats)]),
@@ -245,6 +261,13 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
   ]);
 
   const settlementRows = position.kind === "ready" ? position.rows : [];
+  const momentReady = celebrateFirstExpense && !dashboardLoading && !balanceError
+    && Boolean(currentUserId) && position.kind === "ready";
+  const showMomentCard = momentReady && !momentDismissed;
+  const momentVariant = firstExpenseCardVariant(
+    position.kind === "ready" ? position.label : null,
+    settlementRows.length,
+  );
 
 
   const formatSignedBalance = (amount: number, currency: string) => {
@@ -550,7 +573,9 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
               },
             ]}
           >
-            {position.numberText}
+            {momentReady ? (
+              <CountUpText text={position.numberText} play reduceMotion={reduceMotion} />
+            ) : position.numberText}
           </Text>
         ) : null}
         {position.showUnifyLine ? (
@@ -589,7 +614,25 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
         ) : null}
       </View>
 
-      {settleListOpen && settlementRows.length > 0 ? (
+      {showMomentCard ? (
+        <FirstExpenseCard
+          title={firstExpenseCardTitle(momentVariant)}
+          reduceMotion={reduceMotion}
+          onDismiss={() => setMomentDismissed(true)}
+        >
+          {momentVariant === "square" ? (
+            <DenseListCard testID="first-expense-square">
+              <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                {FIRST_EXPENSE_SQUARE_BODY}
+              </Text>
+            </DenseListCard>
+          ) : (
+            <View style={styles.settlementList} testID="group-settlement-rows">
+              {renderSettlementRows()}
+            </View>
+          )}
+        </FirstExpenseCard>
+      ) : settleListOpen && settlementRows.length > 0 ? (
         <View style={styles.settlementList} testID="group-settlement-rows">
           {renderSettlementRows()}
         </View>
@@ -631,6 +674,8 @@ const styles = StyleSheet.create({
     lineHeight: 48,
     fontWeight: "700",
     letterSpacing: -0.8,
+    // Tabular figures keep digits from jittering during the count-up.
+    fontVariant: ["tabular-nums"],
   },
   numberPlaceholder: {
     width: 148,

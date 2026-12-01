@@ -31,6 +31,9 @@ function components(preferences = {}, theme = { colors: {} }, dimensions = { wid
       if (id === "./Skeleton") return { Skeleton: "Skeleton", SkeletonGroup: "SkeletonGroup" };
       if (id === "@expo/vector-icons/MaterialCommunityIcons") return "Icon";
       if (id === "../hooks/useCurrencyPreferences") return { useCurrencyPreferences: () => ({ rateBook: {}, ...preferences }) };
+      // Native boundaries for the first-expense moment (haptics + reduce-motion preference).
+      if (id === "../utils/haptics") return { lightImpact() {}, successFeedback() {} };
+      if (id === "../hooks/useReduceMotion") return { useReduceMotion: () => false };
       if (["./UnifiedBalanceHero", "./UnifyPromptCard"].includes(id)) return { [id.slice(2)]: id.slice(2) };
       if (id.startsWith(".")) {
         const resolved = path.resolve(path.dirname(filename), id);

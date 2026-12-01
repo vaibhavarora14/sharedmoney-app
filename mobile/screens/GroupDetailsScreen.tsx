@@ -162,6 +162,10 @@ import {
   type LedgerItem,
 } from "../utils/transactionsLedger";
 import { TransactionSearchField } from "../components/TransactionSearchField";
+import {
+  INITIAL_FIRST_EXPENSE_TRACKER,
+  observeFirstExpense,
+} from "../utils/firstExpenseMoment";
 import { groupByLedgerDateSection } from "../utils/ledgerDateSections";
 import { resolveExpensePayers } from "../utils/expensePayers";
 import { resolveLedgerParticipantName } from "../utils/ledgerNames";
@@ -408,6 +412,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     data: balancesData,
     hasData: balancesHasData,
     isLoading: balancesLoading,
+    isFetching: balancesFetching,
     error: balancesError,
     refetch: refetchBalances,
   } = useBalances(initialGroup.id);
@@ -787,6 +792,35 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const viewerUserId = session?.user?.id ?? null;
   const viewerParticipantId = participants.find((person) => person.user_id === viewerUserId)?.id ?? null;
   const searchEngaged = searchOpen || searchQuery.trim().length > 0 || searchFilter !== "all";
+
+  // First-expense moment: fires once when this group goes from zero expenses
+  // to the viewer's first one while the screen is open (not while the
+  // transaction form still covers it).
+  const firstExpenseTrackerRef = useRef(INITIAL_FIRST_EXPENSE_TRACKER);
+  const [celebrateFirstExpense, setCelebrateFirstExpense] = useState(false);
+  useEffect(() => {
+    if (!captureHardwareBack) return;
+    const result = observeFirstExpense(firstExpenseTrackerRef.current, {
+      ledgerReady: txFetched && !txLoading && !txError,
+      balancesReady: balancesHasData && !balancesFetching && !balancesError,
+      rows: transactions,
+      viewerUserId,
+      viewerParticipantId,
+    });
+    firstExpenseTrackerRef.current = result.tracker;
+    if (result.fire) setCelebrateFirstExpense(true);
+  }, [
+    balancesError,
+    balancesFetching,
+    balancesHasData,
+    captureHardwareBack,
+    transactions,
+    txError,
+    txFetched,
+    txLoading,
+    viewerParticipantId,
+    viewerUserId,
+  ]);
   const keyboard = useKeyboardOverlap(listMode === "transactions" && searchEngaged);
   const searchKeyboardInset = listMode === "transactions" && searchEngaged
     ? keyboard.frame.height
@@ -2696,6 +2730,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   void refetchBalances();
                 }}
                 onOpenCurrencySettings={() => setShowCurrencySettings(true)}
+                celebrateFirstExpense={celebrateFirstExpense}
               />
               </>
               )}
