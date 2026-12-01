@@ -1,0 +1,106 @@
+name: Supabase Local Stack
+
+# Report-only checks against a throwaway local Supabase stack on the runner.
+# Never links or touches the production project; no provider keys are set,
+# so no WhatsApp, SMS or email can be sent. Not a required check.
+
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+
+jobs:
+  db:
+    name: Local DB - migrations, pgTAP & RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.1.0  # exact pin; matches deploy-edge-functions.yml
+
+      - name: Start local stack (applies every migration + seed.sql)
+        run: scripts/ci/supabase-local-start.sh
+
+      - name: Re-apply migrations from scratch (db reset)
+        run: supabase db reset --local
+
+      - name: pgTAP suite (supabase/tests/database, incl. RLS policies)
+        run: supabase test db --local supabase/tests/database
+
+      - name: Schema lint (plpgsql_check, errors only)
+        run: supabase db lint --local --level error --fail-on error
+
+      - name: Migration drift (schema from migrations == local DB)
+        run: |
+          out="$(supabase db diff --local --schema public 2>/dev/null || true)"
+          if printf '%s' "$out" | grep -qiE '^(create|alter|drop) '; then
+            echo "::error::Local schema differs from migrations"; printf '%s\n' "$out"; exit 1
+          fi
+          echo "No drift between migrations and local schema."
+
+      - name: Stop stack
+        if: always()
+        run: supabase stop --no-backup || true
+
+  edge:
+    name: Local Edge Functions - API integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.1.0  # exact pin; matches deploy-edge-functions.yml
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Start local stack
+        run: scripts/ci/supabase-local-start.sh
+
+      - name: Serve edge functions locally (no provider keys)
+        run: |
+          # Empty env file: no WhatsApp / Resend / Expo push tokens, so nothing external can send.
+          : > "$RUNNER_TEMP/functions.env"
+          nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$SUPABASE_LOCAL_API_URL/functions/v1/groups" || true)
+            if [ "$code" != "000" ] && [ "$code" != "502" ] && [ "$code" != "503" ]; then echo "functions up ($code)"; exit 0; fi
+            sleep 3
+          done
+          echo "::error::edge functions did not come up"; tail -50 "$RUNNER_TEMP/functions.log"; exit 1
+
+      - name: API integration tests (seeded fake users only)
+        env:
+          SM_IT_API_URL: ${{ env.SUPABASE_LOCAL_API_URL }}
+          SM_IT_ANON_KEY: ${{ env.SUPABASE_LOCAL_ANON_KEY }}
+        run: deno test --allow-env --allow-net=127.0.0.1,localhost supabase/tests/integration/
+
+      - name: Edge runtime log (on failure)
+        if: failure()
+        run: tail -200 "$RUNNER_TEMP/functions.log" || true
+
+      - name: Stop stack
+        if: always()
+        run: supabase stop --no-backup || true
