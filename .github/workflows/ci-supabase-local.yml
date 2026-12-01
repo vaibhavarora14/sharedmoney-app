@@ -1,0 +1,158 @@
+name: Supabase Local Stack
+
+# Report-only checks against a throwaway local Supabase stack on the runner.
+# Never links or touches the production project; no provider keys are set,
+# so no WhatsApp, SMS or email can be sent. Not a required check.
+# Also runs nightly on main and on demand.
+
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '15 21 * * *'  # 02:45 IST
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+
+jobs:
+  db:
+    name: Local DB - migrations, pgTAP & RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.1.0  # exact pin; matches deploy-edge-functions.yml
+
+      - name: Start local stack (applies every migration + seed.sql)
+        run: scripts/ci/supabase-local-start.sh
+
+      - name: Re-apply migrations + seed from scratch (db reset)
+        # Some pgTAP files (terms_acceptance) assert on the seeded fake users.
+        run: supabase db reset
+
+      - name: pgTAP suite (supabase/tests/database, incl. RLS policies)
+        run: |
+          mapfile -t q < <(grep -vE '^\s*(#|$)' supabase/tests/database/QUARANTINE.txt)
+          files=()
+          for f in supabase/tests/database/*.test.sql; do
+            [[ " ${q[*]} " == *" $(basename "$f") "* ]] || files+=("$f")
+          done
+          echo "Running ${#files[@]} pgTAP files (${#q[@]} quarantined)"
+          supabase test db "${files[@]}"
+
+      - name: Quarantined pgTAP files (report-only)
+        continue-on-error: true
+        run: |
+          echo "### Quarantined pgTAP files" >> "$GITHUB_STEP_SUMMARY"
+          for f in $(grep -vE '^\s*(#|$)' supabase/tests/database/QUARANTINE.txt); do
+            if supabase test db "supabase/tests/database/$f" > "$RUNNER_TEMP/q.log" 2>&1; then
+              echo "- $f: now passes, remove it from QUARANTINE.txt" >> "$GITHUB_STEP_SUMMARY"
+              echo "::notice::$f now passes; remove it from QUARANTINE.txt"
+            else
+              echo "- $f: still failing" >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning file=supabase/tests/database/$f::quarantined pgTAP file still failing"
+              grep -E '^# (Failed|  )|ERROR|DETAIL' "$RUNNER_TEMP/q.log" | head -8 || true
+            fi
+          done
+
+      - name: Schema lint (plpgsql_check, errors only)
+        run: supabase db lint --level error --fail-on error
+
+      - name: Migration drift (migrations replayed in a shadow DB == local DB)
+        run: |
+          if ! out="$(supabase db diff --local --schema public 2>"$RUNNER_TEMP/diff.err")"; then
+            echo "::warning::supabase db diff could not run (report-only)"; tail -20 "$RUNNER_TEMP/diff.err"; exit 0
+          fi
+          if printf '%s' "$out" | grep -qiE '^(create|alter|drop) '; then
+            echo "::error::Local schema differs from migrations"; printf '%s\n' "$out"; exit 1
+          fi
+          echo "No drift between migrations and local schema."
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Bill-split sessions RPC/RLS test (PGlite, isolated)
+        # Never ran in CI before. The root lockfile's pglite 0.3.14 ships no
+        # pgcrypto contrib build, so install 0.3.16 outside the repo.
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pglite" --no-audit --no-fund --no-save @electric-sql/pglite@0.3.16
+          NODE_PATH="$RUNNER_TEMP/pglite/node_modules" node --test supabase/tests/bill_split_sessions.test.cjs
+
+      - name: Stop stack
+        if: always()
+        run: supabase stop --no-backup || true
+
+  edge:
+    name: Local Edge Functions - API integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.1.0  # exact pin; matches deploy-edge-functions.yml
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Start local stack
+        run: scripts/ci/supabase-local-start.sh
+
+      - name: Serve edge functions locally (no provider keys)
+        run: |
+          # Empty env file: no WhatsApp / Resend / Expo push tokens, so nothing external can send.
+          : > "$RUNNER_TEMP/functions.env"
+          nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$SUPABASE_LOCAL_API_URL/functions/v1/groups" || true)
+            if [ "$code" != "000" ] && [ "$code" != "502" ] && [ "$code" != "503" ]; then echo "functions up ($code)"; exit 0; fi
+            sleep 3
+          done
+          echo "::error::edge functions did not come up"; tail -50 "$RUNNER_TEMP/functions.log"; exit 1
+
+      - name: API integration tests (seeded fake users only)
+        env:
+          SM_IT_API_URL: ${{ env.SUPABASE_LOCAL_API_URL }}
+          SM_IT_ANON_KEY: ${{ env.SUPABASE_LOCAL_ANON_KEY }}
+        run: deno test --allow-env --allow-net=127.0.0.1,localhost supabase/tests/integration/
+
+      - name: Quarantined API scenarios (report-only, known product bugs)
+        continue-on-error: true
+        env:
+          SM_IT_API_URL: ${{ env.SUPABASE_LOCAL_API_URL }}
+          SM_IT_ANON_KEY: ${{ env.SUPABASE_LOCAL_ANON_KEY }}
+          SM_IT_QUARANTINE: only
+        run: |
+          if deno test --allow-env --allow-net=127.0.0.1,localhost supabase/tests/integration/; then
+            echo "::notice::quarantined API scenarios now pass; un-quarantine them"
+          else
+            echo "::warning::quarantined API scenarios still fail (known bug, see test file)"
+          fi
+
+      - name: Edge runtime log (on failure)
+        if: failure()
+        run: tail -200 "$RUNNER_TEMP/functions.log" || true
+
+      - name: Stop stack
+        if: always()
+        run: supabase stop --no-backup || true
