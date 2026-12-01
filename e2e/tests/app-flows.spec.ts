@@ -35,7 +35,7 @@ test("sign-in: wrong password shows an error and stays on the form", async ({ pa
   await page.getByLabel("Email").first().fill("alice@test.com");
   await page.getByLabel("Password").first().fill("not-the-password");
   await page.getByText("Sign In", { exact: true }).last().click();
-  await expect(page.getByText(/invalid|incorrect|wrong/i).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/don.t match|invalid|incorrect/i).first()).toBeVisible({ timeout: 20_000 });
   await expect(page.getByLabel("Password").first()).toBeVisible();
 });
 
@@ -44,7 +44,7 @@ test("groups: create a group from the home list", async ({ page }) => {
   await expect(page.getByText("Summer Vacation 2024").first()).toBeVisible({ timeout: 30_000 });
   await page.getByLabel("New group").first().click();
   const name = `E2E group ${Date.now().toString(36)}`;
-  await page.getByLabel("Group Name").first().fill(name);
+  await page.getByPlaceholder("e.g., Weekend Trip, Roommates").first().fill(name);
   const created = page.waitForResponse((r) => r.url().includes("/functions/v1/groups") && r.request().method() === "POST");
   await page.getByTestId("create-group-and-add-people").click();
   const res = await created;
@@ -59,7 +59,7 @@ test("expense: add an expense in a group", async ({ page }, testInfo) => {
   await page.getByText("Weekly Dinner Club").first().click();
   await page.getByLabel("Add expense").first().click();
   await page.getByPlaceholder("0").first().fill("90");
-  await page.getByLabel("Description").first().fill("E2E pizza");
+  await page.getByPlaceholder("What was this for?").first().fill("E2E pizza");
   const posted = page.waitForResponse((r) => r.url().includes("/functions/v1/transactions") && r.request().method() === "POST");
   await page.getByText("Save expense", { exact: true }).last().click();
   const res = await posted;
@@ -83,11 +83,9 @@ test("settle: record a settlement from the group dashboard", async ({ page }) =>
   await settle.click();
   await dump(page, "settle opened");
   const posted = page.waitForResponse((r) => r.url().includes("/functions/v1/settlements") && r.request().method() === "POST", { timeout: 30_000 });
-  // The settle sheet lists suggested payments; record the first one.
-  await page.getByRole("button", { name: /^(Record|Settle|Mark)/ }).first().click();
-  await dump(page, "settle step 2");
-  const confirm = page.getByRole("button", { name: /^(Record|Save|Confirm)/ });
-  if (await confirm.count()) await confirm.last().click().catch(() => {});
+  // The settle plan lists suggested payments. Alice is owed in this group, so
+  // the row action records the payment directly (no pay-method step).
+  await page.locator('[data-testid^="settle-plan-action-"]').first().click();
   const res = await posted;
   expect(res.status(), await res.text()).toBeLessThan(300);
 });

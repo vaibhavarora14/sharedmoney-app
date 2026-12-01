@@ -4,7 +4,7 @@ import { defineConfig, devices } from "@playwright/test";
 // SM_E2E_APP=1 enables signed-in app flows (needs the local Supabase stack).
 export default defineConfig({
   testDir: "./tests",
-  timeout: 60_000,
+  timeout: 45_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: 1,
@@ -17,6 +17,7 @@ export default defineConfig({
   },
   projects: [
     { name: "desktop-chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
+    // Signed-in app flows run once (desktop); public pages run on both.
+    { name: "mobile-chromium", use: { ...devices["Pixel 7"] }, testIgnore: /app-flows/ },
   ],
 });
