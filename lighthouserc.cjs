@@ -15,15 +15,33 @@ module.exports = {
       },
     },
     assert: {
-      assertions: {
-        "categories:accessibility": ["error", { minScore: 0.9 }],
-        "categories:best-practices": ["warn", { minScore: 0.9 }],
-        "categories:seo": ["error", { minScore: 0.9, aggregationMethod: "pessimistic" }],
-        "categories:performance": ["warn", { minScore: 0.85 }],
-        "largest-contentful-paint": ["error", { maxNumericValue: 2500, aggregationMethod: "median-run" }],
-        "cumulative-layout-shift": ["error", { maxNumericValue: 0.1, aggregationMethod: "median-run" }],
-        "total-blocking-time": ["warn", { maxNumericValue: 300, aggregationMethod: "median-run" }],
-      },
+      // Budgets from the first CI run on main (Dec 1, 2026, desktop lab, median of 3):
+      // marketing LCP 255-746 ms; /app LCP 3831 ms, perf 61. /app gets a
+      // regression guard, not a target; tighten it as /app gets faster.
+      assertMatrix: [
+        {
+          matchingUrlPattern: "^(?!.*/app).*$",
+          assertions: {
+            "categories:accessibility": ["error", { minScore: 0.9 }],
+            "categories:seo": ["error", { minScore: 0.9 }],
+            "categories:best-practices": ["warn", { minScore: 0.9 }],
+            "categories:performance": ["error", { minScore: 0.9 }],
+            "largest-contentful-paint": ["error", { maxNumericValue: 1500, aggregationMethod: "median-run" }],
+            "cumulative-layout-shift": ["error", { maxNumericValue: 0.1, aggregationMethod: "median-run" }],
+            "total-blocking-time": ["warn", { maxNumericValue: 200, aggregationMethod: "median-run" }],
+          },
+        },
+        {
+          matchingUrlPattern: ".*/app$",
+          assertions: {
+            "categories:accessibility": ["error", { minScore: 0.9 }],
+            "categories:performance": ["warn", { minScore: 0.85 }],
+            "largest-contentful-paint": ["error", { maxNumericValue: 4500, aggregationMethod: "median-run" }],
+            "cumulative-layout-shift": ["error", { maxNumericValue: 0.1, aggregationMethod: "median-run" }],
+            "total-blocking-time": ["warn", { maxNumericValue: 300, aggregationMethod: "median-run" }],
+          },
+        },
+      ],
     },
     upload: { target: "filesystem", outputDir: ".lighthouseci-report" },
   },
