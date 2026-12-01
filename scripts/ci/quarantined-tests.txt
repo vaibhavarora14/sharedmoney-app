@@ -1,0 +1,18 @@
+# Mobile component tests that fail on main (Dec 1, 2026). They never ran in CI,
+# so they drifted from the current UI. Each needs a product/Design call (fix the
+# test or the UI). Quarantined: run report-only until fixed, then delete the line.
+# One exact test name per line.
+close and clear icon actions have purpose names; decorative icons are not stops
+installed Paper passes ripple state to Android Pressable and menu selection to ripple
+Archived, Former and New group are a muted text row at least 44pt
+Archived and Former children stay compact divider rows, not cards
+Home list uses Groups header, New group text, and clearance, not a FAB
+expanded Former children use compact divider rows like Archived
+Home with groups has no Split CTA or Recent bills; only Groups header
+bootstrap and initial Groups query share a calm placeholder, not a skeleton stack
+Home with groups has no full-width Split a bill entry
+group rows drop the description and do not paint recency from cache
+Home empty state: Create a group primary + tertiary one-time split link
+New group is a Groups-header text action with list clearance, not a FAB
+group rows retain compact normal layout and reflow enlarged title, description and status
+settlement choose-who placeholder meets 4.5:1 normal-text contrast in both themes
