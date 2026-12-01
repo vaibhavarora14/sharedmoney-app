@@ -61,7 +61,7 @@ test("groups: create a group from the home list", async ({ page }) => {
   await expect(page.getByText(name).first()).toBeVisible({ timeout: 15_000 });
 });
 
-test("expense: add an expense in a group", async ({ page }, testInfo) => {
+test("expense: add an expense in a group", async ({ page }) => {
   await signIn(page, "alice@test.com");
   await page.getByText("Weekly Dinner Club").first().click();
   await page.getByLabel("Add expense").first().click();
@@ -71,13 +71,6 @@ test("expense: add an expense in a group", async ({ page }, testInfo) => {
   await page.getByText("Save expense", { exact: true }).last().click();
   const res = await posted;
   const body = await res.text();
-  if (res.status() === 500 && body.includes("TRANSACTION_PAYER_ERROR")) {
-    // Known bug (see supabase/tests/integration/core_flow.test.ts): the deferred
-    // ensure_transaction_payer_row trigger and the edge function both insert the payer.
-    testInfo.annotations.push({ type: "known-bug", description: "POST /transactions 500 TRANSACTION_PAYER_ERROR" });
-    console.log("::warning::known bug: adding an expense returns 500 TRANSACTION_PAYER_ERROR on a DB built from main's migrations");
-    test.skip(true, "known bug: TRANSACTION_PAYER_ERROR");
-  }
   expect(res.status(), body).toBeLessThan(300);
   await expect(page.getByText("E2E pizza").first()).toBeVisible({ timeout: 30_000 });
 });
