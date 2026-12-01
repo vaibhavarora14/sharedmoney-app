@@ -25,6 +25,13 @@ import {
   parseCustomPayers,
 } from '../_shared/payers.ts';
 import { broadcastToGroup } from '../_shared/realtime-broadcast.ts';
+import {
+  type PayerRow,
+  replacePayers,
+  supabasePayerDb,
+  updateTransactionKeepingPayers,
+  writeCreatedPayers,
+} from './payer-writes.ts';
 
 /**
  * Transactions Edge Function
@@ -456,9 +463,10 @@ Deno.serve(async (req: Request) => {
           return createErrorResponse(400, builtPayers.error, 'VALIDATION_ERROR', undefined, req);
         }
 
-        const { error: payersError } = await supabase
-          .from('transaction_payers')
-          .insert(builtPayers.payers);
+        const { error: payersError } = await writeCreatedPayers(
+          supabasePayerDb(supabase),
+          builtPayers.payers,
+        );
 
         if (payersError) {
           log.error('Failed to create transaction_payers, rolling back transaction', 'transaction-creation', {
@@ -705,12 +713,18 @@ Deno.serve(async (req: Request) => {
         updateData.paid_by_participant_id = transactionData.paid_by_participant_id || undefined;
       }
 
-      const { data: transaction, error } = await supabase
-        .from('transactions')
-        .update(updateData)
-        .eq('id', transactionData.id)
-        .select()
-        .single();
+      const payerDb = supabasePayerDb(supabase);
+      const { data: transaction, error, previousPayers } = await updateTransactionKeepingPayers<Transaction>(payerDb, {
+        transactionId: transactionData.id,
+        touchesPayers: (replacingPayers && writePayers.payers.length > 0) || transactionData.amount !== undefined,
+        updateTransaction: async () =>
+          await supabase
+            .from('transactions')
+            .update(updateData)
+            .eq('id', transactionData.id)
+            .select()
+            .single(),
+      });
 
       if (error) {
         return handleError(error, 'updating transaction', req);
@@ -797,12 +811,15 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      if (replacingPayers && writePayers.payers.length > 0) {
-        await supabase
-          .from('transaction_payers')
-          .delete()
-          .eq('transaction_id', transactionData.id);
+      const fallbackPayer: PayerRow | null = transaction.paid_by_participant_id && transaction.type === 'expense'
+        ? {
+          transaction_id: transaction.id,
+          participant_id: transaction.paid_by_participant_id,
+          amount: Number(transaction.amount),
+        }
+        : null;
 
+      if (replacingPayers && writePayers.payers.length > 0) {
         const builtPayers = buildTransactionPayerRows(
           transaction.id,
           transaction.amount,
@@ -812,9 +829,12 @@ Deno.serve(async (req: Request) => {
         if (builtPayers.error) {
           return createErrorResponse(400, builtPayers.error, 'VALIDATION_ERROR', undefined, req);
         }
-        const { error: payersError } = await supabase
-          .from('transaction_payers')
-          .insert(builtPayers.payers);
+        const { error: payersError } = await replacePayers(
+          payerDb,
+          transaction.id,
+          builtPayers.payers,
+          fallbackPayer,
+        );
         if (payersError) {
           log.error('Failed to update transaction_payers', 'transaction-update', {
             transactionId: transaction.id,
@@ -824,12 +844,9 @@ Deno.serve(async (req: Request) => {
           return createErrorResponse(500, 'Failed to update transaction payers', 'TRANSACTION_PAYER_ERROR', undefined, req);
         }
       } else if (transactionData.amount !== undefined) {
-        const { data: existingPayers, error: payersFetchError } = await supabase
-          .from('transaction_payers')
-          .select('participant_id, amount')
-          .eq('transaction_id', transactionData.id);
+        const existingPayers = previousPayers;
 
-        if (!payersFetchError && existingPayers && existingPayers.length > 0) {
+        if (existingPayers.length > 0) {
           const scaled = scaleSplitsToTotal(
             existingPayers
               .filter((s: { participant_id: string | null; amount: number }) => !!s.participant_id)
@@ -848,13 +865,12 @@ Deno.serve(async (req: Request) => {
           if (builtPayers.error) {
             return createErrorResponse(400, builtPayers.error, 'VALIDATION_ERROR', undefined, req);
           }
-          await supabase
-            .from('transaction_payers')
-            .delete()
-            .eq('transaction_id', transactionData.id);
-          const { error: insertPayersError } = await supabase
-            .from('transaction_payers')
-            .insert(builtPayers.payers);
+          const { error: insertPayersError } = await replacePayers(
+            payerDb,
+            transaction.id,
+            builtPayers.payers,
+            fallbackPayer,
+          );
           if (insertPayersError) {
             log.error('Failed to insert recalculated payers', 'transaction-update', {
               transactionId: transaction.id,
