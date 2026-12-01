@@ -55,6 +55,18 @@ jobs:
           fi
           echo "No drift between migrations and local schema."
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Bill-split sessions RPC/RLS test (PGlite, isolated)
+        # Never ran in CI before. The root lockfile's pglite 0.3.14 ships no
+        # pgcrypto contrib build, so install 0.3.16 outside the repo.
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pglite" --no-audit --no-fund --no-save @electric-sql/pglite@0.3.16
+          NODE_PATH="$RUNNER_TEMP/pglite/node_modules" node --test supabase/tests/bill_split_sessions.test.cjs
+
       - name: Stop stack
         if: always()
         run: supabase stop --no-backup || true
