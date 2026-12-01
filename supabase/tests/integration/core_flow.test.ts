@@ -216,9 +216,18 @@ Deno.test({
     const after = await call(bob, `/balances?group_id=${DINNER_GROUP}`);
     assertEquals(after.status, 200, JSON.stringify(after.body));
     // Net effect of (expense share owed) + (equal settlement) on Bob is zero.
+    // Alice's and Charlie's balances do move, so compare Bob's entry only.
+    // deno-lint-ignore no-explicit-any
+    const bobAmount = (body: any) => {
+      const groups = body.group_balances ?? unwrap(body)?.group_balances ?? [];
+      // deno-lint-ignore no-explicit-any
+      const group = groups.find((g: any) => g.group_id === DINNER_GROUP);
+      // deno-lint-ignore no-explicit-any
+      return group?.balances?.find((b: any) => b.user_id === BOB_ID)?.amount ?? 0;
+    };
     assertEquals(
-      JSON.stringify(after.body.group_balances ?? unwrap(after.body)?.group_balances),
-      JSON.stringify(before.body.group_balances ?? unwrap(before.body)?.group_balances),
+      bobAmount(after.body),
+      bobAmount(before.body),
       "Bob's balance should be unchanged after expense share + matching settlement",
     );
   },
