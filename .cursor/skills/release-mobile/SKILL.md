@@ -38,7 +38,7 @@ versions need a store update (or the HTTP 426 force-upgrade path).
 | --- | --- |
 | Android package | `com.vaibhavarora.sharemoney` |
 | iOS bundle | `com.vaibhavarora.sharemoney` |
-| Expo | `share-money` / `share-money` (`app.config.js` owner/slug) |
+| Expo | `varora1406` / `share-money` (`app.config.js` owner/slug) |
 | EAS project | `afddb7db-3d7d-46da-a1b5-0d6e4b4374ce` |
 | ASC app id | `6755923591` (`mobile/eas.json` → `submit.*.ios.ascAppId`) |
 
@@ -51,6 +51,7 @@ Release progress:
 - [ ] 3. Decide / apply marketing version bump
 - [ ] 4. Draft release notes for TestFlight + Play
 - [ ] 5. Quality gate (install, TypeScript, expo-doctor, config)
+- [ ] Confirm the store-submit notification gate in mobile/RELEASE.md
 - [ ] 6. Build local Android `.aab`
 - [ ] 7. Build local iOS `.ipa`
 - [ ] 8. Submit/release local artifacts with `eas submit --path`
@@ -158,19 +159,17 @@ Guidelines:
 
 ## 5. Quality gate
 
-From `mobile/`:
-
 ```bash
 npm ci
-npx tsc --noEmit
+npm run typecheck:mobile
+cd mobile
 npx expo-doctor
 npx expo config --type public
 ```
 
-Fix failures before building. As of 2026-08-02, `mobile/package.json` does not
-declare `lint`, `typecheck`, or unit-test scripts; use the commands above unless
-the repo adds package scripts. Existing `npm audit` findings are not fixed by the
-release flow unless the user asks.
+`npm run typecheck:mobile` is the root script CI runs. Fix failures before
+building. Existing `npm audit` findings are not fixed by the release flow
+unless the user asks.
 
 ## 6. Local build prerequisites
 
@@ -179,15 +178,14 @@ Local builds are the default release path. Verify these before building:
 ```bash
 cd mobile
 npx eas-cli@latest whoami
-test -f .env.production || test -f /Users/vaibhavarora/ShareMoney2/mobile/.env.production
+test -f .env.production
 xcodebuild -version
 java -version
 find . -maxdepth 1 -type f \( -name 'build-*.aab' -o -name 'build-*.ipa' -o -name '*.aab' -o -name '*.ipa' \) -print
 ```
 
 - Use remote EAS signing credentials during local builds when available.
-- Source production env before every local build. If the release worktree lacks
-  `mobile/.env.production`, use `/Users/vaibhavarora/ShareMoney2/mobile/.env.production`.
+- Source production env before every local build from `mobile/.env.production`.
 - Move old artifacts aside instead of overwriting them silently.
 - Abort and fix if `npx expo config --type public` shows `expo-dev-client` in
   the production plugin list. Production binaries must not include dev-client.
@@ -201,7 +199,6 @@ cd mobile
 VERSION=$(node -p "require('./version.json').version")
 BUILD=$(node -p "require('./version.json').buildNumber")
 ENV_FILE=".env.production"
-[ -f "$ENV_FILE" ] || ENV_FILE="/Users/vaibhavarora/ShareMoney2/mobile/.env.production"
 
 set -a
 source "$ENV_FILE"

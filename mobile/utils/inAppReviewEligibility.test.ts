@@ -7,6 +7,7 @@ import {
   reviewQualifyingExpenseCountKey,
   shouldCountCreatedExpense,
   shouldRequestReviewPrompt,
+  shouldRequestReviewPromptAfterSettlement,
 } from "./inAppReviewEligibility.ts";
 
 Deno.test("counts only non-former participants as active group members", () => {
@@ -61,12 +62,12 @@ Deno.test("only expenses in multi-member groups increment the review counter", (
   );
 });
 
-Deno.test("review prompt triggers at the 3rd qualifying expense only once", () => {
-  assertEquals(REVIEW_QUALIFYING_EXPENSE_THRESHOLD, 3);
+Deno.test("review prompt triggers at the 2nd qualifying expense only once", () => {
+  assertEquals(REVIEW_QUALIFYING_EXPENSE_THRESHOLD, 2);
 
   assertEquals(
     shouldRequestReviewPrompt({
-      qualifyingExpenseCount: 2,
+      qualifyingExpenseCount: 1,
       hasRequestedReview: false,
       platform: "ios",
     }),
@@ -74,7 +75,7 @@ Deno.test("review prompt triggers at the 3rd qualifying expense only once", () =
   );
   assertEquals(
     shouldRequestReviewPrompt({
-      qualifyingExpenseCount: 3,
+      qualifyingExpenseCount: 2,
       hasRequestedReview: false,
       platform: "android",
     }),
@@ -90,10 +91,50 @@ Deno.test("review prompt triggers at the 3rd qualifying expense only once", () =
   );
 });
 
+Deno.test("settlement review prompt triggers once for non-guests on native platforms", () => {
+  assertEquals(
+    shouldRequestReviewPromptAfterSettlement({
+      hasRequestedReview: false,
+      platform: "ios",
+    }),
+    true,
+  );
+  assertEquals(
+    shouldRequestReviewPromptAfterSettlement({
+      hasRequestedReview: false,
+      platform: "android",
+      isGuest: false,
+    }),
+    true,
+  );
+  assertEquals(
+    shouldRequestReviewPromptAfterSettlement({
+      hasRequestedReview: true,
+      platform: "ios",
+    }),
+    false,
+  );
+  assertEquals(
+    shouldRequestReviewPromptAfterSettlement({
+      hasRequestedReview: false,
+      platform: "ios",
+      isGuest: true,
+    }),
+    false,
+  );
+});
+
 Deno.test("web is always a no-op for the review prompt", () => {
   assertEquals(
     shouldRequestReviewPrompt({
-      qualifyingExpenseCount: 3,
+      qualifyingExpenseCount: 2,
+      hasRequestedReview: false,
+      platform: "web",
+    }),
+    false,
+  );
+  assertEquals(
+    shouldRequestReviewPromptAfterSettlement({
       hasRequestedReview: false,
       platform: "web",
     }),
