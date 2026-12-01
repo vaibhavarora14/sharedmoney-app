@@ -64,15 +64,30 @@ export function supabasePayerDb(supabase: any): PayerDb {
   };
 }
 
-/** Create path: write payer rows after the transaction row was inserted. */
+/**
+ * Create path: write payer rows after the transaction row was inserted.
+ *
+ * ensure_transaction_payer_row has already added (paid_by, amount) when the
+ * insert committed, so a plain insert hits the unique key (23505). An upsert
+ * on (transaction_id, participant_id) overwrites that row instead; paid_by is
+ * always one of the payers, so the final set adds up to the amount.
+ */
 export async function writeCreatedPayers(db: PayerDb, rows: PayerRow[]): Promise<{ error: DbError }> {
-  return await db.insertPayers(rows);
+  return await db.upsertPayers(rows);
 }
 
 /**
- * Update path: run the transaction update, keeping payer rows consistent.
- * Returns the existing payer shares (read before the update) so the caller
- * can rescale them for an amount-only edit.
+ * Update path: run the transaction update without tripping
+ * transaction_amount_matches_payers.
+ *
+ * When the edit can touch the amount or the payers, the existing payer rows
+ * are read, then deleted (a payer total of 0 is allowed) before the update
+ * commits. ensure_transaction_payer_row may then add (paid_by, new amount);
+ * the caller replaces that with the final set via replacePayers(). If the
+ * update fails, the original rows are put back.
+ *
+ * Returns the payer shares read before the update so the caller can rescale
+ * them for an amount-only edit.
  */
 export async function updateTransactionKeepingPayers<T>(
   db: PayerDb,
@@ -82,22 +97,45 @@ export async function updateTransactionKeepingPayers<T>(
     updateTransaction: () => Promise<{ data: T | null; error: unknown }>;
   },
 ): Promise<{ data: T | null; error: unknown; previousPayers: PayerShare[] }> {
-  let previousPayers: PayerShare[] = [];
-  if (input.touchesPayers) {
-    const { data } = await db.selectPayers(input.transactionId);
-    previousPayers = data ?? [];
+  if (!input.touchesPayers) {
+    const { data, error } = await input.updateTransaction();
+    return { data, error, previousPayers: [] };
   }
+
+  const { data: existing, error: selectError } = await db.selectPayers(input.transactionId);
+  if (selectError) return { data: null, error: selectError, previousPayers: [] };
+  const previousPayers = existing ?? [];
+
+  if (previousPayers.length > 0) {
+    const { error: clearError } = await db.deletePayers(input.transactionId);
+    if (clearError) return { data: null, error: clearError, previousPayers };
+  }
+
   const { data, error } = await input.updateTransaction();
+  if ((error || !data) && previousPayers.length > 0) {
+    // The amount did not change, so the old rows still add up.
+    await db.deletePayers(input.transactionId);
+    await db.insertPayers(previousPayers.map((p) => ({ transaction_id: input.transactionId, ...p })));
+  }
   return { data, error, previousPayers };
 }
 
-/** Update path: replace the transaction's payer rows with `rows`. */
+/**
+ * Update path: replace the transaction's payer rows with `rows` (which add up
+ * to the new amount). If that write fails, fall back to a single
+ * (paid_by, amount) row so the expense never stays without payers.
+ */
 export async function replacePayers(
   db: PayerDb,
   transactionId: number,
   rows: PayerRow[],
-  _fallback: PayerRow | null,
+  fallback: PayerRow | null,
 ): Promise<{ error: DbError }> {
-  await db.deletePayers(transactionId);
-  return await db.insertPayers(rows);
+  const { error: deleteError } = await db.deletePayers(transactionId);
+  const { error } = deleteError ? { error: deleteError } : await db.insertPayers(rows);
+  if (error && fallback) {
+    await db.deletePayers(transactionId);
+    await db.insertPayers([fallback]);
+  }
+  return { error };
 }

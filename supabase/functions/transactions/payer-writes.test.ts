@@ -58,9 +58,11 @@ class FakeDb implements PayerDb {
     if (tx.type === "expense" && tx.paid_by_participant_id && !this.payers.some((p) => p.transaction_id === id)) {
       this.payers.push({ transaction_id: id, participant_id: tx.paid_by_participant_id, amount: tx.amount });
     }
-    // public.enforce_transaction_amount_matches_payers() (UPDATE OF amount),
-    // then transaction_payers_sum_matches_total for any row ensure_row added.
-    return amountChanged ? this.payerTotalError(id) : this.payerTotalError(id);
+    // transaction_amount_matches_payers (UPDATE OF amount) and
+    // transaction_payers_sum_matches_total (for a row ensure_row added) run the
+    // same check: payer rows, if any, must add up to the amount.
+    void amountChanged;
+    return this.payerTotalError(id);
   }
 
   insertTransaction(tx: Tx) {
@@ -205,7 +207,7 @@ Deno.test("create: expense with two payers (60/40) succeeds", async () => {
   assertEquals(db.rowsFor(1), [[A, 60], [B, 40]]);
 });
 
-Deno.test("create: income has no payer trigger and still writes nothing extra", async () => {
+Deno.test("create: income has no payer trigger and still writes nothing extra", () => {
   const db = new FakeDb();
   const inserted = db.insertTransaction({ id: 1, amount: 50, type: "income", paid_by_participant_id: null });
   assertEquals(inserted.error, null);
@@ -260,4 +262,14 @@ Deno.test("edit: a failed transaction update leaves the original payer rows in p
   });
   assert(error);
   assertEquals(db.rowsFor(1), [[A, 60], [B, 40]]);
+});
+
+Deno.test("edit: if writing the new payer set fails, a single paid_by payer row is left", async () => {
+  const db = new FakeDb();
+  db.seed({ id: 1, amount: 100, type: "expense", paid_by_participant_id: A }, [row(1, A, 60), row(1, B, 40)]);
+  // Rows that do not add up to the new amount make the final write fail (23514).
+  const { error } = await edit(db, 1, { amount: 150 }, [{ participant_id: A, amount: 10 }]);
+  assertEquals((error as DbError)?.code, "23514");
+  assertEquals(db.txs.get(1)!.amount, 150);
+  assertEquals(db.rowsFor(1), [[A, 150]]);
 });
