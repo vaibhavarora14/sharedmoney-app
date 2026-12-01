@@ -38,8 +38,9 @@ jobs:
       - name: Start local stack (applies every migration + seed.sql)
         run: scripts/ci/supabase-local-start.sh
 
-      - name: Re-apply migrations from scratch, without seed data
-        run: supabase db reset --local --no-seed
+      - name: Re-apply migrations + seed from scratch (db reset)
+        # Some pgTAP files (terms_acceptance) assert on the seeded fake users.
+        run: supabase db reset
 
       - name: pgTAP suite (supabase/tests/database, incl. RLS policies)
         run: |
@@ -49,14 +50,14 @@ jobs:
             [[ " ${q[*]} " == *" $(basename "$f") "* ]] || files+=("$f")
           done
           echo "Running ${#files[@]} pgTAP files (${#q[@]} quarantined)"
-          supabase test db --local "${files[@]}"
+          supabase test db "${files[@]}"
 
       - name: Quarantined pgTAP files (report-only)
         continue-on-error: true
         run: |
           echo "### Quarantined pgTAP files" >> "$GITHUB_STEP_SUMMARY"
           for f in $(grep -vE '^\s*(#|$)' supabase/tests/database/QUARANTINE.txt); do
-            if supabase test db --local "supabase/tests/database/$f" > "$RUNNER_TEMP/q.log" 2>&1; then
+            if supabase test db "supabase/tests/database/$f" > "$RUNNER_TEMP/q.log" 2>&1; then
               echo "- $f: now passes, remove it from QUARANTINE.txt" >> "$GITHUB_STEP_SUMMARY"
               echo "::notice::$f now passes; remove it from QUARANTINE.txt"
             else
@@ -67,7 +68,7 @@ jobs:
           done
 
       - name: Schema lint (plpgsql_check, errors only)
-        run: supabase db lint --local --level error --fail-on error
+        run: supabase db lint --level error --fail-on error
 
       - name: Migration drift (schema from migrations == local DB)
         run: |
