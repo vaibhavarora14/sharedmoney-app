@@ -8,14 +8,64 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
+  # PR number (not github.ref) so retries on the same PR cancel the superseded run.
+  # cancel-in-progress is only safe here: this workflow does not deploy.
   group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  web:
-    name: Web Test, Lint & Build
+  # Job-level path filters (not workflow-level `on.pull_request.paths`).
+  # A skipped required job still reports a status and counts as success;
+  # a workflow-level paths skip does not report and can block merges.
+  # If this job fails, the three required jobs still run (safer than skipping them).
+  changes:
+    name: Detect path changes
     runs-on: ubuntu-latest
     if: github.event.pull_request.draft == false
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+      mobile: ${{ steps.filter.outputs.mobile }}
+      supabase: ${{ steps.filter.outputs.supabase }}
+    steps:
+      - name: Filter changed paths
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          # Compare the whole PR against the base (not only the last commit),
+          # so a follow-up version-bot commit still sees the original app files.
+          filters: |
+            web:
+              - 'web/**'
+              - 'shared/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'vercel.json'
+              - 'patches/**'
+            mobile:
+              - 'mobile/**'
+              - 'shared/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'patches/**'
+              - '!mobile/version.json'
+            supabase:
+              - 'supabase/**'
+              - 'tests/**'
+              - 'shared/**'
+              - 'mobile/utils/**'
+              - 'deno.json'
+              - 'deno.lock'
+              - '!supabase/functions/_shared/version-config.ts'
+              - '!mobile/version.json'
+
+  web:
+    name: Web Test, Lint & Build
+    needs: changes
+    runs-on: ubuntu-latest
+    if: ${{ always() && github.event.pull_request.draft == false && needs.changes.result != 'skipped' && (needs.changes.result == 'failure' || needs.changes.outputs.web == 'true') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -49,8 +99,9 @@ jobs:
 
   mobile:
     name: Mobile Typecheck & Config Tests
+    needs: changes
     runs-on: ubuntu-latest
-    if: github.event.pull_request.draft == false
+    if: ${{ always() && github.event.pull_request.draft == false && needs.changes.result != 'skipped' && (needs.changes.result == 'failure' || needs.changes.outputs.mobile == 'true') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -72,8 +123,9 @@ jobs:
 
   supabase:
     name: Supabase Edge Functions & Shared Tests
+    needs: changes
     runs-on: ubuntu-latest
-    if: github.event.pull_request.draft == false
+    if: ${{ always() && github.event.pull_request.draft == false && needs.changes.result != 'skipped' && (needs.changes.result == 'failure' || needs.changes.outputs.supabase == 'true') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

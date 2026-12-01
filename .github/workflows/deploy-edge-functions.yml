@@ -4,6 +4,14 @@ on:
   push:
     branches:
       - "main"
+    # Workflow-level paths are safe here: this is not a required status check.
+    # Include version-config.ts (under supabase/**) so LATEST_VERSION on the
+    # API stays current after a version bump. Include shared/** because edge
+    # functions import shared/upi.ts. workflow_dispatch still runs unconditionally.
+    paths:
+      - "supabase/**"
+      - "shared/**"
+      - ".github/workflows/deploy-edge-functions.yml"
   workflow_dispatch:
     # Allow manual triggering
 

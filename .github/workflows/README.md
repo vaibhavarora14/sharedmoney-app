@@ -23,18 +23,36 @@ Forks cannot receive that push. Commit `mobile/version.json` locally instead (`n
 
 ---
 
+## PR Checks
+
+**File**: `.github/workflows/pr-check.yml`
+
+Runs on pull request `opened`, `synchronize`, `reopened`, and `ready_for_review` targeting `main` or `release/**`. Draft PRs do not start runners: each required job is skipped (a skipped required check still reports and counts as success).
+
+Superseded runs on the same PR are cancelled. Deploy workflows do not cancel in-progress runs.
+
+Path filtering is job-level (`dorny/paths-filter`, then `if` on each job), never workflow-level `on.pull_request.paths`, so the required check names still report:
+
+- **Web Test, Lint & Build** — `web/**`, `shared/**`, root lockfile / `vercel.json` / `patches/**`
+- **Mobile Typecheck & Config Tests** — `mobile/**`, `shared/**`, root lockfile / `patches/**` (ignores `mobile/version.json` alone)
+- **Supabase Edge Functions & Shared Tests** — `supabase/**`, `tests/**`, `shared/**`, `mobile/utils/**`, Deno lockfiles (ignores `version-config.ts` / `mobile/version.json` alone, so a version-bot commit does not force this job)
+
+Do not gate **PR Version Sync** on "version files changed". That job exists to catch a missing bump; skipping it when those files are unchanged would hide the failure. It already skips drafts and titles starting with `chore`, `docs`, or `ci`.
+
+---
+
 ## Deploy Supabase Edge Functions
 
 **File**: `.github/workflows/deploy-edge-functions.yml`
 
 ### Purpose
 
-Automatically deploys all Supabase Edge Functions to production on any push to the `main` branch.
+Automatically deploys all Supabase Edge Functions to production on a push to `main` that touches `supabase/**`, `shared/**`, or this workflow file. Use **Run workflow** to deploy from any push.
 
 ### How It Works
 
-1. **Triggers**: 
-   - Runs on any push to the `main` branch
+1. **Triggers**:
+   - Push to `main` when `supabase/**`, `shared/**`, or `.github/workflows/deploy-edge-functions.yml` changes (this includes `LATEST_VERSION` updates in `version-config.ts`)
    - Can be manually triggered via GitHub Actions UI
 2. **Setup**: Installs Supabase CLI 3.1.0 (`supabase/setup-cli@v1`, exact pin) and links to your project
 3. **Migrations**: `supabase db push --yes --remote`
@@ -64,9 +82,9 @@ Automatically deploys all Supabase Edge Functions to production on any push to t
 ### Usage
 
 **Automatic (Default)**:
-- Push to the `main` branch (any path)
-- Merge PR to `main` branch
-- Functions are automatically deployed
+- Push to `main` when `supabase/**`, `shared/**`, or this workflow file changes
+- A merge that only touches mobile/web/docs does not deploy
+- Functions are automatically deployed when those paths change
 
 **Manual Trigger**:
 - Go to Actions tab in GitHub
