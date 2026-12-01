@@ -3,13 +3,15 @@ name: Supabase Local Stack
 # Report-only checks against a throwaway local Supabase stack on the runner.
 # Never links or touches the production project; no provider keys are set,
 # so no WhatsApp, SMS or email can be sent. Not a required check.
+# Also runs nightly on main and on demand.
 
 on:
   pull_request:
     branches: [main, 'release/**']
     types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '15 21 * * *'  # 02:45 IST
   workflow_dispatch:
-  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
@@ -70,9 +72,11 @@ jobs:
       - name: Schema lint (plpgsql_check, errors only)
         run: supabase db lint --level error --fail-on error
 
-      - name: Migration drift (schema from migrations == local DB)
+      - name: Migration drift (migrations replayed in a shadow DB == local DB)
         run: |
-          out="$(supabase db diff --local --schema public 2>/dev/null || true)"
+          if ! out="$(supabase db diff --local --schema public 2>"$RUNNER_TEMP/diff.err")"; then
+            echo "::warning::supabase db diff could not run (report-only)"; tail -20 "$RUNNER_TEMP/diff.err"; exit 0
+          fi
           if printf '%s' "$out" | grep -qiE '^(create|alter|drop) '; then
             echo "::error::Local schema differs from migrations"; printf '%s\n' "$out"; exit 1
           fi
