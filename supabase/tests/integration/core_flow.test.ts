@@ -158,14 +158,8 @@ Deno.test({
 });
 
 Deno.test({
-  // QUARANTINED: POST /transactions with a payer returns 500 TRANSACTION_PAYER_ERROR
-  // on a DB built from main's migrations. The deferred trigger
-  // ensure_transaction_payer_row (20261128180000_transaction_payers.sql) inserts
-  // the payer row when the transaction insert commits, then the edge function
-  // inserts the same (transaction_id, participant_id) row and hits
-  // transaction_payers_transaction_id_participant_id_key.
   name: "expense + settle: add an expense split 3 ways, settle one share, balances move",
-  ...quarantined,
+  ...stable,
   fn: async () => {
     const alice = await signIn("alice@test.com");
     const bob = await signIn("bob@test.com");
@@ -316,5 +310,42 @@ Deno.test({
       }),
     });
     assert(r.status === 403 || r.status === 404, `expected 403/404, got ${r.status} ${JSON.stringify(r.body)}`);
+  },
+});
+
+Deno.test({
+  name: "expense edit: changing an expense's amount succeeds and rescales its payer",
+  ...stable,
+  fn: async () => {
+    const alice = await signIn("alice@test.com");
+    const people = await participants(alice, DINNER_GROUP);
+    const pa = people.find((p) => p.user_id === ALICE_ID);
+    assert(pa, "seeded participant missing");
+    const ids = people.filter((p) => p.user_id).map((p) => p.id);
+    const created = await call(alice, "/transactions", {
+      method: "POST",
+      body: JSON.stringify({
+        group_id: DINNER_GROUP, amount: 100, description: "CI edit me",
+        date: new Date().toISOString().slice(0, 10), type: "expense", currency: "INR",
+        paid_by_participant_id: pa.id, split_among_participant_ids: ids,
+        client_request_id: crypto.randomUUID(),
+      }),
+    });
+    assert(created.status === 200 || created.status === 201, `create: ${created.status} ${JSON.stringify(created.body)}`);
+    const tx = unwrap(created.body);
+
+    const edited = await call(alice, "/transactions", {
+      method: "PUT",
+      body: JSON.stringify({ id: tx.id, group_id: DINNER_GROUP, amount: 150, description: "CI edit me" }),
+    });
+    assert(edited.status === 200, `edit: ${edited.status} ${JSON.stringify(edited.body)}`);
+
+    const r = await rest(alice, `transactions?select=amount,transaction_payers(participant_id,amount)&id=eq.${tx.id}`);
+    assertEquals(r.status, 200, JSON.stringify(r.body));
+    assertEquals(Number(r.body[0].amount), 150);
+    const payers = r.body[0].transaction_payers as { participant_id: string; amount: number }[];
+    assertEquals(payers.length, 1, JSON.stringify(payers));
+    assertEquals(payers[0].participant_id, pa.id);
+    assertEquals(Number(payers[0].amount), 150);
   },
 });
