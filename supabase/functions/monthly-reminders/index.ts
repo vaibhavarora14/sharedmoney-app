@@ -366,7 +366,7 @@ export class ResendEmailProvider implements EmailProvider {
 
 export class LocalEmailProvider implements EmailProvider {
   async send(email: ReminderEmail, fromEmail: string): Promise<string | null> {
-    log('info', `[LocalEmailProvider] Sent reminder to ${email.to} from ${fromEmail}: ${email.subject}`);
+    log.info(`[LocalEmailProvider] Sent reminder to ${email.to} from ${fromEmail}: ${email.subject}`, 'monthly-reminders');
     try {
       await fetch('http://127.0.0.1:54324/api/v1/message', {
         method: 'POST',
