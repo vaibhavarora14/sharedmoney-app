@@ -15,6 +15,7 @@ import {
     StyleSheet,
     TouchableOpacity,
     View,
+    useWindowDimensions,
 } from "react-native";
 import {
     Appbar,
@@ -62,8 +63,17 @@ import {
   normalizeGroupDefaultSplit,
   storedExpenseSplitState,
 } from "../utils/groupSplit";
-import { getWebHeroAmountInputWidth } from "../utils/heroAmountLayout";
-import { scrollYToRevealBlock } from "../utils/formScrollReveal";
+import {
+  HERO_AMOUNT_FONT_SIZE,
+  HERO_AMOUNT_LETTER_SPACING,
+  HERO_AMOUNT_MIN_WIDTH,
+  getHeroAmountInputWidth,
+} from "../utils/heroAmountLayout";
+import {
+  getStickyBarScrollInset,
+  getStickyBarScrollViewportHeight,
+  scrollYToRevealBlock,
+} from "../utils/formScrollReveal";
 import {
   FIRST_RUN_COPY,
   firstRunStep2GroupLabel,
@@ -155,6 +165,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const theme = useTheme();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
   const amountInputRef = useRef<RNTextInput>(null);
   const descriptionInputRef = useRef<RNTextInput>(null);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -1018,13 +1029,15 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     []
   );
 
-  // The ScrollView's frame already stops at the sticky bar's top edge and above
-  // the keyboard lift, so its measured height is the area left visible.
+  // The ScrollView shrinks by keyboardLiftPx and the sticky bar lifts by the
+  // same amount (`bottom: keyboardLiftPx`), so the bar still overlays the bottom
+  // of the ScrollView and the visible area is the measured frame minus the bar.
   const revealDetailsCard = useCallback(() => {
     const card = detailsCardLayoutRef.current;
-    // The sticky bar overlays the scroll view, so the visible area is
-    // the measured frame minus the bar.
-    const viewportHeight = scrollViewportHeightRef.current - bottomBarHeight;
+    const viewportHeight = getStickyBarScrollViewportHeight(
+      scrollViewportHeightRef.current,
+      bottomBarHeight
+    );
     if (!card || viewportHeight <= 0) return;
     scrollViewRef.current?.scrollTo({
       y: scrollYToRevealBlock({
@@ -1036,16 +1049,27 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     });
   }, [bottomBarHeight]);
 
+  useEffect(() => {
+    if (revealDetailsCardRef.current) {
+      revealDetailsCard();
+    }
+  }, [revealDetailsCard]);
+
   const handleAmountNext = useCallback(() => {
     revealDetailsCardRef.current = true;
     descriptionInputRef.current?.focus();
     requestAnimationFrame(revealDetailsCard);
   }, [revealDetailsCard]);
 
+  const heroAmountInputSize = getHeroAmountInputWidth(
+    amount.length,
+    heroAmountWidth,
+    fontScale
+  );
+
   const webHeroAmountInputStyle =
     Platform.OS === "web"
       ? ({
-          ...getWebHeroAmountInputWidth(amount.length, heroAmountWidth),
           // RN Web focus ring; not in core TextStyle typings.
           outlineStyle: "solid",
           outlineWidth: 0,
@@ -1111,7 +1135,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             styles.scrollContent,
             onSkipFirstRun && styles.firstRunScrollContent,
             // Bar overlays the scroll view; measured height includes safe-area padding.
-            { paddingBottom: bottomBarHeight + 16 },
+            { paddingBottom: getStickyBarScrollInset(bottomBarHeight) },
           ]}
           onLayout={(event) => {
             scrollViewportHeightRef.current = event.nativeEvent.layout.height;
@@ -1181,9 +1205,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   styles.heroAmountInput, 
                   { 
                     color: theme.colors.onSurface,
-                    minWidth: amount ? undefined : 40,
                   },
-                  // Web <input> defaults to ~20ch wide; at fontSize 45 that overflows the viewport.
+                  heroAmountInputSize,
                   webHeroAmountInputStyle,
                 ]}
                 testID="amount-input"
@@ -1573,7 +1596,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         <Surface 
           style={[
             styles.bottomBar, 
-            { paddingBottom: isKeyboardVisible ? 12 : insets.bottom + 16 }
+            {
+              bottom: keyboardLiftPx,
+              paddingBottom: isKeyboardVisible ? 12 : insets.bottom + 16,
+            }
           ]}
           elevation={2}
           onLayout={(event) => {
@@ -2068,19 +2094,19 @@ const styles = StyleSheet.create({
   },
   heroAmountText: {
     fontWeight: "300",
-    letterSpacing: -2,
+    letterSpacing: HERO_AMOUNT_LETTER_SPACING,
     marginRight: 2,
     flexShrink: 0,
   },
   heroAmountInput: {
-    fontSize: 45,
+    fontSize: HERO_AMOUNT_FONT_SIZE,
     fontWeight: "300",
-    letterSpacing: -2,
+    letterSpacing: HERO_AMOUNT_LETTER_SPACING,
     textAlign: "left",
     padding: 0,
     margin: 0,
     flexShrink: 1,
-    minWidth: 40,
+    minWidth: HERO_AMOUNT_MIN_WIDTH,
     maxWidth: "100%",
   },
   currencyChip: {

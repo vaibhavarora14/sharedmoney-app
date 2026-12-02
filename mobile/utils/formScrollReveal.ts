@@ -20,3 +20,29 @@ export function scrollYToRevealBlock(input: {
     input.blockY + input.blockHeight + margin - input.viewportHeight;
   return Math.max(0, Math.min(topAligned, bottomAligned));
 }
+
+/**
+ * Visible scroll height above a sticky bottom action bar that overlays the
+ * ScrollView (`position: "absolute"` inside a keyboard-padded container).
+ */
+export function getStickyBarScrollViewportHeight(
+  scrollViewportHeight: number,
+  barHeight: number,
+): number {
+  if (!Number.isFinite(scrollViewportHeight)) return 0;
+  const safeBarHeight =
+    Number.isFinite(barHeight) ? Math.max(0, barHeight) : 0;
+  return Math.max(0, scrollViewportHeight - safeBarHeight);
+}
+
+/**
+ * Scroll content bottom padding needed to clear an overlay bottom action bar.
+ */
+export function getStickyBarScrollInset(
+  barHeight: number,
+  margin = 16,
+): number {
+  const safeBarHeight =
+    Number.isFinite(barHeight) ? Math.max(0, barHeight) : 0;
+  return safeBarHeight + margin;
+}
