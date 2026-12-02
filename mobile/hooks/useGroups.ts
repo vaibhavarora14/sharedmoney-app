@@ -62,6 +62,7 @@ export function useGroups(options?: { enabled?: boolean }) {
     data: query.data ?? [],
     isLoading: query.isLoading,
     isFetching: query.isFetching,
+    isSuccess: query.isSuccess,
     error: query.error ?? null,
     refetch: query.refetch,
   };

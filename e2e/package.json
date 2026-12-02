@@ -1,0 +1,12 @@
+{
+  "name": "sharedmoney-e2e",
+  "private": true,
+  "description": "Playwright web E2E + axe a11y checks. Isolated from the app workspaces; CI-only.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@playwright/test": "^1.57.0"
+  }
+}

@@ -3,6 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { Avatar, useTheme } from "react-native-paper";
 import { useAuth } from "../contexts/AuthContext";
 import { useProfile } from "../hooks/useProfile";
+import { personInitials } from "../utils/personInitials";
 
 interface ProfileIconProps {
   // Removed onProfilePress - parent component handles touch events
@@ -14,25 +15,13 @@ export const ProfileIcon: React.FC<ProfileIconProps> = () => {
   const { user } = useAuth();
   const { data: profile } = useProfile();
 
-  const getInitials = () => {
-    if (profile?.full_name) {
-      const names = profile.full_name.trim().split(" ");
-      if (names.length >= 2) {
-        return `${names[0][0]}${names[names.length - 1][0]}`.toUpperCase();
-      }
-      return profile.full_name[0].toUpperCase();
-    }
-    if (user?.email) {
-      return user.email[0].toUpperCase();
-    }
-    return "?";
-  };
+  const initials = personInitials(profile?.full_name?.trim() || user?.email || "");
 
   return (
     <View style={styles.container}>
       <Avatar.Text
         size={24}
-        label={getInitials()}
+        label={initials}
         style={[
           styles.avatar,
           { backgroundColor: theme.colors.primaryContainer },

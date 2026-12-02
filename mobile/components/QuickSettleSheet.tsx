@@ -22,6 +22,7 @@ import { useCreateTransaction, useDeleteTransaction } from "../hooks/useTransact
 import { createOrGetDirectGroup } from "../utils/directGroup";
 import { getCurrencySymbol } from "../utils/currency";
 import { filterCurrencies } from "../utils/isoCurrencies";
+import { personInitials } from "../utils/personInitials";
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import {
@@ -210,12 +211,6 @@ function avatarColors(name: string, dark: boolean): { backgroundColor: string; c
   let hash = 0;
   for (let i = 0; i < key.length; i += 1) hash = (hash + key.charCodeAt(i) * (i + 1)) % palette.length;
   return palette[hash] ?? palette[0];
-}
-
-function initials(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "?";
-  return trimmed.slice(0, 1).toUpperCase();
 }
 
 function dateLabel(iso: string, today: string): string {
@@ -650,7 +645,7 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
                       testID={`quick-settle-person-${person.key}`}
                     >
                       <View style={[styles.avatar, avatarColors(person.displayName, theme.dark)]}>
-                        <Text style={{ color: avatarColors(person.displayName, theme.dark).color, fontWeight: "700" }}>{initials(person.displayName)}</Text>
+                        <Text style={{ color: avatarColors(person.displayName, theme.dark).color, fontWeight: "700" }}>{personInitials(person.displayName)}</Text>
                       </View>
                       <View style={styles.personText}>
                         <Text style={[styles.personName, { color: ink }]}>{person.displayName}</Text>
@@ -734,7 +729,7 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
                     <Text style={{ color: ink, fontSize: 20 }}>←</Text>
                   </Pressable>
                   <View style={[styles.avatar, avatarColors(displayName, theme.dark)]}>
-                    <Text style={{ fontWeight: "700", color: avatarColors(displayName, theme.dark).color }}>{initials(displayName)}</Text>
+                    <Text style={{ fontWeight: "700", color: avatarColors(displayName, theme.dark).color }}>{personInitials(displayName)}</Text>
                   </View>
                   <Text style={[styles.personName, { color: ink }]}>{displayName}</Text>
                 </View>
@@ -790,7 +785,7 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
                     <Text style={{ color: ink, fontSize: 20 }}>←</Text>
                   </Pressable>
                   <View style={[styles.avatar, avatarColors(displayName, theme.dark)]}>
-                    <Text style={{ fontWeight: "700", color: avatarColors(displayName, theme.dark).color }}>{initials(displayName)}</Text>
+                    <Text style={{ fontWeight: "700", color: avatarColors(displayName, theme.dark).color }}>{personInitials(displayName)}</Text>
                   </View>
                   <Text style={[styles.personName, { color: ink }]}>{displayName}</Text>
                   {chosen?.isNew ? (

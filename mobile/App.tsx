@@ -14,7 +14,6 @@ import React, { useEffect, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import {
   AppState,
-  InteractionManager,
   Platform,
   LogBox,
   Text as RNText,
@@ -38,6 +37,7 @@ import {
 } from "./utils/devPreview";
 import { requestGuestSignIn } from "./utils/guestGate";
 import { guestSignInCopy, isGuestUser } from "./utils/guestMode";
+import { readStashedGuestUpgrade } from "./utils/guestUpgrade";
 import { ExpenseFormOverlay } from "./components/ExpenseFormOverlay";
 import { ForceUpdateModal } from "./components/ForceUpdateModal";
 import { BannerNotice, InAppBanner } from "./components/InAppBanner";
@@ -49,6 +49,7 @@ import {
   WEB_MAX_WIDTH,
 } from "./constants/layout";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { scheduleIdleTask } from "./hooks/useDeferUntilIdle";
 import {
   ThemePreferenceProvider,
   useThemePreference,
@@ -100,6 +101,7 @@ import { usePeopleSettlements } from "./hooks/usePeopleSettlements";
 import { AddMemberScreen } from "./screens/AddMemberScreen";
 import { AllSettlementsScreen } from "./screens/AllSettlementsScreen";
 import { AuthScreen } from "./screens/AuthScreen";
+import { CreateGroupScreen } from "./screens/CreateGroupScreen";
 import { GroupDetailsScreen } from "./screens/GroupDetailsScreen";
 import { GroupStatsMode, GroupStatsScreen } from "./screens/GroupStatsScreen";
 import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen";
@@ -124,6 +126,7 @@ import {
   DefaultSplitPreviewScreen,
   readDefaultSplitShot,
 } from "./screens/DefaultSplitPreviewScreen";
+import { FirstRunPreviewScreen } from "./screens/FirstRunPreviewScreen";
 import {
   MultiPayerPreviewScreen,
   readMultiPayerShot,
@@ -190,6 +193,18 @@ import {
 import { log, logError } from "./utils/logger";
 import { isBenignConnectivityError } from "./utils/networkErrors";
 import { needsTermsAcceptance } from "./utils/onboardingFlow";
+import {
+  firstRunOnboardingCompletedProperties,
+  firstRunOnboardingSeenKey,
+  firstRunOnboardingShownProperties,
+  firstRunOnboardingSkippedProperties,
+  isDevForceFirstRunEnabled,
+  readFirstRunOpen,
+  shouldStartFirstRunOnboarding,
+  watchFirstRunCheck,
+  type FirstRunPhase,
+  type FirstRunStep,
+} from "./utils/firstRunOnboarding";
 import {
   NotificationGroupReference,
   openNotificationGroupImmediately,
@@ -310,6 +325,7 @@ let pendingDevGroupsPhase1 = false;
 let pendingDevGroupsPhase2 = false;
 let pendingDevGroupsPhase3 = false;
 let pendingDevDefaultSplit = false;
+let pendingDevFirstRun: FirstRunStep | null = null;
 let pendingDevCrashPreview: "first" | "repeat" | "copied" | null = null;
 let pendingDevForceCrash = false;
 
@@ -356,6 +372,14 @@ function applyDevPreview(kind: DevPreviewKind): boolean {
     pendingDevDefaultSplit = true;
     return true;
   }
+  if (kind === "first-run") {
+    pendingDevFirstRun = "group";
+    return true;
+  }
+  if (kind === "first-run-expense") {
+    pendingDevFirstRun = "expense";
+    return true;
+  }
   return false;
 }
 
@@ -373,6 +397,7 @@ function AppContent() {
   const [devGroupsPhase2, setDevGroupsPhase2] = useState(pendingDevGroupsPhase2);
   const [devGroupsPhase3, setDevGroupsPhase3] = useState(pendingDevGroupsPhase3);
   const [devDefaultSplit, setDevDefaultSplit] = useState(pendingDevDefaultSplit);
+  const [devFirstRun, setDevFirstRun] = useState(pendingDevFirstRun);
   const [devCrashPreview, setDevCrashPreview] = useState<
     null | "first" | "repeat" | "copied"
   >(pendingDevCrashPreview);
@@ -406,9 +431,28 @@ function AppContent() {
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
   const [showAddMember, setShowAddMember] = useState(false);
   /** Defer global /balances until groups list can paint first. */
-  const { data: homeGroups, isLoading: homeGroupsLoading } = useGroups({
+  const {
+    data: homeGroups,
+    isLoading: homeGroupsLoading,
+    isFetching: homeGroupsFetching,
+    isSuccess: homeGroupsSuccess,
+  } = useGroups({
     enabled: profileQueriesEnabled,
   });
+  const currentUserId = session?.user?.id ?? null;
+  const [initialUrlProcessed, setInitialUrlProcessed] = useState(false);
+  // First-run onboarding (SP-22). Stored with its user so switching accounts
+  // drops the previous user's step in the same render.
+  const [firstRun, setFirstRun] = useState<{
+    userId: string;
+    phase: FirstRunPhase;
+  } | null>(null);
+  const firstRunPhase =
+    firstRun && firstRun.userId === currentUserId ? firstRun.phase : null;
+  /** Always-current phase for work that finishes after an await. */
+  const firstRunPhaseRef = React.useRef(firstRunPhase);
+  firstRunPhaseRef.current = firstRunPhase;
+  const devForceFirstRun = isDevForceFirstRunEnabled(__DEV__);
   // Stamp groups_home_loaded when the wait begins. The list screen often
   // mounts with a warm cache; stamping Date.now() in its ready effect logged 0.
   const homeLoadClockRef = React.useRef(
@@ -420,7 +464,9 @@ function AppContent() {
     userId: session?.user?.id ?? null,
     authLoading: loading,
     route: currentRoute,
-    termsBlocking: !!profile && needsTermsAcceptance(profile),
+    // Time spent on first-run step 1 is not time spent waiting for Home.
+    termsBlocking:
+      (!!profile && needsTermsAcceptance(profile)) || firstRunPhase === "group",
   });
   if (nextHomeLoadClock.startedAtMs !== homeLoadClockRef.current.startedAtMs) {
     sawHomeInitialLoadingRef.current = false;
@@ -437,10 +483,9 @@ function AppContent() {
     }
     // Wait for groups request to finish (or warm cache) before all-balances.
     if (homeGroupsLoading && homeGroups.length === 0) return;
-    const task = InteractionManager.runAfterInteractions(() => {
+    return scheduleIdleTask(() => {
       setHomeBalancesEnabled(true);
     });
-    return () => task.cancel();
   }, [session?.user?.id, homeGroupsLoading, homeGroups.length, currentRoute]);
   const peopleSettlements = usePeopleSettlements({
     enabled: homeBalancesEnabled || currentRoute === "settlements",
@@ -496,6 +541,15 @@ function AppContent() {
     }
   }, []);
 
+  /** Ends first-run for this sign-in. Links and notifications call it before navigating. */
+  const closeFirstRun = React.useCallback(() => {
+    const userId = authUserIdRef.current;
+    if (!userId) return;
+    // Set now, not on the next render, so a start or skip in the same tick sees it.
+    firstRunPhaseRef.current = "closed";
+    setFirstRun({ userId, phase: "closed" });
+  }, []);
+
   const prefetchGroupData = React.useCallback(
     async (groupId: string) => {
       await Promise.all([
@@ -533,6 +587,11 @@ function AppContent() {
   useEffect(() => {
     const userId = session?.user?.id ?? null;
     if (userId) {
+      if (signedInUserIdRef.current && signedInUserIdRef.current !== userId) {
+        // The groups key is not per user. A guest's empty list must not make the
+        // account they just signed in to look like a new user.
+        queryClientInstance.removeQueries({ queryKey: queryKeys.groups });
+      }
       signedInUserIdRef.current = userId;
       void hydrateGroupOpenCache(userId, AsyncStorage).then(() => {
         seedAllBalancesQuery(queryClientInstance, userId);
@@ -549,6 +608,39 @@ function AppContent() {
     void clearSavedGroupMoney(previousUserId, AsyncStorage);
   }, [queryClientInstance, session?.user?.id]);
 
+  // Ask storage once per sign-in, after the cold-start URL has been saved or
+  // handled. A link that is handled first closes the phase, and that wins.
+  useEffect(() => {
+    if (!currentUserId) {
+      setFirstRun(null);
+      return;
+    }
+    return watchFirstRunCheck(
+      initialUrlProcessed
+        ? readFirstRunOpen({
+            userId: currentUserId,
+            getItem: (key) => AsyncStorage.getItem(key),
+            pendingLinkKeys: [
+              PENDING_INVITE_TOKEN_KEY,
+              PENDING_GROUP_DEEP_LINK_KEY,
+              PENDING_PROFILE_DEEP_LINK_KEY,
+            ],
+            // A guest's own saved upgrade is not a merge waiting to happen.
+            hasPendingGuestUpgrade: async () =>
+              !isGuestUser(user) && (await readStashedGuestUpgrade()) !== null,
+            ignoreSeen: devForceFirstRun,
+          })
+        : null,
+      (open) =>
+        setFirstRun((prev) =>
+          prev?.userId === currentUserId
+            ? prev
+            : { userId: currentUserId, phase: open ? "open" : "closed" },
+        ),
+    );
+    // `user` changes on every token refresh; only its identity matters here.
+  }, [currentUserId, initialUrlProcessed, devForceFirstRun]);
+
   /**
    * Redeems an invite-link token for the signed-in user immediately — no
    * confirmation ceremony. The outcome is reported through the non-blocking
@@ -558,6 +650,7 @@ function AppContent() {
     // Guard against double-processing (initial URL + url event, re-renders)
     if (redeemingTokenRef.current === token) return;
     redeemingTokenRef.current = token;
+    closeFirstRun();
 
     // Land on the groups screen, where the banner lives.
     setSelectedGroup(null);
@@ -607,7 +700,7 @@ function AppContent() {
       await AsyncStorage.removeItem(PENDING_INVITE_TOKEN_KEY).catch(() => {});
       clearJoinPathFromWebUrl();
     }
-  }, [resolveAnalyticsUserId, user?.is_anonymous]);
+  }, [closeFirstRun, resolveAnalyticsUserId, user?.is_anonymous]);
 
   const openGroupDeepLink = React.useCallback(async (
     groupId: string,
@@ -616,6 +709,7 @@ function AppContent() {
   ) => {
     if (openingGroupDeepLinkRef.current === groupId) return;
     openingGroupDeepLinkRef.current = groupId;
+    closeFirstRun();
 
     try {
       const group = await queryClientInstance.fetchQuery({
@@ -649,7 +743,7 @@ function AppContent() {
       );
       openingGroupDeepLinkRef.current = null;
     }
-  }, [queryClientInstance]);
+  }, [closeFirstRun, queryClientInstance]);
 
   const openNotificationGroup = React.useCallback((
     groupReference: NotificationGroupReference,
@@ -728,6 +822,7 @@ function AppContent() {
       return;
     }
     if (!notificationFeatureEnabled) return;
+    closeFirstRun();
     setSelectedGroup(null);
     if (destination.screen === "notification-detail") {
       setSelectedNotificationId(destination.notificationId);
@@ -736,7 +831,7 @@ function AppContent() {
       setSelectedNotificationId(null);
       setCurrentRoute("notifications");
     }
-  }, [notificationFeatureEnabled, openGroupDeepLink]);
+  }, [closeFirstRun, notificationFeatureEnabled, openGroupDeepLink]);
 
   useEffect(() => {
     if (!session?.user?.id || !hasAcceptedCurrentTerms || !notificationFeatureResolved) {
@@ -872,10 +967,13 @@ function AppContent() {
         if (devPreview === "groups-phase2") setDevGroupsPhase2(true);
         if (devPreview === "groups-phase3") setDevGroupsPhase3(true);
         if (devPreview === "default-split") setDevDefaultSplit(true);
+        if (devPreview === "first-run") setDevFirstRun("group");
+        if (devPreview === "first-run-expense") setDevFirstRun("expense");
         return;
       }
       const billToken = extractBillSplitToken(url);
       if (billToken) {
+        closeFirstRun();
         setBillSplitToken(billToken);
         return;
       }
@@ -894,6 +992,7 @@ function AppContent() {
           // immediately — leaving /join/<token> in the address bar during the
           // auth flow is what allowed re-processing (remounts, url events) to
           // yank users back to a join screen mid-sign-in.
+          closeFirstRun();
           await AsyncStorage.setItem(PENDING_INVITE_TOKEN_KEY, token).catch(
             () => {}
           );
@@ -904,6 +1003,7 @@ function AppContent() {
 
       if (isProfileDeepLink(url)) {
         if (session?.user?.id && hasAcceptedCurrentTerms) {
+          closeFirstRun();
           setSelectedGroup(null);
           setStatsContext(null);
           setCurrentRoute("profile");
@@ -921,6 +1021,7 @@ function AppContent() {
       if (session?.user?.id && hasAcceptedCurrentTerms) {
         await openGroupDeepLink(groupId);
       } else {
+        closeFirstRun();
         await AsyncStorage.setItem(PENDING_GROUP_DEEP_LINK_KEY, groupId).catch(
           () => {}
         );
@@ -946,6 +1047,8 @@ function AppContent() {
           await handleUrl(url);
         } catch (err) {
           logError(err, { context: "deep link initial URL" });
+        } finally {
+          setInitialUrlProcessed(true);
         }
       })();
     }
@@ -956,6 +1059,7 @@ function AppContent() {
     hasAcceptedCurrentTerms,
     redeemInviteToken,
     openGroupDeepLink,
+    closeFirstRun,
   ]);
 
   // After authentication and onboarding, consume any saved invite token.
@@ -1073,6 +1177,7 @@ function AppContent() {
         if (!pending || cancelled) return;
         await AsyncStorage.removeItem(PENDING_PROFILE_DEEP_LINK_KEY).catch(() => {});
         if (cancelled) return;
+        closeFirstRun();
         setSelectedGroup(null);
         setStatsContext(null);
         setCurrentRoute("profile");
@@ -1084,7 +1189,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id, hasAcceptedCurrentTerms]);
+  }, [session?.user?.id, hasAcceptedCurrentTerms, closeFirstRun]);
 
   // After authentication and onboarding, open any saved group deep link.
   useEffect(() => {
@@ -1276,6 +1381,111 @@ function AppContent() {
     captureScreenView(currentRoute);
   }, [currentRoute]);
 
+  const firstRunStartsNow = shouldStartFirstRunOnboarding({
+    forceDevOverride: devForceFirstRun,
+    phase: firstRunPhase,
+    authLoading: loading,
+    profileLoading,
+    profileError: !!profileError,
+    hasProfile: !!profile,
+    needsTerms: !!profile && needsTermsAcceptance(profile),
+    guestNameMissing: isGuestUser(user) && !profile?.full_name?.trim(),
+    route: currentRoute,
+    hasSelectedGroup: !!selectedGroup,
+    hasBillSplitToken: !!billSplitToken,
+    groupsLoaded: homeGroupsSuccess,
+    groupsFetching: homeGroupsFetching,
+    groupCount: homeGroups.length,
+  });
+  const hasExistingGroups =
+    !devForceFirstRun && homeGroupsSuccess && homeGroups.length > 0;
+
+  useEffect(() => {
+    if (!currentUserId || firstRunPhaseRef.current !== "open") return;
+    if (!firstRunStartsNow && !hasExistingGroups) return;
+
+    // Saved before the user acts, so a crash cannot show the flow twice. Saved
+    // for existing users too, so leaving every group later does not start it.
+    void AsyncStorage.setItem(
+      firstRunOnboardingSeenKey(currentUserId),
+      "1",
+    ).catch(() => {});
+    if (!firstRunStartsNow) {
+      closeFirstRun();
+      return;
+    }
+
+    setFirstRun({ userId: currentUserId, phase: "group" });
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SHOWN,
+      firstRunOnboardingShownProperties({
+        platform: Platform.OS,
+        isGuest: isGuestUser(user),
+      }),
+    );
+  }, [
+    closeFirstRun,
+    currentUserId,
+    firstRunPhase,
+    firstRunStartsNow,
+    hasExistingGroups,
+    user,
+  ]);
+
+  const handleFirstRunCreateGroup = async (groupData: {
+    name: string;
+    description?: string;
+  }) => {
+    const createdGroup = await createGroupMutation.mutate({
+      ...groupData,
+      analytics: { source: "first_run" },
+    });
+
+    // Skip, a link, or sign-out ended the flow while the request was in flight.
+    // The group exists and shows up on Home; do not pull the user into it.
+    if (firstRunPhaseRef.current !== "group") return;
+    if (!currentUserId || !createdGroup?.id) {
+      closeFirstRun();
+      return;
+    }
+
+    void prefetchGroupData(createdGroup.id).catch((err) =>
+      logError(err, { context: "prefetchFirstRunGroupData", groupId: createdGroup.id }),
+    );
+    setFirstRun({ userId: currentUserId, phase: "expense" });
+    setSelectedGroup(createdGroup);
+    setGroupInitialListMode("transactions");
+    setHighlightedTransactionId(null);
+    setStatsContext(null);
+    setEditingTransaction(null);
+    setTransactionReturnRoute("group-details");
+    setTransactionFormDefaultCurrency(
+      getGroupFormDefaultCurrency(queryClientInstance, createdGroup.id),
+    );
+    setTransactionFormDefaultSplitAmong(undefined);
+    setCurrentRoute("transaction-form");
+  };
+
+  const skipFirstRun = (step: FirstRunStep) => {
+    if (firstRunPhaseRef.current !== step) return;
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SKIPPED,
+      firstRunOnboardingSkippedProperties({ step, platform: Platform.OS }),
+    );
+    closeFirstRun();
+  };
+
+  const handleFirstRunSkipExpense = (via: "skip" | "back") => {
+    skipFirstRun("expense");
+    if (via === "skip") {
+      goToGroups();
+    } else {
+      setCurrentRoute("group-details");
+    }
+  };
+
   const handleCreateGroup = async (groupData: {
     name: string;
     description?: string;
@@ -1402,11 +1612,29 @@ function AppContent() {
         currency: transactionData.currency || getDefaultCurrency(),
       });
     }
-    return createTx.mutate({
+
+    const isFirstRunExpense = firstRunPhase === "expense";
+    const saved = await createTx.mutate({
       ...transactionData,
       group_id: selectedGroup.id,
       currency: transactionData.currency || getDefaultCurrency(),
+      ...(isFirstRunExpense ? { analytics: { source: "first_run" } } : {}),
     });
+
+    // Going Back during the save already reported a skip.
+    if (isFirstRunExpense && firstRunPhaseRef.current === "expense") {
+      closeFirstRun();
+      captureIdentifiedAnalyticsEvent(
+        currentUserId,
+        ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_COMPLETED,
+        firstRunOnboardingCompletedProperties({
+          platform: Platform.OS,
+          isGuest: isGuestUser(user),
+        }),
+      );
+    }
+
+    return saved;
   };
 
   const handleDeleteTransaction = async () => {
@@ -1598,6 +1826,20 @@ function AppContent() {
       Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
     );
     return <GroupExportPreviewScreen key={`group-export-${shot}`} shot={shot} />;
+  }
+
+  if (
+    __DEV__ &&
+    (devFirstRun || previewParam === "first-run" || previewParam === "first-run-expense")
+  ) {
+    const step =
+      devFirstRun ?? (previewParam === "first-run-expense" ? "expense" : "group");
+    return (
+      <>
+        <FirstRunPreviewScreen key={`first-run-${step}`} step={step} />
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </>
+    );
   }
 
   if (__DEV__ && (previewParam === "default-split" || devDefaultSplit)) {
@@ -2066,9 +2308,56 @@ function AppContent() {
                 defaultCurrency={transactionFormDefaultCurrency}
                 defaultSplitAmong={transactionFormDefaultSplitAmong}
                 groupId={selectedGroup.id}
+                groupName={selectedGroup.name}
+                onSkipFirstRun={
+                  firstRunPhase === "expense" ? handleFirstRunSkipExpense : undefined
+                }
               />
             </ExpenseFormOverlay>
           )}
+        </View>
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </>
+    );
+  }
+
+  // firstRunStartsNow covers the commit before the phase is stored, so the empty
+  // Home never paints in between.
+  if (firstRunPhase === "group" || firstRunStartsNow) {
+    return (
+      <>
+        <CreateGroupScreen
+          visible
+          firstRun
+          onCreateGroup={handleFirstRunCreateGroup}
+          onDismiss={() => skipFirstRun("group")}
+        />
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </>
+    );
+  }
+
+  // A user with no groups waits for the storage answer instead of seeing the
+  // empty Home flash first. watchFirstRunCheck bounds the wait.
+  const holdingHomeForFirstRunCheck =
+    firstRunPhase === null &&
+    currentRoute === "groups" &&
+    homeGroupsSuccess &&
+    !homeGroupsFetching &&
+    homeGroups.length === 0;
+
+  if (holdingHomeForFirstRunCheck) {
+    return (
+      <>
+        <GroupsHomeSkeleton />
+        <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <BottomNavBar
+            currentRoute="groups"
+            onGroupsPress={() => {}}
+            onSettlementsPress={() => {}}
+            onProfilePress={() => {}}
+            onLogoutPress={() => {}}
+          />
         </View>
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>

@@ -1,4 +1,5 @@
 import type { Balance } from "../types";
+import { personDisplayName } from "./memberDisplayName";
 import { settleFirstName } from "./settleShareMessage";
 
 const PAISE = 100;
@@ -33,7 +34,7 @@ function personFromBalance(balance: Balance, index: number): SettlementPerson {
   const participantId = balance.participant_id || null;
   const userId = balance.user_id || null;
   const key = participantId || userId || `person-${index}`;
-  const name = (balance.full_name || balance.email || "Someone").trim() || "Someone";
+  const name = personDisplayName(balance);
   return {
     key,
     name,

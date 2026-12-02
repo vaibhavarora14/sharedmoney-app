@@ -95,9 +95,14 @@ export function applySentryDeviceTriageContext() {
   );
 }
 
-export function setSentryAppStateTag(appState: AppStateStatus) {
-  safeSetTag("app_state", appState);
-  safeBreadcrumb("app.lifecycle", `AppState → ${appState}`, { app_state: appState });
+export function setSentryAppStateTag(
+  appState: AppStateStatus | string | null | undefined,
+) {
+  const normalizedState = appState || "unknown";
+  safeSetTag("app_state", normalizedState);
+  safeBreadcrumb("app.lifecycle", `AppState → ${normalizedState}`, {
+    app_state: normalizedState,
+  });
 }
 
 export function setSentryRouteTag(route: string) {

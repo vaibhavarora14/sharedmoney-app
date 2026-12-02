@@ -5,16 +5,19 @@ import {
     Alert,
     BackHandler,
     FlatList,
+    InputAccessoryView,
     Keyboard,
-    KeyboardAvoidingView,
     Modal,
     Platform,
     Pressable,
     TextInput as RNTextInput,
     ScrollView,
+    type ScrollViewInstance,
     StyleSheet,
+    type TextInputInstance,
     TouchableOpacity,
     View,
+    useWindowDimensions,
 } from "react-native";
 import {
     Appbar,
@@ -41,9 +44,11 @@ import { TransactionWebDateField } from "../components/TransactionWebDateField";
 import { WEB_MAX_WIDTH } from "../constants/layout";
 import { useAuth } from "../contexts/AuthContext";
 import { useCurrencyPreferences } from "../hooks/useCurrencyPreferences";
+import { useKeyboardOverlap } from "../hooks/useKeyboardOverlap";
 import { useParticipants } from "../hooks/useParticipants";
 import { useGroupLastExpenseSplitAmong } from "../hooks/useTransactions";
 import { Participant, Transaction } from "../types";
+import { keyboardLift } from "../utils/addMemberSheetLayout";
 import { normalizeTransactionReceipts } from "../utils/expenseReceipts";
 import { syncExpenseReceipts, type ReceiptDraft } from "../utils/expenseReceiptActions";
 import { commitExpenseReceiptsToCache } from "../utils/transactionOptimisticCache";
@@ -60,7 +65,21 @@ import {
   normalizeGroupDefaultSplit,
   storedExpenseSplitState,
 } from "../utils/groupSplit";
-import { getWebHeroAmountInputWidth } from "../utils/heroAmountLayout";
+import {
+  HERO_AMOUNT_FONT_SIZE,
+  HERO_AMOUNT_LETTER_SPACING,
+  HERO_AMOUNT_MIN_WIDTH,
+  getHeroAmountInputWidth,
+} from "../utils/heroAmountLayout";
+import {
+  getStickyBarScrollInset,
+  getStickyBarScrollViewportHeight,
+  scrollYToRevealBlock,
+} from "../utils/formScrollReveal";
+import {
+  FIRST_RUN_COPY,
+  firstRunStep2GroupLabel,
+} from "../utils/firstRunOnboarding";
 import { resolveExpensePayers } from "../utils/expensePayers";
 import {
     amountsFromShares,
@@ -93,12 +112,20 @@ interface TransactionFormScreenProps {
   defaultCurrency?: string;
   defaultSplitAmong?: string[];
   groupId?: string;
+  groupName?: string;
   /**
    * Global Add expense only (!groupId). Opens one-time split with amount/currency carry-over.
    * When omitted, a local SplitBillScreen modal is used.
    */
   onOpenOneTimeSplit?: (draft: SplitBillDraft) => void;
+  /**
+   * First-run onboarding step 2: shows a Skip action and step hint. Called when
+   * the user leaves without saving. A save still ends in onDismiss.
+   */
+  onSkipFirstRun?: (via: "skip" | "back") => void;
 }
+
+const AMOUNT_INPUT_ACCESSORY_ID = "transaction-amount-accessory";
 
 const CATEGORY_OPTIONS = [
   { label: "Food", value: "Food", icon: "silverware-fork-knife" },
@@ -131,16 +158,39 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   defaultCurrency,
   defaultSplitAmong,
   groupId,
+  groupName,
   onOpenOneTimeSplit,
+  onSkipFirstRun,
 }) => {
   const effectiveDefaultCurrency = defaultCurrency || getDefaultCurrency();
   const queryClient = useQueryClient();
   const theme = useTheme();
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
-  const amountInputRef = useRef<RNTextInput>(null);
+  const { fontScale } = useWindowDimensions();
+  const amountInputRef = useRef<TextInputInstance>(null);
+  const descriptionInputRef = useRef<TextInputInstance>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
+  const scrollViewportHeightRef = useRef(0);
+  const detailsCardLayoutRef = useRef<{ y: number; height: number } | null>(null);
+  // Set by amount "Next"; cleared when Description blurs. Keeps the details
+  // card in view while the keyboard swaps from decimal pad to text.
+  const revealDetailsCardRef = useRef(false);
+  const [bottomBarHeight, setBottomBarHeight] = useState(0);
   const didDefaultSplitRef = useRef(false);
   const isGlobalAddExpense = !groupId && !transaction;
+  const keyboard = useKeyboardOverlap(true, { animateLayout: true });
+  const keyboardLiftPx = keyboardLift({
+    windowHeight: keyboard.windowHeight,
+    restingWindowHeight: keyboard.restingWindowHeight,
+    keyboardHeight: keyboard.frame.height,
+    keyboardScreenY: keyboard.frame.screenY,
+  });
+  const isKeyboardVisible =
+    keyboardLiftPx > 0 ||
+    (keyboard.frame.height >= 1 &&
+      keyboard.restingWindowHeight - keyboard.windowHeight >=
+        Math.min(80, keyboard.frame.height * 0.5));
 
   // Form state
   const [description, setDescription] = useState("");
@@ -214,6 +264,18 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     () => (allGroups || []).find((group) => group.id === pickedGroupId),
     [allGroups, pickedGroupId],
   );
+  const targetGroupName = useMemo(() => {
+    return (
+      groupName?.trim()
+      || groupDefaultQuery.data?.name?.trim()
+      || pickedGroup?.name?.trim()
+      || allGroups?.find((group) => group.id === effectiveGroupId)?.name?.trim()
+      || ""
+    );
+  }, [groupName, groupDefaultQuery.data?.name, pickedGroup?.name, allGroups, effectiveGroupId]);
+  const firstRunGroupLabel = onSkipFirstRun
+    ? firstRunStep2GroupLabel(targetGroupName)
+    : null;
   const selectableGroups = useMemo(
     () => (allGroups || []).filter((group) => (
       group.user_status !== "left" && !group.archived_at && group.kind !== "direct"
@@ -396,56 +458,72 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       didDefaultSplitRef.current = false;
     } else {
       // For a new group expense, prefill once from the group default.
+      // A 1-member (solo) group has only one member, so select them immediately
+      // without waiting on group-default or last-expense queries.
       // Weights include everyone. Equal still starts from the last expense's people.
       // After that, an empty selection is an intentional user state and should remain empty.
       if (!didDefaultSplitRef.current && splitAmong.length === 0 && allParticipantIds.length > 0) {
-        const defaultReady = groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
-        if (defaultReady) {
-          const groupDefault = normalizeGroupDefaultSplit(groupDefaultQuery.data);
-          if (groupDefault.mode === "weights") {
-            const prefill = newExpenseSplitFromGroupDefault({
-              groupDefault,
-              availableParticipantIds: allParticipantIds,
-            });
-            setSplitAmong(prefill.selectedIds);
-            setSplitShares(prefill.shares);
-            setSplitMode(prefill.mode);
-            setSplitAmounts({});
-            didDefaultSplitRef.current = true;
-          } else {
-            const rememberedSource =
-              (defaultSplitAmong && defaultSplitAmong.length > 0)
-                ? defaultSplitAmong
-                : lastExpenseSplitQuery.data;
-            const rememberedIds = intersectSplitAmongWithAvailable(
-              rememberedSource,
-              allParticipantIds,
-            );
-            const lastSplitResolved =
-              lastExpenseSplitQuery.isFetched
-              || lastExpenseSplitQuery.isError
-              || !effectiveGroupId
-              || Boolean(defaultSplitAmong && defaultSplitAmong.length > 0);
-            if (rememberedIds.length > 0 || lastSplitResolved) {
+        if (allParticipantIds.length === 1) {
+          const soloId = allParticipantIds[0];
+          setSplitAmong([soloId]);
+          setSplitShares({ [soloId]: 1 });
+          setSplitMode("equal");
+          setSplitAmounts({});
+          didDefaultSplitRef.current = true;
+        } else {
+          const defaultReady = groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
+          if (defaultReady) {
+            const groupDefault = normalizeGroupDefaultSplit(groupDefaultQuery.data);
+            if (groupDefault.mode === "weights") {
               const prefill = newExpenseSplitFromGroupDefault({
                 groupDefault,
                 availableParticipantIds: allParticipantIds,
-                rememberedIds,
               });
               setSplitAmong(prefill.selectedIds);
               setSplitShares(prefill.shares);
               setSplitMode(prefill.mode);
+              setSplitAmounts({});
               didDefaultSplitRef.current = true;
+            } else {
+              const rememberedSource =
+                (defaultSplitAmong && defaultSplitAmong.length > 0)
+                  ? defaultSplitAmong
+                  : lastExpenseSplitQuery.data;
+              const rememberedIds = intersectSplitAmongWithAvailable(
+                rememberedSource,
+                allParticipantIds,
+              );
+              const lastSplitResolved =
+                lastExpenseSplitQuery.isFetched
+                || lastExpenseSplitQuery.isError
+                || !effectiveGroupId
+                || Boolean(defaultSplitAmong && defaultSplitAmong.length > 0);
+              if (rememberedIds.length > 0 || lastSplitResolved) {
+                const prefill = newExpenseSplitFromGroupDefault({
+                  groupDefault,
+                  availableParticipantIds: allParticipantIds,
+                  rememberedIds,
+                });
+                setSplitAmong(prefill.selectedIds);
+                setSplitShares(prefill.shares);
+                setSplitMode(prefill.mode);
+                didDefaultSplitRef.current = true;
+              }
             }
           }
         }
       }
-      
-      // Default "Paid By" to the current user
-      if (!paidBy && user && participants) {
-        const currentUserParticipant = participants.find(p => p.user_id === user.id);
-        if (currentUserParticipant) {
-          setPaidBy(currentUserParticipant.id);
+
+      // Default "Paid By" to the current user (or sole member in a 1-member group).
+      if (!paidBy && availableParticipants.length > 0) {
+        const currentUserParticipant = user
+          ? availableParticipants.find((p) => p.user_id === user.id)
+          : undefined;
+        const defaultPayer =
+          currentUserParticipant
+          ?? (availableParticipants.length === 1 ? availableParticipants[0] : undefined);
+        if (defaultPayer) {
+          setPaidBy(defaultPayer.id);
         }
       }
     }
@@ -453,9 +531,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     isGroupExpense,
     transaction,
     allParticipantIds,
+    availableParticipants,
     splitAmong.length,
     user,
-    participants,
     paidBy,
     defaultSplitAmong,
     lastExpenseSplitQuery.data,
@@ -516,6 +594,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   const handleToggleSplitMember = (participantId: string) => {
     const uniquePrev = [...new Set(splitAmong)];
+    if (allParticipantIds.length === 1 && uniquePrev.includes(participantId)) {
+      return;
+    }
     setSplitAmong(uniquePrev.includes(participantId)
       ? uniquePrev.filter((id) => id !== participantId)
       : [...uniquePrev, participantId]);
@@ -886,6 +967,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     }
   }, [showCurrencyPicker]);
 
+  const handleBack = useCallback(() => {
+    if (onSkipFirstRun) {
+      onSkipFirstRun("back");
+    } else {
+      onDismiss();
+    }
+  }, [onDismiss, onSkipFirstRun]);
+
   const handleHardwareBack = useCallback(() => {
     if (showCurrencyPicker) {
       setShowCurrencyPicker(false);
@@ -906,9 +995,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setShowDatePicker(false);
       return true;
     }
-    onDismiss();
+    handleBack();
     return true;
-  }, [onDismiss, showCurrencyPicker, showPaidByPicker, showCategoryPicker, showDatePicker]);
+  }, [handleBack, showCurrencyPicker, showPaidByPicker, showCategoryPicker, showDatePicker]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", handleHardwareBack);
@@ -942,10 +1031,47 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     []
   );
 
+  // The ScrollView shrinks by keyboardLiftPx and the sticky bar lifts by the
+  // same amount (`bottom: keyboardLiftPx`), so the bar still overlays the bottom
+  // of the ScrollView and the visible area is the measured frame minus the bar.
+  const revealDetailsCard = useCallback(() => {
+    const card = detailsCardLayoutRef.current;
+    const viewportHeight = getStickyBarScrollViewportHeight(
+      scrollViewportHeightRef.current,
+      bottomBarHeight
+    );
+    if (!card || viewportHeight <= 0) return;
+    scrollViewRef.current?.scrollTo({
+      y: scrollYToRevealBlock({
+        blockY: card.y,
+        blockHeight: card.height,
+        viewportHeight,
+      }),
+      animated: true,
+    });
+  }, [bottomBarHeight]);
+
+  useEffect(() => {
+    if (revealDetailsCardRef.current) {
+      revealDetailsCard();
+    }
+  }, [revealDetailsCard]);
+
+  const handleAmountNext = useCallback(() => {
+    revealDetailsCardRef.current = true;
+    descriptionInputRef.current?.focus();
+    requestAnimationFrame(revealDetailsCard);
+  }, [revealDetailsCard]);
+
+  const heroAmountInputSize = getHeroAmountInputWidth(
+    amount.length,
+    heroAmountWidth,
+    fontScale
+  );
+
   const webHeroAmountInputStyle =
     Platform.OS === "web"
       ? ({
-          ...getWebHeroAmountInputWidth(amount.length, heroAmountWidth),
           // RN Web focus ring; not in core TextStyle typings.
           outlineStyle: "solid",
           outlineWidth: 0,
@@ -962,14 +1088,36 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         <IconButton
           icon="arrow-left"
           iconColor={theme.colors.onSurface}
-          onPress={onDismiss}
+          onPress={handleBack}
           accessibilityLabel="Navigate back"
           testID="transaction-form-back-button"
         />
-        <Appbar.Content
-          title={transaction ? "Edit Expense" : "Add Expense"}
-          titleStyle={{ fontWeight: "600" }}
-        />
+        {onSkipFirstRun ? (
+          <Text
+            variant="labelMedium"
+            testID="first-run-expense-step-label"
+            style={[styles.firstRunStepLabel, { color: theme.colors.primary }]}
+          >
+            {FIRST_RUN_COPY.step2Label}
+          </Text>
+        ) : (
+          <Appbar.Content
+            title={transaction ? "Edit Expense" : "Add Expense"}
+            titleStyle={{ fontWeight: "600" }}
+          />
+        )}
+        {onSkipFirstRun ? (
+          <Button
+            mode="text"
+            compact
+            onPress={() => onSkipFirstRun("skip")}
+            disabled={loading}
+            testID="first-run-skip-expense"
+            contentStyle={styles.firstRunSkipContent}
+          >
+            {FIRST_RUN_COPY.skipLabel}
+          </Button>
+        ) : null}
         {transaction && onDelete && (
           <Appbar.Action
             icon="delete-outline"
@@ -981,20 +1129,50 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         )}
       </Appbar.Header>
 
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={styles.keyboardView}
-        keyboardVerticalOffset={0}
-      >
+      <View style={[styles.keyboardView, { paddingBottom: keyboardLiftPx }]}>
         <ScrollView
+          ref={scrollViewRef}
           style={styles.scrollView}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: 100 + insets.bottom }]}
+          contentContainerStyle={[
+            styles.scrollContent,
+            onSkipFirstRun && styles.firstRunScrollContent,
+            // Bar overlays the scroll view; measured height includes safe-area padding.
+            { paddingBottom: getStickyBarScrollInset(bottomBarHeight) },
+          ]}
+          onLayout={(event) => {
+            scrollViewportHeightRef.current = event.nativeEvent.layout.height;
+            if (revealDetailsCardRef.current) revealDetailsCard();
+          }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {onSkipFirstRun ? (
+            <View style={styles.firstRunIntro} testID="first-run-expense-step-hint">
+              <Text
+                variant="headlineSmall"
+                testID="first-run-expense-title"
+                style={[styles.firstRunTitle, { color: theme.colors.onBackground }]}
+              >
+                {FIRST_RUN_COPY.step2Title}
+              </Text>
+              {firstRunGroupLabel ? (
+                <Text
+                  variant="bodyMedium"
+                  numberOfLines={1}
+                  testID="first-run-expense-group"
+                  style={[styles.firstRunGroupLabel, { color: theme.colors.onSurfaceVariant }]}
+                >
+                  {firstRunGroupLabel}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
           {/* HERO AMOUNT SECTION */}
           <View
-            style={styles.heroAmountContainer}
+            style={[
+              styles.heroAmountContainer,
+              onSkipFirstRun && styles.firstRunHeroAmountContainer,
+            ]}
             onLayout={(event) => {
               const nextWidth = event.nativeEvent.layout.width;
               setHeroAmountWidth((prev) => (prev === nextWidth ? prev : nextWidth));
@@ -1021,14 +1199,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 }}
                 keyboardType="decimal-pad"
                 placeholder="0"
-                placeholderTextColor={theme.colors.onSurfaceVariant}
+                placeholderTextColor={theme.colors.onSurfaceDisabled}
+                inputAccessoryViewID={
+                  Platform.OS === "ios" ? AMOUNT_INPUT_ACCESSORY_ID : undefined
+                }
                 style={[
                   styles.heroAmountInput, 
                   { 
                     color: theme.colors.onSurface,
-                    minWidth: amount ? undefined : 40,
                   },
-                  // Web <input> defaults to ~20ch wide; at fontSize 45 that overflows the viewport.
+                  heroAmountInputSize,
                   webHeroAmountInputStyle,
                 ]}
                 testID="amount-input"
@@ -1065,9 +1245,17 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           </View>
 
           {/* DETAILS CARD */}
-          <Card style={styles.card} mode="outlined">
+          <Card
+            style={styles.card}
+            mode="outlined"
+            onLayout={(event) => {
+              const { y, height } = event.nativeEvent.layout;
+              detailsCardLayoutRef.current = { y, height };
+            }}
+          >
             <Card.Content>
               <TextInput
+                ref={descriptionInputRef}
                 testID="description-input"
                 accessibilityHint={descriptionError || undefined}
                 label="Description"
@@ -1080,10 +1268,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 disabled={loading}
                 error={!!descriptionError}
                 style={styles.flatInput}
+                underlineColor="transparent"
+                activeUnderlineColor="transparent"
+                underlineStyle={styles.hiddenUnderline}
                 left={<TextInput.Icon icon="pencil-outline" />}
                 placeholder="What was this for?"
                 returnKeyType="done"
                 onSubmitEditing={Keyboard.dismiss}
+                onBlur={() => {
+                  revealDetailsCardRef.current = false;
+                }}
               />
               {descriptionError && (
                 <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginLeft: 12 }}>
@@ -1254,15 +1448,17 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
                       Paid by
                     </Text>
-                    <Button
-                      mode="text"
-                      compact
-                      onPress={switchToMultiplePayers}
-                      disabled={loading}
-                      testID="paid-by-mode-toggle"
-                    >
-                      Multiple people
-                    </Button>
+                    {availableParticipants.length > 1 ? (
+                      <Button
+                        mode="text"
+                        compact
+                        onPress={switchToMultiplePayers}
+                        disabled={loading}
+                        testID="paid-by-mode-toggle"
+                      >
+                        Multiple people
+                      </Button>
+                    ) : null}
                   </View>
                 ) : null}
                 {paidByError && (
@@ -1373,7 +1569,18 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   error={splitAmongError}
                   disabled={loading}
                   areAllSelected={areAllParticipantsSelected}
-                  youIds={currentUserParticipantId ? [currentUserParticipantId] : []}
+                  youIds={
+                    currentUserParticipantId
+                      ? [currentUserParticipantId]
+                      : availableParticipants.length === 1
+                        ? [availableParticipants[0].id]
+                        : []
+                  }
+                  soloHint={
+                    !transaction && availableParticipants.length === 1
+                      ? FIRST_RUN_COPY.soloSplitHint
+                      : undefined
+                  }
                   onToggleMember={handleToggleSplitMember}
                   onToggleAll={handleToggleAllMembers}
                   onModeChange={handleSplitModeChange}
@@ -1391,9 +1598,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         <Surface 
           style={[
             styles.bottomBar, 
-            { paddingBottom: insets.bottom + 16 }
-          ]} 
+            {
+              bottom: keyboardLiftPx,
+              paddingBottom: isKeyboardVisible ? 12 : insets.bottom + 16,
+            }
+          ]}
           elevation={2}
+          onLayout={(event) => {
+            const nextHeight = event.nativeEvent.layout.height;
+            setBottomBarHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+          }}
         >
           <Button
             testID="save-expense-button"
@@ -1407,7 +1621,31 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             {transaction ? "Update" : "Save expense"}
           </Button>
         </Surface>
-      </KeyboardAvoidingView>
+      </View>
+
+      {Platform.OS === "ios" ? (
+        <InputAccessoryView nativeID={AMOUNT_INPUT_ACCESSORY_ID}>
+          <View
+            style={[
+              styles.inputAccessoryBar,
+              {
+                backgroundColor: theme.colors.surface,
+                borderTopColor: theme.colors.outlineVariant,
+              },
+            ]}
+          >
+            <Button
+              mode="text"
+              compact
+              onPress={handleAmountNext}
+              disabled={loading}
+              testID="amount-keyboard-next"
+            >
+              Next
+            </Button>
+          </View>
+        </InputAccessoryView>
+      ) : null}
 
       {/* Date Picker */}
       {showDatePicker && (
@@ -1814,6 +2052,26 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
   },
+  firstRunScrollContent: {
+    paddingTop: 4,
+  },
+  firstRunSkipContent: {
+    minHeight: 44,
+  },
+  firstRunIntro: {
+    marginBottom: 4,
+  },
+  firstRunStepLabel: {
+    flex: 1,
+    fontWeight: "600",
+  },
+  firstRunTitle: {
+    fontWeight: "700",
+    marginBottom: 4,
+  },
+  firstRunGroupLabel: {
+    lineHeight: 22,
+  },
   
   // Hero Amount
   heroAmountContainer: {
@@ -1823,6 +2081,10 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
     paddingVertical: 32,
     marginBottom: 8,
+  },
+  firstRunHeroAmountContainer: {
+    paddingTop: 16,
+    paddingBottom: 20,
   },
   heroAmountInputRow: {
     flexDirection: "row",
@@ -1834,18 +2096,19 @@ const styles = StyleSheet.create({
   },
   heroAmountText: {
     fontWeight: "300",
-    letterSpacing: -2,
+    letterSpacing: HERO_AMOUNT_LETTER_SPACING,
+    marginRight: 2,
     flexShrink: 0,
   },
   heroAmountInput: {
-    fontSize: 45,
+    fontSize: HERO_AMOUNT_FONT_SIZE,
     fontWeight: "300",
-    letterSpacing: -2,
+    letterSpacing: HERO_AMOUNT_LETTER_SPACING,
     textAlign: "left",
     padding: 0,
     margin: 0,
     flexShrink: 1,
-    minWidth: 40,
+    minWidth: HERO_AMOUNT_MIN_WIDTH,
     maxWidth: "100%",
   },
   currencyChip: {
@@ -1859,6 +2122,10 @@ const styles = StyleSheet.create({
   },
   flatInput: {
     backgroundColor: "transparent",
+  },
+  hiddenUnderline: {
+    height: 0,
+    opacity: 0,
   },
   divider: {
     marginVertical: 8,
@@ -1925,13 +2192,21 @@ const styles = StyleSheet.create({
   // Bottom Bar
   bottomBar: {
     position: "absolute",
-    bottom: 0,
     left: 0,
     right: 0,
+    bottom: 0,
     paddingHorizontal: 16,
     paddingTop: 16,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+  },
+  inputAccessoryBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    paddingHorizontal: 12,
+    minHeight: 44,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   saveButton: {
     borderRadius: 24,

@@ -165,6 +165,20 @@ Deno.test("simplest plan credits each payer's share on a multi-payer expense", (
   assertEquals(apply(payments, balances).every((net) => net === 0), true);
 });
 
+Deno.test("settle-up rows name an email-only member by the part before the @", () => {
+  const nameless: Balance = {
+    user_id: "u-test",
+    participant_id: "p-test",
+    full_name: null,
+    email: "paisewisetest@gmail.com",
+    amount: 100,
+    currency: "INR",
+  };
+  const [payment] = simplestSettlementPlan([person("you", -100, "Vaibhav Arora"), nameless]);
+  assertEquals(payment.to.name, "paisewisetest");
+  assertEquals(settlePlanPersonLabel(payment.to, "u-you"), "paisewisetest");
+});
+
 Deno.test("settle plan labels the viewer as You", () => {
   assertEquals(
     settlePlanPersonLabel(

@@ -55,6 +55,7 @@ import {
   TransactionsEmptyState,
 } from "../components/TransactionsSection";
 import { useAuth } from "../contexts/AuthContext";
+import { personDisplayName } from "../utils/memberDisplayName";
 import { requestGuestSignIn } from "../utils/guestGate";
 import { guestSignInCopy, isGuestUser, stripShareLinks } from "../utils/guestMode";
 import { useProfile } from "../hooks/useProfile";
@@ -610,7 +611,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   ) => {
     setSafetyTarget({
       targetUserId: activity.changed_by.id,
-      targetName: activity.changed_by.full_name || activity.changed_by.email || "this user",
+      targetName: personDisplayName(activity.changed_by, "this user"),
       contentType: "activity",
       contentId: activity.id,
     });
@@ -621,7 +622,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     if (!participant.user_id) return;
     setSafetyTarget({
       targetUserId: participant.user_id,
-      targetName: participant.full_name || participant.email || "this user",
+      targetName: personDisplayName(participant, "this user"),
       contentType: "profile",
       contentId: participant.user_id,
     });
@@ -1365,7 +1366,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   };
 
   const handleRemoveMember = async (participant: Participant) => {
-    const memberName = participant.full_name || participant.email || "this person";
+    const memberName = personDisplayName(participant, "this person");
     const isRemovingSelf = participant.user_id === session?.user?.id;
 
     const performRemove = async () => {
@@ -2934,7 +2935,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                 >
                   Loading transactions…
                 </Text>
-              ) : groupOpenShellLoading ? null : searchEngaged && loadingTreatment.showListEmptyState ? (
+              ) : groupOpenShellLoading ? undefined : searchEngaged && loadingTreatment.showListEmptyState ? (
                 <View style={{ paddingHorizontal: 16, paddingVertical: 20, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                   <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }} testID="transaction-search-empty">
                     {transactionSearchEmptyMessage(transactionSearchTerm(
@@ -2963,7 +2964,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     onAddExpense={onAddTransaction}
                   />
                 </View>
-              ) : null
+              ) : undefined
             ) : groupOpenShellLoading ? (
               <Text
                 variant="bodyMedium"
@@ -2980,7 +2981,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   }
                 />
               </View>
-            ) : null
+            ) : undefined
           }
           ListFooterComponent={
             <View style={{ alignItems: "center", paddingTop: 8, paddingBottom: showGroupFab ? 8 : 24 }}>

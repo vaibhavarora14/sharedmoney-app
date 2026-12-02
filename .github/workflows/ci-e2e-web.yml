@@ -1,0 +1,113 @@
+name: Web E2E
+
+# Report-only Playwright E2E + axe a11y on the production build of web/ and the
+# Expo web app (/app), served locally with vercel.json routing. Signed-in flows
+# run against a throwaway LOCAL Supabase stack with seeded fake users. Never
+# touches production; no provider keys, so nothing can be sent. Not required.
+
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '45 21 * * *'  # 03:15 IST
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SUPABASE_TELEMETRY_DISABLED: '1'
+  DO_NOT_TRACK: '1'
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  e2e:
+    name: Web E2E - Playwright + axe
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            e2e/package-lock.json
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.1.0  # exact pin; matches deploy-edge-functions.yml
+
+      - name: Start local Supabase stack (migrations + seed)
+        run: scripts/ci/supabase-local-start.sh
+
+      - name: Serve edge functions locally (no provider keys)
+        run: |
+          : > "$RUNNER_TEMP/functions.env"
+          nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Build web + Expo web app against the local stack
+        env:
+          EXPO_PUBLIC_SUPABASE_URL: ${{ env.SUPABASE_LOCAL_API_URL }}
+          EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ env.SUPABASE_LOCAL_ANON_KEY }}
+          EXPO_PUBLIC_API_URL: ${{ env.SUPABASE_LOCAL_API_URL }}/functions/v1
+        run: |
+          npm run build --prefix web
+          npm run export:web:sharedmoney --prefix mobile
+
+      - name: Serve web/dist with vercel.json routing
+        run: |
+          nohup node scripts/ci/serve-dist.mjs 4173 web/dist > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:4173/ && break; sleep 1; done
+          curl -sf -o /dev/null http://127.0.0.1:4173/app
+
+      - name: Install Playwright
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Wait for edge functions
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$SUPABASE_LOCAL_API_URL/functions/v1/groups" || true)
+            case "$code" in 000|502|503) sleep 3 ;; *) echo "functions up ($code)"; exit 0 ;; esac
+          done
+          tail -50 "$RUNNER_TEMP/functions.log"; exit 1
+
+      - name: Playwright tests (public pages, invite, signed-in flows, axe)
+        working-directory: e2e
+        env:
+          BASE_URL: http://127.0.0.1:4173
+          SM_E2E_APP: '1'
+        run: npx playwright test
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Edge runtime log (on failure)
+        if: failure()
+        run: tail -200 "$RUNNER_TEMP/functions.log" || true
+
+      - name: Stop stack
+        if: always()
+        run: supabase stop --no-backup || true

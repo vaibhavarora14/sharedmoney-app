@@ -1,0 +1,20 @@
+{
+  "note": "max gzip bytes; baseline + 10% headroom",
+  "budgets": {
+    "marketing JS (web/dist/assets/*.js)": {
+      "maxGzip": 94208
+    },
+    "marketing CSS (web/dist/assets/*.css)": {
+      "maxGzip": 10240
+    },
+    "marketing home HTML (index.html)": {
+      "maxGzip": 15360
+    },
+    "app JS (web/dist/app/_expo/**/*.js)": {
+      "maxGzip": 1331200
+    },
+    "app entry HTML (app/index.html)": {
+      "maxGzip": 5120
+    }
+  }
+}

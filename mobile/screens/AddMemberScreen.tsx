@@ -7,6 +7,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   View,
   type LayoutChangeEvent,
@@ -46,6 +47,7 @@ import {
   existingPersonLabel,
   filterAndSortExistingPeople,
 } from "../utils/peoplePicker";
+import { personInitials } from "../utils/personInitials";
 import { getOptionalEmailFormatError } from "../utils/emailValidation";
 import {
   DEFAULT_PHONE_COUNTRY_CODE,
@@ -122,7 +124,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
   );
   const [followerGap, setFollowerGap] = useState<FollowerGap | null>(null);
   const [scrollViewportHeight, setScrollViewportHeight] = useState(0);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const scrollOffset = useRef(0);
   const lockedScrollOffset = useRef(0);
   const layoutEpoch = useRef(0);
@@ -543,8 +545,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
                     ? (
                       filteredPeople.map((person) => {
                         const label = existingPersonLabel(person);
-                        const initials = (label || "?").slice(0, 2)
-                          .toUpperCase();
+                        const initials = personInitials(label);
                         return (
                         <Pressable
                           key={person.id}

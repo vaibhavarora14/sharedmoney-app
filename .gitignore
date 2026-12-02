@@ -57,3 +57,7 @@ supabase/.temp/
 # package-lock.json
 # yarn.lock
 .vercel
+
+# Lighthouse CI output
+.lighthouseci/
+.lighthouseci-report/

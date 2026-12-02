@@ -2,7 +2,6 @@ import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
   avatarGlyph,
   avatarToneIndex,
-  distinctAvatarGlyph,
   personInitials,
 } from "./personInitials.ts";
 
@@ -32,10 +31,21 @@ Deno.test("a real name never paints a question mark", () => {
   assertEquals(avatarGlyph("Asha Rao"), "AR");
 });
 
-Deno.test("viewer initials pick a distinguishing letter when they collide", () => {
-  assertEquals(distinctAvatarGlyph("Vaibhav Arora", ["VA"]), "VR");
-  assertEquals(avatarGlyph("Vaibhav Arora", { others: ["Vikram Ahuja"] }), "VR");
-  assertEquals(avatarGlyph("Vaibhav Arora", { others: ["Rohan Iyer"] }), "VA");
+Deno.test("people who share initials both keep their own", () => {
+  assertEquals(avatarGlyph("Vaibhav Arora"), "VA");
+  assertEquals(avatarGlyph("Vikram Ahuja"), "VA");
+});
+
+Deno.test("longer names use the first-name and surname initials", () => {
+  assertEquals(personInitials("  asha   kumari  rao "), "AR");
+  assertEquals(personInitials("Asha Rao (Former)"), "AR");
+  assertEquals(personInitials("Rohan (Former)"), "RO");
+});
+
+Deno.test("an email gives initials from the part before the @", () => {
+  assertEquals(personInitials("paisewisetest@gmail.com"), "PA");
+  assertEquals(avatarGlyph("paisewisetest"), "PA");
+  assertEquals(personInitials("a@example.com"), "AA");
 });
 
 Deno.test("avatar tone index is stable for a key", () => {

@@ -7,7 +7,7 @@ import {
   StyleSheet,
   useWindowDimensions,
   View,
-  type ViewToken,
+  type ListViewToken,
 } from "react-native";
 import {
   Appbar,
@@ -33,6 +33,7 @@ import {
   NOTIFICATION_VIEWABILITY_CONFIG,
   unreadNotificationIdsFromViewTokens,
 } from "../utils/notificationVisibility";
+import { personInitials } from "../utils/personInitials";
 
 interface NotificationsScreenProps {
   onBack: () => void;
@@ -128,7 +129,7 @@ const NotificationRow = React.memo(function NotificationRow({
   const theme = useTheme();
   const impact = balanceSummary(item);
   const unread = !item.read_at;
-  const actorInitial = item.snapshot.actor.name.trim().charAt(0).toUpperCase() || "?";
+  const actorInitial = personInitials(item.snapshot.actor.name);
   const rowLabel = `${item.title} · ${formatAge(item.created_at)}`;
   const impactColor = impact.direction === "positive"
     ? theme.colors.tertiary
@@ -231,7 +232,7 @@ export function NotificationsScreen({
   };
 
   const onViewableItemsChanged = React.useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       markVisibleRowsRef.current(unreadNotificationIdsFromViewTokens(viewableItems));
     },
   ).current;
@@ -478,7 +479,7 @@ export function NotificationsScreen({
                   Retry
                 </Button>
               </View>
-            ) : null}
+            ) : undefined}
           />
         ) : null}
       </Surface>

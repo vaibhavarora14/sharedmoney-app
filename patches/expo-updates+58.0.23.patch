@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/Loader.kt b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/Loader.kt
-index be2a19f..f6fc80c 100644
+index eb828c0..db282e9 100644
 --- a/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/Loader.kt
 +++ b/node_modules/expo-updates/android/src/main/java/expo/modules/updates/loader/Loader.kt
 @@ -145,9 +145,22 @@ abstract class Loader protected constructor(
@@ -28,10 +28,10 @@ index be2a19f..f6fc80c 100644
        this.updateEntity = updateEntity
        return finish()
 diff --git a/node_modules/expo-updates/ios/EXUpdates/AppLoader/AppLoader.swift b/node_modules/expo-updates/ios/EXUpdates/AppLoader/AppLoader.swift
-index 17e9e4e..abccf97 100644
+index edd73ba..96d08bb 100644
 --- a/node_modules/expo-updates/ios/EXUpdates/AppLoader/AppLoader.swift
 +++ b/node_modules/expo-updates/ios/EXUpdates/AppLoader/AppLoader.swift
-@@ -131,7 +131,22 @@ open class AppLoader: NSObject {
+@@ -141,7 +141,22 @@ open class AppLoader: NSObject {
      if updateManifest.isDevelopmentMode {
        database.databaseQueue.async {
          do {

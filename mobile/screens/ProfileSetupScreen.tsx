@@ -48,6 +48,7 @@ import { useGroups } from "../hooks/useGroups";
 import { useProfile } from "../hooks/useProfile";
 import { CURRENCIES, getCurrencyName } from "../utils/currency";
 import { openAppExternalUrl } from "../utils/openAppExternalUrl";
+import { personInitials } from "../utils/personInitials";
 import {
   setCachedNotificationPreference,
   useNotifications,
@@ -353,17 +354,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
     );
   };
 
-  const getInitials = () => {
-    if (fullName.trim()) {
-      const names = fullName.trim().split(" ");
-      if (names.length >= 2) {
-        return `${names[0][0]}${names[names.length - 1][0]}`.toUpperCase();
-      }
-      return fullName.trim()[0].toUpperCase();
-    }
-    return "?";
-  };
-
   return (
     <View
       style={[
@@ -415,7 +405,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
             >
               <Avatar.Text
                 size={80}
-                label={getInitials()}
+                label={personInitials(fullName)}
                 style={{ backgroundColor: theme.colors.primary }}
               />
             </View>

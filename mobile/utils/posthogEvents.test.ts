@@ -69,3 +69,18 @@ Deno.test("quick settle events stay free of amounts and names", () => {
   assertEquals(ANALYTICS_EVENTS.QUICK_SETTLE_UNDONE, "quick_settle_undone");
   assertEquals(ANALYTICS_EVENTS.QUICK_SETTLE_LINK_SHARED, "quick_settle_link_shared");
 });
+
+Deno.test("first-run onboarding event names stay stable and PII-free", () => {
+  assertEquals(
+    ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SHOWN,
+    "first_run_onboarding_shown",
+  );
+  assertEquals(
+    ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SKIPPED,
+    "first_run_onboarding_skipped",
+  );
+  assertEquals(
+    ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_COMPLETED,
+    "first_run_onboarding_completed",
+  );
+});

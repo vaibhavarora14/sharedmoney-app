@@ -2,7 +2,7 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Text, useTheme } from "react-native-paper";
 import type { DensePerson } from "../utils/denseListPeople";
-import { dedupeDenseStackPeople, isViewerDensePerson } from "../utils/denseListPeople";
+import { dedupeDenseStackPeople } from "../utils/denseListPeople";
 import {
   DENSE_STACK_AVATAR_SIZE,
   DENSE_STACK_OVERLAP,
@@ -12,7 +12,6 @@ import {
   denseCountChipPalette,
   denseStackReservedWidth,
 } from "../utils/denseListTokens";
-import { avatarGlyph } from "../utils/personInitials";
 import { PersonAvatar } from "./PersonAvatar";
 
 interface AvatarStackProps {
@@ -63,11 +62,6 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
 
   if (!face) return <View style={[styles.stack, { width: size, height: size }]} />;
 
-  const viewerFace = isViewerDensePerson(face, viewerUserId);
-  const glyph = avatarGlyph(face.name, {
-    others: viewerFace ? unique.slice(1).map((person) => person.name) : [],
-  });
-
   return (
     <View
       style={[styles.stack, { width, height: size }]}
@@ -113,7 +107,6 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
           uri={face.avatarUrl}
           personKey={face.key}
           size={size}
-          glyph={glyph}
         />
         {overlapping ? (
           <View
