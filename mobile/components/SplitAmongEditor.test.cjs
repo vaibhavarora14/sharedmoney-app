@@ -161,16 +161,18 @@ test("bill editor keeps the creator included while reusing all expense modes", (
     const youChip = byId(tree, "split-among-chip-alice@example.com");
     assert.ok(!youChip.props.disabled);
     assert.equal(youChip.props.selected, true);
-    assert.equal(youChip.props.showSelectedCheck, false);
+    assert.equal(youChip.props.showSelectedCheck, true);
     assert.match(text(youChip), /^You$/);
-    assert.ok(!byId(tree, "split-among-chip-bob@example.com").props.disabled);
+    const bobChip = byId(tree, "split-among-chip-bob@example.com");
+    assert.ok(!bobChip.props.disabled);
+    assert.equal(bobChip.props.showSelectedCheck, true);
     if (mode !== "equal") assert.equal(byId(tree, "split-remove-alice@example.com").props.disabled, true);
     if (mode === "shares") assert.equal(byId(tree, "split-share-minus-alice@example.com").props.disabled, true);
     if (mode === "equal") assert.equal(text(tree).includes("Each person pays:"), false);
   }
 });
 
-test("busy form drops the check on non-required chips but keeps You checked", () => {
+test("busy form drops the check on selected chips while keeping You selected", () => {
   const editor = createEditor({
     requiredIds: ["a"],
     disabled: true,
@@ -698,6 +700,8 @@ test("Paid by labels the current user You without locking the chip", () => {
   assert.match(text(you), /^You$/);
   assert.ok(!you.props.disabled);
   assert.equal(you.props.selected, true);
+  assert.equal(you.props.showSelectedCheck, true);
+  assert.equal(byId(tree, "paid-by-chip-bob@example.com").props.showSelectedCheck, true);
   you.props.onPress();
   assert.deepEqual(editor.calls.at(-1), ["member", "a"]);
   assert.equal(nodes(tree).some((node) => node.props.testID?.startsWith("split-remove-")), false);
@@ -880,4 +884,51 @@ test("first-run-expense preview seeds a solo Goa trip group without Alex or Sam"
   const authProvider = nodes(tree).find((node) => node.type === "AuthProvider");
   assert.equal(authProvider.props.value.user.id, "first-run-preview-viewer");
   assert.equal(authProvider.props.value.session, null);
+});
+
+test("selected You chip keeps the check mark when You is required in Split among and Paid by (#605)", () => {
+  const splitAmong = createEditor({
+    participants: [
+      { id: "you", full_name: "Alex", email: "you@example.com", type: "member" },
+      { id: "asha", full_name: "Asha", email: "asha@example.com", type: "member" },
+      { id: "rohan", full_name: "Rohan", email: "rohan@example.com", type: "member" },
+    ],
+    selectedIds: ["you", "asha"],
+    requiredIds: ["you"],
+    areAllSelected: false,
+  });
+  const splitTree = splitAmong.render();
+  const youChip = byId(splitTree, "split-among-chip-you@example.com");
+  const ashaChip = byId(splitTree, "split-among-chip-asha@example.com");
+  const rohanChip = byId(splitTree, "split-among-chip-rohan@example.com");
+  assert.match(text(youChip), /^You$/);
+  assert.equal(youChip.props.selected, true);
+  assert.equal(youChip.props.showSelectedCheck, true);
+  assert.equal(ashaChip.props.selected, true);
+  assert.equal(ashaChip.props.showSelectedCheck, true);
+  assert.equal(rohanChip.props.selected, false);
+  assert.equal(rohanChip.props.showSelectedCheck, false);
+  youChip.props.onPress();
+  assert.deepEqual(splitAmong.calls, []);
+  ashaChip.props.onPress();
+  assert.deepEqual(splitAmong.calls, [["member", "asha"]]);
+
+  const paidBy = createEditor({
+    title: "Paid by",
+    hideEqual: true,
+    hideSelectAll: true,
+    hideRowRemove: true,
+    quietSummary: true,
+    mode: "unequal",
+    requiredIds: ["a"],
+    selectedIds: ["a", "b"],
+    amounts: { a: "60", b: "40" },
+    chipTestIDPrefix: "paid-by-chip",
+  });
+  const paidTree = paidBy.render();
+  const paidYou = byId(paidTree, "paid-by-chip-alice@example.com");
+  assert.match(text(paidYou), /^You$/);
+  assert.equal(paidYou.props.selected, true);
+  assert.equal(paidYou.props.showSelectedCheck, true);
+  assert.equal(byId(paidTree, "paid-by-chip-bob@example.com").props.showSelectedCheck, true);
 });

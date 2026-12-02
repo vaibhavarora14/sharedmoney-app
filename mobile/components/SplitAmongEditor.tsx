@@ -291,9 +291,9 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
           const isFormer = participant.type === "former";
           const isRequired = requiredIds.includes(participant.id);
           const label = personLabel(participant, youIds, requiredIds);
-          // Locked You stays selected, not greyed-out. Drop the check so it
-          // reads as a plain locked chip; press is a no-op while included.
-          const showCheck = selected && !disabled && !isRequired;
+          // Locked You stays selected with its check, not greyed-out; press is
+          // a no-op while included.
+          const showCheck = selected && !disabled;
           return (
             <Chip
               key={participant.id}
