@@ -21,6 +21,8 @@ import { useParticipants } from "../hooks/useParticipants";
 import { useCreateSettlement } from "../hooks/useSettlements";
 import { Balance, GroupMember, Participant, Transaction } from "../types";
 import { getDefaultCurrency } from "../utils/currency";
+import { personDisplayName } from "../utils/memberDisplayName";
+import { personInitials } from "../utils/personInitials";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import { formatBreakdown, formatDisplayTotals, simplifyUnifiedDebts, unifyPeopleNets, type ConvertedPart, type UnifiedPersonNet } from "../utils/currencyMerge";
 import { SettlementFormScreen } from "./SettlementFormScreen";
@@ -272,13 +274,11 @@ export const GroupStatsScreen: React.FC<GroupStatsScreenProps> = ({
   }, [groupStats, unifyEnabled, allGroupBalances, settlementCurrency, rateBook, currentUserId, currentUserParticipantId]);
 
   const resolveUserLabel = (userId: string | undefined, fallback?: string) => {
-    if (userId) {
-      const member = memberLookup.get(userId);
-      if (member?.full_name) return member.full_name;
-      if (member?.email) return member.email;
-    }
-    if (fallback) return fallback;
-    return userId ? `User ${userId.substring(0, 8)}...` : "Member";
+    const member = userId ? memberLookup.get(userId) : undefined;
+    return personDisplayName(
+      { full_name: member?.full_name, email: member?.email || fallback },
+      userId ? `User ${userId.substring(0, 8)}...` : "Member",
+    );
   };
 
   const balancesForMember = (entry: { participantId: string; userId?: string | null }) =>
@@ -338,6 +338,7 @@ export const GroupStatsScreen: React.FC<GroupStatsScreenProps> = ({
 
     const renderEntry = (entry: typeof costBreakdown[0], index: number) => {
         const isMe = entry.participantId === currentUserParticipantId || (entry.userId && entry.userId === currentUserId);
+        const entryName = entry.full_name || resolveUserLabel(entry.userId, entry.email);
         return (
           <Surface
             key={entry.participantId}
@@ -351,7 +352,7 @@ export const GroupStatsScreen: React.FC<GroupStatsScreenProps> = ({
               {/* 1. Avatar / Initials */}
               <Avatar.Text 
                 size={40} 
-                label={(entry.full_name || resolveUserLabel(entry.userId, entry.email)).substring(0, 2).toUpperCase()} 
+                label={personInitials(entryName)}
                 style={{ 
                     marginRight: 12, 
                     backgroundColor: isMe ? theme.colors.primaryContainer : theme.colors.elevation.level2 
@@ -360,7 +361,7 @@ export const GroupStatsScreen: React.FC<GroupStatsScreenProps> = ({
   
               <View style={{ flex: 1 }}>
                 <Text variant="titleSmall" style={{ fontWeight: "bold", color: isMe ? theme.colors.primary : theme.colors.onSurface }}>
-                  {entry.full_name || resolveUserLabel(entry.userId, entry.email)}
+                  {entryName}
                   {isMe && " (YOU)"}
                 </Text>
                 
@@ -608,7 +609,7 @@ export const GroupStatsScreen: React.FC<GroupStatsScreenProps> = ({
                             <View style={styles.actionRow}>
                                 <Avatar.Text 
                                     size={40} 
-                                    label={(avatarUser.full_name || resolveUserLabel(avatarUser.user_id, avatarUser.email)).substring(0, 2).toUpperCase()} 
+                                    label={personInitials(avatarUser.full_name || resolveUserLabel(avatarUser.user_id, avatarUser.email))}
                                     style={{ 
                                         backgroundColor: avatarUser.user_id === currentUserId ? theme.colors.primaryContainer : theme.colors.surfaceVariant 
                                     }}

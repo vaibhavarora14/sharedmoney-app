@@ -12,6 +12,7 @@ import { getDefaultCurrency } from "../utils/currency";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import { formatBreakdown } from "../utils/currencyMerge";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
+import { personDisplayName } from "../utils/memberDisplayName";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
 import { styles } from "./BalancesSection.styles";
@@ -101,17 +102,15 @@ export const BalancesSection: React.FC<BalancesSectionProps> = ({
         (p.user_id && p.user_id === balance.user_id),
     );
 
-    if (participant?.full_name) return participant.full_name;
-    if (participant?.email) return participant.email;
-    if (balance.full_name) return balance.full_name;
-    if (balance.email) return balance.email;
-
     const member = groupMembers.find((m) => m.user_id === balance.user_id);
-    if (member?.full_name) return member.full_name;
-    if (member?.email) return member.email;
-
     const id = balance.user_id || balance.participant_id || "???";
-    return `User ${id.substring(0, 8)}...`;
+    return personDisplayName(
+      {
+        full_name: participant?.full_name || balance.full_name || member?.full_name,
+        email: participant?.email || balance.email || member?.email,
+      },
+      `User ${id.substring(0, 8)}...`,
+    );
   };
 
   const getUserAvatar = (balance: Balance): string | null => {
