@@ -36,7 +36,7 @@ export function denseCountChipPalette(theme: {
   dark: boolean;
   colors: {
     onSurfaceVariant: string;
-    elevation?: { level3?: string };
+    elevation?: { level4?: string };
   };
 }): {
   fill: string;
@@ -44,7 +44,9 @@ export function denseCountChipPalette(theme: {
 } {
   if (theme.dark) {
     return {
-      fill: theme.colors.elevation?.level3 ?? "#3A424C",
+      // One step above the previous fill (level3) so the +N reads at a glance,
+      // still below the card border (outlineVariant). #556
+      fill: theme.colors.elevation?.level4 ?? "#3A424C",
       ink: theme.colors.onSurfaceVariant,
     };
   }
