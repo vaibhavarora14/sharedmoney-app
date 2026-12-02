@@ -3,6 +3,7 @@ import {
   Pressable,
   StyleSheet,
   TextInput,
+  type TextInputInstance,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -44,7 +45,7 @@ export const TransactionSearchField: React.FC<TransactionSearchFieldProps> = ({
 }) => {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const inputRef = React.useRef<TextInput>(null);
+  const inputRef = React.useRef<TextInputInstance>(null);
   const involvingLabel = useMemo(
     () => involvingMeFilterLabel(width, fontScale),
     [fontScale, width],

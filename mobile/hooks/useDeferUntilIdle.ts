@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { InteractionManager } from "react-native";
 
 type IdleHost = typeof globalThis & {
   requestIdleCallback?: (
@@ -8,6 +7,28 @@ type IdleHost = typeof globalThis & {
   ) => number;
   cancelIdleCallback?: (id: number) => void;
 };
+
+/**
+ * Schedule work once the JS thread is idle (via `requestIdleCallback` with a
+ * `setTimeout` fallback for environments where it is unavailable).
+ */
+export function scheduleIdleTask(
+  callback: () => void,
+  timeoutMs = 1500,
+): () => void {
+  const host = globalThis as IdleHost;
+  if (typeof host.requestIdleCallback === "function") {
+    const id = host.requestIdleCallback(callback, { timeout: timeoutMs });
+    return () => {
+      host.cancelIdleCallback?.(id);
+    };
+  }
+
+  const timer = setTimeout(callback, 0);
+  return () => {
+    clearTimeout(timer);
+  };
+}
 
 /**
  * Stay false until the browser is idle so profile-only visits can paint
@@ -25,23 +46,13 @@ export function useDeferUntilIdle(defer: boolean): boolean {
     if (ready) return;
 
     let cancelled = false;
-    const markReady = () => {
+    const cancelIdle = scheduleIdleTask(() => {
       if (!cancelled) setReady(true);
-    };
+    });
 
-    const host = globalThis as IdleHost;
-    if (typeof host.requestIdleCallback === "function") {
-      const id = host.requestIdleCallback(markReady, { timeout: 1500 });
-      return () => {
-        cancelled = true;
-        host.cancelIdleCallback?.(id);
-      };
-    }
-
-    const task = InteractionManager.runAfterInteractions(markReady);
     return () => {
       cancelled = true;
-      task.cancel();
+      cancelIdle();
     };
   }, [defer, ready]);
 

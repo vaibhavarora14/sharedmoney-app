@@ -7,7 +7,7 @@ import {
   StyleSheet,
   useWindowDimensions,
   View,
-  type ViewToken,
+  type ListViewToken,
 } from "react-native";
 import {
   Appbar,
@@ -232,7 +232,7 @@ export function NotificationsScreen({
   };
 
   const onViewableItemsChanged = React.useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       markVisibleRowsRef.current(unreadNotificationIdsFromViewTokens(viewableItems));
     },
   ).current;
@@ -479,7 +479,7 @@ export function NotificationsScreen({
                   Retry
                 </Button>
               </View>
-            ) : null}
+            ) : undefined}
           />
         ) : null}
       </Surface>

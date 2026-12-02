@@ -6,6 +6,7 @@ import {
     Modal,
     Platform,
     ScrollView,
+    type ScrollViewInstance,
     StyleSheet,
     View,
 } from "react-native";
@@ -44,7 +45,7 @@ export const CreateGroupScreen: React.FC<CreateGroupScreenProps> = ({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [loading, setLoading] = useState(false);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const theme = useTheme();
   const { signOut } = useAuth();
 

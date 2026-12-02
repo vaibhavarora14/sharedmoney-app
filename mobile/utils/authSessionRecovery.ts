@@ -218,7 +218,7 @@ export async function readPersistedAuthSession(
 }
 
 export type SessionRefreshController = {
-  handleAppStateChange: (state: string) => void;
+  handleAppStateChange: (state: string | null | undefined) => void;
   scheduleRetryAfterTransientFailure: () => void;
   stop: () => void;
 };
@@ -297,8 +297,8 @@ export function createSessionRefreshController(
   };
 
   return {
-    handleAppStateChange(state: string) {
-      if (stopped) return;
+    handleAppStateChange(state: string | null | undefined) {
+      if (stopped || !state) return;
       if (state === "active") {
         dependencies.startAutoRefresh();
         if (!sawBackground) return;

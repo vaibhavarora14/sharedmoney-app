@@ -12,7 +12,9 @@ import {
     Pressable,
     TextInput as RNTextInput,
     ScrollView,
+    type ScrollViewInstance,
     StyleSheet,
+    type TextInputInstance,
     TouchableOpacity,
     View,
     useWindowDimensions,
@@ -166,9 +168,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const { user } = useAuth();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
-  const amountInputRef = useRef<RNTextInput>(null);
-  const descriptionInputRef = useRef<RNTextInput>(null);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const amountInputRef = useRef<TextInputInstance>(null);
+  const descriptionInputRef = useRef<TextInputInstance>(null);
+  const scrollViewRef = useRef<ScrollViewInstance>(null);
   const scrollViewportHeightRef = useRef(0);
   const detailsCardLayoutRef = useRef<{ y: number; height: number } | null>(null);
   // Set by amount "Next"; cleared when Description blurs. Keeps the details

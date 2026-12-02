@@ -2935,7 +2935,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                 >
                   Loading transactions…
                 </Text>
-              ) : groupOpenShellLoading ? null : searchEngaged && loadingTreatment.showListEmptyState ? (
+              ) : groupOpenShellLoading ? undefined : searchEngaged && loadingTreatment.showListEmptyState ? (
                 <View style={{ paddingHorizontal: 16, paddingVertical: 20, flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                   <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }} testID="transaction-search-empty">
                     {transactionSearchEmptyMessage(transactionSearchTerm(
@@ -2964,7 +2964,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     onAddExpense={onAddTransaction}
                   />
                 </View>
-              ) : null
+              ) : undefined
             ) : groupOpenShellLoading ? (
               <Text
                 variant="bodyMedium"
@@ -2981,7 +2981,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   }
                 />
               </View>
-            ) : null
+            ) : undefined
           }
           ListFooterComponent={
             <View style={{ alignItems: "center", paddingTop: 8, paddingBottom: showGroupFab ? 8 : 24 }}>

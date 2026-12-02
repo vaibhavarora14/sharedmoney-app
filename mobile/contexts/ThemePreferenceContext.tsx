@@ -55,7 +55,7 @@ function syncLandingThemePreference(preference: ThemePreference) {
 
 function resolveTheme(
   preference: ThemePreference,
-  systemColorScheme: ColorSchemeName
+  systemColorScheme: ColorSchemeName | null | undefined
 ): ResolvedTheme {
   if (preference === "system") {
     return systemColorScheme === "dark" ? "dark" : "light";
@@ -66,7 +66,7 @@ function resolveTheme(
 
 interface ThemePreferenceProviderProps {
   children: React.ReactNode;
-  systemColorScheme: ColorSchemeName;
+  systemColorScheme: ColorSchemeName | null | undefined;
 }
 
 export function ThemePreferenceProvider({
