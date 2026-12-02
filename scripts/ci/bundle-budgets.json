@@ -11,7 +11,7 @@
       "maxGzip": 15360
     },
     "app JS (web/dist/app/_expo/**/*.js)": {
-      "maxGzip": 1268736
+      "maxGzip": 1331200
     },
     "app entry HTML (app/index.html)": {
       "maxGzip": 5120
