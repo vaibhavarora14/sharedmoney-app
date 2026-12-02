@@ -67,6 +67,8 @@ interface SplitAmongEditorProps {
   hideRowRemove?: boolean;
   /** Quiet payer summary: "Adds up to ₹4,800" / "₹1,800 left". */
   quietSummary?: boolean;
+  /** Short invite guidance shown when only one person is in the group. */
+  soloHint?: string;
   onSwitchToSingle?: () => void;
 }
 
@@ -125,10 +127,13 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
   hideSelectAll = false,
   hideRowRemove = false,
   quietSummary = false,
+  soloHint,
   onSwitchToSingle,
 }) => {
   const theme = useTheme();
   const [modeMenuVisible, setModeMenuVisible] = useState(false);
+  const isSolo = participants.length === 1;
+  const hideModeSelector = isSolo && mode === "equal" && !onSwitchToSingle;
   const selectionTheme = {
     colors: {
       secondaryContainer: theme.colors.primaryContainer,
@@ -215,55 +220,57 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
           <View />
         )}
         <View style={styles.headerActions}>
-          <Menu
-            nativeModal
-            visible={modeMenuVisible && !disabled}
-            onDismiss={() => setModeMenuVisible(false)}
-            anchorPosition="bottom"
-            testID="split-mode-menu"
-            anchor={
-              <TouchableRipple
-                style={styles.modeButton}
-                onPress={() => setModeMenuVisible(true)}
-                disabled={disabled}
-                accessibilityRole="button"
-                accessibilityLabel={`Split method: ${modeLabel}`}
-                accessibilityState={{ expanded: modeMenuVisible && !disabled, disabled: !!disabled }}
-                testID={modeTestID}
-              >
-                <View style={styles.modeButtonContent}>
-                  <Text variant="labelLarge" style={{ color: disabled ? theme.colors.onSurfaceDisabled : theme.colors.primary }}>{modeLabel}</Text>
-                  <Icon source="chevron-down" size={18} color={disabled ? theme.colors.onSurfaceDisabled : theme.colors.primary} />
-                </View>
-              </TouchableRipple>
-            }
-          >
-            {modeOptions.map((option) => (
-              <Menu.Item
-                key={option.value}
-                title={option.label}
-                accessibilityState={{ selected: mode === option.value }}
-                trailingIcon={mode === option.value ? "check" : undefined}
-                disabled={disabled}
-                onPress={() => {
-                  setModeMenuVisible(false);
-                  onModeChange(option.value);
-                }}
-                testID={`split-mode-${option.value}`}
-              />
-            ))}
-            {onSwitchToSingle ? (
-              <Menu.Item
-                title="One person"
-                disabled={disabled}
-                onPress={() => {
-                  setModeMenuVisible(false);
-                  onSwitchToSingle();
-                }}
-                testID="split-mode-single"
-              />
-            ) : null}
-          </Menu>
+          {hideModeSelector ? null : (
+            <Menu
+              nativeModal
+              visible={modeMenuVisible && !disabled}
+              onDismiss={() => setModeMenuVisible(false)}
+              anchorPosition="bottom"
+              testID="split-mode-menu"
+              anchor={
+                <TouchableRipple
+                  style={styles.modeButton}
+                  onPress={() => setModeMenuVisible(true)}
+                  disabled={disabled}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Split method: ${modeLabel}`}
+                  accessibilityState={{ expanded: modeMenuVisible && !disabled, disabled: !!disabled }}
+                  testID={modeTestID}
+                >
+                  <View style={styles.modeButtonContent}>
+                    <Text variant="labelLarge" style={{ color: disabled ? theme.colors.onSurfaceDisabled : theme.colors.primary }}>{modeLabel}</Text>
+                    <Icon source="chevron-down" size={18} color={disabled ? theme.colors.onSurfaceDisabled : theme.colors.primary} />
+                  </View>
+                </TouchableRipple>
+              }
+            >
+              {modeOptions.map((option) => (
+                <Menu.Item
+                  key={option.value}
+                  title={option.label}
+                  accessibilityState={{ selected: mode === option.value }}
+                  trailingIcon={mode === option.value ? "check" : undefined}
+                  disabled={disabled}
+                  onPress={() => {
+                    setModeMenuVisible(false);
+                    onModeChange(option.value);
+                  }}
+                  testID={`split-mode-${option.value}`}
+                />
+              ))}
+              {onSwitchToSingle ? (
+                <Menu.Item
+                  title="One person"
+                  disabled={disabled}
+                  onPress={() => {
+                    setModeMenuVisible(false);
+                    onSwitchToSingle();
+                  }}
+                  testID="split-mode-single"
+                />
+              ) : null}
+            </Menu>
+          )}
           {!hideSelectAll && !areAllSelected && participants.length > 0 ? (
             <Button mode="text" compact onPress={onToggleAll} disabled={disabled} testID="split-select-all">
               Select all
@@ -312,12 +319,24 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
         })}
       </View>
 
+      {isSolo && soloHint ? (
+        <Text
+          variant="bodySmall"
+          style={[styles.soloHint, { color: theme.colors.onSurfaceVariant }]}
+          testID="split-solo-invite-hint"
+        >
+          {soloHint}
+        </Text>
+      ) : null}
+
       {showEqualSummary && mode === "equal" && hasTotal && selectedIds.length > 0 ? (
         <View style={[styles.summary, { backgroundColor: theme.colors.surfaceVariant }]}>
           <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-            {equalSummaryPrefix}
+            {isSolo && selectedIds.length === 1 ? "Full amount: " : equalSummaryPrefix}
             <Text style={{ color: theme.colors.primary, fontWeight: "600" }}>
-              {`${formatShareCurrency(totalAmount / selectedIds.length, currency)} each`}
+              {isSolo && selectedIds.length === 1
+                ? formatShareCurrency(totalAmount, currency)
+                : `${formatShareCurrency(totalAmount / selectedIds.length, currency)} each`}
             </Text>
           </Text>
         </View>
@@ -534,6 +553,9 @@ const styles = StyleSheet.create({
   },
   formerChip: {
     opacity: 0.7,
+  },
+  soloHint: {
+    marginTop: 6,
   },
   summary: {
     marginTop: 16,
