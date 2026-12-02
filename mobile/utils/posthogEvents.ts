@@ -71,7 +71,9 @@
  * `balance_breakdown_opened` (person row on group balances; no names or amounts),
  * `upi_pay_tapped` (settle Pay via UPI; never include VPA),
  * `upi_id_saved` (profile UPI ID saved; never include VPA),
- * `review_prompt_requested` (native in-app review API invoked),
+ * `review_prompt_requested` (native in-app review API invoked; props:
+ *   `platform`, `trigger` (`expense` | `settlement`), and
+ *   `qualifying_expense_count` on the expense path),
  * `app_update_prompt_shown` (in-app update prompt displayed),
  * `app_update_started` (user chose Update and the store URL opened).
  */
@@ -118,7 +120,7 @@ export const ANALYTICS_EVENTS = {
   UPI_PAY_TAPPED: "upi_pay_tapped",
   /** Profile UPI ID saved successfully. No VPA in properties. */
   UPI_ID_SAVED: "upi_id_saved",
-  /** Native StoreReview.requestReview invoked (OS may still throttle UI). */
+  /** Native StoreReview.requestReview invoked (OS may still throttle UI). Props: platform, trigger. */
   REVIEW_PROMPT_REQUESTED: "review_prompt_requested",
   /** Update prompt shown after a store lookup found a newer listing. */
   APP_UPDATE_PROMPT_SHOWN: "app_update_prompt_shown",

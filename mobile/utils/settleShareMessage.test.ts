@@ -1,7 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import {
   buildSettleRemindMessage,
-  buildSettleShareMessage,
   buildSettleSummaryMessage,
   buildWhatsAppMeUrl,
   buildWhatsAppSendUrl,
@@ -248,73 +247,5 @@ Deno.test("buildWhatsAppMeUrl and send URL encode text and digits", () => {
   assertEquals(
     buildWhatsAppSendUrl("919876543210", text),
     `whatsapp://send?phone=919876543210&text=${encodeURIComponent(text)}`,
-  );
-});
-
-Deno.test("legacy buildSettleShareMessage maps single receive to remind copy", () => {
-  assertEquals(
-    buildSettleShareMessage({
-      lines: [{
-        counterpartyName: "Maya Kapoor",
-        direction: "receive",
-        amount: 500,
-        currency: "INR",
-        groupName: "Goa trip",
-      }],
-      settleLink: "https://sharedmoney.app/app/groups/g1",
-    }),
-    "Hi Maya, quick one from Goa trip: you owe me ₹500. No rush. Once you've paid, mark it settled in the group:\n\nhttps://sharedmoney.app/app/groups/g1",
-  );
-});
-
-Deno.test("legacy buildSettleShareMessage still joins pay lines", () => {
-  assertEquals(
-    buildSettleShareMessage({
-      lines: [{
-        counterpartyName: "Maya Kapoor",
-        direction: "pay",
-        amount: 500,
-        currency: "INR",
-        groupName: "Goa trip",
-      }],
-    }),
-    "You owe Maya Kapoor ₹500 in Goa trip.",
-  );
-});
-
-Deno.test("legacy buildSettleShareMessage appends payment URL after blank line", () => {
-  assertEquals(
-    buildSettleShareMessage({
-      lines: [{
-        counterpartyName: "Maya Kapoor",
-        direction: "pay",
-        amount: 500,
-        currency: "INR",
-      }],
-      paymentUrl: "  https://example.com/settle  ",
-    }),
-    "You owe Maya Kapoor ₹500.\n\nhttps://example.com/settle",
-  );
-});
-
-Deno.test("legacy omits zero amount lines and returns empty when all are zero", () => {
-  assertEquals(
-    buildSettleShareMessage({
-      lines: [
-        {
-          counterpartyName: "Maya Kapoor",
-          direction: "pay",
-          amount: 0,
-          currency: "INR",
-        },
-        {
-          counterpartyName: "Raj",
-          direction: "receive",
-          amount: 0.004,
-          currency: "USD",
-        },
-      ],
-    }),
-    "",
   );
 });

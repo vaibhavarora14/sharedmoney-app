@@ -5,14 +5,6 @@ import { isValidE164Phone, normalizePhoneToE164 } from "./phoneValidation";
 /** Indian grouping for settle share / modal amounts (e.g. 1,00,000). */
 const SHARE_AMOUNT_LOCALE = "en-IN";
 
-export type SettleShareLine = {
-  counterpartyName: string;
-  direction: "pay" | "receive";
-  amount: number;
-  currency: string;
-  groupName?: string | null;
-};
-
 export type SettleSummaryEdge = {
   fromName: string;
   toName: string;
@@ -231,49 +223,4 @@ export function buildSettleSummaryMessage(input: {
   const link = input.groupLink.trim();
   const body = `${group}, settle-up:\n${lines.join("\n")}`;
   return link ? `${body}\n\n${link}` : body;
-}
-
-/**
- * @deprecated Prefer {@link buildSettleRemindMessage} / {@link buildSettleSummaryMessage}.
- * Kept for call sites that still pass legacy per-row lines; maps receive → remind copy
- * without a settle link when none is provided.
- */
-export function buildSettleShareMessage(input: {
-  lines: SettleShareLine[];
-  paymentUrl?: string | null;
-  settleLink?: string | null;
-}): string {
-  const usable = input.lines.filter((line) => Math.abs(line.amount) >= 0.005);
-  if (usable.length === 0) return "";
-
-  const settleLink = input.settleLink?.trim() || "";
-  const paymentUrl = input.paymentUrl?.trim() || "";
-
-  if (usable.length === 1 && usable[0].direction === "receive") {
-    const line = usable[0];
-    return buildSettleRemindMessage({
-      counterpartyName: line.counterpartyName,
-      amount: line.amount,
-      currency: line.currency,
-      groupName: line.groupName?.trim() || "the group",
-      settleLink: settleLink || paymentUrl,
-      audience: "app_member",
-    });
-  }
-
-  const parts = usable.map((line) => {
-    const name = line.counterpartyName.trim() || "Someone";
-    const group = line.groupName?.trim();
-    const groupSuffix = group ? ` in ${group}` : "";
-    const amount = formatShareCurrency(line.amount, line.currency);
-    if (line.direction === "pay") {
-      return `You owe ${name} ${amount}${groupSuffix}.`;
-    }
-    return `${name} owes you ${amount}${groupSuffix}.`;
-  });
-
-  let message = parts.join("\n");
-  const trailing = settleLink || paymentUrl;
-  if (trailing) message = `${message}\n\n${trailing}`;
-  return message;
 }

@@ -28,7 +28,6 @@
     "eas-build-pre-install": "npm run verify:android-push-config && npm run verify:sentry-build && npm run test:expo-public-config && npm run test:ios-scene-lifecycle && npm run test:icon-imports",
     "verify:canonical-links": "node scripts/verify-canonical-links.mjs",
     "android:release": "eas submit --platform android --profile internal",
-    "deploy:web": "npx expo export -p web && eas deploy --prod --non-interactive",
     "export:web:sharedmoney": "EXPO_NO_TELEMETRY=1 EXPO_PUBLIC_APP_URL=https://sharedmoney.app/app EXPO_PUBLIC_WEB_BASE_URL=/app npx expo export -p web --output-dir ../web/dist/app --max-workers 1 && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/register-ts-extension.mjs scripts/inject-web-auth-shell.ts"
   },
   "dependencies": {

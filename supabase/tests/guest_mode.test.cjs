@@ -11,9 +11,9 @@ const GUEST = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const OWNER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const OTHER = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 
-function migrationSql() {
+function migrationSql(filename = "20261118130000_guest_mode.sql") {
   return readFileSync(
-    join(__dirname, "../migrations/20261118130000_guest_mode.sql"),
+    join(__dirname, "../migrations", filename),
     "utf8",
   );
 }
@@ -132,7 +132,8 @@ async function boot() {
     CREATE FUNCTION public.redeem_group_invite_link(p_token text)
       RETURNS jsonb LANGUAGE sql AS $$ SELECT '{"status":"joined"}'::jsonb $$;
   `);
-  await db.exec(migrationSql());
+  await db.exec(migrationSql("20261118130000_guest_mode.sql"));
+  await db.exec(migrationSql("20261130120000_guest_purge_schedule.sql"));
   await db.exec(`
     CREATE TRIGGER on_auth_user_created
       AFTER INSERT ON auth.users
@@ -617,6 +618,113 @@ test("purge stays off and deletes nobody until cleanup_enabled is set", async ()
   assert.equal(recent.rows[0].n, 1);
   const owner = await db.query(`SELECT count(*)::int AS n FROM public.groups WHERE name = 'Kept'`);
   assert.equal(owner.rows[0].n, 1);
+  await db.close();
+});
+
+test("guest purge schedule migration stays a no-op without pg_cron and leaves cleanup_enabled false", async () => {
+  const db = await boot();
+  const cfg = (await db.query(
+    `SELECT cleanup_enabled FROM public.guest_runtime_config WHERE singleton = true`,
+  )).rows[0];
+  assert.equal(cfg.cleanup_enabled, false);
+
+  const fnComment = (await db.query(
+    `SELECT obj_description('public.purge_inactive_guests(timestamptz)'::regprocedure, 'pg_proc') AS comment`,
+  )).rows[0].comment;
+  assert.ok(fnComment);
+  assert.equal(fnComment.includes("Not scheduled."), false);
+  assert.match(fnComment, /22:30 UTC/);
+
+  await addUser(db, GUEST, { anonymous: true, name: "Alex" });
+  await db.query(
+    `UPDATE public.profiles SET last_guest_activity_at = now() - interval '61 days' WHERE id = $1`,
+    [GUEST],
+  );
+  const purged = await db.query(`SELECT public.purge_inactive_guests(now()) AS n`);
+  assert.equal(purged.rows[0].n, 0);
+  const stillThere = await db.query(`SELECT count(*)::int AS n FROM auth.users WHERE id = $1`, [GUEST]);
+  assert.equal(stillThere.rows[0].n, 1);
+  await db.close();
+});
+
+test("guest purge schedule migration unschedules old jobs and registers daily pg_cron job when available", async () => {
+  const db = await boot();
+  await db.exec(`
+    CREATE SCHEMA cron;
+    CREATE TABLE cron.job (
+      jobid bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      jobname text NOT NULL,
+      schedule text NOT NULL,
+      command text NOT NULL
+    );
+    INSERT INTO cron.job (jobname, schedule, command)
+    VALUES
+      ('purge-inactive-guests', '0 0 * * *', 'SELECT 1;'),
+      ('unrelated-job', '0 9 * * *', 'SELECT 2;');
+
+    CREATE FUNCTION cron.unschedule(p_jobid bigint)
+    RETURNS boolean
+    LANGUAGE plpgsql
+    AS $$
+    DECLARE
+      v_deleted integer;
+    BEGIN
+      DELETE FROM cron.job WHERE jobid = p_jobid;
+      GET DIAGNOSTICS v_deleted = ROW_COUNT;
+      RETURN v_deleted > 0;
+    END;
+    $$;
+
+    CREATE FUNCTION cron.schedule(p_jobname text, p_schedule text, p_command text)
+    RETURNS bigint
+    LANGUAGE plpgsql
+    AS $$
+    DECLARE
+      v_id bigint;
+    BEGIN
+      INSERT INTO cron.job (jobname, schedule, command)
+      VALUES (p_jobname, p_schedule, p_command)
+      RETURNING jobid INTO v_id;
+      RETURN v_id;
+    END;
+    $$;
+  `);
+
+  await db.exec(migrationSql("20261130120000_guest_purge_schedule.sql"));
+
+  const jobs = (await db.query(
+    `SELECT jobname, schedule, command FROM cron.job ORDER BY jobid`,
+  )).rows;
+  assert.equal(jobs.length, 2);
+  assert.deepEqual(jobs[0], {
+    jobname: "unrelated-job",
+    schedule: "0 9 * * *",
+    command: "SELECT 2;",
+  });
+  assert.equal(jobs[1].jobname, "purge-inactive-guests");
+  assert.equal(jobs[1].schedule, "30 22 * * *");
+  assert.match(jobs[1].command, /^SELECT\s+public\.purge_inactive_guests\(\)\s*;?$/);
+
+  const cfg = (await db.query(
+    `SELECT cleanup_enabled FROM public.guest_runtime_config WHERE singleton = true`,
+  )).rows[0];
+  assert.equal(cfg.cleanup_enabled, false);
+
+  await addUser(db, GUEST, { anonymous: true, name: "Alex" });
+  await db.query(
+    `UPDATE public.profiles SET last_guest_activity_at = now() - interval '61 days' WHERE id = $1`,
+    [GUEST],
+  );
+  const disabledRun = await db.query(jobs[1].command);
+  assert.equal(disabledRun.rows[0].purge_inactive_guests, 0);
+  const stillThere = await db.query(`SELECT count(*)::int AS n FROM auth.users WHERE id = $1`, [GUEST]);
+  assert.equal(stillThere.rows[0].n, 1);
+
+  await db.query(`UPDATE public.guest_runtime_config SET cleanup_enabled = true WHERE singleton = true`);
+  const enabledRun = await db.query(jobs[1].command);
+  assert.equal(enabledRun.rows[0].purge_inactive_guests, 1);
+  const gone = await db.query(`SELECT count(*)::int AS n FROM auth.users WHERE id = $1`, [GUEST]);
+  assert.equal(gone.rows[0].n, 0);
   await db.close();
 });
 

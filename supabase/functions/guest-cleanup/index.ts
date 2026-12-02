@@ -8,7 +8,9 @@ import { createEmptyResponse, createSuccessResponse } from '../_shared/response.
  * 60-day guest purge. Ships disabled.
  * GUEST_CLEANUP_ENABLED must be the exact string "true", and
  * guest_runtime_config.cleanup_enabled must also be true.
- * This function is not on a cron schedule.
+ * Daily scheduled cleanup runs in SQL via pg_cron calling
+ * public.purge_inactive_guests(); this edge function stays a manual/disabled
+ * trigger gated on GUEST_CLEANUP_ENABLED.
  */
 Deno.serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') return createEmptyResponse(200, req);

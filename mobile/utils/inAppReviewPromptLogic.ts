@@ -4,6 +4,7 @@ import {
   reviewQualifyingExpenseCountKey,
   shouldCountCreatedExpense,
   shouldRequestReviewPrompt,
+  shouldRequestReviewPromptAfterSettlement,
 } from "./inAppReviewEligibility";
 
 export type StorageLike = {
@@ -104,11 +105,31 @@ export async function requestNativeStoreReview(
   }
 }
 
+export type ReviewPromptTrigger = "expense" | "settlement";
+
 export type MaybeRequestInAppReviewInput = {
   userId: string | null | undefined;
   transactionType: string | null | undefined;
   groupMemberCount: number;
 };
+
+export type MaybeRequestInAppReviewAfterSettlementInput = {
+  userId: string | null | undefined;
+  isGuest?: boolean;
+};
+
+function scheduleReviewPrompt(input: {
+  userId: string;
+  trigger: ReviewPromptTrigger;
+  qualifyingExpenseCount?: number;
+  deps: InAppReviewPromptDependencies;
+}): void {
+  const settleDelayMs = input.deps.settleDelayMs ?? REVIEW_PROMPT_SETTLE_DELAY_MS;
+  input.deps.schedule(() => {
+    // Return the promise so tests can flush settle work; setTimeout ignores it.
+    return runReviewPromptAfterSettle(input);
+  }, settleDelayMs);
+}
 
 /**
  * After a successful expense create: bump the per-user qualifying count when
@@ -119,7 +140,6 @@ export async function maybeRequestInAppReviewAfterExpense(
   input: MaybeRequestInAppReviewInput,
   deps: InAppReviewPromptDependencies,
 ): Promise<void> {
-  const settleDelayMs = deps.settleDelayMs ?? REVIEW_PROMPT_SETTLE_DELAY_MS;
   const userId = input.userId;
   if (!userId) return;
 
@@ -146,22 +166,78 @@ export async function maybeRequestInAppReviewAfterExpense(
     return;
   }
 
-  deps.schedule(() => {
-    // Return the promise so tests can flush settle work; setTimeout ignores it.
-    return runReviewPromptAfterSettle({
-      userId,
-      nextCount,
-      deps,
-    });
-  }, settleDelayMs);
+  scheduleReviewPrompt({
+    userId,
+    trigger: "expense",
+    qualifyingExpenseCount: nextCount,
+    deps,
+  });
 }
 
-async function runReviewPromptAfterSettle(input: {
+/**
+ * After a successful settlement create: request the native review once per
+ * install after a short settle delay. Safe no-op for guests, on web, and when
+ * the native module is absent.
+ */
+export async function maybeRequestInAppReviewAfterSettlement(
+  input: MaybeRequestInAppReviewAfterSettlementInput,
+  deps: InAppReviewPromptDependencies,
+): Promise<void> {
+  const userId = input.userId;
+  if (!userId) return;
+
+  if (
+    !shouldRequestReviewPromptAfterSettlement({
+      hasRequestedReview: false,
+      platform: deps.platform,
+      isGuest: input.isGuest,
+    })
+  ) {
+    return;
+  }
+
+  const alreadyRequested = await hasRequestedReview(deps.storage);
+  if (
+    !shouldRequestReviewPromptAfterSettlement({
+      hasRequestedReview: alreadyRequested,
+      platform: deps.platform,
+      isGuest: input.isGuest,
+    })
+  ) {
+    return;
+  }
+
+  scheduleReviewPrompt({
+    userId,
+    trigger: "settlement",
+    deps,
+  });
+}
+
+const inFlightReviewByStorage = new WeakMap<StorageLike, Promise<void>>();
+
+function runReviewPromptAfterSettle(input: {
   userId: string;
-  nextCount: number;
+  trigger: ReviewPromptTrigger;
+  qualifyingExpenseCount?: number;
   deps: InAppReviewPromptDependencies;
 }): Promise<void> {
-  const { userId, nextCount, deps } = input;
+  const previous =
+    inFlightReviewByStorage.get(input.deps.storage) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(() => executeReviewPromptAfterSettle(input));
+  inFlightReviewByStorage.set(input.deps.storage, next);
+  return next;
+}
+
+async function executeReviewPromptAfterSettle(input: {
+  userId: string;
+  trigger: ReviewPromptTrigger;
+  qualifyingExpenseCount?: number;
+  deps: InAppReviewPromptDependencies;
+}): Promise<void> {
+  const { userId, trigger, qualifyingExpenseCount, deps } = input;
 
   // Re-check the once-per-install flag in case two saves raced.
   if (await hasRequestedReview(deps.storage)) return;
@@ -180,7 +256,10 @@ async function runReviewPromptAfterSettle(input: {
   if (result === "requested") {
     deps.captureEvent(userId, deps.reviewPromptRequestedEvent, {
       platform: deps.platform,
-      qualifying_expense_count: nextCount,
+      trigger,
+      ...(qualifyingExpenseCount !== undefined
+        ? { qualifying_expense_count: qualifyingExpenseCount }
+        : {}),
     });
   }
 }
