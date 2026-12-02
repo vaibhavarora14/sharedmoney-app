@@ -731,6 +731,10 @@ test("quiet payer summary shows leftover with Split leftover, then Adds up to", 
   assert.match(text(byId(balanced, "paid-by-remaining-label")), /Adds up to ₹4,800/);
   assert.equal(nodes(balanced).some((node) => node.props.testID === "paid-by-leftover-button"), false);
   assert.equal(byId(balanced, "paid-by-amount-input-bob@example.com").props.value, "1,800");
+  // #559: balanced reads as quiet secondary text with a check, not link-blue.
+  const hasCheck = (tree) => nodes(byId(tree, "paid-by-remaining-label")).some((node) => node.props.source === "check");
+  assert.equal(hasCheck(balanced), true);
+  assert.equal(hasCheck(tree), false);
 });
 
 test("shares mode keeps the rupee subline and uses × at one share", () => {
