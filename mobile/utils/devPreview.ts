@@ -87,3 +87,18 @@ export function resolveDevPreview(
   if (!isDev || !url) return null;
   return previewFromPath(url.toLowerCase()) ?? previewFromQuery(url);
 }
+
+/**
+ * Web `?preview=` for design-review screens in App.tsx.
+ * Production ignores every value except `guest-mode` (still env-gated there).
+ */
+export function readWebPreviewParam(
+  search: string | null | undefined,
+  isDev: boolean,
+): string | null {
+  if (!search) return null;
+  const value = new URLSearchParams(search).get("preview");
+  if (!value) return null;
+  if (isDev || value === "guest-mode") return value;
+  return null;
+}
