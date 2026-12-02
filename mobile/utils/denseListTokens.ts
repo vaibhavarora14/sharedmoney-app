@@ -53,20 +53,24 @@ export function denseCountChipPalette(theme: {
   return { fill: "#E4EAF1", ink: "#17202A" };
 }
 
+/**
+ * Muted person-tint palette (blue, sand, teal, purple, blue-grey) — no red,
+ * green, or pink so avatars never read as owe/receive status (#606).
+ */
 export const AVATAR_TONES = [
   "#DCE6FF",
-  "#F8E2E8",
-  "#DFF6EF",
-  "#F3E8FF",
-  "#FFF3D6",
+  "#F3E8D2",
+  "#D2EAEE",
+  "#EAE1F7",
+  "#D2DDE8",
 ] as const;
 
 export const AVATAR_TONES_DARK = [
   "#3D4F73",
-  "#6B4450",
-  "#2F5A4C",
+  "#645539",
+  "#345763",
   "#564272",
-  "#6B5A32",
+  "#445364",
 ] as const;
 
 export const AVATAR_TONE_INK = "#17202A";
