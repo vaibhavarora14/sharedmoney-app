@@ -16,6 +16,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../hooks/queryKeys";
 import { useProfile } from "../hooks/useProfile";
+import { useReduceMotion } from "../hooks/useReduceMotion";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { useCreateSettlement, useCreateSettlements, useDeleteSettlement } from "../hooks/useSettlements";
 import { useCreateTransaction, useDeleteTransaction } from "../hooks/useTransactions";
@@ -44,6 +45,8 @@ import {
   type QuickSettleMode,
 } from "../utils/quickSettle";
 import { shareSettleDraft } from "../utils/shareSettleDraft";
+import { successFeedback } from "../utils/haptics";
+import { SettleSuccessCheck, SettleSuccessRise } from "./SettleSuccessCheck";
 import {
   formatShareCurrency,
   parseShareAmountInput,
@@ -241,6 +244,7 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
   preview,
 }) => {
   const theme = useTheme();
+  const reduceMotion = useReduceMotion();
   const insets = useSafeAreaInsets();
   const { user, signInWithGoogle, signInWithApple } = useAuth();
   const queryClient = useQueryClient();
@@ -488,6 +492,8 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
       setSavedGroupId(ledger.groupId);
       setUndoSeconds(10);
       setStep("success");
+      // The save has resolved: confirm it physically (not on tap).
+      successFeedback();
       captureIdentifiedAnalyticsEvent(user?.id, ANALYTICS_EVENTS.QUICK_SETTLE_RECORDED, {
         direction,
         person: chosen.isNew ? "new" : "existing",
@@ -538,6 +544,7 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
       });
       setUndoSeconds(10);
       setStep("success");
+      successFeedback();
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not settle those groups");
@@ -917,9 +924,14 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
             {step === "success" && success ? (
               <View>
                 <View style={styles.ok}>
-                  <View style={[styles.okIcon, { backgroundColor: theme.colors.tertiary }]}>
-                    <Text style={{ color: theme.colors.background, fontSize: 22 }}>✓</Text>
-                  </View>
+                  <SettleSuccessCheck
+                    circleColor={theme.colors.tertiary}
+                    checkColor={theme.colors.background}
+                    reduceMotion={reduceMotion}
+                  />
+                </View>
+                <SettleSuccessRise reduceMotion={reduceMotion}>
+                <View style={styles.okText}>
                   <Text style={[styles.title, { color: ink, textAlign: "center" }]}>{success.title}</Text>
                   <Text style={{ color: muted, textAlign: "center", marginTop: 4 }}>{success.body}</Text>
                 </View>
@@ -946,6 +958,7 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
                   </Pressable>
                 ) : null}
                 {error ? <Text style={{ color: theme.colors.error, textAlign: "center" }}>{error}</Text> : null}
+                </SettleSuccessRise>
               </View>
             ) : null}
 
@@ -1047,7 +1060,7 @@ const styles = StyleSheet.create({
   field: { height: 52, borderWidth: 1, borderRadius: 8, paddingHorizontal: 14, fontSize: 16, marginBottom: 16 },
   dateRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 18 },
   dateChip: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 14, minHeight: 44, justifyContent: "center" },
-  ok: { alignItems: "center", marginBottom: 18 },
-  okIcon: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center", marginBottom: 12 },
+  ok: { alignItems: "center" },
+  okText: { alignItems: "center", marginBottom: 18 },
   currencyRow: { minHeight: 44, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
 });
