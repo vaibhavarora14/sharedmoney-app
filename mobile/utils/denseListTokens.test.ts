@@ -55,7 +55,7 @@ Deno.test("transaction stacks cap at one face plus a count chip slot", () => {
 Deno.test("count chip uses a soft fill with no stroke", () => {
   const dark = denseCountChipPalette({
     dark: true,
-    colors: { onSurfaceVariant: "#C4C8D0", elevation: { level3: "#343A44" } },
+    colors: { onSurfaceVariant: "#C4C8D0", elevation: { level4: "#343A44" } },
   });
   const light = denseCountChipPalette({
     dark: false,

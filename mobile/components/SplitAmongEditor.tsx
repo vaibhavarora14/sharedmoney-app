@@ -458,12 +458,20 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
       {mode !== "equal" && hasTotal && effectiveIds.length > 0 ? (
         quietSummary ? (
           <View
-            style={[styles.quietSummary, leftover ? styles.quietLeftover : undefined]}
+            style={[styles.quietSummary, leftover || exact ? styles.quietLeftover : undefined]}
             testID={remainingTestID}
           >
+            {exact ? (
+              <Icon source="check" size={16} color={theme.colors.onSurfaceVariant} />
+            ) : null}
             <Text
               variant="bodyMedium"
-              style={{ color: statusColor, flex: leftover ? 1 : undefined }}
+              style={{
+                // Balanced is quiet secondary text with a check; blue stays for
+                // the Split leftover action (#559). Over keeps the error colour.
+                color: exact ? theme.colors.onSurfaceVariant : statusColor,
+                flex: leftover ? 1 : undefined,
+              }}
             >
               {exact
                 ? `Adds up to ${formatShareCurrency(totalAmount, currency)}`
