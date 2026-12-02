@@ -17,7 +17,7 @@ function tokens(value: string): string[] {
 function emailLocalPart(email?: string | null): string | null {
   const trimmed = email?.trim() ?? "";
   if (!trimmed.includes("@")) return null;
-  const local = trimmed.split("@")[0]?.trim() ?? "";
+  const local = trimmed.split("@")[0]?.split("+")[0]?.trim() ?? "";
   return local.length > 0 ? local : null;
 }
 

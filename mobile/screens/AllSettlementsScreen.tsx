@@ -41,6 +41,7 @@ import {
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
 import { SettlementFormScreen } from "./SettlementFormScreen";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 interface AllSettlementsScreenProps {
   onOpenGroup?: (group: Group) => void;
@@ -83,6 +84,25 @@ function previewPeople(): PersonSettlementView[] {
           currency: "INR",
           full_name: "Maya",
           email: "maya@example.com",
+        },
+      ],
+      unifyEnabled: true,
+      settlementCurrency: "INR",
+      rateBook: book,
+      defaultCurrency: "INR",
+    },
+    {
+      groupId: "weekend",
+      groupName: "Weekend trip",
+      balances: [
+        { user_id: YOU, participant_id: "p-you-weekend", amount: -300, currency: "INR", full_name: "You" },
+        {
+          user_id: "u-rental",
+          participant_id: "p-rental-weekend",
+          amount: 300,
+          currency: "INR",
+          full_name: "",
+          email: "rentalscout+tag@example.com",
         },
       ],
       unifyEnabled: true,
@@ -353,7 +373,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
                 "share",
                 settleFirstName(
                   selectedLine.other.full_name
-                    || selectedLine.other.email?.split("@")[0]
+                    || emailLocalPart(selectedLine.other.email)
                     || "Someone",
                 ),
               ),

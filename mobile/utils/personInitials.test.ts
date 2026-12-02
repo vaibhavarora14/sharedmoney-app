@@ -53,3 +53,8 @@ Deno.test("avatar tone index is stable for a key", () => {
   assertEquals(avatarToneIndex("p-asha") >= 0, true);
   assertEquals(avatarToneIndex("p-asha") < 5, true);
 });
+
+Deno.test("initials from an email ignore the +tag (#589)", () => {
+  assertEquals(personInitials("rentalscout+tag@example.com"), "RE");
+  assertEquals(personInitials("ab+x@example.com"), "AB");
+});

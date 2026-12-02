@@ -101,6 +101,7 @@ import {
   splitDraftFromExpense,
   type SplitBillDraft,
 } from "./SplitBillScreen";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 interface TransactionFormScreenProps {
   transaction?: Transaction | null;
@@ -1509,7 +1510,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                       const isSelected = paidBy === p.id;
                       const displayName = p.user_id && p.user_id === user?.id
                         ? "You"
-                        : (p.full_name || p.email?.split("@")[0] || p.email || "Unknown");
+                        : (p.full_name || emailLocalPart(p.email) || p.email || "Unknown");
                       const isFormer = p.type === "former";
                       return (
                         <Chip
@@ -1550,7 +1551,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     disabled={loading}
                   >
                     {paidByParticipant 
-                      ? `${paidByParticipant.full_name || paidByParticipant.email?.split("@")[0] || paidByParticipant.email || "Unknown"}${paidByParticipant.type === 'former' ? " (Former)" : ""}`
+                      ? `${paidByParticipant.full_name || emailLocalPart(paidByParticipant.email) || paidByParticipant.email || "Unknown"}${paidByParticipant.type === 'former' ? " (Former)" : ""}`
                       : "Select who paid"}
                   </Button>
                 )}
@@ -1769,7 +1770,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               style={styles.pickerList}
               renderItem={({ item }) => {
                 const isSelected = paidBy === item.id;
-                const displayName = item.full_name || item.email?.split("@")[0] || item.email || "Unknown";
+                const displayName = item.full_name || emailLocalPart(item.email) || item.email || "Unknown";
                 return (
                   <TouchableOpacity
                     style={[

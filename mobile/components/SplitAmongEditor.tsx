@@ -24,6 +24,7 @@ import {
   sanitizeAmountInput,
   sumSelectedAmounts,
 } from "../utils/splits";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 export type SplitMode = "equal" | "unequal" | "shares";
 
@@ -74,7 +75,7 @@ interface SplitAmongEditorProps {
 
 function displayName(participant: Participant): string {
   return participant.full_name
-    || participant.email?.split("@")[0]
+    || emailLocalPart(participant.email)
     || participant.email
     || "Unknown";
 }
