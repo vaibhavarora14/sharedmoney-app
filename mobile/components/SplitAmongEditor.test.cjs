@@ -770,3 +770,110 @@ test("mode menu can switch back to one person", () => {
   byId(menu, "split-mode-single").props.onPress();
   assert.deepEqual(calls, ["single"]);
 });
+
+test("solo 1-member group shows You selected, invite hint, Full amount summary, and hides mode menu", () => {
+  const soloHint = "Just you for now. You can invite people after saving.";
+  const editor = createEditor({
+    participants: [
+      { id: "you", full_name: "You", user_id: "u1", type: "member" },
+    ],
+    selectedIds: ["you"],
+    youIds: ["you"],
+    totalAmount: 500,
+    currency: "INR",
+    soloHint,
+  });
+  const tree = editor.render();
+  const youChip = byId(tree, "split-among-chip-you");
+  assert.equal(youChip.props.selected, true);
+  assert.equal(youChip.props.showSelectedCheck, true);
+  assert.match(text(youChip), /^You$/);
+  assert.equal(nodes(tree).some((node) => node.props.testID === "split-mode-menu"), false);
+  assert.equal(text(byId(tree, "split-solo-invite-hint")), soloHint);
+  assert.match(text(tree), /Full amount:\s*₹500/);
+  assert.doesNotMatch(text(tree), /each/);
+
+  editor.props.totalAmount = null;
+  const emptyAmountTree = editor.render();
+  assert.equal(text(byId(emptyAmountTree, "split-solo-invite-hint")), soloHint);
+  assert.doesNotMatch(text(emptyAmountTree), /Full amount/);
+});
+
+test("1-member group leaves Save enabled with You selected and cannot deselect the solo member", async () => {
+  const form = createForm({
+    allParticipantIds: ["you"],
+    splitAmong: ["you"],
+    paidBy: "you",
+    amount: "500",
+    currency: "INR",
+  });
+  assert.equal(form.render().isSaveDisabled, false);
+  form.render().handleToggleSplitMember("you");
+  assert.deepEqual(form.scope.splitAmong, ["you"]);
+  assert.equal(form.render().isSaveDisabled, false);
+  await form.render().handleSave();
+  assert.equal(form.saved.length, 1);
+  assert.equal(form.saved[0].amount, 500);
+  assert.equal(form.saved[0].paid_by_participant_id, "you");
+  assert.deepEqual(form.saved[0].split_among_participant_ids, ["you"]);
+});
+
+test("first-run-expense preview seeds a solo Goa trip group without Alex or Sam", async () => {
+  const seeded = new Map();
+  class FakeQueryClient {
+    setQueryData(key, value) { seeded.set(JSON.stringify(key), value); }
+    defaultQueryOptions(options) { return options; }
+    defaultMutationOptions(options) { return options; }
+  }
+  const code = ts.transpileModule(
+    readFileSync(path.join(__dirname, "../screens/FirstRunPreviewScreen.tsx"), "utf8"),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } },
+  ).outputText;
+  const module = { exports: {} };
+  const fakeAuth = { session: null, user: null, signOut: () => {} };
+  const fakeAuthContext = { Provider: "AuthProvider" };
+  let stepState = "expense";
+  let groupNameState = "Goa trip";
+  let stateCalls = 0;
+  new Function("require", "module", "exports", code)((id) => {
+    if (id === "react") return {
+      ...React,
+      useState: (initial) => {
+        const init = typeof initial === "function" ? initial() : initial;
+        const call = stateCalls++;
+        if (call === 0) return [stepState, (next) => { stepState = next; }];
+        if (call === 1) return [groupNameState, (next) => { groupNameState = next; }];
+        return [init, () => {}];
+      },
+    };
+    if (id === "react/jsx-runtime") return require(id);
+    if (id === "@tanstack/react-query") return {
+      QueryClient: FakeQueryClient,
+      QueryClientProvider: "QueryClientProvider",
+    };
+    if (id === "../contexts/AuthContext") return { AuthContext: fakeAuthContext, useAuth: () => fakeAuth };
+    if (id === "../hooks/queryKeys") return {
+      queryKeys: {
+        groups: ["groups"],
+        group: (gid) => ["group", gid],
+        participants: (gid) => ["participants", gid],
+        lastGroupExpenseSplitAmong: (gid) => ["last-split", gid],
+      },
+    };
+    if (id === "./CreateGroupScreen") return { CreateGroupScreen: "CreateGroupScreen" };
+    if (id === "./TransactionFormScreen") return { TransactionFormScreen: "TransactionFormScreen" };
+    throw new Error(`Unexpected import in FirstRunPreviewScreen: ${id}`);
+  }, module, module.exports);
+
+  const tree = module.exports.FirstRunPreviewScreen({ step: "expense" });
+  const form = nodes(tree).find((node) => node.type === "TransactionFormScreen");
+  assert.ok(form);
+  assert.equal(form.props.groupName, "Goa trip");
+  const people = seeded.get(JSON.stringify(["participants", "first-run-preview-group"]));
+  assert.equal(people.length, 1);
+  assert.equal(people[0].full_name, "You");
+  assert.equal(people[0].user_id, "first-run-preview-viewer");
+  const authProvider = nodes(tree).find((node) => node.type === "AuthProvider");
+  assert.equal(authProvider.props.value.user.id, "first-run-preview-viewer");
+  assert.equal(authProvider.props.value.session, null);
+});

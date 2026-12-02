@@ -322,7 +322,8 @@ interface AuthContextType {
   signOut: () => void | Promise<void>;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+/** Read it through useAuth. Exported so a __DEV__ preview can stand in a fake viewer. */
+export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 /**
  * AuthProvider component

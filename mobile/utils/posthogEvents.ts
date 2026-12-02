@@ -7,10 +7,18 @@
  * Activation sequence (signed-in users only; distinct_id = Supabase auth user id):
  * 1. `auth_succeeded` — after `$identify` on a new auth identity
  * 2. `group_created` OR `group_joined` — creator vs invitee path
+ *    (optional `source: 'first_run'` when created from first-run onboarding)
  * 3. `expense_created` — expense create (NOT `expense_added`).
  *    A quick-settle debt is an expense, so it fires this event with
  *    `group_kind=direct` and `source=quick_settle`. A quick-settle payment does not.
+ *    First-run onboarding passes `source: 'first_run'`.
  * 4. `settlement_recorded` — settlement create
+ *
+ * First-run onboarding funnel (SP-22; signed-in zero-group users; enums/booleans only, no PII):
+ * - `first_run_onboarding_shown` — props: `platform`, `is_guest`
+ * - `first_run_onboarding_skipped` — props: `step` (`'group'` | `'expense'`), `platform`
+ * - `first_run_onboarding_completed` — fired when the first expense from this flow saves;
+ *   props: `platform`, `is_guest`
  *
  * Do not invent `signup_completed`; auth_succeeded is the identity signal.
  * `auth_succeeded` props: `auth_provider`, `platform`, `is_new_user` (true when
@@ -141,6 +149,12 @@ export const ANALYTICS_EVENTS = {
   GUEST_MERGE_FAILED: "guest_merge_failed",
   /** Server purge deleted an inactive guest. Not emitted while cleanup is off. */
   GUEST_EXPIRED: "guest_expired",
+  /** First-run empty-user onboarding step 1 displayed. Props: platform, is_guest. */
+  FIRST_RUN_ONBOARDING_SHOWN: "first_run_onboarding_shown",
+  /** First-run onboarding skipped. Props: step ('group' | 'expense'), platform. */
+  FIRST_RUN_ONBOARDING_SKIPPED: "first_run_onboarding_skipped",
+  /** First-run onboarding completed when the first expense saves. Props: platform, is_guest. */
+  FIRST_RUN_ONBOARDING_COMPLETED: "first_run_onboarding_completed",
 } as const;
 
 export type AnalyticsEventName =
