@@ -63,6 +63,7 @@ import {
   storedExpenseSplitState,
 } from "../utils/groupSplit";
 import { getWebHeroAmountInputWidth } from "../utils/heroAmountLayout";
+import { scrollYToRevealBlock } from "../utils/formScrollReveal";
 import {
   FIRST_RUN_COPY,
   firstRunStep2GroupLabel,
@@ -156,6 +157,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const insets = useSafeAreaInsets();
   const amountInputRef = useRef<RNTextInput>(null);
   const descriptionInputRef = useRef<RNTextInput>(null);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewportHeightRef = useRef(0);
+  const detailsCardLayoutRef = useRef<{ y: number; height: number } | null>(null);
+  // Set by amount "Next"; cleared when Description blurs. Keeps the details
+  // card in view while the keyboard swaps from decimal pad to text.
+  const revealDetailsCardRef = useRef(false);
+  const [bottomBarHeight, setBottomBarHeight] = useState(0);
   const didDefaultSplitRef = useRef(false);
   const isGlobalAddExpense = !groupId && !transaction;
   const keyboard = useKeyboardOverlap(true, { animateLayout: true });
@@ -1010,6 +1018,30 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     []
   );
 
+  // The ScrollView's frame already stops at the sticky bar's top edge and above
+  // the keyboard lift, so its measured height is the area left visible.
+  const revealDetailsCard = useCallback(() => {
+    const card = detailsCardLayoutRef.current;
+    // The sticky bar overlays the scroll view, so the visible area is
+    // the measured frame minus the bar.
+    const viewportHeight = scrollViewportHeightRef.current - bottomBarHeight;
+    if (!card || viewportHeight <= 0) return;
+    scrollViewRef.current?.scrollTo({
+      y: scrollYToRevealBlock({
+        blockY: card.y,
+        blockHeight: card.height,
+        viewportHeight,
+      }),
+      animated: true,
+    });
+  }, [bottomBarHeight]);
+
+  const handleAmountNext = useCallback(() => {
+    revealDetailsCardRef.current = true;
+    descriptionInputRef.current?.focus();
+    requestAnimationFrame(revealDetailsCard);
+  }, [revealDetailsCard]);
+
   const webHeroAmountInputStyle =
     Platform.OS === "web"
       ? ({
@@ -1035,7 +1067,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           testID="transaction-form-back-button"
         />
         {onSkipFirstRun ? (
-          <View style={styles.headerSpacer} />
+          <Text
+            variant="labelMedium"
+            testID="first-run-expense-step-label"
+            style={[styles.firstRunStepLabel, { color: theme.colors.primary }]}
+          >
+            {FIRST_RUN_COPY.step2Label}
+          </Text>
         ) : (
           <Appbar.Content
             title={transaction ? "Edit Expense" : "Add Expense"}
@@ -1067,23 +1105,23 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
       <View style={[styles.keyboardView, { paddingBottom: keyboardLiftPx }]}>
         <ScrollView
+          ref={scrollViewRef}
           style={styles.scrollView}
           contentContainerStyle={[
             styles.scrollContent,
             onSkipFirstRun && styles.firstRunScrollContent,
-            { paddingBottom: 24 },
+            // Bar overlays the scroll view; measured height includes safe-area padding.
+            { paddingBottom: bottomBarHeight + 16 },
           ]}
+          onLayout={(event) => {
+            scrollViewportHeightRef.current = event.nativeEvent.layout.height;
+            if (revealDetailsCardRef.current) revealDetailsCard();
+          }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           {onSkipFirstRun ? (
             <View style={styles.firstRunIntro} testID="first-run-expense-step-hint">
-              <Text
-                variant="labelMedium"
-                style={[styles.firstRunStepLabel, { color: theme.colors.primary }]}
-              >
-                {FIRST_RUN_COPY.step2Label}
-              </Text>
               <Text
                 variant="headlineSmall"
                 testID="first-run-expense-title"
@@ -1182,7 +1220,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           </View>
 
           {/* DETAILS CARD */}
-          <Card style={styles.card} mode="outlined">
+          <Card
+            style={styles.card}
+            mode="outlined"
+            onLayout={(event) => {
+              const { y, height } = event.nativeEvent.layout;
+              detailsCardLayoutRef.current = { y, height };
+            }}
+          >
             <Card.Content>
               <TextInput
                 ref={descriptionInputRef}
@@ -1205,6 +1250,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 placeholder="What was this for?"
                 returnKeyType="done"
                 onSubmitEditing={Keyboard.dismiss}
+                onBlur={() => {
+                  revealDetailsCardRef.current = false;
+                }}
               />
               {descriptionError && (
                 <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginLeft: 12 }}>
@@ -1526,8 +1574,12 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           style={[
             styles.bottomBar, 
             { paddingBottom: isKeyboardVisible ? 12 : insets.bottom + 16 }
-          ]} 
+          ]}
           elevation={2}
+          onLayout={(event) => {
+            const nextHeight = event.nativeEvent.layout.height;
+            setBottomBarHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+          }}
         >
           <Button
             testID="save-expense-button"
@@ -1557,24 +1609,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             <Button
               mode="text"
               compact
-              onPress={() => descriptionInputRef.current?.focus()}
+              onPress={handleAmountNext}
               disabled={loading}
               testID="amount-keyboard-next"
             >
               Next
-            </Button>
-            <Button
-              mode="text"
-              compact
-              onPress={() => {
-                void handleSave();
-              }}
-              disabled={isSaveDisabled}
-              loading={loading}
-              labelStyle={{ fontWeight: "700" }}
-              testID="amount-keyboard-save"
-            >
-              Save
             </Button>
           </View>
         </InputAccessoryView>
@@ -1976,9 +2015,6 @@ const styles = StyleSheet.create({
   header: {
     elevation: 0,
   },
-  headerSpacer: {
-    flex: 1,
-  },
   keyboardView: {
     flex: 1,
   },
@@ -1998,8 +2034,8 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   firstRunStepLabel: {
+    flex: 1,
     fontWeight: "600",
-    marginBottom: 6,
   },
   firstRunTitle: {
     fontWeight: "700",
@@ -2127,6 +2163,10 @@ const styles = StyleSheet.create({
 
   // Bottom Bar
   bottomBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
     paddingHorizontal: 16,
     paddingTop: 16,
     borderTopLeftRadius: 24,
@@ -2135,7 +2175,7 @@ const styles = StyleSheet.create({
   inputAccessoryBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
+    justifyContent: "flex-end",
     paddingHorizontal: 12,
     minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth,
