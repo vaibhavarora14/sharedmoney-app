@@ -103,15 +103,3 @@ export function formatPaidByLabel(names: string[]): string {
   if (cleaned.length === 2) return `${cleaned[0]} and ${cleaned[1]}`;
   return `${cleaned.length} people`;
 }
-
-export function formatActivityPayers(
-  names: string[],
-  amount: number,
-  currency: string,
-): string {
-  const money = formatShareCurrency(amount, currency);
-  const cleaned = names.map((name) => name.trim()).filter(Boolean);
-  if (cleaned.length <= 1) return `${cleaned[0] || "Someone"} paid ${money}`;
-  if (cleaned.length === 2) return `${cleaned[0]} and ${cleaned[1]} paid ${money}`;
-  return `${cleaned.length} people paid ${money}`;
-}

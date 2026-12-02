@@ -17,6 +17,7 @@ import {
   personSettlePlan,
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
+import { personInitials } from "../utils/personInitials";
 
 interface PeopleSettlementsListProps {
   people: PersonSettlementView[];
@@ -27,16 +28,6 @@ interface PeopleSettlementsListProps {
   onConfirmPerson: () => void;
   onCancelPerson: () => void;
   onSettleLine?: (line: GroupSettlementLine) => void;
-}
-
-function initials(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) return "?";
-  if (trimmed.includes(" ")) {
-    const parts = trimmed.split(/\s+/);
-    return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-  }
-  return trimmed.slice(0, 2).toUpperCase();
 }
 
 function verbLabel(verb: PersonSettlementView["headline"]["verb"]): string {
@@ -91,7 +82,7 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
               ) : (
                 <Avatar.Text
                   size={44}
-                  label={initials(person.displayName)}
+                  label={personInitials(person.displayName)}
                   style={{ backgroundColor: theme.colors.surfaceVariant }}
                   color={theme.colors.onSurfaceVariant}
                   labelStyle={{ fontWeight: "700" }}

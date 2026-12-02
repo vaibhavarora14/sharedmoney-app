@@ -47,6 +47,7 @@ import {
   existingPersonLabel,
   filterAndSortExistingPeople,
 } from "../utils/peoplePicker";
+import { personInitials } from "../utils/personInitials";
 import { getOptionalEmailFormatError } from "../utils/emailValidation";
 import {
   DEFAULT_PHONE_COUNTRY_CODE,
@@ -544,8 +545,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
                     ? (
                       filteredPeople.map((person) => {
                         const label = existingPersonLabel(person);
-                        const initials = (label || "?").slice(0, 2)
-                          .toUpperCase();
+                        const initials = personInitials(label);
                         return (
                         <Pressable
                           key={person.id}

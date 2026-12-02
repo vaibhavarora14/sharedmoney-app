@@ -21,11 +21,30 @@ Deno.test("balance people skip blanks and keep first avatar per person", () => {
   assertEquals(people[0].avatarUrl, "https://example.com/a.png");
 });
 
-Deno.test("avatar people prefer email over the You pronoun", () => {
+Deno.test("avatar people prefer the email name over the You pronoun", () => {
   const people = densePeopleFromBalances([
     { user_id: "u-you", full_name: "You", email: "vaibhav@example.com" },
   ]);
-  assertEquals(people[0].name, "vaibhav@example.com");
+  assertEquals(people[0].name, "vaibhav");
+});
+
+Deno.test("people without a display name never show a raw email", () => {
+  const people = densePeopleFromBalances([
+    { user_id: "u-test", full_name: null, email: "paisewisetest@gmail.com" },
+  ]);
+  assertEquals(people[0].name, "paisewisetest");
+});
+
+Deno.test("a nameless extra payer does not borrow the first payer's name", () => {
+  const people = densePeopleForExpense({
+    payerName: "Asha Rao",
+    paidByParticipantId: "p-asha",
+    payers: [
+      { participant_id: "p-asha", user_id: "u-asha", full_name: "Asha Rao" },
+      { participant_id: "p-unknown" },
+    ],
+  });
+  assertEquals(people.map((person) => person.name), ["Asha Rao", "Someone"]);
 });
 
 Deno.test("home stacks skip the viewer so titles show other people", () => {

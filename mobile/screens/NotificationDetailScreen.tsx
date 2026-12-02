@@ -6,6 +6,7 @@ import { useMarkNotificationRead, useNotification } from "../hooks/useNotificati
 import { NotificationPosition } from "../types/notifications";
 import { formatCurrency } from "../utils/currency";
 import { NotificationGroupReference } from "../utils/notificationGroupNavigation";
+import { personInitials } from "../utils/personInitials";
 
 interface NotificationDetailScreenProps {
   notificationId: string;
@@ -104,7 +105,7 @@ export function NotificationDetailScreen({ notificationId, onBack, onViewGroup }
   }
 
   const { actor, group, transaction, impact, action } = item.snapshot;
-  const initial = actor.name.trim().charAt(0).toUpperCase() || "?";
+  const initial = personInitials(actor.name);
   const impactAmount = formatSignedImpact(impact.before, impact.after, transaction.currency);
   const beforePosition = describePosition(impact.before, transaction.currency);
   const afterPosition = describePosition(impact.after, transaction.currency);

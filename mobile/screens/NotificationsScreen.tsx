@@ -33,6 +33,7 @@ import {
   NOTIFICATION_VIEWABILITY_CONFIG,
   unreadNotificationIdsFromViewTokens,
 } from "../utils/notificationVisibility";
+import { personInitials } from "../utils/personInitials";
 
 interface NotificationsScreenProps {
   onBack: () => void;
@@ -128,7 +129,7 @@ const NotificationRow = React.memo(function NotificationRow({
   const theme = useTheme();
   const impact = balanceSummary(item);
   const unread = !item.read_at;
-  const actorInitial = item.snapshot.actor.name.trim().charAt(0).toUpperCase() || "?";
+  const actorInitial = personInitials(item.snapshot.actor.name);
   const rowLabel = `${item.title} · ${formatAge(item.created_at)}`;
   const impactColor = impact.direction === "positive"
     ? theme.colors.tertiary

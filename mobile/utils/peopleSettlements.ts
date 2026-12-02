@@ -11,6 +11,7 @@ import {
   type UnifiedTotal,
 } from "./currencyMerge";
 import { simplifyDebts, type DebtEdge } from "./debt";
+import { personDisplayName } from "./memberDisplayName";
 import { groupSettingsFromGroup, resolveRateBook } from "./rateBook";
 
 export type GroupSettlementContext = {
@@ -63,17 +64,6 @@ function normalizeEmail(email?: string | null): string | null {
 
 function normalizeName(name?: string | null): string {
   return (name ?? "").trim().toLocaleLowerCase();
-}
-
-export function personDisplayName(person: {
-  full_name?: string | null;
-  email?: string | null;
-}): string {
-  const name = (person.full_name ?? "").trim();
-  if (name) return name;
-  const email = normalizeEmail(person.email);
-  if (!email) return "Someone";
-  return email.split("@")[0] || email;
 }
 
 function hasUserId(userId?: string | null): userId is string {

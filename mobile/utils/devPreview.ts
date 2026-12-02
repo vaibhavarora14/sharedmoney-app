@@ -17,6 +17,8 @@ export type DevPreviewKind =
   | "groups-phase2"
   | "groups-phase3"
   | "default-split"
+  | "first-run"
+  | "first-run-expense"
   | null;
 
 const PREVIEW_QUERY_VALUES = new Set([
@@ -30,6 +32,8 @@ const PREVIEW_QUERY_VALUES = new Set([
   "groups-phase2",
   "groups-phase3",
   "default-split",
+  "first-run",
+  "first-run-expense",
 ]);
 
 function previewFromPath(haystack: string): DevPreviewKind {
@@ -62,6 +66,12 @@ function previewFromPath(haystack: string): DevPreviewKind {
   }
   if (haystack.includes("dev/default-split") || haystack.includes("dev-default-split")) {
     return "default-split";
+  }
+  if (haystack.includes("dev/first-run-expense") || haystack.includes("dev-first-run-expense")) {
+    return "first-run-expense";
+  }
+  if (haystack.includes("dev/first-run") || haystack.includes("dev-first-run")) {
+    return "first-run";
   }
   return null;
 }

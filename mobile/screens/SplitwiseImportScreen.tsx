@@ -28,6 +28,7 @@ import {
 import { Participant } from "../types";
 import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
 import { logError } from "../utils/logger";
+import { personDisplayName } from "../utils/memberDisplayName";
 import {
     autoMatchPeopleToParticipants,
     parseSplitwiseExport,
@@ -59,10 +60,10 @@ async function readAssetText(
 }
 
 function getParticipantLabel(participant: Participant): string {
-  const name =
-    participant.full_name ||
-    participant.email ||
-    `Person ${participant.id.substring(0, 8)}`;
+  const name = personDisplayName(
+    participant,
+    `Person ${participant.id.substring(0, 8)}`,
+  );
   if (participant.type === "former") return `${name} (Former)`;
   return name;
 }

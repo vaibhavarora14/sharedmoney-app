@@ -26,19 +26,33 @@ function frameFromEvent(event: KeyboardEvent): KeyboardFrame {
   };
 }
 
+function initialFrame(enabled: boolean): KeyboardFrame {
+  if (!enabled || Platform.OS === "web") return CLOSED_FRAME;
+  if (typeof Keyboard.isVisible === "function" && !Keyboard.isVisible()) {
+    return CLOSED_FRAME;
+  }
+  const metrics = typeof Keyboard.metrics === "function" ? Keyboard.metrics() : undefined;
+  if (!metrics) return CLOSED_FRAME;
+  return frameFromEvent({ endCoordinates: metrics } as KeyboardEvent);
+}
+
 /**
- * Keyboard frame for the Add people sheet.
+ * Keyboard frame for sheets and forms that keep actions pinned above the IME.
  * iOS follows keyboardWillChangeFrame, including interactive dismiss.
- * Android and web emit did-show / did-hide.
+ * Android and web emit did-show / did-hide (and visualViewport resize).
  */
-export function useKeyboardOverlap(enabled: boolean): {
+export function useKeyboardOverlap(
+  enabled: boolean,
+  options?: { animateLayout?: boolean },
+): {
   frame: KeyboardFrame;
   windowHeight: number;
   restingWindowHeight: number;
 } {
   const { height: windowHeight } = useWindowDimensions();
-  const [frame, setFrame] = useState<KeyboardFrame>(CLOSED_FRAME);
+  const [frame, setFrame] = useState<KeyboardFrame>(() => initialFrame(enabled));
   const restingWindowHeight = useRef(windowHeight);
+  const animateLayout = options?.animateLayout === true;
 
   if (frame.height <= 0) {
     restingWindowHeight.current = windowHeight;
@@ -50,10 +64,22 @@ export function useKeyboardOverlap(enabled: boolean): {
       return;
     }
 
+    const syncAnimation = (event: KeyboardEvent) => {
+      if (
+        animateLayout &&
+        Platform.OS === "ios" &&
+        typeof Keyboard.scheduleLayoutAnimation === "function"
+      ) {
+        Keyboard.scheduleLayoutAnimation(event);
+      }
+    };
+
     const onFrame = (event: KeyboardEvent) => {
+      syncAnimation(event);
       setFrame(frameFromEvent(event));
     };
-    const onHide = () => {
+    const onHide = (event: KeyboardEvent) => {
+      syncAnimation(event);
       setFrame(CLOSED_FRAME);
     };
 
@@ -67,9 +93,11 @@ export function useKeyboardOverlap(enabled: boolean): {
     }
 
     const show = Keyboard.addListener("keyboardDidShow", onFrame);
+    const change = Keyboard.addListener("keyboardDidChangeFrame", onFrame);
     const hide = Keyboard.addListener("keyboardDidHide", onHide);
     const removeNative = () => {
       show.remove();
+      change.remove();
       hide.remove();
     };
 
@@ -102,7 +130,7 @@ export function useKeyboardOverlap(enabled: boolean): {
       viewport.removeEventListener("resize", onViewport);
       viewport.removeEventListener("scroll", onViewport);
     };
-  }, [enabled]);
+  }, [animateLayout, enabled]);
 
   return {
     frame,
