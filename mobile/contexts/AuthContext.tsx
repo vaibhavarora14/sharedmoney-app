@@ -42,6 +42,10 @@ import {
 } from "../utils/authFunnelEvents";
 import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../utils/posthogAnalytics";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
+import {
+  INVALID_CREDENTIALS_USER_MESSAGE,
+  isExpectedAuthError,
+} from "../utils/expectedAuthErrors";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { isWebAuthShellActive } from "../utils/webAuthShell";
 import { forgetWebProfileLabel } from "../utils/webProfileShell";
@@ -114,15 +118,11 @@ function mapAuthError(
   // Sign in specific errors
   if (operation === "signIn") {
     // Invalid credentials
-    if (
-      error.status === 400 &&
-      (error.message.includes("Invalid login credentials") ||
-        error.message.includes("invalid_credentials") ||
-        error.code === "invalid_credentials")
-    ) {
-      return new Error(
-        "Invalid email or password. Please check your credentials and try again."
-      );
+    if (isExpectedAuthError(error)) {
+      // Keep the code so analytics still classifies the failure.
+      return Object.assign(new Error(INVALID_CREDENTIALS_USER_MESSAGE), {
+        code: "invalid_credentials",
+      });
     }
 
     // Rate limit
@@ -630,6 +630,9 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       return { error: null };
     } catch (err) {
       pendingAuthMethodRef.current = null;
+      if (err instanceof Error && isExpectedAuthError(err)) {
+        return { error: mapAuthError(err, "signIn") };
+      }
       logError(err, { context: "signIn" });
       return {
         error:

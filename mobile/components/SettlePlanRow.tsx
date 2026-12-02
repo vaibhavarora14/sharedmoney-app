@@ -5,7 +5,6 @@ import { DENSE_AVATAR_SIZE } from "../utils/denseListTokens";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import type { SettlementPayment, SettlePlanInvolvement } from "../utils/simplestSettlementPlan";
 import {
-  paymentArrowLabel,
   settlePlanActionLabel,
   settlePlanPersonLabel,
 } from "../utils/simplestSettlementPlan";
@@ -88,10 +87,6 @@ export const SettlePlanRow: React.FC<SettlePlanRowProps> = ({
     </DenseListCard>
   );
 };
-
-export function settlePlanRowTitle(payment: SettlementPayment): string {
-  return paymentArrowLabel(payment);
-}
 
 const styles = StyleSheet.create({
   copy: {

@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import type { Participant, Settlement, Transaction } from "../types.ts";
-import { buildGroupCsvDocument, formatCsvAmount } from "./groupExportCsv.ts";
+import { buildGroupCsvDocument, formatCsvAmount, groupExportFilename } from "./groupExportCsv.ts";
 
 const GROUP = "flat-4b";
 const AISHA = "aisha";
@@ -54,6 +54,40 @@ function linesOf(csv: string): string[] {
   const body = csv.charCodeAt(0) === 0xfeff ? csv.slice(1) : csv;
   return body.split("\n").filter((line) => line.length > 0);
 }
+
+Deno.test("export filename is the group name for csv and pdf", () => {
+  assertEquals(groupExportFilename("Summer Vacation 2024", "csv"), "Summer-Vacation-2024.csv");
+  assertEquals(groupExportFilename("Summer Vacation 2024", "pdf"), "Summer-Vacation-2024.pdf");
+});
+
+Deno.test("export filename drops characters a file name or uri cannot hold", () => {
+  assertEquals(groupExportFilename('a/b\\c:d*e?f"g<h>i|j', "pdf"), "a-b-c-d-e-f-g-h-i-j.pdf");
+  assertEquals(groupExportFilename(" Goa\r\n\tTrip\u0000 ", "pdf"), "Goa-Trip.pdf");
+  assertEquals(groupExportFilename("Flat #4 50% off", "pdf"), "Flat-4-50-off.pdf");
+  assertEquals(groupExportFilename("../../etc", "pdf"), "etc.pdf");
+  assertEquals(groupExportFilename("St. Ives Co.", "pdf"), "St.-Ives-Co.pdf");
+});
+
+Deno.test("export filename drops emoji and keeps letters in any script", () => {
+  assertEquals(groupExportFilename("🏖️ Goa 👨‍👩‍👧 Trip 🇮🇳", "pdf"), "Goa-Trip.pdf");
+  assertEquals(groupExportFilename("गोवा यात्रा", "pdf"), "गोवा-यात्रा.pdf");
+  const joined = ["क्", "ष"].join(String.fromCharCode(0x200d));
+  assertEquals(groupExportFilename(`Café ${joined}`, "pdf"), `Café-${joined}.pdf`);
+});
+
+Deno.test("export filename caps a long name without splitting a character", () => {
+  assertEquals(groupExportFilename("a".repeat(200), "pdf"), `${"a".repeat(60)}.pdf`);
+  assertEquals(groupExportFilename(`${"a".repeat(59)} tail`, "pdf"), `${"a".repeat(59)}.pdf`);
+  const astral = groupExportFilename("𠮷".repeat(200), "pdf");
+  assertEquals(astral, `${"𠮷".repeat(60)}.pdf`);
+  assertEquals(new TextEncoder().encode(astral).length <= 255, true);
+});
+
+Deno.test("export filename falls back when nothing usable is left", () => {
+  for (const name of ["", "   ", "///", "..", "🎉🎉"]) {
+    assertEquals(groupExportFilename(name, "pdf"), "SharedMoney-export.pdf");
+  }
+});
 
 Deno.test("formatCsvAmount is a plain number without currency or forced trailing zeros", () => {
   assertEquals(formatCsvAmount(1250.5), "1250.5");

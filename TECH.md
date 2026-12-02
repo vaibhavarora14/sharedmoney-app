@@ -15,12 +15,13 @@ SharedMoney/
 │   ├── functions/        # Supabase Edge Functions
 │   └── migrations/       # Database migrations
 ├── scripts/              # Utility scripts
-└── mobile/               # React Native Expo app
+├── mobile/               # React Native Expo app
+└── web/                  # Vite marketing site
 ```
 
 ## Prerequisites
 
-- Node.js (v18+)
+- Node.js (v20 or v22 LTS; CI uses 22)
 - npm/yarn
 - Supabase account
 - Expo CLI (via npx or global)
@@ -34,13 +35,14 @@ SharedMoney/
 This project uses **npm workspaces** for monorepo management. Install all dependencies from the root:
 
 ```bash
-# Install all dependencies (root and mobile workspaces)
+# Install all dependencies (root, mobile, and web workspaces)
 npm install
 ```
 
 This will automatically install dependencies for:
 - Root workspace
 - `mobile/` workspace
+- `web/` workspace
 
 **Note:** All dependencies are installed in a single `node_modules` at the root, with workspace-specific dependencies hoisted appropriately.
 
@@ -343,7 +345,7 @@ On a new project or restore, apply the `realtime.messages` policy in `supabase/m
 
 #### Vercel preview deployments (Hobby quota)
 
-Vercel Hobby caps the whole account at 100 deployments per rolling 24h, shared with glassmoney and statements-ai. `vercel.json` sets `git.deploymentEnabled` so `cursor/**` (cloud-agent) branches do not create Vercel deployments, unless the branch name contains `preview` (for example `cursor/preview-settle-ab12`). `main`, `ci/*`, `ota/*`, `dependabot/*` and every other branch deploy as before. An Ignored Build Step would not help, because Vercel counts canceled builds against the quota. Need a preview for a `cursor/*` branch? Rename it to include `preview`, or run `vercel deploy` from the repo root (never `--prod`).
+Vercel Hobby caps the whole account at 100 deployments per rolling 24h, shared with glassmoney and statements-ai. `vercel.json` sets `git.deploymentEnabled` so `cursor/**` (cloud-agent) branches do not create Vercel deployments, unless the branch name contains `preview` (for example `cursor/preview-settle-ab12`), and `dependabot/**` branches are also skipped. `main`, `ci/*`, `ota/*`, and other branches still trigger deployments. `vercel.json` also sets `"ignoreCommand": "bash scripts/vercel-ignore.sh"` (Vercel's Ignored Build Step: exit `0` skips, exit `1` builds), which skips stale `production` builds whose `VERCEL_GIT_COMMIT_SHA` is not the current tip of `main` and skips `preview` builds for draft PRs (`draft == true`), failing open (exit `1`) on any API error, timeout, or missing env var. Because Vercel counts canceled/ignored builds against the Hobby 100/24h quota, `git.deploymentEnabled` remains the way to prevent a deployment from being created for `cursor/**` and `dependabot/**` branches, while `scripts/vercel-ignore.sh` still avoids doing the actual build work for stale or draft builds. Need a preview for a `cursor/*` branch? Rename it to include `preview`, or run `vercel deploy` from the repo root (never `--prod`).
 
 Canonical app links must use `https://sharedmoney.app/app`. The Expo redirect workflow (`.github/workflows/deploy-web.yml`), the `mobile/expo-redirect` artifact, and the redirect deploy scripts have been removed from this repo. Do not generate invite, group, reminder, or support links from any other host.
 

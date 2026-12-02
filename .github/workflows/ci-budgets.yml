@@ -1,0 +1,114 @@
+name: Budgets & Build Health
+
+# Report-only performance, size and native-build checks. Not required checks.
+# Runs on PRs (including drafts), nightly on main (03:30 IST) and on demand.
+
+on:
+  pull_request:
+    branches: [main, 'release/**']
+    types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: '0 22 * * *'  # 03:30 IST
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+  # Inert placeholders: CI builds never talk to production services.
+  EXPO_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+  EXPO_PUBLIC_API_URL: http://127.0.0.1:54321/functions/v1
+
+jobs:
+  web-budgets:
+    name: Lighthouse & bundle-size budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Production build (same as vercel.json buildCommand)
+        run: |
+          npm run build --prefix web
+          npm run export:web:sharedmoney --prefix mobile
+
+      - name: Bundle-size budget (gzip)
+        run: node scripts/ci/bundle-size.mjs
+
+      - name: Serve web/dist with vercel.json routing
+        run: |
+          nohup node scripts/ci/serve-dist.mjs 4173 web/dist > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:4173/ && break; sleep 1; done
+
+      - name: Lighthouse CI collect (desktop preset, 3 runs per URL)
+        run: |
+          npx --yes @lhci/cli@0.16.1 collect --config=lighthouserc.cjs
+          npx --yes @lhci/cli@0.16.1 upload --config=lighthouserc.cjs
+
+      - name: Lighthouse CI budgets
+        run: npx --yes @lhci/cli@0.16.1 assert --config=lighthouserc.cjs
+
+      - name: Lighthouse summary
+        if: always()
+        run: |
+          node -e '
+            const fs=require("fs"),p=".lighthouseci-report/manifest.json";
+            if(!fs.existsSync(p))process.exit(0);
+            const m=JSON.parse(fs.readFileSync(p,"utf8")).filter(r=>r.isRepresentativeRun);
+            const rows=m.map(r=>{const j=JSON.parse(fs.readFileSync(r.jsonPath,"utf8"));const a=j.audits;
+              return `| ${new URL(r.url).pathname} | ${Math.round(r.summary.performance*100)} | ${Math.round(r.summary.accessibility*100)} | ${Math.round(r.summary.seo*100)} | ${Math.round(a["largest-contentful-paint"].numericValue)} ms | ${a["cumulative-layout-shift"].numericValue.toFixed(3)} | ${Math.round(a["total-blocking-time"].numericValue)} ms |`});
+            const out=["### Lighthouse (desktop, lab, representative run)","| page | perf | a11y | seo | LCP | CLS | TBT |","|---|---|---|---|---|---|---|",...rows,""].join("\n");
+            console.log(out); fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,out);'
+
+      - name: Upload Lighthouse reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lighthouse-reports
+          path: .lighthouseci-report
+          retention-days: 14
+          if-no-files-found: ignore
+
+  expo-health:
+    name: Expo doctor & native bundle export
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: expo-doctor (report-only)
+        working-directory: mobile
+        continue-on-error: true
+        run: npx --yes expo-doctor@1.21.9 2>&1 | tee "$RUNNER_TEMP/doctor.txt"
+
+      - name: Resolved Expo config (public, no secrets)
+        working-directory: mobile
+        run: npx expo config --type public --json > "$RUNNER_TEMP/expo-config.json" && node -e 'const c=require(process.argv[1]);for(const k of ["name","slug","version","runtimeVersion"])console.log(k, JSON.stringify(c[k]));' "$RUNNER_TEMP/expo-config.json"
+
+      - name: Export Hermes bundles for iOS and Android (no build, no upload)
+        working-directory: mobile
+        run: npx expo export --platform ios --platform android --output-dir "$RUNNER_TEMP/native-export" --max-workers 2
+
+      - name: Native bundle sizes
+        run: |
+          {
+            echo "### Native JS bundles (expo export)"
+            echo "| file | size |"; echo "|---|---|"
+            find "$RUNNER_TEMP/native-export/_expo/static/js" -type f \( -name '*.hbc' -o -name '*.js' \) -printf '| %P | %s bytes |\n'
+          } >> "$GITHUB_STEP_SUMMARY"
