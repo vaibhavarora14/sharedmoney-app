@@ -1,5 +1,5 @@
 type BrandMarkProps = {
-  variant?: "color" | "mono" | "inverse";
+  variant?: "color" | "inverse";
   className?: string;
   title?: string;
 };

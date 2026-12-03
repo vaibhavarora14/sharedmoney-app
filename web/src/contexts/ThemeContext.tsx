@@ -1,14 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
 
-/**
- * Theme Context
- * Manages dark mode state - defaults to system preference
- */
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect } from "react";
 
 interface ThemeContextType {
-  isDark: boolean;
   toggleTheme: () => void;
 }
 
@@ -19,11 +14,8 @@ function applyDarkClass(next: boolean) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  // Start light so the hydrated homepage matches the server render. The head
-  // script already set `html.dark` before paint; the effect below agrees with
-  // that class instead of clearing it from this initial state.
-  const [isDark, setIsDark] = useState(false);
-
+  // The head script already set `html.dark` before paint; this effect agrees
+  // with that class (and sessionStorage / system preference) after hydrate.
   useEffect(() => {
     const stored = sessionStorage.getItem("theme");
     const manual = stored === "dark" || stored === "light";
@@ -34,7 +26,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     if (manual) return;
 
     const handleChange = (event: MediaQueryListEvent) => {
-      setIsDark(event.matches);
       applyDarkClass(event.matches);
     };
 
@@ -44,7 +35,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
 
     const legacyHandler = () => {
-      setIsDark(mediaQuery.matches);
       applyDarkClass(mediaQuery.matches);
     };
     mediaQuery.addListener(legacyHandler);
@@ -53,14 +43,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const toggleTheme = () => {
     const next = !document.documentElement.classList.contains("dark");
-    setIsDark(next);
     applyDarkClass(next);
     // Save user's manual choice for current session only
     sessionStorage.setItem("theme", next ? "dark" : "light");
   };
 
   return (
-    <ThemeContext.Provider value={{ isDark, toggleTheme }}>
+    <ThemeContext.Provider value={{ toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );
