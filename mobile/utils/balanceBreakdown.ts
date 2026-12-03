@@ -17,6 +17,7 @@ import {
 import { emptyRateBook, type RateBook } from "./currencyMerge";
 import { viewerSettlementRows } from "./groupPosition";
 import { getDefaultCurrency } from "./currency";
+import { emailLocalPart } from "./memberDisplayName";
 
 export type BalanceBreakdownKind = "expense" | "settlement";
 
@@ -78,7 +79,7 @@ function participantName(
 ): string {
   const full = person?.full_name?.trim();
   if (full) return full;
-  const local = person?.email?.split("@")[0];
+  const local = emailLocalPart(person?.email);
   if (local) return local;
   return fallback;
 }

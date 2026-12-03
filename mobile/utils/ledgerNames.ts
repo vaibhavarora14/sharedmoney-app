@@ -1,4 +1,5 @@
 import type { Participant } from "../types";
+import { emailLocalPart } from "./memberDisplayName";
 
 export interface LedgerNameMember {
   participant_id?: string | null;
@@ -26,7 +27,7 @@ export function resolveLedgerParticipantName(input: {
       const baseName = participant.user_id === currentUserId
         ? "You"
         : participant.full_name
-          || participant.email?.split("@")[0]
+          || emailLocalPart(participant.email)
           || participant.email
           || "Unknown";
       return participant.type === "former" ? `${baseName} (Former)` : baseName;
@@ -38,7 +39,7 @@ export function resolveLedgerParticipantName(input: {
     if (member) {
       const baseName = member.user_id === currentUserId
         ? "You"
-        : member.full_name || member.email?.split("@")[0] || member.email || "Unknown";
+        : member.full_name || emailLocalPart(member.email) || member.email || "Unknown";
       return member.status === "left" ? `${baseName} (Former)` : baseName;
     }
   }
@@ -47,7 +48,7 @@ export function resolveLedgerParticipantName(input: {
     if (userId === currentUserId) return "You";
     const payer = members.find((person) => person.user_id === userId);
     if (payer) {
-      return payer.full_name || payer.email?.split("@")[0] || payer.email || "Unknown";
+      return payer.full_name || emailLocalPart(payer.email) || payer.email || "Unknown";
     }
   }
 
