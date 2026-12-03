@@ -11,7 +11,10 @@ import {
   type AuthFunnelMode,
   type AuthFunnelStep,
 } from "./authFunnelEvents";
-import { resolvePostHogEnvConfig } from "./posthogConfig";
+import {
+  POSTHOG_NATIVE_INIT_OPTIONS,
+  resolvePostHogEnvConfig,
+} from "./posthogConfig";
 import { ANALYTICS_EVENTS } from "./posthogEvents";
 import {
   analyticsPersonPropertiesKey,
@@ -19,6 +22,15 @@ import {
   isSeedAuthUserId,
   type AnalyticsPersonProperties,
 } from "./posthogIdentity";
+import {
+  createExceptionBurstLimiter,
+  sanitizePostHogEvent,
+} from "./posthogPrivacy";
+import {
+  aliasWebReplayUser,
+  setWebReplayActive,
+  syncWebReplayIdentity as setWebReplayIdentity,
+} from "./posthogWebReplay";
 
 type AnalyticsProperties = Record<
   string,
@@ -31,19 +43,16 @@ let identifiedPersonKey: string | null = null;
 let appOpenCaptured = false;
 /** When a local seed/E2E auth user is signed in, drop all product captures. */
 let suppressCaptureForSeedUser = false;
+let nativeReplayRequested: boolean | null = null;
+const exceptionLimiter = createExceptionBurstLimiter({
+  dedupWindowMs: 10_000,
+  maxExceptionsPerWindow: 10,
+  rateWindowMs: 60_000,
+});
 
-function sanitizeProperties(
-  properties?: AnalyticsProperties,
-): Record<string, string | number | boolean | null> | undefined {
-  if (!properties) return undefined;
-
-  const cleaned: Record<string, string | number | boolean | null> = {};
-  for (const [key, value] of Object.entries(properties)) {
-    if (value !== undefined) {
-      cleaned[key] = value;
-    }
-  }
-  return cleaned;
+function syncWebReplayIdentity(): void {
+  if (Platform.OS !== "web" || !client) return;
+  setWebReplayIdentity(client.getDistinctId(), identifiedUserId !== null);
 }
 
 /**
@@ -69,12 +78,21 @@ export function initializePostHog(): boolean {
 
   client = new PostHog(config.key, {
     host: config.host,
-    // Lifecycle Application Opened / Backgrounded; we also emit mobile_app_opened.
-    captureAppLifecycleEvents: true,
-    enableSessionReplay: false,
+    ...POSTHOG_NATIVE_INIT_OPTIONS,
+    // Web exceptions are handled by posthog-js so the RN client cannot double-capture.
+    ...(Platform.OS === "web"
+      ? { errorTracking: { autocapture: false, exceptionSteps: { enabled: false } } }
+      : {}),
+    before_send: (event) =>
+      sanitizePostHogEvent(event, {
+        suppressAll: suppressCaptureForSeedUser,
+        exceptionLimiter,
+      }),
     // Avoid expo-file-system legacy write deprecations on Expo SDK 54.
     customStorage: AsyncStorage,
   });
+
+  syncWebReplayIdentity();
 
   if (!appOpenCaptured) {
     client.capture(ANALYTICS_EVENTS.MOBILE_APP_OPENED, {
@@ -95,7 +113,47 @@ export function captureAnalyticsEvent(
   properties?: AnalyticsProperties,
 ): void {
   if (!client || suppressCaptureForSeedUser) return;
-  client.capture(event, sanitizeProperties(properties));
+  const sanitized = sanitizePostHogEvent(
+    { event, properties: properties as Record<string, unknown> | undefined },
+    { suppressAll: suppressCaptureForSeedUser },
+  );
+  if (!sanitized) return;
+  syncWebReplayIdentity();
+  client.capture(
+    sanitized.event,
+    sanitized.properties as Record<string, string | number | boolean | null> | undefined,
+  );
+}
+
+/** Start or stop the onboarding-only replay recorder for this platform. */
+export function setOnboardingSessionRecording(active: boolean): void {
+  if (!client) return;
+  if (Platform.OS === "web") {
+    setWebReplayActive(active);
+    return;
+  }
+
+  const runtimeClient = client as PostHog & {
+    startSessionRecording?: () => Promise<void>;
+    stopSessionRecording?: () => Promise<void>;
+  };
+  const method = active
+    ? runtimeClient.startSessionRecording
+    : runtimeClient.stopSessionRecording;
+  // Older OTA runtimes may not have the optional native replay module linked.
+  if (!active && nativeReplayRequested !== true) return;
+  if (typeof method !== "function" || nativeReplayRequested === active) return;
+
+  nativeReplayRequested = active;
+  try {
+    const operation = method.call(runtimeClient);
+    void operation?.catch(() => {
+      nativeReplayRequested = null;
+    });
+  } catch {
+    // Session replay is optional in binaries built before the native plugin.
+    nativeReplayRequested = null;
+  }
 }
 
 /**
@@ -188,8 +246,8 @@ export function captureScreenView(screen: string): void {
 }
 
 /**
- * Identify with the Supabase auth user id and set searchable person props
- * (email/name) so support can find users in PostHog persons search / HogQL.
+ * Identify with the Supabase auth user UUID and the non-PII `is_guest` flag.
+ * Never send names, emails, phone numbers, or other personal details.
  *
  * Local seed UUIDs from supabase/seed.sql are never identified — Maestro and
  * local release builds often share the Production PostHog key.
@@ -220,7 +278,7 @@ export function identifyAnalyticsUser(
     return;
   }
 
-  // RN SDK: second arg is person properties ($set), e.g. { email, name }.
+  // RN SDK: second arg is person properties ($set), restricted to `is_guest`.
   if (personProperties) {
     client.identify(userId, personProperties);
   } else {
@@ -229,6 +287,7 @@ export function identifyAnalyticsUser(
   identifiedUserId = userId;
   identifiedPersonKey = nextPersonKey;
   suppressCaptureForSeedUser = false;
+  syncWebReplayIdentity();
 }
 
 /** Points the guest distinct id at the permanent account after a conflict merge. */
@@ -236,6 +295,7 @@ export function aliasAnalyticsUser(previousUserId: string): void {
   if (!client || !previousUserId || isSeedAuthUserId(previousUserId)) return;
   const alias = (client as { alias?: (alias: string) => void }).alias;
   if (typeof alias === "function") alias.call(client, previousUserId);
+  if (Platform.OS === "web") aliasWebReplayUser(previousUserId);
 }
 
 export function resetAnalyticsUser(): void {
@@ -243,6 +303,7 @@ export function resetAnalyticsUser(): void {
   client.reset();
   identifiedUserId = null;
   identifiedPersonKey = null;
+  setWebReplayIdentity(client.getDistinctId(), identifiedUserId !== null);
 }
 
 /**
@@ -253,8 +314,6 @@ export function syncAnalyticsAuth(
   userId: string | null,
   properties?: {
     auth_provider?: string;
-    email?: string;
-    name?: string;
     is_new_user?: boolean;
     is_guest?: boolean;
   },
@@ -275,8 +334,6 @@ export function syncAnalyticsAuth(
     suppressCaptureForSeedUser = false;
     const isNewIdentity = identifiedUserId !== userId;
     identifyAnalyticsUser(userId, {
-      email: properties?.email,
-      name: properties?.name,
       is_guest: properties?.is_guest,
     });
     // Anonymous guests are not real sign-ins. guest_started covers them.

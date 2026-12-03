@@ -3,8 +3,8 @@ import {
   analyticsPersonPropertiesKey,
   buildAnalyticsPersonProperties,
   isSeedAuthUserId,
-  resolveAuthDisplayName,
   SEED_AUTH_USER_IDS,
+  type AnalyticsPersonProperties,
 } from "./posthogIdentity.ts";
 
 Deno.test("seed Alice UUID is recognized as a local E2E identity", () => {
@@ -24,52 +24,39 @@ Deno.test("real auth user ids are not treated as seed identities", () => {
   assertEquals(isSeedAuthUserId(""), false);
 });
 
-Deno.test("buildAnalyticsPersonProperties keeps trimmed email and name", () => {
-  assertEquals(
-    buildAnalyticsPersonProperties({
-      email: " peter.yillen@example.com ",
-      name: " Peter Yillen ",
-    }),
-    {
-      email: "peter.yillen@example.com",
-      name: "Peter Yillen",
-    },
-  );
+Deno.test("buildAnalyticsPersonProperties keeps only is_guest and strips PII even if passed at runtime", () => {
+  const untypedInput = {
+    email: "peter.yillen@example.com",
+    name: "Peter Yillen",
+    is_guest: true,
+  } as unknown as AnalyticsPersonProperties;
+
+  assertEquals(buildAnalyticsPersonProperties(untypedInput), {
+    is_guest: true,
+  });
+  assertEquals(buildAnalyticsPersonProperties({ is_guest: false }), {
+    is_guest: false,
+  });
 });
 
-Deno.test("buildAnalyticsPersonProperties omits empty fields", () => {
-  assertEquals(
-    buildAnalyticsPersonProperties({ email: "  ", name: undefined }),
-    undefined,
-  );
-  assertEquals(
-    buildAnalyticsPersonProperties({ email: "a@b.com" }),
-    { email: "a@b.com" },
-  );
+Deno.test("buildAnalyticsPersonProperties returns undefined when is_guest is absent", () => {
+  const onlyPii = {
+    email: "a@b.com",
+    name: "Ada",
+  } as unknown as AnalyticsPersonProperties;
+
+  assertEquals(buildAnalyticsPersonProperties(onlyPii), undefined);
+  assertEquals(buildAnalyticsPersonProperties({}), undefined);
+  assertEquals(buildAnalyticsPersonProperties(undefined), undefined);
 });
 
-Deno.test("analyticsPersonPropertiesKey changes when email is added", () => {
+Deno.test("analyticsPersonPropertiesKey tracks is_guest transitions without PII", () => {
   assertEquals(analyticsPersonPropertiesKey(undefined), "");
+  assertEquals(analyticsPersonPropertiesKey({ is_guest: true }), "guest=1");
+  assertEquals(analyticsPersonPropertiesKey({ is_guest: false }), "guest=0");
   assertEquals(
-    analyticsPersonPropertiesKey({ email: "a@b.com" }),
-    "email=a@b.com|name=|guest=",
-  );
-  assertEquals(
-    analyticsPersonPropertiesKey({ email: "a@b.com" }) ===
-      analyticsPersonPropertiesKey({ email: "a@b.com", name: "A" }),
+    analyticsPersonPropertiesKey({ is_guest: true }) ===
+      analyticsPersonPropertiesKey({ is_guest: false }),
     false,
   );
-});
-
-Deno.test("resolveAuthDisplayName prefers full_name then name then given+family", () => {
-  assertEquals(
-    resolveAuthDisplayName({ full_name: "Ada Lovelace", name: "Ada" }),
-    "Ada Lovelace",
-  );
-  assertEquals(resolveAuthDisplayName({ name: "Ada" }), "Ada");
-  assertEquals(
-    resolveAuthDisplayName({ given_name: "Ada", family_name: "Lovelace" }),
-    "Ada Lovelace",
-  );
-  assertEquals(resolveAuthDisplayName({}), undefined);
 });

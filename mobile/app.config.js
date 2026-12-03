@@ -229,6 +229,7 @@ module.exports = ({ config }) => {
         "expo-font",
         "expo-localization",
         "expo-notifications",
+        ["posthog-react-native/expo", { "skipOnConflict": true }],
         [
           "expo-image-picker",
           {

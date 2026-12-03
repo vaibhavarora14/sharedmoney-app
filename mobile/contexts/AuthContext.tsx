@@ -49,7 +49,6 @@ import {
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { isWebAuthShellActive } from "../utils/webAuthShell";
 import { forgetWebProfileLabel } from "../utils/webProfileShell";
-import { resolveAuthDisplayName } from "../utils/posthogIdentity";
 import {
   canUseNativeGoogleSignIn,
   signInWithNativeGoogle,
@@ -384,8 +383,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         : null
     );
 
-    // Sync with PostHog: auth user id as distinct_id + email/name person props
-    // so support can search persons by email in SharedMoney Production.
+    // Sync with PostHog: anonymous UUID distinct_id + non-PII is_guest only.
     const appProvider = user?.app_metadata?.provider;
     const pendingMethod = pendingAuthMethodRef.current;
     if (user) {
@@ -396,10 +394,6 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         appProvider: typeof appProvider === "string" ? appProvider : undefined,
         pendingMethod,
       }),
-      email: user?.email ?? undefined,
-      name: resolveAuthDisplayName(
-        user?.user_metadata as Record<string, unknown> | undefined,
-      ),
       is_new_user: isNewAuthUser({
         createdAt: user?.created_at,
         lastSignInAt: user?.last_sign_in_at,

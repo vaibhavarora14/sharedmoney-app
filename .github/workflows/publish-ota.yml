@@ -154,3 +154,29 @@ jobs:
             echo "- Sentry source maps: **upload failed** (see warning)" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit 0
+
+      - name: Upload Hermes source maps to PostHog
+        continue-on-error: true
+        working-directory: mobile
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          POSTHOG_CLI_PROJECT_ID: ${{ secrets.POSTHOG_CLI_PROJECT_ID }}
+          POSTHOG_CLI_HOST: ${{ secrets.POSTHOG_CLI_HOST }}
+        run: |
+          set -uo pipefail
+          if [ -z "${POSTHOG_CLI_API_KEY:-}" ] || [ -z "${POSTHOG_CLI_PROJECT_ID:-}" ]; then
+            echo "::warning title=PostHog source maps skipped::POSTHOG_CLI_API_KEY and POSTHOG_CLI_PROJECT_ID are required; OTA published without PostHog Hermes source maps."
+            exit 0
+          fi
+          if [ ! -d dist ]; then
+            echo "::warning title=PostHog source maps skipped::mobile/dist not found after eas update; nothing to upload."
+            exit 0
+          fi
+          if npx --yes --package=@posthog/cli posthog-cli hermes upload --directory dist; then
+            echo "✅ Uploaded OTA Hermes source maps to PostHog project ${POSTHOG_CLI_PROJECT_ID}"
+            echo "- PostHog Hermes source maps: uploaded" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=PostHog source map upload failed::posthog-cli hermes upload failed; OTA is published, but JS stack traces may be unsymbolicated."
+            echo "- PostHog Hermes source maps: **upload failed** (see warning)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0

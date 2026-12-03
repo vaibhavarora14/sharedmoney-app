@@ -42,6 +42,17 @@ interface PostHogFlagResponse {
   flags?: Record<string, { enabled?: unknown }>;
 }
 
+/** Only a non-PII boolean used by client flags may be sent as person context. */
+function sanitizeFlagPersonProperties(
+  properties: Record<string, string> = {},
+): Record<string, string> {
+  const isGuest = Object.entries(properties).find(([key]) =>
+    key.toLowerCase().replace(/[^a-z0-9]/g, '') === 'isguest'
+  )?.[1];
+  if (isGuest !== 'true' && isGuest !== 'false') return {};
+  return { is_guest: isGuest };
+}
+
 /**
  * Remotely evaluates one PostHog boolean flag and fails closed whenever the
  * project token, network, or response is unavailable.
@@ -63,7 +74,7 @@ export async function evaluatePostHogBooleanFlag({
       body: JSON.stringify({
         api_key: projectToken,
         distinct_id: distinctId,
-        person_properties: personProperties,
+        person_properties: sanitizeFlagPersonProperties(personProperties),
         evaluation_contexts: ['production', 'notifications'],
       }),
       signal: AbortSignal.timeout(FLAG_TIMEOUT_MS),
@@ -127,6 +138,5 @@ export function transactionNotificationsEnabled(
   return provider.isEnabled(
     TRANSACTION_NOTIFICATIONS_FLAG_KEY,
     distinctId,
-    { email: email.trim().toLowerCase() },
   );
 }

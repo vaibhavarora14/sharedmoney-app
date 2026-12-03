@@ -102,6 +102,7 @@
         "packageJson": {
           "dependencies": [
             "npm:@expo/vector-icons@^15.0.3",
+            "npm:@posthog/react-native-plugin@2.13.3",
             "npm:@react-native-async-storage/async-storage@^2.1.0",
             "npm:@react-native-community/datetimepicker@9.2.1",
             "npm:@sentry/react-native@~8.28.1",
@@ -138,6 +139,7 @@
             "npm:expo-web-browser@58.1",
             "npm:expo@58",
             "npm:patch-package@^8.0.1",
+            "npm:posthog-js@^1.453.2",
             "npm:posthog-react-native@^4.87.3",
             "npm:postinstall-postinstall@^2.1.0",
             "npm:react-dom@19.3.0",

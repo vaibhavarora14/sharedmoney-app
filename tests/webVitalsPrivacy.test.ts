@@ -69,3 +69,24 @@ Deno.test("sanitizeAnalyticsRecord scrubs nested URLs and refuses leftover secre
   );
   assertEquals(containsSecretToken({ url: `https://sharedmoney.app/split/${TOKEN}` }), true);
 });
+
+Deno.test("sanitizeAnalyticsRecord strips PII keys and free-text properties while preserving web vitals", () => {
+  assertEquals(
+    sanitizeAnalyticsRecord({
+      email: "alice@example.com",
+      name: "Alice Example",
+      phone: "+1 415-555-0199",
+      group_name: "Alice's trip",
+      profile: {
+        displayName: "Alice Example",
+        phoneNumber: "+1 415-555-0199",
+      },
+      note: "Contact alice@example.com or (415) 555-0199",
+      context: { alias: "Alice Example" },
+      $web_vitals_LCP_event: { name: "LCP", id: "v1" },
+    }),
+    {
+      $web_vitals_LCP_event: { name: "LCP", id: "v1" },
+    },
+  );
+});

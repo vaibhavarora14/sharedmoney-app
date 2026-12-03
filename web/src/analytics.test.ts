@@ -36,6 +36,28 @@ describe("SSR CTA destination resolution", () => {
     });
   });
 
+  it("strips email, name, and phone PII from marketing capture properties", () => {
+    expect(
+      sanitizeMarketingCapture({
+        uuid: "00000000-0000-0000-0000-000000000000",
+        event: "seo cta clicked",
+        properties: {
+          email: "alice@example.com",
+          name: "Alice",
+          phone: "+1 415-555-0199",
+          page_path: "/pricing",
+          detail: "Reach alice@example.com",
+        },
+      }),
+    ).toEqual({
+      uuid: "00000000-0000-0000-0000-000000000000",
+      event: "seo cta clicked",
+      properties: {
+        page_path: "/pricing",
+      },
+    });
+  });
+
   it("fires seo cta clicked with source=calculator for calculator results", () => {
     expect(
       seoCtaClickedEvent({

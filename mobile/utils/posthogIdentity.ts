@@ -12,8 +12,6 @@ export const SEED_AUTH_USER_IDS = new Set([
 ]);
 
 export type AnalyticsPersonProperties = {
-  email?: string;
-  name?: string;
   /** True while the Supabase user is anonymous. False after they link or merge. */
   is_guest?: boolean;
 };
@@ -27,57 +25,27 @@ export function isSeedAuthUserId(userId: string | null | undefined): boolean {
   return SEED_AUTH_USER_IDS.has(userId);
 }
 
-/** Trim and drop empty person props before identify(). */
+/**
+ * Keep only non-PII person props (`is_guest`) before identify().
+ * Never attach email, name, or other PII to PostHog person profiles.
+ */
 export function buildAnalyticsPersonProperties(
   input?: AnalyticsPersonProperties | null,
 ): AnalyticsPersonProperties | undefined {
   if (!input) return undefined;
 
-  const props: AnalyticsPersonProperties = {};
-  const email = input.email?.trim();
-  const name = input.name?.trim();
-  if (email) props.email = email;
-  if (name) props.name = name;
   if (input.is_guest === true || input.is_guest === false) {
-    props.is_guest = input.is_guest;
+    return { is_guest: input.is_guest };
   }
 
-  return Object.keys(props).length > 0 ? props : undefined;
+  return undefined;
 }
 
-/** Stable key so we re-identify when email/name appear after the first call. */
+/** Stable key so we re-identify only when non-PII person props change. */
 export function analyticsPersonPropertiesKey(
   props?: AnalyticsPersonProperties | null,
 ): string {
   if (!props) return "";
   const guest = props.is_guest === true ? "1" : props.is_guest === false ? "0" : "";
-  return `email=${props.email ?? ""}|name=${props.name ?? ""}|guest=${guest}`;
-}
-
-/**
- * Resolve a display name from Supabase auth user_metadata without inventing
- * values when the provider left the fields empty.
- */
-export function resolveAuthDisplayName(
-  userMetadata: Record<string, unknown> | null | undefined,
-): string | undefined {
-  if (!userMetadata) return undefined;
-
-  for (const key of ["full_name", "name"] as const) {
-    const value = userMetadata[key];
-    if (typeof value === "string" && value.trim()) {
-      return value.trim();
-    }
-  }
-
-  const given =
-    typeof userMetadata.given_name === "string"
-      ? userMetadata.given_name.trim()
-      : "";
-  const family =
-    typeof userMetadata.family_name === "string"
-      ? userMetadata.family_name.trim()
-      : "";
-  const combined = `${given} ${family}`.trim();
-  return combined || undefined;
+  return `guest=${guest}`;
 }
