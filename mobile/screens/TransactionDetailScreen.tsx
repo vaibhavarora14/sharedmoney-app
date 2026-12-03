@@ -80,7 +80,12 @@ export function TransactionDetailView({
                 style={styles.splitRow}
                 testID="transaction-detail-payer-row"
               >
-                <Text variant="bodyLarge">{person.name}</Text>
+                <View>
+                  <Text variant="bodyLarge">{person.name}</Text>
+                  {person.hint ? (
+                    <Text variant="bodySmall" style={muted}>{person.hint}</Text>
+                  ) : null}
+                </View>
                 <Text variant="bodyLarge">{person.amountText}</Text>
               </View>
             ))}
@@ -100,8 +105,13 @@ export function TransactionDetailView({
         {model.split.mode === "equal" ? (
           <View style={styles.splitBlock}>
             <Text variant="bodyMedium" testID="transaction-detail-equal">{model.split.line}</Text>
-            {model.split.names.map((name) => (
-              <Text key={name} variant="bodyLarge" style={styles.splitName}>{name}</Text>
+            {(model.split.people ?? model.split.names.map((name) => ({ name, hint: null }))).map((person, index) => (
+              <View key={`${person.name}-${index}`} style={styles.splitName}>
+                <Text variant="bodyLarge">{person.name}</Text>
+                {person.hint ? (
+                  <Text variant="bodySmall" style={muted}>{person.hint}</Text>
+                ) : null}
+              </View>
             ))}
           </View>
         ) : null}
@@ -110,7 +120,12 @@ export function TransactionDetailView({
             <Text variant="bodySmall" style={muted}>Split</Text>
             {model.split.people.map((person) => (
               <View key={`${person.name}-${person.amountText}`} style={styles.splitRow}>
-                <Text variant="bodyLarge">{person.name}</Text>
+                <View>
+                  <Text variant="bodyLarge">{person.name}</Text>
+                  {person.hint ? (
+                    <Text variant="bodySmall" style={muted}>{person.hint}</Text>
+                  ) : null}
+                </View>
                 <Text variant="bodyLarge">{person.amountText}</Text>
               </View>
             ))}

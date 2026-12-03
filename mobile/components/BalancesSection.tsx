@@ -12,7 +12,7 @@ import { getDefaultCurrency } from "../utils/currency";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import { formatBreakdown } from "../utils/currencyMerge";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
-import { personDisplayName } from "../utils/memberDisplayName";
+import { resolveParticipantNameString } from "../utils/memberDisplayName";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
 import { styles } from "./BalancesSection.styles";
@@ -28,9 +28,12 @@ interface BalancesSectionProps {
   currentUserId?: string;
   groupMembers?: Array<{
     user_id: string;
+    id?: string | null;
+    participant_id?: string | null;
     email?: string;
     full_name?: string | null;
     avatar_url?: string | null;
+    status?: string | null;
   }>;
   participants?: Participant[];
   /** When true, hide the dual summary + rows chrome (solo / all-zero). */
@@ -103,14 +106,18 @@ export const BalancesSection: React.FC<BalancesSectionProps> = ({
     );
 
     const member = groupMembers.find((m) => m.user_id === balance.user_id);
-    const id = balance.user_id || balance.participant_id || "???";
-    return personDisplayName(
-      {
+    return resolveParticipantNameString({
+      participantId: balance.participant_id,
+      userId: balance.user_id,
+      row: {
         full_name: participant?.full_name || balance.full_name || member?.full_name,
         email: participant?.email || balance.email || member?.email,
+        type: participant?.type,
+        status: member?.status,
       },
-      `User ${id.substring(0, 8)}...`,
-    );
+      participants,
+      members: groupMembers,
+    });
   };
 
   const getUserAvatar = (balance: Balance): string | null => {

@@ -17,7 +17,7 @@ import {
 import { emptyRateBook, type RateBook } from "./currencyMerge";
 import { viewerSettlementRows } from "./groupPosition";
 import { getDefaultCurrency } from "./currency";
-import { emailLocalPart } from "./memberDisplayName";
+import { INVITED_MEMBER_FALLBACK, personDisplayName } from "./memberDisplayName";
 
 export type BalanceBreakdownKind = "expense" | "settlement";
 
@@ -77,11 +77,10 @@ function participantName(
   person: Participant | undefined,
   fallback: string,
 ): string {
-  const full = person?.full_name?.trim();
-  if (full) return full;
-  const local = emailLocalPart(person?.email);
-  if (local) return local;
-  return fallback;
+  return personDisplayName(
+    { full_name: person?.full_name, email: person?.email },
+    fallback || INVITED_MEMBER_FALLBACK,
+  );
 }
 
 function findParticipant(

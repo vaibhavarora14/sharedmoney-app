@@ -24,7 +24,7 @@ import {
   sanitizeAmountInput,
   sumSelectedAmounts,
 } from "../utils/splits";
-import { emailLocalPart } from "../utils/memberDisplayName";
+import { resolveParticipantNameString } from "../utils/memberDisplayName";
 
 export type SplitMode = "equal" | "unequal" | "shares";
 
@@ -74,10 +74,12 @@ interface SplitAmongEditorProps {
 }
 
 function displayName(participant: Participant): string {
-  return participant.full_name
-    || emailLocalPart(participant.email)
-    || participant.email
-    || "Unknown";
+  return resolveParticipantNameString({
+    participantId: participant.id,
+    userId: participant.user_id,
+    row: participant,
+    participants: [participant],
+  });
 }
 
 function isYouPerson(participantId: string, youIds: string[], requiredIds: string[]): boolean {
