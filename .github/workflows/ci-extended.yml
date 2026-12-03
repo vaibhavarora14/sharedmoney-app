@@ -83,17 +83,7 @@ jobs:
           deno-version: v2.x
       - name: deno check every edge function entrypoint
         working-directory: supabase/functions
-        run: |
-          # Known type errors on main (Dec 1, 2026): log('info', ...) where log is an
-          # object. Checked report-only until fixed; every other entrypoint must pass.
-          known="monthly-reminders notification-worker"
-          strict=(); for f in */index.ts; do d=${f%%/*}; [[ " $known " == *" $d "* ]] || strict+=("$f"); done
-          deno check "${strict[@]}"
-          for d in $known; do
-            deno check "$d/index.ts" >/dev/null 2>&1 \
-              && echo "::warning::$d now type-checks; remove it from the known list" \
-              || echo "::warning file=supabase/functions/$d/index.ts::known type error (report-only)"
-          done
+        run: deno check */index.ts
       - name: deno lint (edge functions, report-only)
         continue-on-error: true
         run: deno lint supabase/functions/ --compact 2>&1 | tail -40
