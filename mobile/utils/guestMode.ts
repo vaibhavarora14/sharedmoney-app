@@ -211,7 +211,11 @@ export function keepDataCounts(groups: number, expenses: number): string {
   return `${groupLabel} and ${expenseLabel}`;
 }
 
-/** Day-45 banner. The cleanup flag must be on before this is shown. */
+/**
+ * Cleanup banner from day 45 until the day-60 purge. The cleanup flag must
+ * be on before this is shown. Day 45 explains the rule, days 46-58 count
+ * down, and day 59 is the last-day variant.
+ */
 export function guestCleanupBanner(lastActivityAt: Date, now: Date): {
   show: boolean;
   title: string;
@@ -220,21 +224,70 @@ export function guestCleanupBanner(lastActivityAt: Date, now: Date): {
   const elapsedMs = now.getTime() - lastActivityAt.getTime();
   const elapsedDays = Math.floor(elapsedMs / 86_400_000);
   if (elapsedDays < 45 || elapsedDays >= 60) return null;
-  const deletion = new Date(lastActivityAt.getTime() + 60 * 86_400_000);
-  const title = `Sign in by ${formatGuestDate(deletion)} to keep your data`;
+  const daysLeft = 60 - elapsedDays;
+  if (elapsedDays === 45) {
+    return {
+      show: true,
+      title: `Your guest data will be deleted in ${daysLeft} days`,
+      body:
+        "You haven't added or changed anything in 45 days. Sign in to keep your groups and expenses, or add something to keep them for another 60 days.",
+    };
+  }
+  if (daysLeft === 1) {
+    return {
+      show: true,
+      title: "Your guest data will be deleted tomorrow",
+      body: "Sign in now to keep it.",
+    };
+  }
   return {
     show: true,
-    title,
-    body: "Unused guest data is deleted after 60 days.",
+    title: `Your guest data will be deleted in ${daysLeft} days`,
+    body: "Sign in to keep your groups and expenses.",
   };
 }
 
-function formatGuestDate(date: Date): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(date);
+export interface GuestMergeCounts {
+  groups?: number | null;
+  expenses?: number | null;
+  payments?: number | null;
+}
+
+function countLabel(count: number | null | undefined, one: string, many: string): string | null {
+  if (typeof count !== "number" || !Number.isFinite(count) || count <= 0) return null;
+  return count === 1 ? `1 ${one}` : `${count} ${many}`;
+}
+
+function joinList(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * Merge sheet copy when the guest signs in to an account that already exists.
+ * Uses the signed-in account's own email, else a provider label. Unknown or
+ * zero counts are left out rather than guessed.
+ */
+export function guestMergeCopy(input: GuestMergeCounts & {
+  email?: string | null;
+  provider?: string | null;
+} = {}): { title: string; body: string } {
+  const provider = input.provider?.trim().toLowerCase();
+  const subject = input.email?.trim()
+    || (provider === "google" ? "This Google account" : provider === "apple" ? "This Apple account" : "");
+  const ask = subject
+    ? `${subject} is already signed up. Move your guest data into it?`
+    : "Move your guest data into it?";
+  const counted = [
+    countLabel(input.groups, "group", "groups"),
+    countLabel(input.expenses, "expense", "expenses"),
+    countLabel(input.payments, "payment", "payments"),
+  ].filter((item): item is string => item !== null);
+  const what = counted.length > 0 ? `your ${joinList(counted)}` : "your guest data";
+  return {
+    title: "You already have a SharedMoney account",
+    body: `${ask}\n\nWe'll add ${what} to your account. Nothing in your account is changed or removed. Your guest account will then be deleted.`,
+  };
 }
 
 /**

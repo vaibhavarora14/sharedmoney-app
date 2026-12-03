@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useCallback, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -8,6 +8,7 @@ import {
 } from "react-native";
 import { Button, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { guestMergeCopy, type GuestMergeCounts } from "../../utils/guestMode";
 
 export function GuestSaveChip({ onPress }: { onPress: () => void }) {
   const theme = useTheme();
@@ -68,27 +69,55 @@ export function GuestSnackbar({
   );
 }
 
+// In memory only, so the cleanup banner comes back after an app restart.
+let cleanupBannerDismissed = false;
+
+/** "Not now" on the cleanup banner hides it for this app session only. */
+export function useGuestCleanupBannerDismiss(): [boolean, () => void] {
+  const [dismissed, setDismissed] = useState(cleanupBannerDismissed);
+  const dismiss = useCallback(() => {
+    cleanupBannerDismissed = true;
+    setDismissed(true);
+  }, []);
+  return [dismissed, dismiss];
+}
+
 export function GuestCleanupBanner({
   title,
   body,
   onSignIn,
+  onDismiss,
 }: {
   title: string;
   body: string;
   onSignIn: () => void;
+  onDismiss: () => void;
 }) {
   const theme = useTheme();
   const background = theme.dark ? "#3A2E14" : "#FFF4E0";
   const ink = theme.dark ? "#FFE2A8" : "#6B4A00";
   return (
     <View testID="guest-cleanup-banner" style={[styles.warn, { backgroundColor: background }]}>
-      <View style={{ flex: 1 }}>
-        <Text style={{ color: ink, fontWeight: "700", fontSize: 14 }}>{title}</Text>
-        <Text style={{ color: ink, fontSize: 13, marginTop: 2 }}>{body}</Text>
+      <Text style={{ color: ink, fontWeight: "700", fontSize: 14 }}>{title}</Text>
+      <Text style={{ color: ink, fontSize: 13, marginTop: 2 }}>{body}</Text>
+      <View style={styles.warnActions}>
+        <Button
+          mode="contained"
+          onPress={onSignIn}
+          contentStyle={styles.buttonHit}
+          testID="guest-cleanup-sign-in"
+        >
+          Sign in to keep my data
+        </Button>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onDismiss}
+          style={styles.hit}
+          testID="guest-cleanup-not-now"
+        >
+          <Text style={{ color: ink, fontWeight: "600" }}>Not now</Text>
+        </Pressable>
       </View>
-      <Pressable accessibilityRole="button" onPress={onSignIn} style={styles.hit}>
-        <Text style={{ color: theme.colors.primary, fontWeight: "600" }}>Sign in</Text>
-      </Pressable>
     </View>
   );
 }
@@ -170,9 +199,16 @@ export interface GuestMergeGroup {
   note?: string | null;
 }
 
+export interface GuestMergeAccount {
+  email?: string | null;
+  provider?: string | null;
+}
+
 export function GuestMergeSheet({
   visible,
   groups,
+  account,
+  counts,
   busy,
   failed,
   onBringIn,
@@ -181,6 +217,8 @@ export function GuestMergeSheet({
 }: {
   visible: boolean;
   groups: GuestMergeGroup[];
+  account?: GuestMergeAccount;
+  counts?: GuestMergeCounts;
   busy?: boolean;
   failed?: boolean;
   onBringIn: () => void;
@@ -189,18 +227,19 @@ export function GuestMergeSheet({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const copy = guestMergeCopy({ ...account, ...counts });
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={() => undefined}>
       <View style={styles.scrim} />
       <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 28 + insets.bottom }]} testID="guest-merge-sheet">
         <View style={[styles.handle, { backgroundColor: theme.colors.outline }]} />
         <Text variant="titleLarge" style={{ fontWeight: "700", marginBottom: 6 }}>
-          {failed ? "We couldn't move your guest data" : "You already have an account"}
+          {failed ? "We couldn't move your guest data" : copy.title}
         </Text>
         <Text style={{ color: theme.colors.onSurfaceVariant, marginBottom: 16 }}>
           {failed
             ? "Nothing was lost. Your guest data is still here. Please try again."
-            : "Bring this phone's data into it? Nothing in your account is changed or removed."}
+            : copy.body}
         </Text>
         {failed ? null : (
           <ScrollView style={{ maxHeight: 180, marginBottom: 16 }}>
@@ -264,12 +303,15 @@ const styles = StyleSheet.create({
   warn: {
     borderRadius: 12,
     paddingVertical: 12,
-    paddingLeft: 14,
-    paddingRight: 8,
+    paddingHorizontal: 14,
     marginBottom: 16,
+  },
+  warnActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
+    marginTop: 12,
   },
   scrim: {
     ...StyleSheet.absoluteFill,

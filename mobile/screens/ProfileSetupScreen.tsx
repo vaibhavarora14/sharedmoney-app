@@ -454,6 +454,15 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
                     Sign in
                   </Button>
                 </View>
+                {user?.id ? (
+                  <View style={{ marginTop: 12 }} testID="guest-profile-id">
+                    <Text variant="labelMedium" style={{ color: theme.colors.onSurfaceVariant }}>Guest ID</Text>
+                    <Text selectable style={{ marginTop: 2 }}>{user.id}</Text>
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 2 }}>
+                      Include this ID if you email us to delete your guest data.
+                    </Text>
+                  </View>
+                ) : null}
               </View>
             ) : null}
             {!isGuest ? (<>
