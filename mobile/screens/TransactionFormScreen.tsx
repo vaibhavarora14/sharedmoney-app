@@ -894,6 +894,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         payers: isGroupExpense ? customPayersForSave() : undefined,
         split_among_participant_ids: isGroupExpense ? effectiveSplitIds : undefined,
         splits: customSplitsForSave(),
+        ...(isGroupExpense ? { analytics: { split_type: splitMode } } : {}),
       });
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? effectiveGroupId;

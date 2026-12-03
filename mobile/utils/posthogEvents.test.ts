@@ -35,6 +35,8 @@ Deno.test("invite growth loop event names stay stable", () => {
 Deno.test("expense event is expense_created, not expense_added", () => {
   assertEquals(ANALYTICS_EVENTS.EXPENSE_CREATED.includes("added"), false);
   assertEquals(ANALYTICS_EVENTS.EXPENSE_CREATED, "expense_created");
+  assertEquals(ANALYTICS_EVENTS.EXPENSE_CREATE_FAILED, "expense_create_failed");
+  assertEquals(ANALYTICS_EVENTS.EXPENSE_EDIT_FAILED, "expense_edit_failed");
 });
 
 Deno.test("group list perf event names are stable and PII-safe keys", () => {

@@ -227,6 +227,8 @@ Canonical product event names for project `563625` (see
 | `group_created` | User creates a group |
 | `group_joined` | User joins via invite link redeem (`join_method=invite_link`) or email invite accepted at signup (`join_method=email_invite`) |
 | `expense_created` | User creates an expense (**not** `expense_added`) |
+| `expense_create_failed` | Expense create mutation fails (non-PII `error_code`, `error_class`, `http_status`, `split_type`, `app_version`, `platform` only) |
+| `expense_edit_failed` | Expense edit mutation fails (non-PII `error_code`, `error_class`, `http_status`, `split_type`, `app_version`, `platform` only) |
 | `settlement_recorded` | User records a settlement |
 | `invite_link_created` | Shareable group invite link is minted |
 | `invite_link_shared` | User shares/copies the invite link |
