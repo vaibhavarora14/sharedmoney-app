@@ -1,25 +1,37 @@
-## Description
+## Summary
 
-<!-- Provide a concise explanation of what this pull request changes and the rationale behind it. -->
+<!-- What this PR changes, in a few sentences. Link the issue. -->
 
-## Related Issues
+Fixes #
 
-<!-- Link to issues fixed or addressed, e.g. Fixes #123 -->
+## Before / After
 
-## Type of Change
+<!-- Required for any UI change: screenshots of the same screen and state, light theme unless dark is the change, 390-wide for mobile. For non-UI changes, show before/after behaviour (logs, output, or a test), or write "No UI change" with a reason. -->
 
-- [ ] `feat`: New feature or user-facing functionality
-- [ ] `fix`: Bug fix
-- [ ] `chore`: Tooling, dependency updates, or internal cleanup
-- [ ] `docs`: Documentation updates
-- [ ] `refactor`: Code refactoring without behavior change
-- [ ] `test`: Adding or updating test suites
+## Focus areas
 
-## Verification Checklist
+<!-- Where reviewers should look hardest, including risky files. -->
 
-- [ ] All tests pass locally (`npm test`)
-- [ ] TypeScript typechecking passes (`npm run typecheck`)
-- [ ] Code formatting & linting passes (`npm run lint`)
-- [ ] No secrets, private credentials, or personal email addresses committed
-- [ ] New/updated documentation provided where appropriate
-- [ ] PR title adheres to [Conventional Commits](https://www.conventionalcommits.org/)
+## Decisions
+
+<!-- What was chosen and the alternatives considered. -->
+
+## Reasoning
+
+<!-- Why this approach. -->
+
+## Research
+
+<!-- References, prior art, data, and links. No PII or secrets. -->
+
+## Testing
+
+<!-- What you ran locally or in CI. -->
+
+## Checklist
+
+- [ ] The 4 required checks are green (or will be, once this PR is marked ready): Web Test, Lint & Build; Mobile Typecheck & Config Tests; Supabase Edge Functions & Shared; Ensure version.json matches PR type
+- [ ] `mobile/version.json` and `supabase/functions/_shared/version-config.ts` are in sync when this PR needs a version bump
+- [ ] No secrets, tokens, or PII in the diff, screenshots, or this description
+- [ ] Opened as a draft and kept draft until ready for review
+- [ ] The related issue is assigned to you (the assignee is the claim)
