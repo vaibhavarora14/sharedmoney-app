@@ -5,8 +5,12 @@
  */
 const EMAIL_ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
-function emailLocalPart(email: string): string {
-  return email.split("@")[0].trim();
+/**
+ * The part of an email before the @, without a "+tag":
+ * `rentalscout+tag@example.com` -> `rentalscout`. Empty when there is nothing usable.
+ */
+export function emailLocalPart(email?: string | null): string {
+  return (email ?? "").split("@")[0].split("+")[0].trim();
 }
 
 export function personDisplayName(
