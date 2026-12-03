@@ -1,0 +1,30 @@
+{
+  // SharedMoney website (Vite marketing site at / + Expo web export at /app) on
+  // Workers static assets. See cloudflare/README.md. Replaces vercel.json routing.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "share-money-web",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": true,
+  "assets": {
+    "directory": "web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "html_handling": "drop-trailing-slash",
+    // Worker only for the SPA/rewrite paths; everything else is a free static asset hit.
+    "run_worker_first": [
+      "/app",
+      "/app/*",
+      "!/app/_expo/*",
+      "!/app/assets/*",
+      "!/app/favicon.ico",
+      "!/app/metadata.json",
+      "/split",
+      "/split/*",
+      "/owe/*",
+      "/googlea53f844e27a366a2.html"
+    ]
+  },
+  "observability": { "enabled": true }
+}
