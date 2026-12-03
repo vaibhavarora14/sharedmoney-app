@@ -21,7 +21,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       },
-      "buildNumber": "228"
+      "buildNumber": "229"
     },
     "android": {
       "package": "com.vaibhavarora.sharemoney",
@@ -46,6 +46,6 @@
       "expo-font",
       "expo-web-browser"
     ],
-    "version": "2.76.6"
+    "version": "2.76.7"
   }
 }
