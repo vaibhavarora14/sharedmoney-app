@@ -1,7 +1,6 @@
 import React from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import {
-  Avatar,
   Button,
   Surface,
   Text,
@@ -17,7 +16,7 @@ import {
   personSettlePlan,
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
-import { personInitials } from "../utils/personInitials";
+import { PersonAvatar } from "./PersonAvatar";
 
 interface PeopleSettlementsListProps {
   people: PersonSettlementView[];
@@ -77,17 +76,12 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
             elevation={0}
           >
             <View style={styles.personHeader}>
-              {person.avatarUrl ? (
-                <Avatar.Image source={{ uri: person.avatarUrl }} size={44} />
-              ) : (
-                <Avatar.Text
-                  size={44}
-                  label={personInitials(person.displayName)}
-                  style={{ backgroundColor: theme.colors.surfaceVariant }}
-                  color={theme.colors.onSurfaceVariant}
-                  labelStyle={{ fontWeight: "700" }}
-                />
-              )}
+              <PersonAvatar
+                name={person.displayName}
+                uri={person.avatarUrl}
+                personKey={person.key}
+                size={44}
+              />
               <View style={styles.personInfo}>
                 <Text variant="titleMedium" style={{ fontWeight: "700", color: theme.colors.onSurface }}>
                   {person.displayName}

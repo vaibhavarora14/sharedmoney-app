@@ -1,0 +1,25 @@
+name: PR description reminder
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  remind:
+    name: PR body has Before/After section
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check PR body for Before/After
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s' "${BODY:-}" | grep -qiE 'Before[[:space:]]*/[[:space:]]*After|^#{1,6}[[:space:]]*Before'; then
+            echo "Found a Before / After section."
+          else
+            echo "::warning::This PR body is missing a Before / After section. Add before-and-after screenshots for UI changes (same screen and state, light theme unless dark is the change, 390-wide for mobile), or write 'No UI change' with a reason."
+          fi
