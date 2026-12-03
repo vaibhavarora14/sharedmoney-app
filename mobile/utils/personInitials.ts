@@ -1,3 +1,5 @@
+import { emailLocalPart } from "./memberDisplayName";
+
 /**
  * Initials for dense-list avatars. Shared by people, groups, and ledger rows.
  */
@@ -19,7 +21,7 @@ export function personInitials(name: string): string {
       return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
     }
   }
-  const displayName = trimmed.includes("@") ? trimmed.split("@")[0] : trimmed;
+  const displayName = trimmed.includes("@") ? emailLocalPart(trimmed) : trimmed;
   if (displayName.length >= 2) {
     return displayName.substring(0, 2).toUpperCase();
   }
