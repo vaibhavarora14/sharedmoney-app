@@ -746,6 +746,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             <GuestCleanupBanner
               title={cleanupBanner.title}
               body={cleanupBanner.body}
+              showNotNow={cleanupBanner.showNotNow}
               onSignIn={() => requestGuestSignIn(guestSignInCopy("cleanup_banner"))}
               onDismiss={dismissCleanupBanner}
             />

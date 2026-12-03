@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from "react";
 import {
+  Clipboard,
   Modal,
   Pressable,
   ScrollView,
@@ -8,7 +9,7 @@ import {
 } from "react-native";
 import { Button, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { guestMergeCopy, type GuestMergeCounts } from "../../utils/guestMode";
+import { guestMergeCopy, shortGuestId, type GuestMergeCounts } from "../../utils/guestMode";
 
 export function GuestSaveChip({ onPress }: { onPress: () => void }) {
   const theme = useTheme();
@@ -87,37 +88,78 @@ export function GuestCleanupBanner({
   body,
   onSignIn,
   onDismiss,
+  showNotNow = false,
 }: {
   title: string;
   body: string;
   onSignIn: () => void;
-  onDismiss: () => void;
+  onDismiss?: () => void;
+  showNotNow?: boolean;
 }) {
   const theme = useTheme();
   const background = theme.dark ? "#3A2E14" : "#FFF4E0";
   const ink = theme.dark ? "#FFE2A8" : "#6B4A00";
   return (
     <View testID="guest-cleanup-banner" style={[styles.warn, { backgroundColor: background }]}>
-      <Text style={{ color: ink, fontWeight: "700", fontSize: 14 }}>{title}</Text>
-      <Text style={{ color: ink, fontSize: 13, marginTop: 2 }}>{body}</Text>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: ink, fontWeight: "700", fontSize: 14 }}>{title}</Text>
+        <Text style={{ color: ink, fontSize: 13, marginTop: 2, opacity: 0.85 }}>{body}</Text>
+      </View>
       <View style={styles.warnActions}>
-        <Button
-          mode="contained"
-          onPress={onSignIn}
-          contentStyle={styles.buttonHit}
-          testID="guest-cleanup-sign-in"
-        >
-          Sign in to keep my data
-        </Button>
         <Pressable
           accessibilityRole="button"
-          onPress={onDismiss}
+          accessibilityLabel="Sign in"
+          onPress={onSignIn}
           style={styles.hit}
-          testID="guest-cleanup-not-now"
+          testID="guest-cleanup-sign-in"
         >
-          <Text style={{ color: ink, fontWeight: "600" }}>Not now</Text>
+          <Text style={{ color: theme.colors.primary, fontWeight: "600", fontSize: 15 }}>Sign in</Text>
         </Pressable>
+        {showNotNow && onDismiss ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onDismiss}
+            style={styles.hit}
+            testID="guest-cleanup-not-now"
+          >
+            <Text style={{ color: ink, fontWeight: "600", fontSize: 15 }}>Not now</Text>
+          </Pressable>
+        ) : null}
       </View>
+    </View>
+  );
+}
+
+/** Quiet Profile row: short guest ID, tap to copy the full id. */
+export function GuestIdRow({ guestId }: { guestId: string }) {
+  const theme = useTheme();
+  const [copied, setCopied] = useState(false);
+  const short = shortGuestId(guestId);
+  const onCopy = () => {
+    try {
+      Clipboard.setString(guestId);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard can be unavailable in some web previews.
+    }
+  };
+  return (
+    <View testID="guest-profile-id" style={{ marginTop: 8, marginBottom: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Guest ID ${short}, tap to copy`}
+        onPress={onCopy}
+        style={styles.guestIdHit}
+      >
+        <Text variant="labelMedium" style={{ color: theme.colors.onSurfaceVariant }}>Guest ID</Text>
+        <Text style={{ color: theme.colors.onSurface, fontVariant: ["tabular-nums"] }}>
+          {copied ? "Copied" : short}
+        </Text>
+      </Pressable>
+      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+        Include this ID if you email us to delete your guest data.
+      </Text>
     </View>
   );
 }
@@ -303,15 +345,23 @@ const styles = StyleSheet.create({
   warn: {
     borderRadius: 12,
     paddingVertical: 12,
-    paddingHorizontal: 14,
+    paddingLeft: 14,
+    paddingRight: 8,
     marginBottom: 16,
-  },
-  warnActions: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
     gap: 8,
-    marginTop: 12,
+  },
+  warnActions: {
+    alignItems: "flex-end",
+    justifyContent: "center",
+  },
+  guestIdHit: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
   },
   scrim: {
     ...StyleSheet.absoluteFill,

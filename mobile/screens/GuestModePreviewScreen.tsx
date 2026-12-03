@@ -4,6 +4,7 @@ import { Appbar, Button, Text, useTheme } from "react-native-paper";
 import {
   GuestCleanupBanner,
   GuestDeviceLine,
+  GuestIdRow,
   GuestMergeSheet,
   GuestSaveChip,
   GuestSignInSheet,
@@ -24,7 +25,7 @@ function HomeShell({
   children,
 }: {
   chip?: boolean;
-  banner?: { title: string; body: string } | null;
+  banner?: { title: string; body: string; showNotNow?: boolean } | null;
   snack?: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -42,6 +43,7 @@ function HomeShell({
           <GuestCleanupBanner
             title={banner.title}
             body={banner.body}
+            showNotNow={banner.showNotNow}
             onSignIn={() => setOpen(true)}
             onDismiss={() => setBannerDismissed(true)}
           />
@@ -158,19 +160,15 @@ export function GuestModePreviewScreen({ frame }: { frame: string | null }) {
           </Text>
           <Button mode="contained">Sign in</Button>
         </View>
-        <View style={{ marginTop: 12 }}>
-          <Text variant="labelMedium" style={{ color: theme.colors.onSurfaceVariant }}>Guest ID</Text>
-          <Text selectable style={{ marginTop: 2 }}>{PREVIEW_GUEST_ID}</Text>
-          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 2 }}>
-            Include this ID if you email us to delete your guest data.
-          </Text>
-        </View>
         <Text style={{ marginTop: 16 }}>Appearance</Text>
         <Text style={{ color: theme.colors.onSurfaceVariant }}>System</Text>
         <Text style={{ marginTop: 12 }}>Default currency</Text>
         <Text style={{ color: theme.colors.onSurfaceVariant }}>INR</Text>
         <Text style={{ marginTop: 12 }}>Help</Text>
-        <Text style={{ marginTop: 24, color: theme.colors.error, fontWeight: "600" }}>Delete guest data</Text>
+        <View style={{ marginTop: 16 }}>
+          <GuestIdRow guestId={PREVIEW_GUEST_ID} />
+        </View>
+        <Text style={{ marginTop: 8, color: theme.colors.error, fontWeight: "600" }}>Delete guest data</Text>
       </View>
     );
   }

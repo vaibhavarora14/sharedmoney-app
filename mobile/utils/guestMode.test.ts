@@ -9,6 +9,7 @@ import {
   shouldRequestGuestCaptcha,
   guestEventProps,
   guestMergeCopy,
+  shortGuestId,
   guestSignInCopy,
   guestUpgradePath,
   isGuestUser,
@@ -103,43 +104,31 @@ Deno.test("sign-in sheet copy names the blocked action", () => {
   assertEquals(guestSignInCopy("cap_groups").title, "Sign in to add more");
 });
 
-Deno.test("cleanup banner shows day 45, counts down, then says tomorrow on day 59", () => {
+Deno.test("cleanup banner uses a real date, then escalates the title on day 59", () => {
   const activity = new Date("2025-11-16T00:00:00.000Z");
   const day = (n: number, extraMs = 0) => new Date(activity.getTime() + n * 86_400_000 + extraMs);
+  const dated = {
+    show: true,
+    title: "Sign in by 15 Jan to keep your data",
+    body: "Unused guest data is deleted after 60 days.",
+    showNotNow: true,
+  };
 
   assertEquals(guestCleanupBanner(activity, day(44)), null);
   assertEquals(guestCleanupBanner(activity, day(45, -1)), null);
 
   const day45 = guestCleanupBanner(activity, new Date("2025-12-31T00:00:00.000Z"));
-  assertEquals(day45, {
-    show: true,
-    title: "Your guest data will be deleted in 15 days",
-    body:
-      "You haven't added or changed anything in 45 days. Sign in to keep your groups and expenses, or add something to keep them for another 60 days.",
-  });
-  assertEquals(day45?.title, GUEST_PRIVACY_DRAFT.bannerDay45Title);
-  assertEquals(day45?.body, GUEST_PRIVACY_DRAFT.bannerDay45Body);
-  assertEquals(guestCleanupBanner(activity, day(45, 86_400_000 - 1))?.title, day45?.title);
-
-  assertEquals(guestCleanupBanner(activity, day(46)), {
-    show: true,
-    title: "Your guest data will be deleted in 14 days",
-    body: "Sign in to keep your groups and expenses.",
-  });
-  assertEquals(guestCleanupBanner(activity, day(50)), {
-    show: true,
-    title: "Your guest data will be deleted in 10 days",
-    body: "Sign in to keep your groups and expenses.",
-  });
-  assertEquals(
-    guestCleanupBanner(activity, day(58))?.title,
-    "Your guest data will be deleted in 2 days",
-  );
+  assertEquals(day45, dated);
+  assertEquals(guestCleanupBanner(activity, day(45, 86_400_000 - 1)), dated);
+  assertEquals(guestCleanupBanner(activity, day(46)), dated);
+  assertEquals(guestCleanupBanner(activity, day(50)), dated);
+  assertEquals(guestCleanupBanner(activity, day(58)), dated);
 
   const lastDay = {
     show: true,
-    title: "Your guest data will be deleted tomorrow",
-    body: "Sign in now to keep it.",
+    title: "Sign in today to keep your data",
+    body: "Unused guest data is deleted after 60 days.",
+    showNotNow: false,
   };
   assertEquals(guestCleanupBanner(activity, day(59)), lastDay);
   assertEquals(guestCleanupBanner(activity, day(60, -1)), lastDay);
@@ -148,30 +137,33 @@ Deno.test("cleanup banner shows day 45, counts down, then says tomorrow on day 5
   assertEquals(guestCleanupBanner(activity, day(61)), null);
 });
 
-Deno.test("merge copy names the account and counts without guessing", () => {
-  const tail =
-    "Nothing in your account is changed or removed. Your guest account will then be deleted.";
+Deno.test("merge copy names counts and keeps the approved title", () => {
+  const tail = "Nothing in your account changes.";
   assertEquals(guestMergeCopy({ provider: "google", groups: 2, expenses: 6, payments: 1 }), {
-    title: "You already have a SharedMoney account",
-    body:
-      `This Google account is already signed up. Move your guest data into it?\n\nWe'll add your 2 groups, 6 expenses and 1 payment to your account. ${tail}`,
+    title: "You already have an account",
+    body: `Bring 2 groups, 6 expenses and 1 payment from this phone into it? ${tail}`,
   });
   assertEquals(
     guestMergeCopy({ email: "fixture@example.com", provider: "email", groups: 1, expenses: 1, payments: 3 }).body,
-    `fixture@example.com is already signed up. Move your guest data into it?\n\nWe'll add your 1 group, 1 expense and 3 payments to your account. ${tail}`,
+    `Bring 1 group, 1 expense and 3 payments from this phone into it? ${tail}`,
   );
   assertEquals(
     guestMergeCopy({ provider: "apple", groups: 2, expenses: 6, payments: 0 }).body,
-    `This Apple account is already signed up. Move your guest data into it?\n\nWe'll add your 2 groups and 6 expenses to your account. ${tail}`,
+    `Bring 2 groups and 6 expenses from this phone into it? ${tail}`,
   );
   assertEquals(
     guestMergeCopy({ provider: "phone", groups: 1 }).body,
-    `Move your guest data into it?\n\nWe'll add your 1 group to your account. ${tail}`,
+    `Bring 1 group from this phone into it? ${tail}`,
   );
   assertEquals(
     guestMergeCopy().body,
-    `Move your guest data into it?\n\nWe'll add your guest data to your account. ${tail}`,
+    `Bring this phone's data into it? ${tail}`,
   );
+});
+
+Deno.test("short guest ID is the first eight hex characters", () => {
+  assertEquals(shortGuestId("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"), "aaaaaaaa");
+  assertEquals(shortGuestId("abcdef01-2345-6789-abcd-ef0123456789"), "abcdef01");
 });
 
 Deno.test("expense events tag guests and the real-creator metric excludes them", () => {

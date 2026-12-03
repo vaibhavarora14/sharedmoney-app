@@ -213,38 +213,42 @@ export function keepDataCounts(groups: number, expenses: number): string {
 
 /**
  * Cleanup banner from day 45 until the day-60 purge. The cleanup flag must
- * be on before this is shown. Day 45 explains the rule, days 46-58 count
- * down, and day 59 is the last-day variant.
+ * be on before this is shown. Days 45-58 use the approved real-date title;
+ * day 59 escalates the title only ("Sign in today"). Body stays the 60-day
+ * rule. "Not now" is offered through day 58, not on the last day.
  */
 export function guestCleanupBanner(lastActivityAt: Date, now: Date): {
   show: boolean;
   title: string;
   body: string;
+  showNotNow: boolean;
 } | null {
   const elapsedMs = now.getTime() - lastActivityAt.getTime();
   const elapsedDays = Math.floor(elapsedMs / 86_400_000);
   if (elapsedDays < 45 || elapsedDays >= 60) return null;
-  const daysLeft = 60 - elapsedDays;
-  if (elapsedDays === 45) {
-    return {
-      show: true,
-      title: `Your guest data will be deleted in ${daysLeft} days`,
-      body:
-        "You haven't added or changed anything in 45 days. Sign in to keep your groups and expenses, or add something to keep them for another 60 days.",
-    };
-  }
-  if (daysLeft === 1) {
-    return {
-      show: true,
-      title: "Your guest data will be deleted tomorrow",
-      body: "Sign in now to keep it.",
-    };
-  }
+  const deletion = new Date(lastActivityAt.getTime() + 60 * 86_400_000);
+  const lastDay = elapsedDays === 59;
   return {
     show: true,
-    title: `Your guest data will be deleted in ${daysLeft} days`,
-    body: "Sign in to keep your groups and expenses.",
+    title: lastDay
+      ? "Sign in today to keep your data"
+      : `Sign in by ${formatGuestDate(deletion)} to keep your data`,
+    body: "Unused guest data is deleted after 60 days.",
+    showNotNow: !lastDay,
   };
+}
+
+/** First 8 hex characters of a guest UUID, for a quiet Profile row. */
+export function shortGuestId(id: string): string {
+  return id.replace(/-/g, "").slice(0, 8);
+}
+
+function formatGuestDate(date: Date): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
 }
 
 export interface GuestMergeCounts {
@@ -265,28 +269,26 @@ function joinList(items: string[]): string {
 
 /**
  * Merge sheet copy when the guest signs in to an account that already exists.
- * Uses the signed-in account's own email, else a provider label. Unknown or
- * zero counts are left out rather than guessed.
+ * Title matches the approved G9 sheet. The body names available counts
+ * (omitting zero or unknown) and does not say the guest account is deleted.
+ * email/provider are accepted for the existing call sites but unused.
  */
 export function guestMergeCopy(input: GuestMergeCounts & {
   email?: string | null;
   provider?: string | null;
 } = {}): { title: string; body: string } {
-  const provider = input.provider?.trim().toLowerCase();
-  const subject = input.email?.trim()
-    || (provider === "google" ? "This Google account" : provider === "apple" ? "This Apple account" : "");
-  const ask = subject
-    ? `${subject} is already signed up. Move your guest data into it?`
-    : "Move your guest data into it?";
   const counted = [
     countLabel(input.groups, "group", "groups"),
     countLabel(input.expenses, "expense", "expenses"),
     countLabel(input.payments, "payment", "payments"),
   ].filter((item): item is string => item !== null);
-  const what = counted.length > 0 ? `your ${joinList(counted)}` : "your guest data";
+  const what = counted.length > 0
+    ? joinList(counted)
+    : "this phone's data";
+  const fromPhone = counted.length > 0 ? " from this phone" : "";
   return {
-    title: "You already have a SharedMoney account",
-    body: `${ask}\n\nWe'll add ${what} to your account. Nothing in your account is changed or removed. Your guest account will then be deleted.`,
+    title: "You already have an account",
+    body: `Bring ${what}${fromPhone} into it? Nothing in your account changes.`,
   };
 }
 
