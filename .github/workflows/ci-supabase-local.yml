@@ -3,7 +3,8 @@ name: Supabase Local Stack
 # Report-only checks against a throwaway local Supabase stack on the runner.
 # Never links or touches the production project; no provider keys are set,
 # so no WhatsApp, SMS or email can be sent. Not a required check.
-# Also runs nightly on main and on demand.
+# Also runs nightly on main and on demand. Runs on ready (non-draft) PRs only:
+# draft PRs skip every job; marking a PR ready for review runs them.
 
 on:
   pull_request:
@@ -27,6 +28,7 @@ env:
 jobs:
   db:
     name: Local DB - migrations, pgTAP & RLS
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -100,6 +102,7 @@ jobs:
 
   edge:
     name: Local Edge Functions - API integration
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

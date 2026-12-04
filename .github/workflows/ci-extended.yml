@@ -2,6 +2,8 @@ name: Extended Tests
 
 # Report-only suites that use the free public-repo Actions minutes.
 # Not required checks. Also runs nightly on main (03:00 IST) and on demand.
+# Runs on ready (non-draft) PRs only: draft PRs skip every job; marking a PR
+# ready for review runs them.
 
 on:
   pull_request:
@@ -21,6 +23,7 @@ permissions:
 jobs:
   mobile-components:
     name: Mobile component, screen & hook tests
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -54,6 +57,7 @@ jobs:
 
   node-matrix:
     name: Unit tests on Node ${{ matrix.node }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -74,6 +78,7 @@ jobs:
 
   edge-types:
     name: Edge function type check & lint
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -100,6 +105,7 @@ jobs:
 
   dependency-audit:
     name: Dependency audit (report-only)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -124,6 +130,7 @@ jobs:
 
   workflow-lint:
     name: Workflow lint (actionlint)
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -220,6 +220,7 @@ import { SettlementFormScreen } from "./SettlementFormScreen";
 import { TransactionDetailScreen } from "./TransactionDetailScreen";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { hydrateGroupOpenCache, rememberGroupOpen, seedGroupOpenQueries } from "../utils/groupOpenCache";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 type GroupDetailsListRow =
   | { kind: "section"; key: string; label: string }
@@ -2853,7 +2854,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                             }
                           >
                             {participant.full_name ||
-                              participant.email?.split("@")[0] ||
+                              emailLocalPart(participant.email) ||
                               "User"}
                           </Chip>
                         ))}

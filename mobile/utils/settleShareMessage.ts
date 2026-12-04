@@ -1,6 +1,7 @@
 import { getCurrencySymbol } from "./currency";
 import { ZERO_DECIMAL_CURRENCIES } from "./isoCurrencies";
 import { isValidE164Phone, normalizePhoneToE164 } from "./phoneValidation";
+import { emailLocalPart } from "./memberDisplayName";
 
 /** Indian grouping for settle share / modal amounts (e.g. 1,00,000). */
 const SHARE_AMOUNT_LOCALE = "en-IN";
@@ -35,7 +36,7 @@ export function settleSharePersonName(person: {
   }
   const email = (person.email ?? "").trim();
   if (email.includes("@")) {
-    const local = email.split("@")[0]?.trim();
+    const local = emailLocalPart(email);
     if (local) return local;
   }
   // phone is intentionally ignored — never surface raw phone in settle chrome
@@ -55,7 +56,7 @@ export function settleModalPersonName(person: {
   if (full && full.toLowerCase() !== "you") return full;
   const email = (person.email ?? "").trim();
   if (email.includes("@")) {
-    const local = email.split("@")[0]?.trim();
+    const local = emailLocalPart(email);
     if (local) return local;
   }
   // phone is intentionally ignored — never surface raw phone in settle chrome

@@ -292,6 +292,17 @@ async function buildSeoPages() {
 
   await writeFile(path.join(distDir, "sitemap.xml"), sitemap);
   await writeFile(path.join(distDir, "404.html"), notFoundMarkup(template));
+
+  // /split used to be rewritten to the homepage document (data-hydrate="home"),
+  // which caused React #418 when the client rendered the bill-split tree (#593).
+  // Serve a shell with an empty #root so the client mounts with createRoot.
+  const splitShell = template
+    .replace(/<title>.*?<\/title>/is, "<title>Split a bill | SharedMoney</title>")
+    .replace(/<link\s+rel="canonical"[^>]*>/i, '<link rel="canonical" href="https://sharedmoney.app/split" />');
+  if (splitShell.includes('data-hydrate="home"') || !splitShell.includes('<div id="root"></div>')) {
+    throw new Error("split.html must be a client shell: empty #root, no homepage hydrate");
+  }
+  await writeFile(path.join(distDir, "split.html"), splitShell);
 }
 
 const entry = process.argv[1];

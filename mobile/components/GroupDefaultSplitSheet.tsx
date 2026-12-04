@@ -13,6 +13,7 @@ import { WEB_MAX_WIDTH } from "../constants/layout";
 import { Participant } from "../types";
 import { clampShareCount, MAX_SHARE_COUNT } from "../utils/splits";
 import { GroupDefaultSplitMode } from "../utils/groupSplit";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 interface GroupDefaultSplitSheetProps {
   visible: boolean;
@@ -30,7 +31,7 @@ interface GroupDefaultSplitSheetProps {
 
 function displayName(participant: Participant): string {
   return participant.full_name
-    || participant.email?.split("@")[0]
+    || emailLocalPart(participant.email)
     || "Unknown";
 }
 

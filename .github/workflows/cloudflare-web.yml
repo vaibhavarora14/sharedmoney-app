@@ -1,0 +1,149 @@
+name: Cloudflare Web
+
+# Per-PR preview builds of the website (marketing site + /app) on Cloudflare Workers
+# (static assets), and a MANUAL production deploy. Production deploys stay
+# workflow_dispatch-only until cutover (see docs/cloudflare-web-cutover.md).
+#
+# Deploy jobs run only when both CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
+# are set (checked by the credentials job). If they are missing, those jobs skip
+# and this workflow still succeeds, so it must not be added as a required check
+# on the preview/production job names. Public build values:
+# EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY, EXPO_PUBLIC_API_URL,
+# VITE_POSTHOG_KEY, VITE_POSTHOG_HOST.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'web/**'
+      - 'mobile/**'
+      - 'cloudflare/**'
+      - 'wrangler.jsonc'
+      - '.github/workflows/cloudflare-web.yml'
+  workflow_dispatch:
+    inputs:
+      deploy_production:
+        description: 'Deploy to production (share-money-web worker, live version)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: cloudflare-web-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+  EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+  EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
+  VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
+  VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
+
+jobs:
+  credentials:
+    name: Check Cloudflare credentials
+    # Always succeeds. Downstream deploy jobs skip when the flag is false.
+    # Do not add this workflow's preview/production jobs as required checks.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      has_creds: ${{ steps.check.outputs.has_creds }}
+    steps:
+      - id: check
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "has_creds=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare credentials are present; deploy jobs will run."
+          else
+            echo "has_creds=false" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare credentials are not set (need both CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID). Skipping deploy jobs. This is expected until Vaibhav adds them, and does not fail the workflow."
+          fi
+
+  preview:
+    name: Preview (versions upload)
+    needs: credentials
+    # Ready, same-repo PRs only (forks get no secrets; drafts save build minutes).
+    # Skips cleanly (success) when credentials are missing; not a required check.
+    if: >-
+      needs.credentials.outputs.has_creds == 'true' &&
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: |
+          npm ci --prefix web
+          npm ci --prefix mobile
+          test -e node_modules || ln -s mobile/node_modules node_modules
+          npm run build --prefix web
+          npm run export:web:sharedmoney --prefix mobile
+          bash scripts/cf-prepare.sh
+      - name: Upload preview version
+        id: upload
+        working-directory: .
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx --yes wrangler@4 versions upload \
+            --preview-alias "pr-${{ github.event.pull_request.number }}" \
+            --message "PR #${{ github.event.pull_request.number }} ${{ github.event.pull_request.head.sha }}"
+          echo "url=https://pr-${{ github.event.pull_request.number }}-share-money-web.${{ vars.CF_WORKERS_SUBDOMAIN || 'varora1406' }}.workers.dev" >> "$GITHUB_OUTPUT"
+      - name: Comment preview URL
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- cf-web-preview -->';
+            const body = `${marker}\nCloudflare preview: ${{ steps.upload.outputs.url }}`;
+            const { data: comments } = await github.rest.issues.listComments({ ...context.repo, issue_number: context.issue.number });
+            const prev = comments.find(c => c.body && c.body.startsWith(marker));
+            if (prev) await github.rest.issues.updateComment({ ...context.repo, comment_id: prev.id, body });
+            else await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
+
+  production:
+    name: Production deploy (manual)
+    needs: credentials
+    # Skips cleanly when credentials are missing or the dispatch input is off.
+    if: >-
+      needs.credentials.outputs.has_creds == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.deploy_production &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: |
+          npm ci --prefix web
+          npm ci --prefix mobile
+          test -e node_modules || ln -s mobile/node_modules node_modules
+          npm run build --prefix web
+          npm run export:web:sharedmoney --prefix mobile
+          bash scripts/cf-prepare.sh
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy
