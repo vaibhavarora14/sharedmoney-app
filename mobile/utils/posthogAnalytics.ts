@@ -51,6 +51,13 @@ function sanitizeProperties(
  * No-ops safely when the key is missing (mirrors Sentry DSN gating).
  */
 export function initializePostHog(): boolean {
+  // Flag evaluation on web is a direct /flags fetch in guestFlag.ts.
+  // Do not start the RN analytics SDK on web (it would identify with
+  // email/name once the Expo public PostHog key is present in the build).
+  if (Platform.OS === "web") {
+    return false;
+  }
+
   const config = resolvePostHogEnvConfig();
 
   if (!config.enabled || !config.key) {
