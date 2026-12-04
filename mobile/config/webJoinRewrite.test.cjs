@@ -31,3 +31,21 @@ test("built join document keeps the no-JS invite shell when the export exists", 
   assert.match(html, /data-invite-cta="open_app"/);
   assert.match(html, /data-invite-cta="web_app"/);
 });
+
+test("/split is rewritten to the client shell, not the homepage document", () => {
+  const vercelPath = path.join(__dirname, "../../vercel.json");
+  const vercel = JSON.parse(fs.readFileSync(vercelPath, "utf8"));
+  for (const source of ["/split", "/split/:path*"]) {
+    const rewrite = vercel.rewrites.find((entry) => entry.source === source);
+    assert.ok(rewrite, `missing rewrite for ${source}`);
+    assert.equal(rewrite.destination, "/split.html");
+  }
+});
+
+test("built /split shell has an empty root and does not hydrate the homepage", () => {
+  const splitPath = path.join(__dirname, "../../web/dist/split.html");
+  if (!fs.existsSync(splitPath)) return;
+  const html = fs.readFileSync(splitPath, "utf8");
+  assert.match(html, /<div id="root"><\/div>/);
+  assert.doesNotMatch(html, /data-hydrate="home"/);
+});
