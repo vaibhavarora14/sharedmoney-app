@@ -14,6 +14,7 @@ import {
 } from "./currencyMerge";
 import { ledgerDateSectionLabel } from "./ledgerDateSections";
 import { resolveLedgerParticipantName, type LedgerNameMember } from "./ledgerNames";
+import { resolveParticipantDisplayName, type PersonNameSource } from "./memberDisplayName";
 import { formatShareCurrency } from "./settleShareMessage";
 import { resolveExpensePayers } from "./expensePayers";
 import {
@@ -27,6 +28,7 @@ export type DetailSplitRow = {
   name: string;
   amountText: string;
   isViewer: boolean;
+  hint?: string | null;
 };
 
 export type TransactionDetailModel = {
@@ -40,7 +42,7 @@ export type TransactionDetailModel = {
   payerPeople: DetailSplitRow[] | null;
   paidTo: string | null;
   split:
-    | { mode: "equal"; line: string; names: string[] }
+    | { mode: "equal"; line: string; names: string[]; people: DetailSplitRow[] }
     | { mode: "unequal"; people: DetailSplitRow[] }
     | { mode: "none" };
   rateLine: string | null;
@@ -80,11 +82,35 @@ function nameFor(
   viewerUserId: string | null | undefined,
   participants: Participant[],
   members: LedgerNameMember[],
+  row?: PersonNameSource | null,
+  viewerParticipantId?: string | null,
 ): string {
   return resolveLedgerParticipantName({
     participantId,
     userId,
     currentUserId: viewerUserId,
+    currentParticipantId: viewerParticipantId,
+    row,
+    participants,
+    members,
+  });
+}
+
+function resolvedName(
+  participantId: string | null | undefined,
+  userId: string | null | undefined,
+  viewerUserId: string | null | undefined,
+  participants: Participant[],
+  members: LedgerNameMember[],
+  row?: PersonNameSource | null,
+  viewerParticipantId?: string | null,
+) {
+  return resolveParticipantDisplayName({
+    participantId,
+    userId,
+    currentUserId: viewerUserId,
+    currentParticipantId: viewerParticipantId,
+    row,
     participants,
     members,
   });
@@ -103,33 +129,40 @@ function isViewerSplit(
 export function buildSplitPresentation(
   splits: TransactionSplit[],
   currency: string,
-  nameOf: (split: TransactionSplit) => string,
+  nameOf: (split: TransactionSplit) => { name: string; hint: string | null; isViewer: boolean },
   isViewer: (split: TransactionSplit) => boolean,
 ): TransactionDetailModel["split"] {
   if (splits.length === 0) return { mode: "none" };
-  const people = splits.map((split) => ({
-    name: nameOf(split),
-    amount: split.amount,
-    amountText: formatShareCurrency(Math.abs(split.amount), currency),
-    isViewer: isViewer(split),
-  }));
+  const people = splits.map((split) => {
+    const resolved = nameOf(split);
+    return {
+      name: resolved.name,
+      hint: resolved.hint,
+      amount: split.amount,
+      amountText: formatShareCurrency(Math.abs(split.amount), currency),
+      isViewer: resolved.isViewer || isViewer(split),
+    };
+  });
   people.sort((a, b) => Number(b.isViewer) - Number(a.isViewer));
   const first = people[0].amount;
   const equal = people.length >= 2 && people.every((person) => Math.abs(person.amount - first) < 0.01);
+  const rows = people.map((person) => ({
+    name: person.name,
+    amountText: person.amountText,
+    isViewer: person.isViewer,
+    hint: person.hint,
+  }));
   if (equal) {
     return {
       mode: "equal",
       line: `Split equally · ${formatShareCurrency(Math.abs(first), currency)} each`,
-      names: people.map((person) => person.name),
+      names: rows.map((person) => person.name),
+      people: rows,
     };
   }
   return {
     mode: "unequal",
-    people: people.map((person) => ({
-      name: person.name,
-      amountText: person.amountText,
-      isViewer: person.isViewer,
-    })),
+    people: rows,
   };
 }
 
@@ -179,20 +212,23 @@ export function buildExpenseDetailModel(input: {
     user_id: input.transaction.paid_by,
     amount: input.transaction.amount,
   }]);
-  const payerPeople = payerRows.map((payer) => ({
-    name: nameFor(
+  const payerPeople = payerRows.map((payer) => {
+    const resolved = resolvedName(
       payer.participant_id,
       payer.user_id,
       input.viewerUserId,
       participants,
       members,
-    ),
-    amountText: formatShareCurrency(Math.abs(payer.amount), currency),
-    isViewer: (
-      (!!input.viewerParticipantId && payer.participant_id === input.viewerParticipantId)
-      || (!!input.viewerUserId && !!payer.user_id && payer.user_id === input.viewerUserId)
-    ),
-  }));
+      payer,
+      input.viewerParticipantId,
+    );
+    return {
+      name: resolved.name,
+      amountText: formatShareCurrency(Math.abs(payer.amount), currency),
+      isViewer: resolved.isViewer,
+      hint: resolved.hint,
+    };
+  });
   const payerNames = payerPeople.map((person) => person.name);
   const payerName = payerNames[0] || "Someone";
   const row = buildExpenseRowModel({
@@ -217,6 +253,8 @@ export function buildExpenseDetailModel(input: {
     input.viewerUserId,
     participants,
     members,
+    creator,
+    input.viewerParticipantId,
   );
   return {
     title: input.transaction.description?.trim() || "Untitled",
@@ -229,7 +267,15 @@ export function buildExpenseDetailModel(input: {
     split: buildSplitPresentation(
       splits,
       currency,
-      (split) => nameFor(split.participant_id, split.user_id, input.viewerUserId, participants, members),
+      (split) => resolvedName(
+        split.participant_id,
+        split.user_id,
+        input.viewerUserId,
+        participants,
+        members,
+        split,
+        input.viewerParticipantId,
+      ),
       (split) => isViewerSplit(split, input.viewerUserId, input.viewerParticipantId),
     ),
     rateLine: rateLineFor({
@@ -240,7 +286,7 @@ export function buildExpenseDetailModel(input: {
       rateBook: input.rateBook,
     }),
     historySummary: historySummary(
-      addedBy === "Unknown" ? null : addedBy,
+      addedBy,
       input.transaction.created_at,
     ),
     receipts: input.transaction.receipts ?? [],
@@ -275,6 +321,8 @@ export function buildPaymentDetailModel(input: {
     input.viewerUserId,
     participants,
     members,
+    null,
+    input.viewerParticipantId,
   );
   const toName = nameFor(
     input.settlement.to_participant_id,
@@ -282,6 +330,8 @@ export function buildPaymentDetailModel(input: {
     input.viewerUserId,
     participants,
     members,
+    null,
+    input.viewerParticipantId,
   );
   const involves = paymentInvolvesViewer({
     fromParticipantId: input.settlement.from_participant_id,

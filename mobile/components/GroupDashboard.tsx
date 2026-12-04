@@ -8,6 +8,7 @@ import {
 } from "react-native-paper";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
+import { PresenceCaption } from "./PresenceCaption";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import {
   DENSE_CARD_GAP,
@@ -428,19 +429,10 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
                     ) : null}
                   </View>
                   {presenceCaption ? (
-                    <Text
-                      variant="labelMedium"
-                      numberOfLines={1}
+                    <PresenceCaption
+                      caption={presenceCaption}
                       testID="settlement-row-presence"
-                      style={{
-                        color: theme.colors.onSurfaceVariant,
-                        fontSize: 13,
-                        lineHeight: 16,
-                        marginTop: DENSE_TITLE_SUBLINE_GAP,
-                      }}
-                    >
-                      {presenceCaption}
-                    </Text>
+                    />
                   ) : null}
                   {!isConverted ? (
                     <Text
