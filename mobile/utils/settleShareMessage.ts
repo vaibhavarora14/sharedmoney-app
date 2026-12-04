@@ -1,5 +1,6 @@
 import { getCurrencySymbol } from "./currency";
 import { ZERO_DECIMAL_CURRENCIES } from "./isoCurrencies";
+import { emailLocalPart, INVITED_MEMBER_FALLBACK } from "./memberDisplayName";
 import { isValidE164Phone, normalizePhoneToE164 } from "./phoneValidation";
 
 /** Indian grouping for settle share / modal amounts (e.g. 1,00,000). */
@@ -34,12 +35,10 @@ export function settleSharePersonName(person: {
     return full.split(/\s+/)[0] || full;
   }
   const email = (person.email ?? "").trim();
-  if (email.includes("@")) {
-    const local = email.split("@")[0]?.trim();
-    if (local) return local;
-  }
+  const local = emailLocalPart(email);
+  if (local) return local;
   // phone is intentionally ignored — never surface raw phone in settle chrome
-  return "Someone";
+  return INVITED_MEMBER_FALLBACK;
 }
 
 /**
@@ -54,12 +53,10 @@ export function settleModalPersonName(person: {
   const full = (person.full_name ?? "").trim();
   if (full && full.toLowerCase() !== "you") return full;
   const email = (person.email ?? "").trim();
-  if (email.includes("@")) {
-    const local = email.split("@")[0]?.trim();
-    if (local) return local;
-  }
+  const local = emailLocalPart(email);
+  if (local) return local;
   // phone is intentionally ignored — never surface raw phone in settle chrome
-  return "Someone";
+  return INVITED_MEMBER_FALLBACK;
 }
 
 /** Sentence-start vs mid-sentence pronoun in the “X paid Y” header. */

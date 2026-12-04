@@ -10,6 +10,7 @@ import {
   type TransactionDetailModel,
 } from "../utils/transactionDetail";
 import { ExpenseReceiptGallery } from "../components/ExpenseReceipts";
+import { PresenceCaption } from "../components/PresenceCaption";
 import { normalizeTransactionReceipts } from "../utils/expenseReceipts";
 import { useActivity } from "../hooks/useActivity";
 
@@ -80,8 +81,11 @@ export function TransactionDetailView({
                 style={styles.splitRow}
                 testID="transaction-detail-payer-row"
               >
-                <Text variant="bodyLarge">{person.name}</Text>
-                <Text variant="bodyLarge">{person.amountText}</Text>
+                <View style={styles.splitCopy}>
+                  <Text variant="bodyLarge" numberOfLines={1}>{person.name}</Text>
+                  <PresenceCaption caption={person.hint} testID="detail-row-presence" />
+                </View>
+                <Text variant="bodyLarge" style={styles.splitAmount}>{person.amountText}</Text>
               </View>
             ))}
           </View>
@@ -100,8 +104,11 @@ export function TransactionDetailView({
         {model.split.mode === "equal" ? (
           <View style={styles.splitBlock}>
             <Text variant="bodyMedium" testID="transaction-detail-equal">{model.split.line}</Text>
-            {model.split.names.map((name) => (
-              <Text key={name} variant="bodyLarge" style={styles.splitName}>{name}</Text>
+            {(model.split.people ?? model.split.names.map((name) => ({ name, hint: null }))).map((person, index) => (
+              <View key={`${person.name}-${index}`} style={styles.splitName}>
+                <Text variant="bodyLarge">{person.name}</Text>
+                <PresenceCaption caption={person.hint} testID="detail-row-presence" />
+              </View>
             ))}
           </View>
         ) : null}
@@ -110,8 +117,11 @@ export function TransactionDetailView({
             <Text variant="bodySmall" style={muted}>Split</Text>
             {model.split.people.map((person) => (
               <View key={`${person.name}-${person.amountText}`} style={styles.splitRow}>
-                <Text variant="bodyLarge">{person.name}</Text>
-                <Text variant="bodyLarge">{person.amountText}</Text>
+                <View style={styles.splitCopy}>
+                  <Text variant="bodyLarge" numberOfLines={1}>{person.name}</Text>
+                  <PresenceCaption caption={person.hint} testID="detail-row-presence" />
+                </View>
+                <Text variant="bodyLarge" style={styles.splitAmount}>{person.amountText}</Text>
               </View>
             ))}
           </View>
@@ -221,6 +231,8 @@ export function TransactionDetailScreen({
 }
 
 const styles = StyleSheet.create({
+  splitCopy: { flex: 1, minWidth: 0, marginRight: 12 },
+  splitAmount: { flexShrink: 0 },
   screen: { flex: 1 },
   body: { paddingHorizontal: 20, paddingBottom: 40 },
   title: { fontWeight: "600", marginTop: 8 },

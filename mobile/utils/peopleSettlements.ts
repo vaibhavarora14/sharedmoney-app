@@ -11,7 +11,7 @@ import {
   type UnifiedTotal,
 } from "./currencyMerge";
 import { simplifyDebts, type DebtEdge } from "./debt";
-import { personDisplayName } from "./memberDisplayName";
+import { INVITED_MEMBER_FALLBACK, personDisplayName } from "./memberDisplayName";
 import { groupSettingsFromGroup, resolveRateBook } from "./rateBook";
 
 export type GroupSettlementContext = {
@@ -253,7 +253,7 @@ export function clubPersonSettlements(
     const tokens = crossGroupIdentityTokens(richest);
     return {
       key: tokens[0],
-      displayName: personDisplayName(richest),
+      displayName: personDisplayName(richest, INVITED_MEMBER_FALLBACK),
       email: normalizeEmail(richest.email),
       avatarUrl: richest.avatar_url || null,
       userId: hasUserId(richest.user_id) ? richest.user_id : null,

@@ -26,6 +26,7 @@ import {
   useTheme,
 } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PresenceCaption } from "../components/PresenceCaption";
 import { Skeleton, SkeletonGroup } from "../components/Skeleton";
 import { UpiQrCode } from "../components/UpiQrCode";
 import { WEB_MAX_WIDTH } from "../constants/layout";
@@ -76,6 +77,10 @@ import {
   type UpiPayUriInput,
 } from "../utils/upi";
 import { detectInstalledUpiApps } from "../utils/upiApps";
+import {
+  resolveParticipantDisplayName,
+  type PersonNameSource,
+} from "../utils/memberDisplayName";
 
 type UpiPhase = "idle" | "awaiting_return" | "confirm";
 
@@ -177,27 +182,29 @@ function formatDateForDisplay(dateStr: string): string {
   }
 }
 
-function participantLabelBase(
-  item: { id: string; full_name?: string | null; email?: string | null },
-): string {
-  const name = item.full_name?.trim();
-  if (name) return name;
-  const local = item.email?.includes("@")
-    ? item.email.split("@")[0]?.trim()
-    : null;
-  if (local) return local;
-  return `Member ${item.id.substring(0, 8)}`;
-}
-
 function formatParticipantLabel(
-  item: { id: string; user_id?: string | null; full_name?: string | null; email?: string | null },
+  item: PersonNameSource & { id: string },
   labels: Map<string, string>,
   currentUserId?: string,
 ): string {
-  if (currentUserId && item.user_id === currentUserId) return "You";
+  const resolved = resolveParticipantDisplayName({
+    currentUserId,
+    participantId: item.id,
+    userId: item.user_id,
+    row: item,
+  });
+  if (resolved.isViewer) return "You";
   const label = labels.get(item.id);
-  if (label && label !== "You") return label;
-  return participantLabelBase(item);
+  if (label && label !== "You" && label !== "Someone") return label;
+  return resolved.name;
+}
+
+function invitedCaption(item: PersonNameSource & { id: string }): string | null {
+  return resolveParticipantDisplayName({
+    participantId: item.id,
+    userId: item.user_id,
+    row: item,
+  }).hint;
 }
 
 export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
@@ -705,6 +712,8 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
           ? current.full_name
           : (nextName || current.full_name),
         email: currentEmail ?? person.email ?? current.email,
+        type: current.type ?? person.type,
+        status: current.status ?? person.status,
       });
     };
     for (const person of participants) {
@@ -713,6 +722,7 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
         user_id: person.user_id,
         full_name: person.full_name,
         email: person.email,
+      type: person.type,
       });
     }
     for (const member of groupMembers) {
@@ -722,6 +732,8 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
         user_id: member.user_id,
         full_name: member.full_name,
         email: member.email,
+      status: member.status,
+      type: member.status === "invited" ? "invited" : undefined,
       });
     }
     return [...byId.values()];
@@ -745,11 +757,13 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
       user_id: member.user_id,
       full_name: member.full_name,
       email: member.email,
+      status: member.status,
+      type: member.status === "invited" ? "invited" : undefined,
       participant_id: member.participant_id,
     }));
   }, [availableUsers]);
 
-  const formatAvailableUserLabel = (member: { id: string; user_id?: string | null; full_name?: string | null; email?: string | null }) => {
+  const formatAvailableUserLabel = (member: PersonNameSource & { id: string }) => {
     return formatParticipantLabel(member, shortNames, currentUserId);
   };
 
@@ -1262,21 +1276,27 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                     {editableParticipants.map((participant) => {
                       const isSelected = selectedFromParticipantId === participant.id;
                       return (
-                        <Chip
-                          key={`from-${participant.id}`}
-                          selected={isSelected}
-                          onPress={() => setSelectedFromParticipantId(participant.id)}
-                          disabled={loading}
-                          showSelectedCheck
-                          style={[
-                            styles.wrapChip,
-                            !isSelected && { backgroundColor: theme.colors.surfaceVariant },
-                          ]}
-                          theme={chipSelectionTheme}
-                          testID={`settlement-from-${participant.id}`}
-                        >
-                          {participant.label}
-                        </Chip>
+                        <View key={`from-${participant.id}`} style={styles.chipItem}>
+                          <Chip
+                            selected={isSelected}
+                            onPress={() => setSelectedFromParticipantId(participant.id)}
+                            disabled={loading}
+                            showSelectedCheck
+                            ellipsizeMode="tail"
+                            style={[
+                              styles.wrapChip,
+                              !isSelected && { backgroundColor: theme.colors.surfaceVariant },
+                            ]}
+                            theme={chipSelectionTheme}
+                            testID={`settlement-from-${participant.id}`}
+                          >
+                            {participant.label}
+                          </Chip>
+                          <PresenceCaption
+                            caption={invitedCaption(participant)}
+                            testID={`settlement-from-presence-${participant.id}`}
+                          />
+                        </View>
                       );
                     })}
                   </View>
@@ -1290,21 +1310,27 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                     {editableParticipants.map((participant) => {
                       const isSelected = selectedToParticipantId === participant.id;
                       return (
-                        <Chip
-                          key={`to-${participant.id}`}
-                          selected={isSelected}
-                          onPress={() => setSelectedToParticipantId(participant.id)}
-                          disabled={loading}
-                          showSelectedCheck
-                          style={[
-                            styles.wrapChip,
-                            !isSelected && { backgroundColor: theme.colors.surfaceVariant },
-                          ]}
-                          theme={chipSelectionTheme}
-                          testID={`settlement-to-${participant.id}`}
-                        >
-                          {participant.label}
-                        </Chip>
+                        <View key={`to-${participant.id}`} style={styles.chipItem}>
+                          <Chip
+                            selected={isSelected}
+                            onPress={() => setSelectedToParticipantId(participant.id)}
+                            disabled={loading}
+                            showSelectedCheck
+                            ellipsizeMode="tail"
+                            style={[
+                              styles.wrapChip,
+                              !isSelected && { backgroundColor: theme.colors.surfaceVariant },
+                            ]}
+                            theme={chipSelectionTheme}
+                            testID={`settlement-to-${participant.id}`}
+                          >
+                            {participant.label}
+                          </Chip>
+                          <PresenceCaption
+                            caption={invitedCaption(participant)}
+                            testID={`settlement-to-presence-${participant.id}`}
+                          />
+                        </View>
                       );
                     })}
                   </View>
@@ -1335,21 +1361,30 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                     {availableUserList.map((member) => {
                       const isSelected = selectedToParticipantId === member.participant_id;
                       return (
-                        <Chip
+                        <View
                           key={member.participant_id}
-                          selected={isSelected}
-                          onPress={() => setSelectedToParticipantId(member.participant_id || "")}
-                          disabled={loading}
-                          showSelectedCheck
-                          style={[
-                            styles.wrapChip,
-                            !isSelected && { backgroundColor: theme.colors.surfaceVariant },
-                          ]}
-                          theme={chipSelectionTheme}
-                          testID={`settlement-to-${member.participant_id}`}
+                          style={styles.chipItem}
                         >
-                          {formatAvailableUserLabel(member)}
-                        </Chip>
+                          <Chip
+                            selected={isSelected}
+                            onPress={() => setSelectedToParticipantId(member.participant_id || "")}
+                            disabled={loading}
+                            showSelectedCheck
+                            ellipsizeMode="tail"
+                            style={[
+                              styles.wrapChip,
+                              !isSelected && { backgroundColor: theme.colors.surfaceVariant },
+                            ]}
+                            theme={chipSelectionTheme}
+                            testID={`settlement-to-${member.participant_id}`}
+                          >
+                            {formatAvailableUserLabel(member)}
+                          </Chip>
+                          <PresenceCaption
+                            caption={invitedCaption(member)}
+                            testID={`settlement-to-presence-${member.participant_id}`}
+                          />
+                        </View>
                       );
                     })}
                   </View>
@@ -1891,8 +1926,13 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 8,
   },
+  chipItem: {
+    alignItems: "flex-start",
+    maxWidth: "100%",
+  },
   wrapChip: {
     marginBottom: 4,
+    maxWidth: "100%",
   },
   userPicker: {
     marginTop: 8,

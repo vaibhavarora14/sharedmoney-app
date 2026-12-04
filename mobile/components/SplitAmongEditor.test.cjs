@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { readFileSync, existsSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const ts = require("typescript");
@@ -53,7 +53,11 @@ function createEditor(overrides = {}) {
       };
       if (id === "react-native") return { View: "View", StyleSheet: { create: (styles) => styles } };
       if (id === "react-native-paper") return paper;
-      if (id.startsWith(".")) return load(path.resolve(path.dirname(filename), `${id}.ts`));
+      if (id.startsWith(".")) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
+        return load(hit || `${resolved}.ts`);
+      }
       return require(id);
     };
     new Function("require", "module", "exports", code)(localRequire, module, module.exports);
