@@ -27,17 +27,16 @@ export function isSeedAuthUserId(userId: string | null | undefined): boolean {
   return SEED_AUTH_USER_IDS.has(userId);
 }
 
-/** Trim and drop empty person props before identify(). */
+/**
+ * Keep only non-PII person props before identify(). Callers may still pass
+ * email and name; those fields are dropped and never forwarded to PostHog.
+ */
 export function buildAnalyticsPersonProperties(
   input?: AnalyticsPersonProperties | null,
 ): AnalyticsPersonProperties | undefined {
   if (!input) return undefined;
 
   const props: AnalyticsPersonProperties = {};
-  const email = input.email?.trim();
-  const name = input.name?.trim();
-  if (email) props.email = email;
-  if (name) props.name = name;
   if (input.is_guest === true || input.is_guest === false) {
     props.is_guest = input.is_guest;
   }
@@ -45,7 +44,7 @@ export function buildAnalyticsPersonProperties(
   return Object.keys(props).length > 0 ? props : undefined;
 }
 
-/** Stable key so we re-identify when email/name appear after the first call. */
+/** Stable key so we re-identify when is_guest changes after the first call. */
 export function analyticsPersonPropertiesKey(
   props?: AnalyticsPersonProperties | null,
 ): string {

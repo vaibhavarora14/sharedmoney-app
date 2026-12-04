@@ -195,8 +195,8 @@ export function captureScreenView(screen: string): void {
 }
 
 /**
- * Identify with the Supabase auth user id and set searchable person props
- * (email/name) so support can find users in PostHog persons search / HogQL.
+ * Identify with the Supabase auth user id. Person props are limited to
+ * `is_guest`; email and name are not sent.
  *
  * Local seed UUIDs from supabase/seed.sql are never identified — Maestro and
  * local release builds often share the Production PostHog key.
@@ -227,7 +227,7 @@ export function identifyAnalyticsUser(
     return;
   }
 
-  // RN SDK: second arg is person properties ($set), e.g. { email, name }.
+  // RN SDK: second arg is person properties ($set), e.g. { is_guest }.
   if (personProperties) {
     client.identify(userId, personProperties);
   } else {
