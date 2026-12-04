@@ -389,8 +389,8 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         : null
     );
 
-    // Sync with PostHog: auth user id as distinct_id + email/name person props
-    // so support can search persons by email in SharedMoney Production.
+    // Sync with PostHog: auth user id as distinct_id. Email and name may
+    // still be passed here, but identify() drops them (keeps is_guest only).
     const appProvider = user?.app_metadata?.provider;
     const pendingMethod = pendingAuthMethodRef.current;
     if (user) {
