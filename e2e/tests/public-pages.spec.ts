@@ -14,9 +14,7 @@ const PAGES = [
 // Known production bugs, reported as annotations instead of failing the run.
 // Delete an entry once fixed; the test then enforces it.
 const KNOWN_PAGE_ERRORS: Record<string, RegExp> = {
-  // /split is served the "/" prerender (vercel.json rewrite) and hydrates a
-  // different tree: React #418 hydration mismatch. Also seen on sharedmoney.app.
-  "/split": /Minified React error #418/,
+  // /split hydration #418 was fixed in #593. Keep this map for any future known bugs.
 };
 
 // Serious axe rules already present on main (Dec 1, 2026). A NEW serious rule

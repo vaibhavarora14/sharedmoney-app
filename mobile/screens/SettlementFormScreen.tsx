@@ -76,6 +76,7 @@ import {
   type UpiPayUriInput,
 } from "../utils/upi";
 import { detectInstalledUpiApps } from "../utils/upiApps";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 type UpiPhase = "idle" | "awaiting_return" | "confirm";
 
@@ -183,7 +184,7 @@ function participantLabelBase(
   const name = item.full_name?.trim();
   if (name) return name;
   const local = item.email?.includes("@")
-    ? item.email.split("@")[0]?.trim()
+    ? emailLocalPart(item.email)
     : null;
   if (local) return local;
   return `Member ${item.id.substring(0, 8)}`;

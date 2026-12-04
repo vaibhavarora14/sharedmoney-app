@@ -20,7 +20,8 @@
       "usesAppleSignIn": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "buildNumber": "229"
     },
     "android": {
       "package": "com.vaibhavarora.sharemoney",
@@ -44,6 +45,7 @@
       "expo-apple-authentication",
       "expo-font",
       "expo-web-browser"
-    ]
+    ],
+    "version": "2.76.7"
   }
 }
