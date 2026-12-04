@@ -126,7 +126,7 @@ export function useInviteParticipant(onSuccess?: () => void) {
     },
     onSuccess: (data, variables) => {
       invalidateParticipantAdjacents(queryClient, variables.groupId);
-      // Inviter-side growth event; never attach raw invitee email (person identify has it).
+      // Inviter-side growth event; never attach raw invitee email or other PII.
       if (data?.invitation_id) {
         captureIdentifiedAnalyticsEvent(
           user?.id,

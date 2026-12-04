@@ -11,7 +11,11 @@ Deno.test("PostHog flag evaluation sends authenticated targeting properties and 
   const enabled = await evaluatePostHogBooleanFlag({
     key: TRANSACTION_NOTIFICATIONS_FLAG_KEY,
     distinctId: "user-123",
-    personProperties: { email: "enabled@example.com" },
+    personProperties: {
+      email: "enabled@example.com",
+      full_name: "SharedMoney User",
+      is_guest: "false",
+    },
     projectToken: "public-project-token",
     fetchImpl: async (_input, init) => {
       requestBody = JSON.parse(String((init as { body?: BodyInit } | undefined)?.body));
@@ -28,7 +32,7 @@ Deno.test("PostHog flag evaluation sends authenticated targeting properties and 
   assertEquals(requestBody, {
     api_key: "public-project-token",
     distinct_id: "user-123",
-    person_properties: { email: "enabled@example.com" },
+    person_properties: { is_guest: "false" },
     evaluation_contexts: ["production", "notifications"],
   });
 });
@@ -82,12 +86,18 @@ Deno.test("LocalFlagProvider defaults to enabling flags in self-hosted environme
   assertEquals(await disabledProvider.isEnabled(TRANSACTION_NOTIFICATIONS_FLAG_KEY), false);
 });
 
-Deno.test("transactionNotificationsEnabled integrates with pluggable provider", async () => {
-  const localProvider = new LocalFlagProvider();
-  const enabled = await transactionNotificationsEnabled("user-123", "user@example.com", localProvider);
+Deno.test("transactionNotificationsEnabled keeps email eligibility local and does not send it to PostHog", async () => {
+  let receivedProperties: Record<string, string> | undefined;
+  const provider = {
+    isEnabled: async (_key: string, _distinctId: string, properties?: Record<string, string>) => {
+      receivedProperties = properties;
+      return true;
+    },
+  };
+  const enabled = await transactionNotificationsEnabled("user-123", "user@example.com", provider);
   assertEquals(enabled, true);
+  assertEquals(receivedProperties, undefined);
 
-  const missingEmail = await transactionNotificationsEnabled("user-123", null, localProvider);
+  const missingEmail = await transactionNotificationsEnabled("user-123", null, provider);
   assertEquals(missingEmail, false);
 });
-

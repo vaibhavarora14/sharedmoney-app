@@ -221,7 +221,9 @@ import {
   captureIdentifiedAnalyticsEvent,
   captureScreenView,
   initializePostHog,
+  setOnboardingSessionRecording,
 } from "./utils/posthogAnalytics";
+import { shouldRecordOnboardingReplay } from "./utils/onboardingReplay";
 import { isExpectedAuthErrorEvent } from "./utils/expectedAuthErrors";
 import { enableSpeedInsights } from "./utils/speedInsights";
 import { dismissWebAuthShell } from "./utils/webAuthShell";
@@ -1399,6 +1401,33 @@ function AppContent() {
   });
   const hasExistingGroups =
     !devForceFirstRun && homeGroupsSuccess && homeGroups.length > 0;
+
+  const onboardingReplayScreen = loading
+    ? null
+    : !session
+      ? "auth"
+      : isGuestUser(user) &&
+          profile &&
+          (!profile.full_name?.trim() || needsTermsAcceptance(profile))
+        ? "guest-name"
+        : profile && needsTermsAcceptance(profile)
+          ? "terms"
+          : currentRoute;
+  const recordOnboardingReplay = shouldRecordOnboardingReplay({
+    screenName: onboardingReplayScreen,
+    isAuthenticated: !!session,
+    authLoading: loading,
+    groupsLoaded: homeGroupsSuccess && !homeGroupsFetching,
+    groupCount: homeGroups.length,
+    firstRunPhase:
+      firstRunPhase === "group" || firstRunPhase === "expense"
+        ? firstRunPhase
+        : null,
+  });
+
+  useEffect(() => {
+    setOnboardingSessionRecording(recordOnboardingReplay);
+  }, [recordOnboardingReplay]);
 
   useEffect(() => {
     if (!currentUserId || firstRunPhaseRef.current !== "open") return;
