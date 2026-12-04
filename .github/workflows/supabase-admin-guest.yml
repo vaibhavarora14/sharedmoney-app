@@ -149,11 +149,20 @@ jobs:
           fi
 
           # (a) Edge function secrets from env, via a temp env-file (not logged).
+          # CLI v3 in CI requires --yes (hosted mutation consent) and --remote=<ref>
+          # (same pattern as whatsapp-preview-once.yml). --project-ref is not used.
           umask 077
           printf 'TURNSTILE_SECRET_KEY=%s\nGUEST_START_IP_SALT=%s\n' \
             "$TURNSTILE_SECRET_KEY" "$GUEST_START_IP_SALT" > "$TMP/edge.env"
-          if ! supabase secrets set --project-ref "$PROJECT_REF" --env-file "$TMP/edge.env" >"$TMP/secrets.out" 2>"$TMP/secrets.err"; then
+          if ! supabase secrets set --env-file "$TMP/edge.env" --yes --remote="$PROJECT_REF" \
+            >"$TMP/secrets.out" 2>"$TMP/secrets.err"; then
             echo "supabase secrets set failed"
+            # Print a short sanitized stderr only (never secret values).
+            err="$(cat "$TMP/secrets.err")"
+            err="${err//"$TURNSTILE_SECRET_KEY"/***}"
+            err="${err//"$GUEST_START_IP_SALT"/***}"
+            err="${err//"$SUPABASE_ACCESS_TOKEN"/***}"
+            printf '%s\n' "$err" | head -n 20
             exit 1
           fi
           echo "edge secrets set"
