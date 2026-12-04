@@ -4,6 +4,7 @@ import { Appbar, Button, Text, useTheme } from "react-native-paper";
 import {
   GuestCleanupBanner,
   GuestDeviceLine,
+  GuestIdRow,
   GuestMergeSheet,
   GuestSaveChip,
   GuestSignInSheet,
@@ -14,6 +15,9 @@ import { AuthScreen } from "./AuthScreen";
 import { GuestNameScreen } from "./GuestNameScreen";
 import { guestCleanupBanner, guestSignInCopy } from "../utils/guestMode";
 
+/** Fixture guest ID for the g10 frame. Not a real user. */
+const PREVIEW_GUEST_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
 function HomeShell({
   chip,
   banner,
@@ -21,12 +25,13 @@ function HomeShell({
   children,
 }: {
   chip?: boolean;
-  banner?: { title: string; body: string } | null;
+  banner?: { title: string; body: string; showNotNow?: boolean } | null;
   snack?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const theme = useTheme();
   const [open, setOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
@@ -34,8 +39,14 @@ function HomeShell({
         {chip ? <GuestSaveChip onPress={() => setOpen(true)} /> : null}
       </Appbar.Header>
       <ScrollView contentContainerStyle={{ padding: 16 }}>
-        {banner ? (
-          <GuestCleanupBanner title={banner.title} body={banner.body} onSignIn={() => setOpen(true)} />
+        {banner && !bannerDismissed ? (
+          <GuestCleanupBanner
+            title={banner.title}
+            body={banner.body}
+            showNotNow={banner.showNotNow}
+            onSignIn={() => setOpen(true)}
+            onDismiss={() => setBannerDismissed(true)}
+          />
         ) : null}
         {children}
       </ScrollView>
@@ -154,19 +165,30 @@ export function GuestModePreviewScreen({ frame }: { frame: string | null }) {
         <Text style={{ marginTop: 12 }}>Default currency</Text>
         <Text style={{ color: theme.colors.onSurfaceVariant }}>INR</Text>
         <Text style={{ marginTop: 12 }}>Help</Text>
-        <Text style={{ marginTop: 24, color: theme.colors.error, fontWeight: "600" }}>Delete guest data</Text>
+        <View style={{ marginTop: 16 }}>
+          <GuestIdRow guestId={PREVIEW_GUEST_ID} />
+        </View>
+        <Text style={{ marginTop: 8, color: theme.colors.error, fontWeight: "600" }}>Delete guest data</Text>
       </View>
     );
   }
 
+  // Fixture dates: g11 is day 45, g12 is day 50 (mid countdown), g13 is day 59 (last day).
   const activity = new Date("2025-11-16T00:00:00.000Z");
-  const banner = guestCleanupBanner(activity, new Date("2025-12-31T00:00:00.000Z"));
+  const bannerNow = frame === "g11"
+    ? new Date("2025-12-31T00:00:00.000Z")
+    : frame === "g12"
+      ? new Date("2026-01-05T00:00:00.000Z")
+      : frame === "g13"
+        ? new Date("2026-01-14T00:00:00.000Z")
+        : null;
+  const banner = bannerNow ? guestCleanupBanner(activity, bannerNow) : null;
 
   return (
     <View style={styles.fill}>
       <HomeShell
         chip={frame !== "g8"}
-        banner={frame === "g11" ? banner : null}
+        banner={banner}
         snack={frame === "g4" ? (
           <GuestSnackbar message="Saved on this phone only" actionLabel="Sign in" onAction={() => setSheet("keep")} />
         ) : frame === "g8" ? (
@@ -211,6 +233,8 @@ export function GuestModePreviewScreen({ frame }: { frame: string | null }) {
           { name: "Goa trip" },
           { name: "Flat 4B (guest)", note: "Same name, kept separate" },
         ]}
+        account={{ provider: "google" }}
+        counts={{ groups: 2, expenses: 6, payments: 1 }}
         onBringIn={() => undefined}
         onDiscard={() => undefined}
         onRetry={() => undefined}

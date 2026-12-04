@@ -14,6 +14,7 @@ import {
   GuestDeviceLine,
   GuestSaveChip,
   GuestSnackbar,
+  useGuestCleanupBannerDismiss,
 } from "../components/guest/GuestChrome";
 import { DenseAvatarSlot } from "../components/AvatarStack";
 import { DenseListCard } from "../components/DenseListCard";
@@ -284,6 +285,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const { signOut, user } = useAuth();
   const isGuest = isGuestUser(user);
   const { cleanupEnabled } = useGuestFlags();
+  const [cleanupDismissed, dismissCleanupBanner] = useGuestCleanupBannerDismiss();
   const guestProfile = useProfile();
   const [guestDeviceSnack, setGuestDeviceSnack] = useState(false);
   const notifications = useNotifications();
@@ -531,7 +533,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     });
   }, [hasAnyVisibleGroups, isGuest, user?.id]);
   const guestActivity = guestProfile.data?.last_guest_activity_at;
-  const cleanupBanner = isGuest && cleanupEnabled && guestActivity
+  const cleanupBanner = isGuest && cleanupEnabled && guestActivity && !cleanupDismissed
     ? guestCleanupBanner(new Date(guestActivity), new Date())
     : null;
   const openGuestSave = () => {
@@ -744,7 +746,9 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             <GuestCleanupBanner
               title={cleanupBanner.title}
               body={cleanupBanner.body}
+              showNotNow={cleanupBanner.showNotNow}
               onSignIn={() => requestGuestSignIn(guestSignInCopy("cleanup_banner"))}
+              onDismiss={dismissCleanupBanner}
             />
           ) : null}
           {!hasAnyVisibleGroups && !listStatus ? (

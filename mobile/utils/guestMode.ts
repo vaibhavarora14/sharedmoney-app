@@ -211,22 +211,36 @@ export function keepDataCounts(groups: number, expenses: number): string {
   return `${groupLabel} and ${expenseLabel}`;
 }
 
-/** Day-45 banner. The cleanup flag must be on before this is shown. */
+/**
+ * Cleanup banner from day 45 until the day-60 purge. The cleanup flag must
+ * be on before this is shown. Days 45-58 use the approved real-date title;
+ * day 59 escalates the title only ("Sign in today"). Body stays the 60-day
+ * rule. "Not now" is offered through day 58, not on the last day.
+ */
 export function guestCleanupBanner(lastActivityAt: Date, now: Date): {
   show: boolean;
   title: string;
   body: string;
+  showNotNow: boolean;
 } | null {
   const elapsedMs = now.getTime() - lastActivityAt.getTime();
   const elapsedDays = Math.floor(elapsedMs / 86_400_000);
   if (elapsedDays < 45 || elapsedDays >= 60) return null;
   const deletion = new Date(lastActivityAt.getTime() + 60 * 86_400_000);
-  const title = `Sign in by ${formatGuestDate(deletion)} to keep your data`;
+  const lastDay = elapsedDays === 59;
   return {
     show: true,
-    title,
+    title: lastDay
+      ? "Sign in today to keep your data"
+      : `Sign in by ${formatGuestDate(deletion)} to keep your data`,
     body: "Unused guest data is deleted after 60 days.",
+    showNotNow: !lastDay,
   };
+}
+
+/** First 8 hex characters of a guest UUID, for a quiet Profile row. */
+export function shortGuestId(id: string): string {
+  return id.replace(/-/g, "").slice(0, 8);
 }
 
 function formatGuestDate(date: Date): string {
@@ -235,6 +249,47 @@ function formatGuestDate(date: Date): string {
     month: "short",
     timeZone: "UTC",
   }).format(date);
+}
+
+export interface GuestMergeCounts {
+  groups?: number | null;
+  expenses?: number | null;
+  payments?: number | null;
+}
+
+function countLabel(count: number | null | undefined, one: string, many: string): string | null {
+  if (typeof count !== "number" || !Number.isFinite(count) || count <= 0) return null;
+  return count === 1 ? `1 ${one}` : `${count} ${many}`;
+}
+
+function joinList(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/**
+ * Merge sheet copy when the guest signs in to an account that already exists.
+ * Title matches the approved G9 sheet. The body names available counts
+ * (omitting zero or unknown) and does not say the guest account is deleted.
+ * email/provider are accepted for the existing call sites but unused.
+ */
+export function guestMergeCopy(input: GuestMergeCounts & {
+  email?: string | null;
+  provider?: string | null;
+} = {}): { title: string; body: string } {
+  const counted = [
+    countLabel(input.groups, "group", "groups"),
+    countLabel(input.expenses, "expense", "expenses"),
+    countLabel(input.payments, "payment", "payments"),
+  ].filter((item): item is string => item !== null);
+  const what = counted.length > 0
+    ? joinList(counted)
+    : "this phone's data";
+  const fromPhone = counted.length > 0 ? " from this phone" : "";
+  return {
+    title: "You already have an account",
+    body: `Bring ${what}${fromPhone} into it? Nothing in your account changes.`,
+  };
 }
 
 /**

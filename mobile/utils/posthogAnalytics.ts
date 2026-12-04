@@ -51,6 +51,13 @@ function sanitizeProperties(
  * No-ops safely when the key is missing (mirrors Sentry DSN gating).
  */
 export function initializePostHog(): boolean {
+  // Flag evaluation on web is a direct /flags fetch in guestFlag.ts.
+  // Do not start the RN analytics SDK on web (it would identify with
+  // email/name once the Expo public PostHog key is present in the build).
+  if (Platform.OS === "web") {
+    return false;
+  }
+
   const config = resolvePostHogEnvConfig();
 
   if (!config.enabled || !config.key) {
@@ -188,8 +195,8 @@ export function captureScreenView(screen: string): void {
 }
 
 /**
- * Identify with the Supabase auth user id and set searchable person props
- * (email/name) so support can find users in PostHog persons search / HogQL.
+ * Identify with the Supabase auth user id. Person props are limited to
+ * `is_guest`; email and name are not sent.
  *
  * Local seed UUIDs from supabase/seed.sql are never identified — Maestro and
  * local release builds often share the Production PostHog key.
@@ -220,7 +227,7 @@ export function identifyAnalyticsUser(
     return;
   }
 
-  // RN SDK: second arg is person properties ($set), e.g. { email, name }.
+  // RN SDK: second arg is person properties ($set), e.g. { is_guest }.
   if (personProperties) {
     client.identify(userId, personProperties);
   } else {
