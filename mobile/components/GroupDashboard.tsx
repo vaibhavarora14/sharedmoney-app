@@ -428,10 +428,12 @@ export const GroupDashboard: React.FC<GroupDashboardProps> = ({
                       </Text>
                     ) : null}
                   </View>
-                  <PresenceCaption
-                    caption={presenceCaption}
-                    testID="settlement-row-presence"
-                  />
+                  {presenceCaption ? (
+                    <PresenceCaption
+                      caption={presenceCaption}
+                      testID="settlement-row-presence"
+                    />
+                  ) : null}
                   {!isConverted ? (
                     <Text
                       variant="labelSmall"
