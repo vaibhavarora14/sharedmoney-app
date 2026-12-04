@@ -342,6 +342,12 @@ export function GuestSessionHost() {
       <GuestMergeSheet
         visible={merge !== null}
         groups={(merge?.groups ?? []).map((group) => ({ name: group.name, note: group.note }))}
+        account={{ email: user?.email, provider: user?.app_metadata?.provider }}
+        counts={{
+          groups: merge?.group_count,
+          expenses: merge?.expense_count,
+          payments: merge?.payment_count,
+        }}
         busy={busy}
         failed={mergeFailed}
         onBringIn={() => { void onBringIn(); }}

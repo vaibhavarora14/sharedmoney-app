@@ -33,6 +33,7 @@ import {
 } from "../components/WhatsAppReminderToggle";
 import { WHATSAPP_REMINDER_SAVED_HIDE_MS } from "../utils/whatsappReminderToggle";
 import { useAuth } from "../contexts/AuthContext";
+import { GuestIdRow } from "../components/guest/GuestChrome";
 import { requestGuestSignIn } from "../utils/guestGate";
 import { guestSignInCopy, isGuestUser } from "../utils/guestMode";
 import { deleteOwnGuestData } from "../utils/guestUpgrade";
@@ -1002,6 +1003,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
                 </Text>
               </View>
             </View>
+            {isGuest && user?.id ? <GuestIdRow guestId={user.id} /> : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Delete your SharedMoney account"
