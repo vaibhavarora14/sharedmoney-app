@@ -1,3 +1,5 @@
+import { emailLocalPart, INVITED_MEMBER_FALLBACK } from "./memberDisplayName";
+
 /**
  * First-name labels for settle and balance rows.
  * A shared first name gains a last initial. A shared initial uses the full
@@ -8,17 +10,12 @@ export type ShortNameParticipant = {
   full_name?: string | null;
   email?: string | null;
   user_id?: string | null;
+  type?: string | null;
+  status?: string | null;
 };
 
 function tokens(value: string): string[] {
   return value.trim().split(/\s+/).filter((part) => part.length > 0);
-}
-
-function emailLocalPart(email?: string | null): string | null {
-  const trimmed = email?.trim() ?? "";
-  if (!trimmed.includes("@")) return null;
-  const local = trimmed.split("@")[0]?.trim() ?? "";
-  return local.length > 0 ? local : null;
 }
 
 function isPronounYou(fullName: string): boolean {
@@ -42,7 +39,10 @@ function baseShortName(person: ShortNameParticipant): string {
   if (full && !isPronounYou(full)) {
     return tokens(full)[0] || full;
   }
-  return emailLocalPart(person.email) ?? "Someone";
+  return emailLocalPart(person.email)
+    || (person.type === "invited" || person.status === "invited"
+      ? INVITED_MEMBER_FALLBACK
+      : "Someone");
 }
 
 function realFirstName(person: ShortNameParticipant): string | null {
@@ -135,7 +135,7 @@ export function disambiguatedShortNames(
 
     for (const person of noLastName) {
       const local = emailLocalPart(person.email);
-      const label = local ?? (realFirstName(person) ?? baseShortName(person));
+      const label = local ?? baseShortName(person);
       labels.set(person.id, showsAsYou(person, currentUserId) ? "You" : label);
     }
   }

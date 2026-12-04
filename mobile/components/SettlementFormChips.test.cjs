@@ -93,7 +93,8 @@ function loadSettlementFormScreen(theme = { colors: { primary: "#1F5EFF", primar
       }
       if (id.startsWith(".")) {
         const resolved = path.resolve(path.dirname(filename), id);
-        return load(existsSync(resolved) ? resolved : `${resolved}.ts`);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
+        return load(hit || `${resolved}.ts`);
       }
       return require(id);
     };
@@ -203,7 +204,10 @@ test("manual creation mode renders fixed You payer and wrapping To participant c
   assert.match(text(charlieChip), /Charlie/);
 
   // Check wrapping style: parent has flexDirection row and flexWrap wrap, not a horizontal ScrollView
-  const parent = nodes(tree).find(n => n.props?.children && React.Children.toArray(n.props.children).some(c => c?.props?.testID === "settlement-to-p_bob"));
+  const parent = nodes(tree).find(n =>
+    n.props?.style?.flexWrap === "wrap" &&
+    nodes(n).some(child => child.props?.testID === "settlement-to-p_bob")
+  );
   assert.ok(parent);
   assert.equal(parent.props.style?.flexWrap, "wrap");
   assert.equal(parent.props.style?.flexDirection, "row");
