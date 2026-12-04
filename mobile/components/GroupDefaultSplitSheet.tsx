@@ -13,7 +13,7 @@ import { WEB_MAX_WIDTH } from "../constants/layout";
 import { Participant } from "../types";
 import { clampShareCount, MAX_SHARE_COUNT } from "../utils/splits";
 import { GroupDefaultSplitMode } from "../utils/groupSplit";
-import { emailLocalPart } from "../utils/memberDisplayName";
+import { resolveParticipantNameString } from "../utils/memberDisplayName";
 
 interface GroupDefaultSplitSheetProps {
   visible: boolean;
@@ -30,9 +30,12 @@ interface GroupDefaultSplitSheetProps {
 }
 
 function displayName(participant: Participant): string {
-  return participant.full_name
-    || emailLocalPart(participant.email)
-    || "Unknown";
+  return resolveParticipantNameString({
+    participantId: participant.id,
+    userId: participant.user_id,
+    row: participant,
+    participants: [participant],
+  });
 }
 
 function draftWeights(

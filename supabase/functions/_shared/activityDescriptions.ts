@@ -133,6 +133,32 @@ interface Participant {
   avatar_url?: string | null;
 }
 
+
+const EMAIL_ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const INVITED_MEMBER_FALLBACK = "Invited member";
+
+function emailLocalPart(email?: string | null): string {
+  return (email ?? "").split("@")[0].split("+")[0].trim();
+}
+
+function activityPersonName(participant?: {
+  full_name?: string | null;
+  email?: string | null;
+  type?: string | null;
+  user_id?: string | null;
+} | null): string {
+  if (!participant) return INVITED_MEMBER_FALLBACK;
+  const name = (participant.full_name ?? "").trim();
+  const nameIsEmail = EMAIL_ADDRESS.test(name);
+  let display = name && !nameIsEmail ? name : "";
+  if (!display) {
+    const email = (participant.email ?? "").trim() || (nameIsEmail ? name : "");
+    display = emailLocalPart(email);
+  }
+  if (!display) display = INVITED_MEMBER_FALLBACK;
+  return participant.type === "former" ? `${display} (Former)` : display;
+}
+
 export function formatValue(
   field: string, 
   value: unknown, 
@@ -170,21 +196,7 @@ export function formatValue(
   if ((field === 'paid_by_participant_id' || field === 'paid_by') && typeof value === 'string') {
     if (participantMap && participantMap.has(value)) {
       const participant = participantMap.get(value)!;
-      // Try to get a meaningful display name
-      let displayName: string;
-      if (participant.full_name) {
-        displayName = participant.full_name;
-      } else if (participant.email) {
-        // Use email username part (before @) if no full_name
-        displayName = participant.email.split('@')[0] || participant.email;
-      } else if (participant.user_id) {
-        // Fallback: use user_id if we have it
-        displayName = participant.user_id.substring(0, 8) + '...';
-      } else {
-        displayName = 'Unknown';
-      }
-      const typeLabel = participant.type === 'former' ? ' (Former)' : '';
-      return `${displayName}${typeLabel}`;
+      return activityPersonName(participant);
     }
     // Fallback for legacy user_id
     if (field === 'paid_by') {
@@ -249,30 +261,16 @@ function formatSplitChanges(
     // Try participant map first
     if (participantMap && participantMap.has(id)) {
       const participant = participantMap.get(id)!;
-      // Try to get a meaningful display name
-      let displayName: string;
-      if (participant.full_name) {
-        displayName = participant.full_name;
-      } else if (participant.email) {
-        // Use email username part (before @) if no full_name
-        displayName = participant.email.split('@')[0] || participant.email;
-      } else if (participant.user_id) {
-        // Fallback: use user_id if we have it
-        displayName = participant.user_id.substring(0, 8) + '...';
-      } else {
-        displayName = 'Unknown';
-      }
-      const typeLabel = participant.type === 'former' ? ' (Former)' : '';
-      return `${displayName}${typeLabel}`;
+      return activityPersonName(participant);
     }
     // Fallback to email map (for legacy user_ids)
     if (emailMap) {
       const email = emailMap.get(id);
       if (email) {
-        return email.split('@')[0];
+        return emailLocalPart(email) || INVITED_MEMBER_FALLBACK;
       }
     }
-    return id.substring(0, 8) + '...';
+    return INVITED_MEMBER_FALLBACK;
   };
   
   if (addedUsers.length > 0) {
@@ -307,9 +305,7 @@ function getUserName(
   if (participantMap) {
     for (const p of participantMap.values()) {
       if (p.user_id === userId) {
-        if (p.full_name) return p.full_name;
-        if (p.email) return p.email.split('@')[0];
-        break;
+        return activityPersonName(p);
       }
     }
   }
@@ -317,7 +313,7 @@ function getUserName(
   if (emailMap) {
     const email = emailMap.get(userId);
     if (email) {
-      return email.split('@')[0];
+      return emailLocalPart(email) || INVITED_MEMBER_FALLBACK;
     }
   }
   return 'User';
@@ -329,11 +325,9 @@ function getParticipantDisplayName(
 ): string {
   if (participantMap && participantMap.has(participantId)) {
     const p = participantMap.get(participantId)!;
-    if (p.full_name) return p.full_name;
-    if (p.email) return p.email.split('@')[0];
-    if (p.user_id) return p.user_id.substring(0, 8) + '...';
+    return activityPersonName(p);
   }
-  return participantId.substring(0, 8) + '...';
+  return INVITED_MEMBER_FALLBACK;
 }
 
 function generateTransactionCreatedDescription(

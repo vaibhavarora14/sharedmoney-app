@@ -47,6 +47,9 @@ function components(preferences = {}, theme = { colors: {} }, dimensions = { wid
     ...load(path.join(__dirname, "BalancesSection.tsx")),
   };
 }
+function realize(node) {
+  return node && typeof node.type === "function" ? node.type(node.props) : node;
+}
 function nodes(tree) {
   if (!tree || typeof tree !== "object") return [];
   return [tree, ...React.Children.toArray(tree.props?.children).flatMap(nodes)];
@@ -350,7 +353,7 @@ test("one active member + person without account shows two-line settle row", () 
   const line1 = nodes(tree).find(n => n.props?.testID === "settlement-row-line1");
   assert.match(text(line1), /Sheeba owes you/);
   assert.doesNotMatch(text(line1), /Not on SharedMoney|·/);
-  const caption = nodes(tree).find(n => n.props?.testID === "settlement-row-presence");
+  const caption = realize(nodes(tree).find(n => n.props?.testID === "settlement-row-presence"));
   assert.equal(text(caption), "Not on SharedMoney");
   assert.equal(caption.props.style.fontSize, 13);
   const amountNode = nodes(tree).find(n => n.props?.testID === "settlement-row-amount");
@@ -396,7 +399,7 @@ test("no-account settle row resolves typed name from participants when balance f
   const nameNode = nodes(tree).find(n => n.props?.testID === "settlement-row-name");
   assert.equal(text(nameNode), "Sheeba");
   assert.doesNotMatch(text(tree), /sheeba@example\.com|\+919876543210/);
-  assert.equal(text(nodes(tree).find(n => n.props?.testID === "settlement-row-presence")), "Not on SharedMoney");
+  assert.equal(text(realize(nodes(tree).find(n => n.props?.testID === "settlement-row-presence"))), "Not on SharedMoney");
 });
 
 test("pending-invite settle row shows Invited caption on line 2", () => {
@@ -420,7 +423,7 @@ test("pending-invite settle row shows Invited caption on line 2", () => {
     },
   );
   assert.match(text(nodes(tree).find(n => n.props?.testID === "settlement-row-line1")), /Riya owes you/);
-  assert.equal(text(nodes(tree).find(n => n.props?.testID === "settlement-row-presence")), "Invited");
+  assert.equal(text(realize(nodes(tree).find(n => n.props?.testID === "settlement-row-presence"))), "Invited");
 });
 
 test("solo count with non-zero balance still shows settle chrome", () => {

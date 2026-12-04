@@ -101,7 +101,7 @@ import {
   splitDraftFromExpense,
   type SplitBillDraft,
 } from "./SplitBillScreen";
-import { emailLocalPart } from "../utils/memberDisplayName";
+import { resolveParticipantNameString } from "../utils/memberDisplayName";
 
 interface TransactionFormScreenProps {
   transaction?: Transaction | null;
@@ -1508,9 +1508,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   >
                     {availableParticipants.map((p) => {
                       const isSelected = paidBy === p.id;
-                      const displayName = p.user_id && p.user_id === user?.id
-                        ? "You"
-                        : (p.full_name || emailLocalPart(p.email) || p.email || "Unknown");
+                      const displayName = resolveParticipantNameString({
+                        currentUserId: user?.id,
+                        participantId: p.id,
+                        userId: p.user_id,
+                        row: p,
+                        participants: [p],
+                      });
                       const isFormer = p.type === "former";
                       return (
                         <Chip
@@ -1536,7 +1540,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                           testID={`paid-by-chip-${p.email || p.id}`}
                         >
                           {displayName}
-                          {isFormer && " (Former)"}
                         </Chip>
                       );
                     })}
@@ -1550,8 +1553,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     contentStyle={{ justifyContent: "flex-start" }}
                     disabled={loading}
                   >
-                    {paidByParticipant 
-                      ? `${paidByParticipant.full_name || emailLocalPart(paidByParticipant.email) || paidByParticipant.email || "Unknown"}${paidByParticipant.type === 'former' ? " (Former)" : ""}`
+                    {paidByParticipant
+                      ? resolveParticipantNameString({
+                        currentUserId: user?.id,
+                        participantId: paidByParticipant.id,
+                        userId: paidByParticipant.user_id,
+                        row: paidByParticipant,
+                        participants: [paidByParticipant],
+                      })
                       : "Select who paid"}
                   </Button>
                 )}
@@ -1770,7 +1779,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               style={styles.pickerList}
               renderItem={({ item }) => {
                 const isSelected = paidBy === item.id;
-                const displayName = item.full_name || emailLocalPart(item.email) || item.email || "Unknown";
+                const displayName = resolveParticipantNameString({
+                  currentUserId: user?.id,
+                  participantId: item.id,
+                  userId: item.user_id,
+                  row: item,
+                  participants: [item],
+                });
                 return (
                   <TouchableOpacity
                     style={[
@@ -1785,7 +1800,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   >
                     <Text variant="bodyLarge">
                       {displayName}
-                      {item.type === 'former' && " (Former)"}
                     </Text>
                     {isSelected && (
                       <IconButton icon="check" size={20} iconColor={theme.colors.primary} accessible={false} importantForAccessibility="no" />

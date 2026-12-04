@@ -53,12 +53,18 @@ Deno.test("equal split detail names people once and keeps your line secondary", 
   assertEquals(detail.yourLine, "You borrowed ₹1,200");
   assertEquals(detail.paidBy, null);
   assertEquals(detail.payerPeople, [
-    { name: "Rahul", amountText: "₹4,800", isViewer: false },
+    { name: "Rahul", amountText: "₹4,800", isViewer: false, hint: null },
   ]);
   assertEquals(detail.split, {
     mode: "equal",
     line: "Split equally · ₹1,200 each",
     names: ["You", "Dev", "Rahul", "Meera"],
+    people: [
+      { name: "You", amountText: "₹1,200", isViewer: true, hint: null },
+      { name: "Dev", amountText: "₹1,200", isViewer: false, hint: null },
+      { name: "Rahul", amountText: "₹1,200", isViewer: false, hint: null },
+      { name: "Meera", amountText: "₹1,200", isViewer: false, hint: null },
+    ],
   });
   assertEquals(detail.rateLine, null);
   assertEquals(detail.historySummary, "Added by Rahul · 11 Nov, 3:44 PM");
@@ -105,8 +111,8 @@ Deno.test("two payers each get a paid-by row with their amount", () => {
   });
   assertEquals(detail.paidBy, null);
   assertEquals(detail.payerPeople, [
-    { name: "Rahul", amountText: "₹3,000", isViewer: false },
-    { name: "Meera", amountText: "₹1,800", isViewer: false },
+    { name: "Rahul", amountText: "₹3,000", isViewer: false, hint: null },
+    { name: "Meera", amountText: "₹1,800", isViewer: false, hint: null },
   ]);
   assertEquals(detail.yourLine, "You borrowed ₹1,200");
 });
@@ -202,4 +208,70 @@ Deno.test("expense detail prefers live feed receipts over the frozen snapshot", 
   assertEquals(resolved.receipts?.length, 1);
   assertEquals(resolved.receipts?.[0].id, "abcdef12-3456-7890-abcd-ef1234567890");
   assertEquals(resolveExpenseDetailTransaction(snapshot, []).receipts, []);
+});
+
+Deno.test("equal split shows a pending invitee's name, not Unknown (#622)", () => {
+  const invitee: Participant = {
+    id: "p-amit",
+    group_id: "g",
+    user_id: null,
+    type: "invited",
+    full_name: "Amit",
+    email: "amit@example.com",
+  };
+  const detail = buildExpenseDetailModel({
+    transaction: expense({
+      id: 622,
+      amount: 2162,
+      description: "Kalsang Dinner",
+      paid_by_participant_id: "p-me",
+      paid_by: viewer,
+      user_id: viewer,
+      splits: [
+        { participant_id: "p-me", user_id: viewer, amount: 1081 },
+        { participant_id: "p-amit", user_id: null, amount: 1081 },
+      ],
+    }),
+    viewerUserId: viewer,
+    viewerParticipantId: "p-me",
+    participants: [participants[0], invitee],
+    now,
+  });
+  assertEquals(detail.split, {
+    mode: "equal",
+    line: "Split equally · ₹1,081 each",
+    names: ["You", "Amit"],
+    people: [
+      { name: "You", amountText: "₹1,081", isViewer: true, hint: null },
+      { name: "Amit", amountText: "₹1,081", isViewer: false, hint: "Invited" },
+    ],
+  });
+});
+
+Deno.test("equal split uses split-row name when the invitee is missing from the roster (#622)", () => {
+  const detail = buildExpenseDetailModel({
+    transaction: expense({
+      amount: 2162,
+      description: "Kalsang Dinner",
+      paid_by_participant_id: "p-me",
+      paid_by: viewer,
+      splits: [
+        { participant_id: "p-me", user_id: viewer, amount: 1081, full_name: "You" },
+        {
+          participant_id: "p-amit",
+          user_id: null,
+          amount: 1081,
+          full_name: "Amit",
+          email: "amit@example.com",
+        },
+      ],
+    }),
+    viewerUserId: viewer,
+    viewerParticipantId: "p-me",
+    participants: [participants[0]],
+    members: [],
+    now,
+  });
+  if (detail.split.mode !== "equal") throw new Error("expected equal split");
+  assertEquals(detail.split.names, ["You", "Amit"]);
 });

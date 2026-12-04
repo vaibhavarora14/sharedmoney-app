@@ -93,7 +93,8 @@ function loadSettlementFormScreen(theme = { colors: { primary: "#1F5EFF", primar
       }
       if (id.startsWith(".")) {
         const resolved = path.resolve(path.dirname(filename), id);
-        return load(existsSync(resolved) ? resolved : `${resolved}.ts`);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
+        return load(hit || `${resolved}.ts`);
       }
       return require(id);
     };
