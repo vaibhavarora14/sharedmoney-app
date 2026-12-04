@@ -9,7 +9,8 @@ name: Cloudflare Web
 # and this workflow still succeeds, so it must not be added as a required check
 # on the preview/production job names. Public build values:
 # EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY, EXPO_PUBLIC_API_URL,
-# VITE_POSTHOG_KEY, VITE_POSTHOG_HOST.
+# EXPO_PUBLIC_TURNSTILE_SITE_KEY, VITE_POSTHOG_KEY, VITE_POSTHOG_HOST.
+# An unset EXPO_PUBLIC_TURNSTILE_SITE_KEY is harmless: canStartGuestSession hides the button.
 
 on:
   pull_request:
@@ -41,6 +42,7 @@ env:
   EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
   EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
   EXPO_PUBLIC_API_URL: ${{ secrets.EXPO_PUBLIC_API_URL }}
+  EXPO_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.EXPO_PUBLIC_TURNSTILE_SITE_KEY }}
   VITE_POSTHOG_KEY: ${{ secrets.VITE_POSTHOG_KEY }}
   VITE_POSTHOG_HOST: ${{ secrets.VITE_POSTHOG_HOST }}
 
