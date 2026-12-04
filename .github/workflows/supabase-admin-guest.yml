@@ -74,16 +74,21 @@ jobs:
           http_code() { printf '%s' "$1" | tail -c 3; }
 
           # Quiet curl: no -v, body to a file, status on stdout.
+          # --json sets Content-Type and Accept to application/json (curl 7.82+).
           api() {
             local method="$1" url="$2" body_file="$3" out="$4"
+            set +x
+            set +o xtrace
             local args=(-sS --connect-timeout 10 --max-time 30
-              -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}"
-              -H "Content-Type: application/json"
-              -X "$method" -o "$out" -w '%{http_code}')
+              --request "$method"
+              --url "$url"
+              --header "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}"
+              --output "$out"
+              --write-out '%{http_code}')
             if [ -n "$body_file" ]; then
-              curl "${args[@]}" --data-binary @"$body_file" "$url"
+              curl "${args[@]}" --json @"$body_file"
             else
-              curl "${args[@]}" "$url"
+              curl "${args[@]}" --header "Accept: application/json"
             fi
           }
 
@@ -130,8 +135,8 @@ jobs:
             echo "rollback: anonymous sign-ins off"
             jq -nc '{external_anonymous_users_enabled:false}' > "$TMP/auth-patch.json"
             code="$(api PATCH "$AUTH_URL" "$TMP/auth-patch.json" "$TMP/auth-after.json")"
+            echo "rollback auth PATCH HTTP $code"
             if [ "$code" != "200" ]; then
-              echo "rollback auth PATCH HTTP $code"
               exit 1
             fi
             pick_auth "$TMP/auth-after.json" | jq -r '
@@ -168,6 +173,12 @@ jobs:
           echo "edge secrets set"
 
           # (b) Auth: save the three fields, then PATCH only those three.
+          # Exact v1 names (GET/PATCH /v1/projects/{ref}/config/auth):
+          #   external_anonymous_users_enabled  (anonymous sign-ins)
+          #   security_manual_linking_enabled   (manual linking)
+          #   rate_limit_anonymous_users        (anonymous rate limit)
+          # https://supabase.com/docs/reference/api/v1-update-auth-service-config
+          echo "project_ref=${PROJECT_REF}"
           code="$(api GET "$AUTH_URL" "" "$TMP/auth-before-raw.json")"
           if [ "$code" != "200" ]; then
             echo "auth GET HTTP $code"
@@ -175,7 +186,9 @@ jobs:
           fi
           pick_auth "$TMP/auth-before-raw.json" > "$TMP/auth-before.json"
 
-          # (c) start_enabled before-value, then flip true.
+          # (c) Save start_enabled before-value for the rollback artifact.
+          # Flip it true only after Auth readback matches, so a failed PATCH
+          # cannot leave guests half-on. If Auth still mismatches, force false.
           code="$(json_query "select start_enabled from public.guest_runtime_config where singleton;")"
           if [ "$code" != "200" ] && [ "$code" != "201" ]; then
             echo "start_enabled SELECT HTTP $code"
@@ -186,14 +199,66 @@ jobs:
           jq -n --slurpfile auth "$TMP/auth-before.json" --argjson se "${se_before:-null}" \
             '{auth_before:$auth[0], start_enabled_before:$se}' > rollback.json
 
-          jq -nc '{
-            external_anonymous_users_enabled: true,
-            security_manual_linking_enabled: true,
-            rate_limit_anonymous_users: 300
-          }' > "$TMP/auth-patch.json"
+          # Literal JSON so types cannot become strings.
+          printf '%s\n' '{"external_anonymous_users_enabled":true,"security_manual_linking_enabled":true,"rate_limit_anonymous_users":300}' > "$TMP/auth-patch.json"
+          jq -e '
+            type=="object" and
+            (.external_anonymous_users_enabled|type)=="boolean" and
+            (.security_manual_linking_enabled|type)=="boolean" and
+            (.rate_limit_anonymous_users|type)=="number" and
+            .external_anonymous_users_enabled==true and
+            .security_manual_linking_enabled==true and
+            .rate_limit_anonymous_users==300
+          ' "$TMP/auth-patch.json" >/dev/null
+
           code="$(api PATCH "$AUTH_URL" "$TMP/auth-patch.json" "$TMP/auth-after.json")"
+          echo "auth PATCH HTTP $code"
           if [ "$code" != "200" ]; then
-            echo "auth PATCH HTTP $code"
+            echo "rollback: start_enabled=false"
+            json_query "update public.guest_runtime_config set start_enabled = false where singleton; select start_enabled from public.guest_runtime_config where singleton;" >/dev/null || true
+            se="$(start_enabled_from_sql "$TMP/sql.json")"
+            echo "start_enabled=${se}"
+            exit 1
+          fi
+
+          # Read back only booleans/numbers. A mismatch fails the job.
+          auth_ok=0
+          for attempt in 1 2 3 4 5; do
+            code="$(api GET "$AUTH_URL" "" "$TMP/auth-readback.json")"
+            if [ "$code" != "200" ]; then
+              echo "auth readback GET HTTP $code"
+              echo "rollback: start_enabled=false"
+              json_query "update public.guest_runtime_config set start_enabled = false where singleton; select start_enabled from public.guest_runtime_config where singleton;" >/dev/null || true
+              se="$(start_enabled_from_sql "$TMP/sql.json")"
+              echo "start_enabled=${se}"
+              exit 1
+            fi
+            pick_auth "$TMP/auth-readback.json" | jq -r '
+              "external_anonymous_users_enabled=\(.external_anonymous_users_enabled)",
+              "security_manual_linking_enabled=\(.security_manual_linking_enabled)",
+              "rate_limit_anonymous_users=\(.rate_limit_anonymous_users)"
+            '
+            if jq -e '
+              .external_anonymous_users_enabled==true and
+              .security_manual_linking_enabled==true and
+              .rate_limit_anonymous_users==300
+            ' "$TMP/auth-readback.json" >/dev/null; then
+              auth_ok=1
+              break
+            fi
+            echo "auth readback mismatch, retry ${attempt}"
+            sleep 5
+          done
+          if [ "$auth_ok" != "1" ]; then
+            echo "auth readback mismatch"
+            echo "rollback: start_enabled=false"
+            code="$(json_query "update public.guest_runtime_config set start_enabled = false where singleton; select start_enabled from public.guest_runtime_config where singleton;")"
+            if [ "$code" != "200" ] && [ "$code" != "201" ]; then
+              echo "rollback SQL HTTP $code"
+              exit 1
+            fi
+            se="$(start_enabled_from_sql "$TMP/sql.json")"
+            echo "start_enabled=${se}"
             exit 1
           fi
 
@@ -202,25 +267,18 @@ jobs:
             echo "start_enabled UPDATE HTTP $code"
             exit 1
           fi
-
-          # Read back only booleans/numbers for the scoped fields.
-          code="$(api GET "$AUTH_URL" "" "$TMP/auth-readback.json")"
-          if [ "$code" != "200" ]; then
-            echo "auth readback GET HTTP $code"
-            exit 1
-          fi
-          pick_auth "$TMP/auth-readback.json" | jq -r '
-            "external_anonymous_users_enabled=\(.external_anonymous_users_enabled)",
-            "security_manual_linking_enabled=\(.security_manual_linking_enabled)",
-            "rate_limit_anonymous_users=\(.rate_limit_anonymous_users)"
-          '
           se_after="$(start_enabled_from_sql "$TMP/sql.json")"
           echo "start_enabled=${se_after}"
+          if [ "$se_after" != "true" ]; then
+            echo "start_enabled readback mismatch"
+            json_query "update public.guest_runtime_config set start_enabled = false where singleton; select start_enabled from public.guest_runtime_config where singleton;" >/dev/null || true
+            exit 1
+          fi
 
       - name: Upload rollback artifact
-        if: ${{ inputs.rollback == false }}
+        if: ${{ inputs.rollback == false && !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: guest-524-rollback
           path: rollback.json
-          if-no-files-found: error
+          if-no-files-found: ignore
