@@ -12,9 +12,10 @@ import { getDefaultCurrency } from "../utils/currency";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import { formatBreakdown } from "../utils/currencyMerge";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
-import { resolveParticipantNameString } from "../utils/memberDisplayName";
+import { resolveParticipantDisplayName, resolveParticipantNameString } from "../utils/memberDisplayName";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
+import { PresenceCaption } from "./PresenceCaption";
 import { styles } from "./BalancesSection.styles";
 
 interface BalancesSectionProps {
@@ -118,6 +119,22 @@ export const BalancesSection: React.FC<BalancesSectionProps> = ({
       participants,
       members: groupMembers,
     });
+  };
+
+  /** "Invited" for pending invitees; null for everyone else. */
+  const getPresenceCaption = (balance: Balance): string | null => {
+    const participant = participants.find(
+      (p: Participant) =>
+        p.id === balance.participant_id ||
+        (p.user_id && p.user_id === balance.user_id),
+    );
+    if (!participant) return null;
+    return resolveParticipantDisplayName({
+      participantId: balance.participant_id,
+      userId: balance.user_id,
+      row: participant,
+      participants,
+    }).hint;
   };
 
   const getUserAvatar = (balance: Balance): string | null => {
@@ -280,9 +297,18 @@ export const BalancesSection: React.FC<BalancesSectionProps> = ({
                 size={36}
               />
               <View style={styles.balanceLeft}>
-                <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
+                <Text
+                  variant="bodyLarge"
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={{ color: theme.colors.onSurface }}
+                >
                   {name}
                 </Text>
+                <PresenceCaption
+                  caption={getPresenceCaption(balance)}
+                  testID="balance-row-presence"
+                />
                 <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 2 }}>
                   {subline}
                 </Text>

@@ -24,7 +24,8 @@ import {
   sanitizeAmountInput,
   sumSelectedAmounts,
 } from "../utils/splits";
-import { resolveParticipantNameString } from "../utils/memberDisplayName";
+import { resolveParticipantDisplayName, resolveParticipantNameString } from "../utils/memberDisplayName";
+import { PresenceCaption } from "./PresenceCaption";
 
 export type SplitMode = "equal" | "unequal" | "shares";
 
@@ -80,6 +81,16 @@ function displayName(participant: Participant): string {
     row: participant,
     participants: [participant],
   });
+}
+
+/** "Invited" for pending invitees, null otherwise (and never for the viewer). */
+function invitedCaption(participant: Participant): string | null {
+  return resolveParticipantDisplayName({
+    participantId: participant.id,
+    userId: participant.user_id,
+    row: participant,
+    participants: [participant],
+  }).hint;
 }
 
 function isYouPerson(participantId: string, youIds: string[], requiredIds: string[]): boolean {
@@ -297,9 +308,10 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
           // Locked You stays selected, not greyed-out. Drop the check so it
           // reads as a plain locked chip; press is a no-op while included.
           const showCheck = selected && !disabled && !isRequired;
+          const caption = invitedCaption(participant);
           return (
+            <View key={participant.id} style={styles.chipItem}>
             <Chip
-              key={participant.id}
               selected={selected}
               onPress={() => {
                 if (isRequired) return;
@@ -318,6 +330,8 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
               {label}
               {!isRequired && isFormer ? " (Former)" : ""}
             </Chip>
+            <PresenceCaption caption={caption} testID={`split-chip-presence-${participant.id}`} />
+            </View>
           );
         })}
       </View>
@@ -368,6 +382,10 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                     {name}
                     {participant.type === "former" ? " (Former)" : ""}
                   </Text>
+                  <PresenceCaption
+                    caption={invitedCaption(participant)}
+                    testID={`split-row-presence-${participant.id}`}
+                  />
                   {isExcluded ? (
                     <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
                       Not included
@@ -559,8 +577,13 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 8,
   },
-  wrapChip: {
+  chipItem: {
+    maxWidth: "100%",
+    alignItems: "flex-start",
     marginBottom: 4,
+  },
+  wrapChip: {
+    maxWidth: "100%",
   },
   formerChip: {
     opacity: 0.7,
