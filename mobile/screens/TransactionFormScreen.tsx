@@ -59,6 +59,8 @@ import {
 } from "../utils/currency";
 import { convertAmount, resolveRate } from "../utils/currencyMerge";
 import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
+import type { ExpenseValidationErrorCode } from "../utils/expenseFailureAnalytics";
+import { reportExpenseSaveValidationFailure } from "../utils/expenseSaveFailedEvent";
 import {
   intersectSplitAmongWithAvailable,
   newExpenseSplitFromGroupDefault,
@@ -166,7 +168,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const effectiveDefaultCurrency = defaultCurrency || getDefaultCurrency();
   const queryClient = useQueryClient();
   const theme = useTheme();
-  const { user } = useAuth();
+  const { session, user } = useAuth();
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
   const amountInputRef = useRef<TextInputInstance>(null);
@@ -771,8 +773,12 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       .every((split) => split.amount > 0)
   );
 
-  const validateForm = (): boolean => {
-    let isValid = true;
+  /** Shows inline errors; returns the first invalid field's code, or null. */
+  const validateForm = (): ExpenseValidationErrorCode | null => {
+    let firstInvalid: ExpenseValidationErrorCode | null = null;
+    const invalid = (code: ExpenseValidationErrorCode) => {
+      firstInvalid ??= code;
+    };
     setDescriptionError("");
     setAmountError("");
     setDateError("");
@@ -781,45 +787,45 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
     if (!description.trim()) {
       setDescriptionError("Please enter a description");
-      isValid = false;
+      invalid("DESCRIPTION_INVALID");
     }
 
     if (!amount.trim()) {
       setAmountError("Please enter an amount");
-      isValid = false;
+      invalid("AMOUNT_INVALID");
     } else {
       const amountRegex = /^\d+(\.\d{1,2})?$/;
       if (!amountRegex.test(amount.trim())) {
         setAmountError("Please enter a valid amount (e.g., 10.50)");
-        isValid = false;
+        invalid("AMOUNT_INVALID");
       } else {
         const amountValue = parseFloat(amount);
         if (isNaN(amountValue) || !isFinite(amountValue) || amountValue <= 0) {
           setAmountError("Please enter a valid amount greater than 0");
-          isValid = false;
+          invalid("AMOUNT_INVALID");
         }
       }
     }
 
     if (!date.trim()) {
       setDateError("Please enter a date");
-      isValid = false;
+      invalid("DATE_INVALID");
     }
 
     if (isGroupExpense) {
       if (payerMode === "single") {
         if (!paidBy) {
           setPaidByError("Please select who paid for this expense");
-          isValid = false;
+          invalid("PAYERS_INVALID");
         }
       } else if (paidAmong.length === 0) {
         setPaidByError("Please select at least one person who paid");
-        isValid = false;
+        invalid("PAYERS_INVALID");
       } else if (payerSplitMode === "unequal") {
         const customPayers = splitsFromAmountMap(payerAmounts, paidAmong);
         if (!customPayers) {
           setPaidByError("Enter an amount greater than 0 for each payer");
-          isValid = false;
+          invalid("PAYERS_INVALID");
         } else {
           const leftover = remainingSplitAmount(
             parseFloat(amount),
@@ -827,7 +833,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           );
           if (Math.abs(leftover) > 0.01) {
             setPaidByError("Payer amounts must add up to the expense total");
-            isValid = false;
+            invalid("PAYERS_INVALID");
           }
         }
       } else if (payerSplitMode === "equal" && parsedTotalAmount) {
@@ -835,24 +841,24 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           .every((row) => row.amount > 0);
         if (!ready) {
           setPaidByError("Each payer's amount must round to more than 0");
-          isValid = false;
+          invalid("PAYERS_INVALID");
         }
       } else if (payerSplitMode === "shares" && parsedTotalAmount) {
         const ready = calculateShareSplits(parsedTotalAmount, paidAmong, payerShares)
           .every((row) => row.amount > 0);
         if (!ready) {
           setPaidByError("Each payer's share must round to an amount greater than 0");
-          isValid = false;
+          invalid("PAYERS_INVALID");
         }
       }
       if (effectiveSplitIds.length === 0) {
         setSplitAmongError("Please select at least one person to split the expense among");
-        isValid = false;
+        invalid("SPLITS_INVALID");
       } else if (splitMode === "unequal") {
         const customSplits = splitsFromAmountMap(splitAmounts, effectiveSplitIds);
         if (!customSplits) {
           setSplitAmongError("Enter an amount greater than 0 for each person");
-          isValid = false;
+          invalid("SPLITS_INVALID");
         } else {
           const leftover = remainingSplitAmount(
             parseFloat(amount),
@@ -860,23 +866,31 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           );
           if (Math.abs(leftover) > 0.01) {
             setSplitAmongError("Split amounts must add up to the expense total");
-            isValid = false;
+            invalid("SPLITS_INVALID");
           }
         }
       } else if (splitMode === "equal" && !equalSplitsReady) {
         setSplitAmongError("Each person's split must round to an amount greater than 0. Increase the amount or select fewer people.");
-        isValid = false;
+        invalid("SPLITS_INVALID");
       } else if (splitMode === "shares" && !sharesReady) {
         setSplitAmongError("Each person's share must round to an amount greater than 0");
-        isValid = false;
+        invalid("SPLITS_INVALID");
       }
     }
 
-    return isValid;
+    return firstInvalid;
   };
 
   const handleSave = async () => {
-    if (!validateForm()) return;
+    const invalidField = validateForm();
+    if (invalidField) {
+      reportExpenseSaveValidationFailure({
+        user: session ? user : null,
+        operation: transaction ? "edit" : "create",
+        errorCode: invalidField,
+      });
+      return;
+    }
 
     const amountValue = parseFloat(amount);
     setLoading(true);
@@ -894,6 +908,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         payers: isGroupExpense ? customPayersForSave() : undefined,
         split_among_participant_ids: isGroupExpense ? effectiveSplitIds : undefined,
         splits: customSplitsForSave(),
+        ...(isGroupExpense ? { analytics: { split_type: splitMode } } : {}),
       });
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? effectiveGroupId;
@@ -909,6 +924,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       }
       onDismiss();
     } catch (error) {
+      // The mutation reports save errors. This alert also handles receipt sync.
       Alert.alert("Error", getUserFriendlyErrorMessage(error));
     } finally {
       setLoading(false);
