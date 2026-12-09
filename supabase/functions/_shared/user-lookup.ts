@@ -69,3 +69,43 @@ export async function findUserIdByPhone(phone: string): Promise<string | null> {
 
   return (data as { id: string } | null)?.id ?? null;
 }
+
+/**
+ * Returns true if either user has blocked the other. Needs service role
+ * because user_blocks RLS lets each side see only the rows they authored.
+ */
+export async function isMutuallyBlocked(
+  viewerUserId: string,
+  targetUserId: string,
+): Promise<boolean> {
+  if (!SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
+  }
+  if (viewerUserId === targetUserId) return false;
+
+  const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { data, error } = await adminClient
+    .from('user_blocks')
+    .select('blocker_id')
+    .or(
+      `and(blocker_id.eq.${viewerUserId},blocked_user_id.eq.${targetUserId}),` +
+        `and(blocker_id.eq.${targetUserId},blocked_user_id.eq.${viewerUserId})`,
+    )
+    .limit(1);
+
+  if (error) {
+    log.error('Failed to look up user_blocks', 'user-lookup', {
+      error: error.message,
+    });
+    throw new Error(`Failed to look up user_blocks: ${error.message}`);
+  }
+
+  return (data?.length ?? 0) > 0;
+}

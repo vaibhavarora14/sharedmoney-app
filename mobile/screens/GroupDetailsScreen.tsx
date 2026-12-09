@@ -78,7 +78,17 @@ import {
   useInviteParticipant,
   useParticipants,
   useRemoveParticipant,
+  useUpdateParticipantContact,
 } from "../hooks/useParticipants";
+import { EditContactSheet, type EditContactPayload } from "../components/EditContactSheet";
+import {
+  CONNECT_MERGE_MESSAGE,
+  CONNECT_SUCCESS_MESSAGE,
+  CONNECT_SUCCESS_TITLE,
+  resolveConnectErrorCopy,
+  type ConnectAttemptContext,
+  type ConnectResultCopy,
+} from "../utils/connectErrorCopy";
 import {
   useCreateSettlement,
   useDeleteSettlement,
@@ -763,10 +773,15 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     refetchParticipants();
     refetchInvites();
   });
+  const updateParticipantContact = useUpdateParticipantContact(() => {
+    refetchParticipants();
+  });
   const removeParticipant = useRemoveParticipant(() => {
     refetchGroup();
     refetchParticipants();
   });
+  const [editContactParticipant, setEditContactParticipant] = useState<Participant | null>(null);
+  const [editContactError, setEditContactError] = useState<string | null>(null);
   const cancelInvite = useCancelInvitation(refetchInvites);
   const createSettlement = useCreateSettlement(refetchAll);
   const updateSettlement = useUpdateSettlement(refetchAll);
@@ -2111,6 +2126,88 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
   };
 
+  /**
+   * Shows a result (title / message / optional follow-up action) using the
+   * same dialog on web and `Alert.alert` on native. The web app already has a
+   * `confirmDialog` state for cancel-invite; we reuse that so Connect feedback
+   * is visible on web too (acceptance criterion in #646).
+   */
+  const presentConnectResult = useCallback(
+    (
+      copy: ConnectResultCopy,
+      actions: {
+        onEditContact?: () => void;
+        onInviteEmail?: () => void;
+      },
+    ) => {
+      const hasFollowUp =
+        copy.nextStep.kind !== "dismiss" &&
+        copy.nextStep.kind !== "retry_signin" &&
+        ((copy.nextStep.kind === "edit_contact" && !!actions.onEditContact) ||
+          (copy.nextStep.kind === "invite_email" && !!actions.onInviteEmail));
+
+      const runFollowUp = () => {
+        if (copy.nextStep.kind === "edit_contact") actions.onEditContact?.();
+        else if (copy.nextStep.kind === "invite_email") actions.onInviteEmail?.();
+      };
+
+      if (Platform.OS === "web") {
+        setConfirmDialog({
+          visible: true,
+          title: copy.title,
+          message: copy.message,
+          confirmText: hasFollowUp ? copy.nextStep.label : "OK",
+          destructive: false,
+          onConfirm: () => {
+            setConfirmDialog(null);
+            if (hasFollowUp) runFollowUp();
+          },
+        });
+      } else {
+        const buttons = hasFollowUp
+          ? [
+              { text: "Cancel", style: "cancel" as const },
+              { text: copy.nextStep.label, onPress: runFollowUp },
+            ]
+          : [{ text: "OK", style: "default" as const }];
+        Alert.alert(copy.title, copy.message, buttons);
+      }
+    },
+    [],
+  );
+
+  const handleEditContactParticipant = useCallback((participant: Participant) => {
+    if (guest) {
+      requestGuestSignIn(guestSignInCopy("invite", participant.full_name || "them"));
+      return;
+    }
+    setEditContactError(null);
+    setEditContactParticipant(participant);
+  }, [guest]);
+
+  const handleEditContactSubmit = useCallback(
+    async (payload: EditContactPayload) => {
+      if (!editContactParticipant) return;
+      try {
+        await updateParticipantContact.mutate({
+          groupId: group.id,
+          participantId: editContactParticipant.id,
+          fullName: payload.fullName,
+          email: payload.email,
+          phone: payload.phone,
+          countryCode: payload.countryCode,
+        });
+        setEditContactError(null);
+        setEditContactParticipant(null);
+      } catch (error) {
+        setEditContactError(
+          getUserFriendlyErrorMessage(error),
+        );
+      }
+    },
+    [editContactParticipant, group.id, updateParticipantContact],
+  );
+
   const handleConnectParticipant = async (participant: Participant) => {
     if (guest) {
       requestGuestSignIn(guestSignInCopy("invite", participant.full_name || "them"));
@@ -2118,14 +2215,42 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
     try {
       setWorkingParticipantId(participant.id);
-      await connectParticipant.mutate({
+      const result = await connectParticipant.mutate({
         groupId: group.id,
         participantId: participant.id,
         email: participant.email,
+        phone: participant.phone,
       });
-      Alert.alert("Connected", "Their existing history is now connected to their account.");
+      const message = result?.already_connected
+        ? "This person is already connected to that account."
+        : result?.merged
+          ? CONNECT_MERGE_MESSAGE
+          : CONNECT_SUCCESS_MESSAGE;
+      presentConnectResult(
+        {
+          title: CONNECT_SUCCESS_TITLE,
+          message,
+          nextStep: { kind: "dismiss", label: "OK" },
+          expected: true,
+        },
+        {},
+      );
     } catch (error) {
-      showErrorAlert(error, signOut, "Error");
+      const context: ConnectAttemptContext = {
+        attemptedEmail: !!participant.email,
+        attemptedPhone: !!participant.phone,
+        memberHasEmail: !!participant.email,
+        memberHasContact: !!(participant.email || participant.phone),
+      };
+      const copy = resolveConnectErrorCopy(error, context);
+      // Expected 4xx failures no longer flood Sentry (REACT-NATIVE-22).
+      if (!copy.expected) {
+        showErrorAlert(error, signOut, copy.title);
+      }
+      presentConnectResult(copy, {
+        onEditContact: () => handleEditContactParticipant(participant),
+        onInviteEmail: () => handleInviteParticipant(participant),
+      });
     } finally {
       setWorkingParticipantId(null);
     }
@@ -2577,6 +2702,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               onRemove={handleRemoveMember}
               onInvite={handleInviteParticipant}
               onConnect={handleConnectParticipant}
+              onEditContact={handleEditContactParticipant}
               onBlock={openParticipantBlock}
             />
             {participants.length > 0 &&
@@ -3022,6 +3148,19 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         onDismiss={dismissSafetyAction}
         onReport={handleReportContent}
         onBlock={handleBlockUser}
+      />
+
+      <EditContactSheet
+        visible={!!editContactParticipant}
+        participant={editContactParticipant}
+        onDismiss={() => {
+          if (updateParticipantContact.isLoading) return;
+          setEditContactParticipant(null);
+          setEditContactError(null);
+        }}
+        onSubmit={handleEditContactSubmit}
+        submitError={editContactError}
+        loading={updateParticipantContact.isLoading}
       />
 
       <BalanceBreakdownScreen

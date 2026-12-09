@@ -1,7 +1,7 @@
 import { APP_VERSION } from "../constants/version";
 import { triggerGlobalUpgrade } from "../contexts/UpgradeContext";
 import { supabase } from "../supabase";
-import { ApiErrorResponse } from "../types/api";
+import { ApiError, ApiErrorResponse } from "../types/api";
 import {
   handleUnauthorizedResponse,
   type UnauthorizedPolicy,
@@ -219,7 +219,10 @@ export async function fetchWithAuth(
     // Remove potentially sensitive information like stack traces, file paths, etc.
     const sanitizedMessage = sanitizeErrorMessage(rawErrorMessage);
 
-    throw new Error(sanitizedMessage);
+    throw new ApiError(sanitizedMessage, {
+      code: errorData?.code,
+      status: response.status,
+    });
   }
 
   return response;

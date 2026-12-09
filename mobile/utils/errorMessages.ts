@@ -1,3 +1,5 @@
+import { errorCode } from "../types/api";
+
 /**
  * Checks if an error indicates session expiration
  */
@@ -22,6 +24,15 @@ export function isSessionExpiredError(error: unknown): boolean {
 export function getUserFriendlyErrorMessage(error: unknown): string {
   if (!(error instanceof Error)) {
     return "An unexpected error occurred. Please try again.";
+  }
+
+  // When the server returned a stable machine code, the caller is expected to
+  // handle it with specific copy. Keep the server's own message instead of
+  // rewriting it to the generic "resource not found" / "invalid input" copy
+  // that hides the real reason (see #646).
+  const code = errorCode(error);
+  if (code && code !== "AUTH_ERROR" && code !== "UPGRADE_REQUIRED") {
+    return error.message;
   }
 
   const message = error.message.toLowerCase();

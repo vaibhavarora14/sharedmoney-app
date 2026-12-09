@@ -2,6 +2,7 @@ import {
   canRemovePerson,
   type ExistingPerson,
   filterAndSortExistingPeople,
+  memberRowActions,
   memberRowShowsMenu,
 } from "../mobile/utils/peoplePicker.ts";
 
@@ -127,5 +128,57 @@ Deno.test("does not offer removal for an invited person", () => {
 
   if (canRemove) {
     throw new Error("invited people should be cancelled through their invitation");
+  }
+});
+
+Deno.test("phone-only unlinked member gets Connect and Edit contact, not Invite", () => {
+  const actions = memberRowActions(
+    { type: "member", user_id: null, email: null, phone: "+919876543210" },
+    { canManageMembers: true, currentUserId: "me", canBlock: true },
+  );
+  if (actions.canInvite) {
+    throw new Error("Invite requires an email and must stay off for phone-only members");
+  }
+  if (!actions.canConnect) {
+    throw new Error("Connect must be available for phone-only members (#646)");
+  }
+  if (!actions.canEditContact) {
+    throw new Error("Edit contact must be available on unlinked members");
+  }
+});
+
+Deno.test("member with no contact at all still gets Edit contact and nothing else", () => {
+  const actions = memberRowActions(
+    { type: "member", user_id: null, email: null, phone: null },
+    { canManageMembers: true, currentUserId: "me", canBlock: true },
+  );
+  if (actions.canInvite || actions.canConnect) {
+    throw new Error("Connect/Invite need a contact first");
+  }
+  if (!actions.canEditContact) {
+    throw new Error("Edit contact lets the owner add the missing contact");
+  }
+});
+
+Deno.test("linked members cannot edit contact or be connected again", () => {
+  const actions = memberRowActions(
+    { type: "member", user_id: "u-anuj", email: "a@example.com" },
+    { canManageMembers: true, currentUserId: "me", canBlock: true },
+  );
+  if (actions.canInvite || actions.canConnect || actions.canEditContact) {
+    throw new Error("Linked members' contact lives on the account, not the group row");
+  }
+  if (!actions.canBlock) {
+    throw new Error("Block must remain available on linked members");
+  }
+});
+
+Deno.test("phone-only member now shows the overflow menu (#646 regression)", () => {
+  const visible = memberRowShowsMenu(
+    { type: "member", user_id: null, email: null, phone: "+919876543210" },
+    { canManageMembers: true, currentUserId: "me", canBlock: true },
+  );
+  if (!visible) {
+    throw new Error("expected the overflow menu to be visible for phone-only members");
   }
 });
