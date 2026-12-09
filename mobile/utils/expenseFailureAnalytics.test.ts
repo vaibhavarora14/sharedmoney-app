@@ -1,12 +1,11 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import {
   attachApiErrorMetadata,
-  buildExpenseFailureProperties,
-  classifyExpenseFailure,
+  buildExpenseSaveFailedProperties,
   createTransactionResponseError,
   parseApiErrorBody,
+  readTransactionResponseJson,
   resolveSafeErrorCode,
-  resolveTransactionSplitType,
 } from "./expenseFailureAnalytics.ts";
 
 Deno.test("parseApiErrorBody extracts safe API code and drops non-JSON noise", () => {
@@ -70,130 +69,114 @@ Deno.test("createTransactionResponseError preserves HTTP status and API error co
   assertEquals(err502.code, undefined);
 });
 
-Deno.test("classifyExpenseFailure maps 5xx, 4xx, network, timeout, auth, api_code, and unknown", () => {
-  const payer500 = attachApiErrorMetadata(new Error("Internal error"), {
-    status: 500,
-    code: "TRANSACTION_PAYER_ERROR",
-  });
-  assertEquals(classifyExpenseFailure(payer500), {
-    errorClass: "http_5xx",
-    errorCode: "TRANSACTION_PAYER_ERROR",
-    httpStatus: 500,
-  });
+const runtime = { appVersion: "2.78.0", platform: "ios" };
 
-  const validation400 = attachApiErrorMetadata(new Error("Invalid input"), {
-    status: 400,
-    code: "VALIDATION_ERROR",
-  });
-  assertEquals(classifyExpenseFailure(validation400), {
-    errorClass: "http_4xx",
-    errorCode: "VALIDATION_ERROR",
-    httpStatus: 400,
-  });
-
-  assertEquals(
-    classifyExpenseFailure(
-      new Error("Unable to connect. Check your internet connection and try again."),
-    ),
-    { errorClass: "network", errorCode: undefined },
-  );
-
-  assertEquals(
-    classifyExpenseFailure(
-      new Error("Request timed out. Check your connection and try again."),
-    ),
-    { errorClass: "timeout", errorCode: undefined },
-  );
-
-  assertEquals(classifyExpenseFailure(new Error("Not authenticated")), {
-    errorClass: "auth",
-    errorCode: undefined,
-  });
-
-  const upgradeErr = attachApiErrorMetadata(new Error("UPGRADE_REQUIRED"), {
-    code: "UPGRADE_REQUIRED",
-  });
-  assertEquals(classifyExpenseFailure(upgradeErr), {
-    errorClass: "api_code",
-    errorCode: "UPGRADE_REQUIRED",
-  });
-
-  assertEquals(classifyExpenseFailure(new Error("Something unexpected")), {
-    errorClass: "unknown",
-  });
+Deno.test("mutation failure step follows structured HTTP and database diagnostics", () => {
+  const cases = [
+    { status: 500, code: "TRANSACTION_PAYER_ERROR", step: "db" },
+    { status: 500, code: "TRANSACTION_SPLIT_ERROR", step: "db" },
+    { status: 409, code: "23505", step: "db" },
+    { status: 400, code: "23514", step: "db" },
+    { status: 400, code: "VALIDATION_ERROR", step: "edge_fn" },
+    { status: 403, code: "GUEST_EXPENSE_CAP", step: "edge_fn" },
+    { status: 401, code: undefined, step: "edge_fn" },
+    { status: 426, code: "UPGRADE_REQUIRED", step: "edge_fn" },
+    { status: 429, code: undefined, step: "edge_fn" },
+    { status: 500, code: "UNKNOWN_ERROR", step: "edge_fn" },
+    { status: 502, code: undefined, step: "edge_fn" },
+  ];
+  for (const { status, code, step } of cases) {
+    const error = attachApiErrorMetadata(new Error("Request failed"), { status, code });
+    const props = buildExpenseSaveFailedProperties({ operation: "create", error, runtime });
+    assertEquals(props.step, step);
+    assertEquals(props.error_code, code);
+    assertEquals(props.http_status, status);
+  }
 });
 
-Deno.test("resolveTransactionSplitType prefers explicit enum and infers from splits", () => {
-  assertEquals(
-    resolveTransactionSplitType({
-      type: "expense",
-      analytics: { split_type: "shares" },
-      splits: [{ amount: 30 }, { amount: 70 }],
-    }),
-    "shares",
-  );
-  assertEquals(
-    resolveTransactionSplitType({
-      type: "expense",
-      splits: [{ amount: 30 }, { amount: 70 }],
-    }),
-    "unequal",
-  );
-  assertEquals(
-    resolveTransactionSplitType({
-      type: "expense",
-      splits: [{ amount: 50 }, { amount: 50 }],
-    }),
-    "equal",
-  );
-  assertEquals(
-    resolveTransactionSplitType({
-      type: "expense",
-      split_among_participant_ids: ["p1", "p2"],
-    }),
-    "equal",
-  );
-  assertEquals(resolveTransactionSplitType({ type: "income" }), undefined);
+Deno.test("failures without an HTTP response use the request step and a stable fallback code", () => {
+  for (const error of [
+    new Error("Unable to connect. Check your internet connection and try again."),
+    new Error("Request timed out. Check your connection and try again."),
+    new Error("Not authenticated"),
+    { status: 600, code: "UNEXPECTED_PERSON_NAME" },
+    "Unexpected non-Error throw",
+  ]) {
+    assertEquals(buildExpenseSaveFailedProperties({ operation: "create", error, runtime }), {
+      operation: "create",
+      step: "request",
+      error_code: "REQUEST_FAILED",
+      app_version: "2.78.0",
+      platform: "ios",
+    });
+  }
 });
 
-Deno.test("buildExpenseFailureProperties never leaks PII, details, messages, or amounts", () => {
-  const err = attachApiErrorMetadata(
-    new Error(
-      "SQL insert failed for member@example.com amount=1234.56 group=Trip",
-    ),
+Deno.test("unreadable successful response reports parse failure and preserves display text", async () => {
+  const decodeError = new SyntaxError("Unexpected end of JSON input");
+  const response = {
+    status: 201,
+    json: () => Promise.reject(decodeError),
+  };
+  const error = await readTransactionResponseJson(response).catch((caught) => caught);
+  assertEquals(error instanceof Error && error.message, decodeError.message);
+  assertEquals(buildExpenseSaveFailedProperties({ operation: "create", error, runtime }), {
+    operation: "create",
+    step: "response_parse",
+    http_status: 201,
+    app_version: "2.78.0",
+    platform: "ios",
+  });
+
+  const transaction = { id: 1 };
+  assertEquals(
+    await readTransactionResponseJson({ status: 201, json: async () => transaction }),
+    transaction,
+  );
+});
+
+Deno.test("form validation reports the first invalid field code with no HTTP status", () => {
+  assertEquals(
+    buildExpenseSaveFailedProperties({
+      operation: "edit",
+      errorCode: "SPLITS_INVALID",
+      runtime: {
+        ...runtime,
+        updateId: "a64e1968-4369-11ef-aee8-0242ac120002",
+        isEmbeddedLaunch: false,
+        runtimeVersion: "2.78.0",
+      },
+    }),
     {
-      status: 500,
-      code: "TRANSACTION_PAYER_ERROR",
+      operation: "edit",
+      step: "validate",
+      error_code: "SPLITS_INVALID",
+      app_version: "2.78.0",
+      platform: "ios",
+      update_id: "a64e1968-4369-11ef-aee8-0242ac120002",
+      is_embedded_launch: false,
+      runtime_version: "2.78.0",
     },
   );
+});
 
-  const props = buildExpenseFailureProperties({
-    error: err,
-    input: {
-      type: "expense",
-      analytics: { split_type: "unequal" },
-      split_among_participant_ids: ["participant-uuid-1", "participant-uuid-2"],
+Deno.test("failure props exclude messages, details, IDs, values, and unrecognized codes", async () => {
+  const error = await createTransactionResponseError({
+    status: 500,
+    text: async () => JSON.stringify({
+      error: "Write failed for member@example.com",
+      code: "PRIVATE_NAME",
+      details: "description=Trip amount=1234.56 group_id=private",
+    }),
+  }, "Failed to update transaction");
+  assertEquals(
+    buildExpenseSaveFailedProperties({ operation: "edit", error, runtime }),
+    {
+      operation: "edit",
+      step: "edge_fn",
+      http_status: 500,
+      app_version: "2.78.0",
+      platform: "ios",
     },
-    appVersion: "2.77.0",
-    platform: "ios",
-    isGuest: false,
-  });
-
-  assertEquals(props, {
-    error_class: "http_5xx",
-    error_code: "TRANSACTION_PAYER_ERROR",
-    http_status: 500,
-    split_type: "unequal",
-    app_version: "2.77.0",
-    platform: "ios",
-  });
-
-  const serialized = JSON.stringify(props);
-  assertEquals(serialized.includes("example.com"), false);
-  assertEquals(serialized.includes("1234.56"), false);
-  assertEquals(serialized.includes("SQL"), false);
-  assertEquals(serialized.includes("participant-uuid"), false);
-  assertEquals("group_id" in props, false);
-  assertEquals("details" in props, false);
-  assertEquals("amount" in props, false);
+  );
 });

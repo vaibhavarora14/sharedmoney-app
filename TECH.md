@@ -212,11 +212,11 @@ supabase start
 
 ### Mobile analytics (PostHog)
 
-The Expo app (iOS, Android, and Expo web) uses `posthog-react-native`, gated on
+The Expo app (iOS, Android, and the Expo web `/app` export) uses `posthog-react-native`, gated on
 `EXPO_PUBLIC_POSTHOG_KEY` (host defaults to `https://us.i.posthog.com`). Point
-builds at the dedicated **SharedMoney Production** PostHog project (`563625`) —
-not Paisewise/Glass Money. First enablement requires a new store/dev-client
-binary (native Expo peer modules); see `mobile/EXPO_PUBLISH.md`.
+builds at the dedicated **SharedMoney Production** PostHog project (`563625`).
+First enablement requires a new store/dev-client binary with the Expo peer
+modules. See `mobile/EXPO_PUBLISH.md`.
 
 Canonical product event names for project `563625` (see
 `mobile/utils/posthogEvents.ts`):
@@ -227,8 +227,7 @@ Canonical product event names for project `563625` (see
 | `group_created` | User creates a group |
 | `group_joined` | User joins via invite link redeem (`join_method=invite_link`) or email invite accepted at signup (`join_method=email_invite`) |
 | `expense_created` | User creates an expense (**not** `expense_added`) |
-| `expense_create_failed` | Expense create mutation fails (non-PII `error_code`, `error_class`, `http_status`, `split_type`, `app_version`, `platform` only) |
-| `expense_edit_failed` | Expense edit mutation fails (non-PII `error_code`, `error_class`, `http_status`, `split_type`, `app_version`, `platform` only) |
+| `expense_save_failed` | Once when Save shows a form validation error or a create/edit mutation fails. Includes `operation`, `step`, `error_code` and/or `http_status`, `app_version`, `platform`, and optional Expo Updates runtime metadata. |
 | `settlement_recorded` | User records a settlement |
 | `invite_link_created` | Shareable group invite link is minted |
 | `invite_link_shared` | User shares/copies the invite link |

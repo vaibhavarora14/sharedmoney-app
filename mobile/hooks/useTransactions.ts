@@ -1,17 +1,15 @@
 import { useMemo } from "react";
-import { Platform } from "react-native";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { APP_VERSION } from "../constants/version";
 import { useAuth } from "../contexts/AuthContext";
 import { GroupWithMembers, Participant, Transaction } from "../types";
 import { fetchWithAuth } from "../utils/api";
 import { getDefaultCurrency } from "../utils/currency";
 import {
-  buildExpenseFailureProperties,
   createTransactionResponseError,
-  type ExpenseFailureInput,
+  readTransactionResponseJson,
 } from "../utils/expenseFailureAnalytics";
+import { reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
 import {
   normalizeGroupCurrency,
   resolveGroupDefaultCurrency,
@@ -28,7 +26,7 @@ import {
   isFirstExpenseInFeed,
   resolveInvitePromptGroupContext,
 } from "../utils/invitePromptEligibility";
-import { guestEventProps, isGuestUser } from "../utils/guestMode";
+import { guestEventProps } from "../utils/guestMode";
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import {
@@ -309,31 +307,6 @@ type UpdateTransactionInput = BaseTransactionInput & {
   analytics?: Record<string, string | number | boolean>;
 };
 
-function captureExpenseFailureEvent(args: {
-  user: ReturnType<typeof useAuth>["user"];
-  event:
-    | typeof ANALYTICS_EVENTS.EXPENSE_CREATE_FAILED
-    | typeof ANALYTICS_EVENTS.EXPENSE_EDIT_FAILED;
-  error: unknown;
-  input: ExpenseFailureInput;
-}): void {
-  try {
-    captureIdentifiedAnalyticsEvent(
-      args.user?.id,
-      args.event,
-      buildExpenseFailureProperties({
-        error: args.error,
-        input: args.input,
-        appVersion: APP_VERSION,
-        platform: Platform.OS,
-        isGuest: isGuestUser(args.user),
-      }),
-    );
-  } catch {
-    // Never allow telemetry errors to mask mutation errors or rollback.
-  }
-}
-
 // Mutation hooks
 export function useCreateTransaction(onSuccess?: () => void) {
   const queryClient = useQueryClient();
@@ -365,7 +338,9 @@ export function useCreateTransaction(onSuccess?: () => void) {
         );
       }
 
-      return response.status === 204 ? null : await response.json();
+      return response.status === 204
+        ? null
+        : await readTransactionResponseJson<Transaction>(response);
     },
     onMutate: async (variables) => {
       const groupId = variables.group_id;
@@ -441,7 +416,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
         optimisticId,
       };
     },
-    onError: (error, variables, context) => {
+    onError: (error, _variables, context) => {
       if (context?.groupId) {
         if (context.previous) {
           queryClient.setQueryData(
@@ -459,11 +434,12 @@ export function useCreateTransaction(onSuccess?: () => void) {
         );
       }
 
-      captureExpenseFailureEvent({
+      // React Query calls this once per failed mutation before mutateAsync
+      // rejects to the expense form, quick-settle debt, or recurring add.
+      reportExpenseSaveFailure({
         user,
-        event: ANALYTICS_EVENTS.EXPENSE_CREATE_FAILED,
+        operation: "create",
         error,
-        input: variables,
       });
     },
     onSuccess: (data, variables, context) => {
@@ -557,7 +533,9 @@ export function useUpdateTransaction(onSuccess?: () => void) {
         );
       }
 
-      return response.status === 204 ? null : await response.json();
+      return response.status === 204
+        ? null
+        : await readTransactionResponseJson<Transaction>(response);
     },
     onMutate: async (variables) => {
       const groupId = variables.group_id;
@@ -579,7 +557,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
 
       return { previous, groupId };
     },
-    onError: (error, variables, context) => {
+    onError: (error, _variables, context) => {
       if (context?.groupId && context.previous) {
         queryClient.setQueryData(
           queryKeys.transactionsFeed(context.groupId),
@@ -587,11 +565,10 @@ export function useUpdateTransaction(onSuccess?: () => void) {
         );
       }
 
-      captureExpenseFailureEvent({
+      reportExpenseSaveFailure({
         user,
-        event: ANALYTICS_EVENTS.EXPENSE_EDIT_FAILED,
+        operation: "edit",
         error,
-        input: variables,
       });
     },
     onSuccess: (_data, variables, context) => {

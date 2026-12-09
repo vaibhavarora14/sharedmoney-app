@@ -1,25 +1,50 @@
-import { isSessionExpiredError } from "./errorMessages";
-import { isBenignConnectivityError } from "./networkErrors";
-import { isUnequalSplit } from "./splits";
-
 /**
- * Pure error-parsing and non-PII analytics property builders for
- * `expense_create_failed` and `expense_edit_failed` (PostHog project 563625).
+ * Pure error-parsing, step mapping, and non-PII property builders for
+ * `expense_save_failed` (PostHog project 563625). No RN / SDK imports so Deno
+ * unit tests can cover them.
  *
  * Never emit raw error messages, `details`, SQL, emails, names, amounts,
- * group IDs, or participant IDs in these properties.
+ * descriptions, group IDs, or participant IDs in these properties.
  */
 
-export type ExpenseFailureClass =
-  | "network"
-  | "timeout"
-  | "auth"
-  | "http_4xx"
-  | "http_5xx"
-  | "api_code"
-  | "unknown";
+/**
+ * Where a failed expense save stopped. Small and stable on purpose; every
+ * value is decided from what the client can actually observe:
+ *
+ * - `validate`       Save was pressed but the form blocked it and showed an
+ *                    inline error (TransactionFormScreen `validateForm`). No
+ *                    request was sent. `error_code` names the first invalid
+ *                    field (see `ExpenseValidationErrorCode`).
+ * - `request`        No HTTP response came back: fetch threw (offline, DNS,
+ *                    connection reset), the 15 s timeout aborted it, or there
+ *                    was no session / API URL so the request was never sent.
+ *                    The error carries no `status`.
+ * - `edge_fn`        The transactions Edge Function (or the Supabase gateway
+ *                    in front of it) answered with a non-2xx status and the
+ *                    code is not a known database-write code. Covers 4xx
+ *                    (`VALIDATION_ERROR`, `PERMISSION_DENIED`, `NOT_FOUND`,
+ *                    guest caps, 401, 426, 429) and 5xx without a DB code
+ *                    (`INTERNAL_ERROR`, gateway 502/503/504 with no JSON body).
+ * - `db`             Non-2xx with a known split/payer write or SQL constraint
+ *                    code. Generic server codes cannot identify a DB failure.
+ * - `response_parse` The function answered 2xx but the body could not be
+ *                    read as JSON. The save may have landed server-side.
+ */
+type ExpenseSaveStep = "validate" | "request" | "edge_fn" | "db" | "response_parse";
 
-export type ExpenseSplitType = "equal" | "unequal" | "shares";
+/** Same mutation saves income; it reports `create` / `edit` too. */
+export type ExpenseSaveOperation = "create" | "edit";
+
+/**
+ * Client validation codes for `step=validate`, one per form field that can
+ * block Save. Field names only, never the entered values.
+ */
+export type ExpenseValidationErrorCode =
+  | "DESCRIPTION_INVALID"
+  | "AMOUNT_INVALID"
+  | "DATE_INVALID"
+  | "PAYERS_INVALID"
+  | "SPLITS_INVALID";
 
 export interface ParsedApiErrorBody {
   error?: string;
@@ -33,30 +58,64 @@ export type ApiErrorWithMetadata = Error & {
   code?: string;
 };
 
-export interface ExpenseFailureInput {
-  type?: string;
-  split_type?: unknown;
-  splits?: Array<{ amount: number }>;
-  split_among_participant_ids?: string[];
-  analytics?: Record<string, string | number | boolean>;
+export interface ExpenseSaveRuntime {
+  appVersion: string;
+  platform: string;
+  /** expo-updates update id (UUID of the JS bundle), native only. */
+  updateId?: string | null;
+  /** expo-updates: true when running the bundle embedded in the binary. */
+  isEmbeddedLaunch?: boolean | null;
+  /** expo-updates runtime version of the native binary, native only. */
+  runtimeVersion?: string | null;
 }
 
-export interface ExpenseFailureEventProperties {
-  error_class: ExpenseFailureClass;
+export interface ExpenseSaveFailedProperties {
+  step: ExpenseSaveStep;
+  operation: ExpenseSaveOperation;
   error_code?: string;
   http_status?: number;
-  split_type?: ExpenseSplitType;
-  app_version?: string;
-  platform?: string;
-  is_guest?: true;
+  app_version: string;
+  platform: string;
+  update_id?: string;
+  is_embedded_launch?: boolean;
+  runtime_version?: string;
   [key: string]: string | number | boolean | undefined;
 }
 
 const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
-const VALID_SPLIT_TYPES = new Set<ExpenseSplitType>([
-  "equal",
-  "unequal",
-  "shares",
+/** Postgres SQLSTATE: five digits / uppercase letters with at least one digit. */
+const SQLSTATE_CODE = /^(?=.*\d)[0-9A-Z]{5}$/;
+
+/**
+ * Codes the transactions Edge Function returns only after a Postgres write
+ * failed. Keep in sync with supabase/functions/transactions/index.ts.
+ */
+const DB_WRITE_ERROR_CODES = new Set([
+  "TRANSACTION_SPLIT_ERROR",
+  "TRANSACTION_PAYER_ERROR",
+  "23502", // NOT NULL violation
+  "23503", // Foreign key violation
+  "23505", // Unique violation
+  "23514", // Check violation
+  "23P01", // Exclusion violation
+]);
+
+// The API parser serves UI and control flow too. Analytics only sends known
+// codes because a server value shaped like an uppercase code could be user data.
+const REPORTABLE_API_ERROR_CODES = new Set([
+  ...DB_WRITE_ERROR_CODES,
+  "AUTH_ERROR",
+  "GUEST_EXPENSE_CAP",
+  "GUEST_GROUP_CAP",
+  "GUEST_SIGNIN_REQUIRED",
+  "INTERNAL_ERROR",
+  "METHOD_NOT_ALLOWED",
+  "NOT_FOUND",
+  "PERMISSION_DENIED",
+  "RATE_LIMIT",
+  "UNKNOWN_ERROR",
+  "UPGRADE_REQUIRED",
+  "VALIDATION_ERROR",
 ]);
 
 function readNonEmptyString(value: unknown): string | undefined {
@@ -65,14 +124,23 @@ function readNonEmptyString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function isObjectLike(value: unknown): value is object {
+  return (
+    value !== null && (typeof value === "object" || typeof value === "function")
+  );
+}
+
 /**
  * Keep structured uppercase server error codes (e.g. `TRANSACTION_PAYER_ERROR`)
- * and drop arbitrary text that could contain PII or noise.
+ * and Postgres SQLSTATE codes (e.g. `23505`); drop arbitrary text that could
+ * contain PII or noise.
  */
 export function resolveSafeErrorCode(rawCode: unknown): string | undefined {
   const trimmed = readNonEmptyString(rawCode);
   if (!trimmed) return undefined;
-  return SAFE_ERROR_CODE.test(trimmed) ? trimmed : undefined;
+  return SAFE_ERROR_CODE.test(trimmed) || SQLSTATE_CODE.test(trimmed)
+    ? trimmed
+    : undefined;
 }
 
 export function normalizeHttpStatus(rawStatus: unknown): number | undefined {
@@ -171,130 +239,71 @@ export async function createTransactionResponseError(
   });
 }
 
-function isExpenseSplitType(value: unknown): value is ExpenseSplitType {
-  return (
-    typeof value === "string" &&
-    VALID_SPLIT_TYPES.has(value as ExpenseSplitType)
-  );
+class TransactionResponseParseError extends Error {
+  constructor(readonly status: number, error: unknown) {
+    super(error instanceof Error
+      ? error.message
+      : "An unexpected error occurred. Please try again.");
+  }
 }
 
-export function resolveTransactionSplitType(
-  input?: ExpenseFailureInput | null,
-): ExpenseSplitType | undefined {
-  if (!input || input.type === "income") {
-    return undefined;
+/**
+ * Keep the decoder's message for the caller and mark the error for analytics.
+ */
+export async function readTransactionResponseJson<T>(
+  response: { status: number; json: () => Promise<T> },
+): Promise<T> {
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new TransactionResponseParseError(response.status, error);
   }
-
-  const fromAnalytics = input.analytics?.split_type;
-  if (isExpenseSplitType(fromAnalytics)) {
-    return fromAnalytics;
-  }
-
-  if (isExpenseSplitType(input.split_type)) {
-    return input.split_type;
-  }
-
-  if (Array.isArray(input.splits) && input.splits.length > 0) {
-    const validSplits = input.splits.filter(
-      (split) =>
-        split &&
-        typeof split.amount === "number" &&
-        Number.isFinite(split.amount),
-    );
-    if (validSplits.length > 0) {
-      return isUnequalSplit(validSplits) ? "unequal" : "equal";
-    }
-  }
-
-  if (
-    Array.isArray(input.split_among_participant_ids) &&
-    input.split_among_participant_ids.length > 0
-  ) {
-    return "equal";
-  }
-
-  return undefined;
 }
 
-function isTimeoutSignal(error: unknown, errorCode?: string): boolean {
-  if (errorCode === "TIMEOUT_ERROR") return true;
-  if (typeof error === "object" && error !== null) {
-    const record = error as { name?: unknown; message?: unknown };
-    const name = typeof record.name === "string" ? record.name : "";
-    const message = typeof record.message === "string" ? record.message : "";
-    if (name === "AbortError" || name === "TimeoutError") return true;
-    if (/timed out|timeout/i.test(message)) return true;
-  }
-  return false;
+function resolveExpenseSaveStep(
+  errorCode: string | undefined,
+  httpStatus: number | undefined,
+  responseParseFailed: boolean,
+): Exclude<ExpenseSaveStep, "validate"> {
+  if (responseParseFailed) return "response_parse";
+  if (httpStatus === undefined) return "request";
+  return errorCode && DB_WRITE_ERROR_CODES.has(errorCode) ? "db" : "edge_fn";
 }
 
-export function classifyExpenseFailure(error: unknown): {
-  errorClass: ExpenseFailureClass;
-  errorCode?: string;
-  httpStatus?: number;
-} {
-  const record =
-    error && typeof error === "object"
-      ? (error as { status?: unknown; code?: unknown })
-      : null;
-
+export function buildExpenseSaveFailedProperties(args: {
+  operation: ExpenseSaveOperation;
+  runtime: ExpenseSaveRuntime;
+} & ({ errorCode: ExpenseValidationErrorCode } | { error: unknown })): ExpenseSaveFailedProperties {
+  const isValidationFailure = "errorCode" in args;
+  const error = isValidationFailure ? undefined : args.error;
+  const record = isObjectLike(error)
+    ? (error as { status?: unknown; code?: unknown })
+    : undefined;
+  const code = resolveSafeErrorCode(record?.code);
   const httpStatus = normalizeHttpStatus(record?.status);
-  const errorCode = resolveSafeErrorCode(record?.code);
+  const apiErrorCode = code && REPORTABLE_API_ERROR_CODES.has(code) ? code : undefined;
+  const errorCode = isValidationFailure ? args.errorCode : apiErrorCode;
+  const step = isValidationFailure
+    ? "validate"
+    : resolveExpenseSaveStep(errorCode, httpStatus, error instanceof TransactionResponseParseError);
 
-  if (httpStatus !== undefined) {
-    if (httpStatus >= 500) {
-      return { errorClass: "http_5xx", errorCode, httpStatus };
-    }
-    if (httpStatus >= 400) {
-      return { errorClass: "http_4xx", errorCode, httpStatus };
-    }
-    return {
-      errorClass: errorCode ? "api_code" : "unknown",
-      errorCode,
-      httpStatus,
-    };
-  }
-
-  if (isTimeoutSignal(error, errorCode)) {
-    return { errorClass: "timeout", errorCode };
-  }
-
-  if (errorCode === "NETWORK_ERROR" || isBenignConnectivityError(error)) {
-    return { errorClass: "network", errorCode };
-  }
-
-  if (errorCode === "AUTH_ERROR" || isSessionExpiredError(error)) {
-    return { errorClass: "auth", errorCode };
-  }
-
-  if (errorCode) {
-    return { errorClass: "api_code", errorCode };
-  }
-
-  return { errorClass: "unknown" };
-}
-
-export function buildExpenseFailureProperties(args: {
-  error: unknown;
-  input?: ExpenseFailureInput | null;
-  appVersion?: string | null;
-  platform?: string | null;
-  isGuest?: boolean;
-}): ExpenseFailureEventProperties {
-  const classified = classifyExpenseFailure(args.error);
-  const splitType = resolveTransactionSplitType(args.input);
-  const appVersion = readNonEmptyString(args.appVersion);
-  const platform = readNonEmptyString(args.platform);
+  const { runtime } = args;
+  const updateId = readNonEmptyString(runtime.updateId);
+  const runtimeVersion = readNonEmptyString(runtime.runtimeVersion);
 
   return {
-    error_class: classified.errorClass,
-    ...(classified.errorCode ? { error_code: classified.errorCode } : {}),
-    ...(classified.httpStatus !== undefined
-      ? { http_status: classified.httpStatus }
+    step,
+    operation: args.operation,
+    ...(errorCode || httpStatus === undefined
+      ? { error_code: errorCode ?? "REQUEST_FAILED" }
       : {}),
-    ...(splitType ? { split_type: splitType } : {}),
-    ...(appVersion ? { app_version: appVersion } : {}),
-    ...(platform ? { platform } : {}),
-    ...(args.isGuest ? { is_guest: true } : {}),
+    ...(httpStatus !== undefined ? { http_status: httpStatus } : {}),
+    app_version: runtime.appVersion,
+    platform: runtime.platform,
+    ...(updateId ? { update_id: updateId } : {}),
+    ...(typeof runtime.isEmbeddedLaunch === "boolean"
+      ? { is_embedded_launch: runtime.isEmbeddedLaunch }
+      : {}),
+    ...(runtimeVersion ? { runtime_version: runtimeVersion } : {}),
   };
 }

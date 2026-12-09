@@ -12,9 +12,14 @@
  *    A quick-settle debt is an expense, so it fires this event with
  *    `group_kind=direct` and `source=quick_settle`. A quick-settle payment does not.
  *    First-run onboarding passes `source: 'first_run'`.
- *    Failures emit `expense_create_failed` / `expense_edit_failed` with non-PII
- *    props only (`error_code`, `error_class`, `http_status`, `split_type`,
- *    `app_version`, `platform`; never raw messages, details, names, or amounts).
+ *    Every failed expense save (create or edit, network or server error, or
+ *    Save blocked by form validation) emits exactly one `expense_save_failed`
+ *    with non-PII props only: `step` (`validate` | `request` | `edge_fn` |
+ *    `db` | `response_parse`), `operation` (`create` | `edit`), `error_code`,
+ *    `http_status`, `app_version`, `platform`, and optional expo-updates
+ *    `update_id` / `is_embedded_launch` / `runtime_version`.
+ *    Never raw messages, details, names, amounts, or group ids. Step mapping
+ *    lives in `utils/expenseFailureAnalytics.ts`.
  * 4. `settlement_recorded` — settlement create
  *
  * First-run onboarding funnel (SP-22; signed-in zero-group users; enums/booleans only, no PII):
@@ -91,10 +96,8 @@ export const ANALYTICS_EVENTS = {
   GROUP_CREATED: "group_created",
   GROUP_JOINED: "group_joined",
   EXPENSE_CREATED: "expense_created",
-  /** Expense create API/network failure. Non-PII diagnostics only. */
-  EXPENSE_CREATE_FAILED: "expense_create_failed",
-  /** Expense edit API/network failure. Non-PII diagnostics only. */
-  EXPENSE_EDIT_FAILED: "expense_edit_failed",
+  /** One per failed expense save (create/edit). Non-PII diagnostics only. */
+  EXPENSE_SAVE_FAILED: "expense_save_failed",
   SETTLEMENT_RECORDED: "settlement_recorded",
   INVITE_LINK_CREATED: "invite_link_created",
   INVITE_LINK_SHARED: "invite_link_shared",
