@@ -78,7 +78,24 @@ import {
   useInviteParticipant,
   useParticipants,
   useRemoveParticipant,
+  useUpdateParticipantContact,
 } from "../hooks/useParticipants";
+import { ConnectResultDialog } from "../components/ConnectResultDialog";
+import { EditContactSheet, type EditContactPayload } from "../components/EditContactSheet";
+import {
+  CONNECT_ALREADY_MESSAGE,
+  CONNECT_MERGE_MESSAGE,
+  CONNECT_SUCCESS_MESSAGE,
+  CONNECT_SUCCESS_TITLE,
+  resolveConnectDialogActions,
+  resolveConnectErrorCopy,
+  type ConnectAttemptContext,
+  type ConnectDialogAction,
+  type ConnectDialogActionKind,
+  type ConnectResultCopy,
+} from "../utils/connectErrorCopy";
+import { errorCode, errorStatus } from "../types/api";
+import { logError } from "../utils/logger";
 import {
   useCreateSettlement,
   useDeleteSettlement,
@@ -352,7 +369,16 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     message: string;
     confirmText: string;
     onConfirm: () => void;
+    hideCancel?: boolean;
     destructive?: boolean;
+    primary?: boolean;
+  } | null>(null);
+  const [connectDialog, setConnectDialog] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+    actions: ConnectDialogAction[];
+    onAction: (kind: ConnectDialogActionKind) => void;
   } | null>(null);
 
   // Stable handler for closing menu
@@ -763,10 +789,15 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     refetchParticipants();
     refetchInvites();
   });
+  const updateParticipantContact = useUpdateParticipantContact(() => {
+    refetchParticipants();
+  });
   const removeParticipant = useRemoveParticipant(() => {
     refetchGroup();
     refetchParticipants();
   });
+  const [editContactParticipant, setEditContactParticipant] = useState<Participant | null>(null);
+  const [editContactError, setEditContactError] = useState<string | null>(null);
   const cancelInvite = useCancelInvitation(refetchInvites);
   const createSettlement = useCreateSettlement(refetchAll);
   const updateSettlement = useUpdateSettlement(refetchAll);
@@ -2103,13 +2134,155 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         participantId: participant.id,
         email: participant.email,
       });
-      Alert.alert("Invitation", result?.message || "Invitation sent successfully.");
+      const message = result?.message || "Invitation sent successfully.";
+      if (Platform.OS === "web") {
+        setConfirmDialog({
+          visible: true,
+          title: "Invitation",
+          message,
+          confirmText: "OK",
+          hideCancel: true,
+          onConfirm: () => setConfirmDialog(null),
+        });
+      } else {
+        Alert.alert("Invitation", message);
+      }
     } catch (error) {
-      showErrorAlert(error, signOut, "Error");
+      const code = errorCode(error);
+      if (code === "UPGRADE_REQUIRED" || code === "GUEST_SIGNIN_REQUIRED") {
+        // fetchWithAuth already triggered the Upgrade / Guest Sign-In modal.
+        return;
+      }
+      if (Platform.OS === "web") {
+        if (isSessionExpiredError(error)) {
+          void Promise.resolve(signOut()).catch((signOutError: unknown) => {
+            logError(signOutError, {
+              context: "signOut on invite session expiration",
+            });
+          });
+        } else {
+          logError(error instanceof Error ? error : new Error(String(error)), {
+            context: "handleInviteParticipant",
+          });
+        }
+        setConfirmDialog({
+          visible: true,
+          title: "Error",
+          message: getUserFriendlyErrorMessage(error),
+          confirmText: "OK",
+          hideCancel: true,
+          onConfirm: () => setConfirmDialog(null),
+        });
+      } else {
+        showErrorAlert(error, signOut, "Error");
+      }
     } finally {
       setWorkingParticipantId(null);
     }
   };
+
+  /**
+   * Shows a result (title / message / optional follow-up action) using the
+   * same dialog on web and `Alert.alert` on native. The web app already has a
+   * `confirmDialog` state for cancel-invite; we reuse that so Connect feedback
+   * is visible on web too (acceptance criterion in #646).
+   */
+  const presentConnectResult = useCallback(
+    (
+      copy: ConnectResultCopy,
+      actions: {
+        onEditContact?: () => void;
+        onInviteEmail?: () => void;
+      },
+    ) => {
+      const dialogActions = resolveConnectDialogActions(copy, {
+        canEditContact: !!actions.onEditContact,
+        canInviteEmail: !!actions.onInviteEmail,
+      });
+
+      const runAction = (kind: ConnectDialogActionKind) => {
+        if (kind === "edit_contact") actions.onEditContact?.();
+        else if (kind === "invite_email") actions.onInviteEmail?.();
+      };
+
+      const followUpAction = dialogActions.find(
+        (action) =>
+          action.kind === "edit_contact" || action.kind === "invite_email",
+      );
+
+      if (Platform.OS === "web") {
+        setConfirmDialog({
+          visible: true,
+          title: copy.title,
+          message: copy.message,
+          confirmText: followUpAction ? followUpAction.label : "OK",
+          hideCancel: !followUpAction,
+          destructive: false,
+          primary: true,
+          onConfirm: () => {
+            setConfirmDialog(null);
+            if (followUpAction) runAction(followUpAction.kind);
+          },
+        });
+      } else {
+        setConnectDialog({
+          visible: true,
+          title: copy.title,
+          message: copy.message,
+          actions: dialogActions,
+          onAction: (kind) => {
+            setConnectDialog(null);
+            runAction(kind);
+          },
+        });
+      }
+    },
+    [],
+  );
+
+  const handleEditContactParticipant = useCallback((participant: Participant) => {
+    if (guest) {
+      requestGuestSignIn(guestSignInCopy("invite", participant.full_name || "them"));
+      return;
+    }
+    setEditContactError(null);
+    setEditContactParticipant(participant);
+  }, [guest]);
+
+  const handleEditContactSubmit = useCallback(
+    async (payload: EditContactPayload) => {
+      if (!editContactParticipant) return;
+      try {
+        await updateParticipantContact.mutate({
+          groupId: group.id,
+          participantId: editContactParticipant.id,
+          fullName: payload.fullName,
+          email: payload.email,
+          phone: payload.phone,
+          countryCode: payload.countryCode,
+        });
+        setEditContactError(null);
+        setEditContactParticipant(null);
+      } catch (error) {
+        const code = errorCode(error);
+        if (code === "UPGRADE_REQUIRED" || code === "GUEST_SIGNIN_REQUIRED") {
+          setEditContactParticipant(null);
+          return;
+        }
+        if (isSessionExpiredError(error)) {
+          void Promise.resolve(signOut()).catch((signOutError: unknown) => {
+            logError(signOutError, {
+              context: "signOut on edit contact session expiration",
+            });
+          });
+        }
+        setEditContactError(
+          getUserFriendlyErrorMessage(error),
+        );
+      }
+    },
+    [editContactParticipant, group.id, signOut, updateParticipantContact],
+  );
 
   const handleConnectParticipant = async (participant: Participant) => {
     if (guest) {
@@ -2118,14 +2291,59 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
     try {
       setWorkingParticipantId(participant.id);
-      await connectParticipant.mutate({
+      const result = await connectParticipant.mutate({
         groupId: group.id,
         participantId: participant.id,
         email: participant.email,
+        phone: participant.phone,
       });
-      Alert.alert("Connected", "Their existing history is now connected to their account.");
+      const message = result?.already_connected
+        ? CONNECT_ALREADY_MESSAGE
+        : result?.merged
+          ? CONNECT_MERGE_MESSAGE
+          : CONNECT_SUCCESS_MESSAGE;
+      presentConnectResult(
+        {
+          title: CONNECT_SUCCESS_TITLE,
+          message,
+          nextStep: { kind: "dismiss", label: "OK" },
+          expected: true,
+        },
+        {},
+      );
     } catch (error) {
-      showErrorAlert(error, signOut, "Error");
+      const code = errorCode(error);
+      if (code === "UPGRADE_REQUIRED" || code === "GUEST_SIGNIN_REQUIRED") {
+        // fetchWithAuth already triggered the Upgrade / Guest Sign-In modal.
+        return;
+      }
+      if (isSessionExpiredError(error)) {
+        void Promise.resolve(signOut()).catch((signOutError: unknown) => {
+          logError(signOutError, {
+            context: "signOut on connect session expiration",
+          });
+        });
+      }
+      const context: ConnectAttemptContext = {
+        attemptedEmail: !!participant.email,
+        attemptedPhone: !!participant.phone,
+        memberHasEmail: !!participant.email,
+        memberHasContact: !!(participant.email || participant.phone),
+      };
+      const copy = resolveConnectErrorCopy(error, context);
+      // Expected 4xx failures no longer flood Sentry (REACT-NATIVE-22).
+      if (!copy.expected) {
+        logError(error instanceof Error ? error : new Error(String(error)), {
+          context: "handleConnectParticipant",
+          title: copy.title,
+          status: errorStatus(error),
+          code,
+        });
+      }
+      presentConnectResult(copy, {
+        onEditContact: () => handleEditContactParticipant(participant),
+        onInviteEmail: () => handleInviteParticipant(participant),
+      });
     } finally {
       setWorkingParticipantId(null);
     }
@@ -2577,6 +2795,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               onRemove={handleRemoveMember}
               onInvite={handleInviteParticipant}
               onConnect={handleConnectParticipant}
+              onEditContact={handleEditContactParticipant}
               onBlock={openParticipantBlock}
             />
             {participants.length > 0 &&
@@ -3024,6 +3243,31 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         onBlock={handleBlockUser}
       />
 
+      <EditContactSheet
+        visible={!!editContactParticipant}
+        participant={editContactParticipant}
+        defaultCountryCode={profile?.country_code}
+        onDismiss={() => {
+          if (updateParticipantContact.isLoading) return;
+          setEditContactParticipant(null);
+          setEditContactError(null);
+        }}
+        onSubmit={handleEditContactSubmit}
+        submitError={editContactError}
+        loading={updateParticipantContact.isLoading}
+      />
+
+      {Platform.OS !== "web" && connectDialog && (
+        <ConnectResultDialog
+          visible={connectDialog.visible}
+          title={connectDialog.title}
+          message={connectDialog.message}
+          actions={connectDialog.actions}
+          onAction={connectDialog.onAction}
+          onDismiss={() => setConnectDialog(null)}
+        />
+      )}
+
       <BalanceBreakdownScreen
         visible={!!breakdownBalance}
         balance={breakdownBalance}
@@ -3321,18 +3565,62 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           <Dialog
             visible={confirmDialog.visible}
             onDismiss={() => setConfirmDialog(null)}
+            style={confirmDialog.primary ? styles.connectWebDialog : undefined}
           >
-            <Dialog.Title>{confirmDialog.title}</Dialog.Title>
+            <Dialog.Title
+              style={confirmDialog.primary ? styles.connectWebDialogTitle : undefined}
+            >
+              {confirmDialog.title}
+            </Dialog.Title>
             <Dialog.Content>
-              <Text variant="bodyMedium">{confirmDialog.message}</Text>
+              <Text
+                variant="bodyMedium"
+                style={
+                  confirmDialog.primary
+                    ? [
+                        styles.connectWebDialogMessage,
+                        { color: theme.colors.onSurfaceVariant },
+                      ]
+                    : undefined
+                }
+              >
+                {confirmDialog.message}
+              </Text>
             </Dialog.Content>
-            <Dialog.Actions>
-              <Button onPress={() => setConfirmDialog(null)}>Cancel</Button>
+            <Dialog.Actions
+              style={confirmDialog.primary ? styles.connectWebDialogActions : undefined}
+            >
+              {!confirmDialog.hideCancel && (
+                <Button
+                  onPress={() => setConfirmDialog(null)}
+                  mode="text"
+                  style={confirmDialog.primary ? styles.connectWebDialogButton : undefined}
+                  contentStyle={
+                    confirmDialog.primary ? styles.connectWebDialogCancelContent : undefined
+                  }
+                  labelStyle={
+                    confirmDialog.primary ? styles.connectWebDialogButtonLabel : undefined
+                  }
+                >
+                  Cancel
+                </Button>
+              )}
               <Button
                 onPress={confirmDialog.onConfirm}
-                mode={confirmDialog.destructive ? "contained" : "text"}
+                mode={
+                  confirmDialog.destructive || confirmDialog.primary
+                    ? "contained"
+                    : "text"
+                }
                 buttonColor={confirmDialog.destructive ? theme.colors.error : undefined}
                 textColor={confirmDialog.destructive ? theme.colors.onError : undefined}
+                style={confirmDialog.primary ? styles.connectWebDialogButton : undefined}
+                contentStyle={
+                  confirmDialog.primary ? styles.connectWebDialogPrimaryContent : undefined
+                }
+                labelStyle={
+                  confirmDialog.primary ? styles.connectWebDialogButtonLabel : undefined
+                }
               >
                 {confirmDialog.confirmText}
               </Button>
@@ -3516,5 +3804,42 @@ const styles = StyleSheet.create({
   filterChip: {
     marginRight: 8,
     minHeight: 32,
+  },
+  connectWebDialog: {
+    borderRadius: 12,
+  },
+  connectWebDialogTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    lineHeight: 24,
+  },
+  connectWebDialogMessage: {
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  connectWebDialogActions: {
+    gap: 4,
+    paddingBottom: 16,
+    paddingHorizontal: 24,
+  },
+  connectWebDialogButton: {
+    height: 44,
+    borderRadius: 22,
+    justifyContent: "center",
+  },
+  connectWebDialogCancelContent: {
+    height: 44,
+    paddingHorizontal: 16,
+  },
+  connectWebDialogPrimaryContent: {
+    height: 44,
+    paddingHorizontal: 22,
+  },
+  connectWebDialogButtonLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    lineHeight: 20,
+    marginVertical: 0,
+    marginHorizontal: 0,
   },
 });

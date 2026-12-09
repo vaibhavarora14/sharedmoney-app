@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import { Participant } from "../types";
 import { fetchWithAuth } from "../utils/api";
+import { ApiError } from "../types/api";
 import { ExistingPerson } from "../utils/peoplePicker";
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
@@ -148,35 +149,108 @@ export function useInviteParticipant(onSuccess?: () => void) {
   };
 }
 
+export interface ConnectParticipantResult {
+  participant?: Participant | null;
+  connected?: boolean;
+  merged?: boolean;
+  already_connected?: boolean;
+  code?: string;
+  message?: string;
+}
+
 export function useConnectParticipant(onSuccess?: () => void) {
   const queryClient = useQueryClient();
 
-  const mutation = useMutation({
-    mutationFn: async (
-      variables: {
-        groupId: string;
-        participantId: string;
-        email?: string | null;
-      },
-    ) => {
+  const mutation = useMutation<ConnectParticipantResult, Error, {
+    groupId: string;
+    participantId: string;
+    email?: string | null;
+    phone?: string | null;
+    countryCode?: string | null;
+  }>({
+    mutationFn: async (variables) => {
       const response = await fetchWithAuth(
         `/participants/${variables.participantId}/connect`,
         {
           method: "POST",
           body: JSON.stringify({
             email: variables.email || null,
+            phone: variables.phone || null,
+            country_code: variables.countryCode || null,
           }),
         },
       );
 
+      // fetchWithAuth throws an ApiError for non-2xx now; if we reach here the
+      // response is OK. Still keep a defensive guard for older callers.
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || "Failed to connect account");
+        throw new ApiError(errorData.error || "Failed to connect account", {
+          code: errorData.code,
+          status: response.status,
+        });
       }
 
-      return response.json();
+      return response.json() as Promise<ConnectParticipantResult>;
     },
     onSuccess: (_data, variables) => {
+      invalidateParticipantAdjacents(queryClient, variables.groupId);
+      onSuccess?.();
+    },
+  });
+
+  return {
+    mutate: mutation.mutateAsync,
+    isLoading: mutation.isPending,
+    error: (mutation.error as Error | null) ?? null,
+  };
+}
+
+export interface UpdateParticipantContactInput {
+  groupId: string;
+  participantId: string;
+  fullName?: string;
+  email?: string | null;
+  phone?: string | null;
+  countryCode?: string | null;
+}
+
+export function useUpdateParticipantContact(onSuccess?: () => void) {
+  const queryClient = useQueryClient();
+
+  const mutation = useMutation<Participant, Error, UpdateParticipantContactInput>({
+    mutationFn: async (variables) => {
+      const body: Record<string, unknown> = {};
+      if (variables.fullName !== undefined) body.full_name = variables.fullName;
+      if (variables.email !== undefined) body.email = variables.email;
+      if (variables.phone !== undefined) body.phone = variables.phone;
+      if (variables.countryCode !== undefined) {
+        body.country_code = variables.countryCode;
+      }
+
+      const response = await fetchWithAuth(
+        `/participants/${variables.participantId}`,
+        { method: "PATCH", body: JSON.stringify(body) },
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({}));
+        throw new ApiError(errorData.error || "Failed to update contact", {
+          code: errorData.code,
+          status: response.status,
+        });
+      }
+
+      return response.json() as Promise<Participant>;
+    },
+    onSuccess: (updatedParticipant, variables) => {
+      queryClient.setQueryData<Participant[]>(
+        queryKeys.participants(variables.groupId),
+        (existing) =>
+          existing?.map((person) =>
+            person.id === updatedParticipant.id ? updatedParticipant : person
+          ),
+      );
       invalidateParticipantAdjacents(queryClient, variables.groupId);
       onSuccess?.();
     },

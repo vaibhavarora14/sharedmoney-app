@@ -20,7 +20,11 @@ import {
   denseCardSurface,
 } from "../utils/denseListTokens";
 import { personDisplayName } from "../utils/memberDisplayName";
-import { canRemovePerson, memberRowShowsMenu } from "../utils/peoplePicker";
+import {
+  canRemovePerson,
+  memberRowActions,
+  memberRowShowsMenu,
+} from "../utils/peoplePicker";
 import { isYouLabel } from "../utils/personInitials";
 import { PersonAvatar } from "./PersonAvatar";
 import { styles } from "./MembersList.styles";
@@ -35,6 +39,7 @@ interface MembersListProps {
   onRemove: (participant: Participant) => void;
   onInvite?: (participant: Participant) => void;
   onConnect?: (participant: Participant) => void;
+  onEditContact?: (participant: Participant) => void;
   onBlock?: (participant: Participant) => void;
 }
 
@@ -47,6 +52,7 @@ export const MembersList: React.FC<MembersListProps> = ({
   onRemove,
   onInvite,
   onConnect,
+  onEditContact,
   onBlock,
 }) => {
   const theme = useTheme();
@@ -74,14 +80,18 @@ export const MembersList: React.FC<MembersListProps> = ({
       });
       const isRemoving = removingMemberId === person.id;
       const isWorking = workingParticipantId === person.id || isRemoving;
-      const canInviteOrConnect = canManageMembers && !person.user_id && !!person.email && isActive;
-      const canBlock = !!onBlock && !!person.user_id && !isCurrentUser;
+      const actions = memberRowActions(person, {
+        canManageMembers,
+        currentUserId,
+        canBlock: !!onBlock,
+      });
       const hasMenuActions = memberRowShowsMenu(person, {
         canManageMembers,
         currentUserId,
         canBlock: !!onBlock,
       });
       const dateLabel = person.joined_at || person.created_at;
+      const contactDetail = person.email || person.phone || "";
       return {
         person,
         personName: isCurrentUser ? "You" : personName,
@@ -91,9 +101,12 @@ export const MembersList: React.FC<MembersListProps> = ({
         isRemoving,
         isWorking,
         hasMenuActions,
-        canInviteOrConnect,
-        canBlock,
-        detail: person.email || (dateLabel ? `Joined ${formatDate(dateLabel)}` : ""),
+        canInvite: actions.canInvite,
+        canConnect: actions.canConnect,
+        canEditContact: actions.canEditContact,
+        canBlock: actions.canBlock,
+        detail: contactDetail ||
+          (dateLabel ? `Joined ${formatDate(dateLabel)}` : ""),
       };
     });
   }, [
@@ -139,7 +152,9 @@ export const MembersList: React.FC<MembersListProps> = ({
           isRemoving,
           isWorking,
           hasMenuActions,
-          canInviteOrConnect,
+          canInvite,
+          canConnect,
+          canEditContact,
           canBlock,
           detail,
         } = row;
@@ -234,25 +249,35 @@ export const MembersList: React.FC<MembersListProps> = ({
                           />
                         }
                       >
-                        {canInviteOrConnect ? (
-                          <>
-                            <Menu.Item
-                              title="Invite to SharedMoney"
-                              leadingIcon="email-outline"
-                              onPress={() => {
-                                setMenuParticipantId(null);
-                                onInvite?.(person);
-                              }}
-                            />
-                            <Menu.Item
-                              title="Connect account"
-                              leadingIcon="account-check-outline"
-                              onPress={() => {
-                                setMenuParticipantId(null);
-                                onConnect?.(person);
-                              }}
-                            />
-                          </>
+                        {canInvite ? (
+                          <Menu.Item
+                            title="Invite to SharedMoney"
+                            leadingIcon="email-outline"
+                            onPress={() => {
+                              setMenuParticipantId(null);
+                              onInvite?.(person);
+                            }}
+                          />
+                        ) : null}
+                        {canConnect ? (
+                          <Menu.Item
+                            title="Connect account"
+                            leadingIcon="account-check-outline"
+                            onPress={() => {
+                              setMenuParticipantId(null);
+                              onConnect?.(person);
+                            }}
+                          />
+                        ) : null}
+                        {canEditContact ? (
+                          <Menu.Item
+                            title="Edit contact"
+                            leadingIcon="account-edit-outline"
+                            onPress={() => {
+                              setMenuParticipantId(null);
+                              onEditContact?.(person);
+                            }}
+                          />
                         ) : null}
                         {canBlock ? (
                           <Menu.Item

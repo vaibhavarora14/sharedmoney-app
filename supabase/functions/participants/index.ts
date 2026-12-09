@@ -8,7 +8,19 @@ import {
 } from "../_shared/response.ts";
 import { fetchUserEmails } from "../_shared/user-email.ts";
 import { fetchUserProfiles } from "../_shared/user-profiles.ts";
-import { findUserIdByEmail } from "../_shared/user-lookup.ts";
+import {
+  findUserIdByEmail,
+  findUserIdByPhone,
+  isMutuallyBlocked,
+} from "../_shared/user-lookup.ts";
+import {
+  CONNECT_CODES,
+  isUniqueViolation,
+  noAccountCodeFor,
+  normalizeOptionalPhoneInput,
+  resolveConnectCandidates,
+  uniqueViolationField,
+} from "../_shared/connect-identity.ts";
 import {
   buildReusablePeopleDirectory,
   isReusableParticipantType,
@@ -24,6 +36,7 @@ import {
   EMAIL_FORMAT_ERROR,
   isValidEmail,
   isValidUUID,
+  PHONE_FORMAT_ERROR,
   validateBodySize,
 } from "../_shared/validation.ts";
 
@@ -46,6 +59,7 @@ interface Participant {
   group_id: string;
   user_id?: string | null;
   email?: string | null;
+  phone?: string | null;
   type: "member" | "invited" | "former";
   role?: "owner" | "member";
   full_name?: string | null;
@@ -67,6 +81,8 @@ interface CreateParticipantRequest {
 interface UpdateParticipantRequest {
   full_name?: string;
   email?: string | null;
+  phone?: string | null;
+  country_code?: string | null;
 }
 
 interface ParticipantIdentity {
@@ -562,6 +578,20 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        if (
+          createData.email !== undefined &&
+          createData.email !== null &&
+          typeof createData.email !== "string"
+        ) {
+          return createErrorResponse(
+            400,
+            EMAIL_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_EMAIL,
+            undefined,
+            req,
+          );
+        }
+
         if (email && !isValidEmail(email)) {
           return createErrorResponse(
             400,
@@ -840,6 +870,10 @@ Deno.serve(async (req: Request) => {
         const email = updateData.email === undefined
           ? undefined
           : normalizeOptionalEmail(updateData.email);
+        const phoneNormalized = normalizeOptionalPhoneInput(
+          updateData.phone,
+          updateData.country_code,
+        );
 
         if (updateData.full_name !== undefined && !fullName) {
           return createErrorResponse(
@@ -851,11 +885,65 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        if (
+          updateData.email !== undefined &&
+          updateData.email !== null &&
+          typeof updateData.email !== "string"
+        ) {
+          return createErrorResponse(
+            400,
+            EMAIL_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_EMAIL,
+            undefined,
+            req,
+          );
+        }
+
         if (email && !isValidEmail(email)) {
           return createErrorResponse(
             400,
             EMAIL_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_EMAIL,
+            undefined,
+            req,
+          );
+        }
+
+        if (phoneNormalized.kind === "invalid") {
+          return createErrorResponse(
+            400,
+            PHONE_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_PHONE,
+            undefined,
+            req,
+          );
+        }
+
+        if (
+          participant.user_id &&
+          (updateData.email !== undefined || updateData.phone !== undefined)
+        ) {
+          return createErrorResponse(
+            400,
+            "Linked members manage their own contact details.",
             "VALIDATION_ERROR",
+            undefined,
+            req,
+          );
+        }
+
+        const nextEmail = email !== undefined
+          ? email
+          : participant.email ?? null;
+        const nextPhone = phoneNormalized.kind === "value"
+          ? (phoneNormalized.value === "" ? null : phoneNormalized.value)
+          : participant.phone ?? null;
+
+        if (participant.type === "invited" && !nextEmail && !nextPhone) {
+          return createErrorResponse(
+            400,
+            "An invited person needs an email or phone number.",
+            CONNECT_CODES.MEMBER_MISSING_CONTACT,
             undefined,
             req,
           );
@@ -867,6 +955,9 @@ Deno.serve(async (req: Request) => {
 
         if (fullName !== undefined) patch.full_name = fullName;
         if (email !== undefined && !participant.user_id) patch.email = email;
+        if (phoneNormalized.kind === "value" && !participant.user_id) {
+          patch.phone = phoneNormalized.value === "" ? null : phoneNormalized.value;
+        }
 
         const { data: updatedParticipant, error: updateError } = await supabase
           .from("participants")
@@ -876,6 +967,27 @@ Deno.serve(async (req: Request) => {
           .single();
 
         if (updateError) {
+          if (isUniqueViolation(updateError)) {
+            const field = uniqueViolationField(updateError);
+            if (field === "phone") {
+              return createErrorResponse(
+                409,
+                "Another person in this group already has that phone number.",
+                CONNECT_CODES.PHONE_IN_USE,
+                undefined,
+                req,
+              );
+            }
+            if (field === "email") {
+              return createErrorResponse(
+                409,
+                "Another person in this group already has that email address.",
+                CONNECT_CODES.EMAIL_IN_USE,
+                undefined,
+                req,
+              );
+            }
+          }
           return handleError(updateError, "updating participant", req);
         }
 
@@ -915,32 +1027,32 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const emailFromBody = normalizeOptionalEmail(
-          (requestData as UpdateParticipantRequest).email,
-        );
-        const email = emailFromBody || participant.email;
-
-        if (!email) {
-          return createErrorResponse(
-            400,
-            "Add an email address before inviting.",
-            "VALIDATION_ERROR",
-            undefined,
-            req,
-          );
-        }
-
-        if (!isValidEmail(email)) {
-          return createErrorResponse(
-            400,
-            EMAIL_FORMAT_ERROR,
-            "VALIDATION_ERROR",
-            undefined,
-            req,
-          );
-        }
+        const connectBody = requestData as UpdateParticipantRequest;
 
         if (action === "invite") {
+          const emailFromBody = normalizeOptionalEmail(connectBody.email);
+          const email = emailFromBody || participant.email;
+
+          if (!email) {
+            return createErrorResponse(
+              400,
+              "Add an email address before inviting.",
+              "VALIDATION_ERROR",
+              undefined,
+              req,
+            );
+          }
+
+          if (!isValidEmail(email)) {
+            return createErrorResponse(
+              400,
+              EMAIL_FORMAT_ERROR,
+              "VALIDATION_ERROR",
+              undefined,
+              req,
+            );
+          }
+
           try {
             const invitation = await createInvitation(
               supabase,
@@ -978,15 +1090,122 @@ Deno.serve(async (req: Request) => {
             );
           }
 
-          let targetUserId: string | null;
+          const hasBodyEmail =
+            typeof connectBody.email === "string" &&
+            connectBody.email.trim().length > 0;
+          const hasBodyPhone =
+            typeof connectBody.phone === "string" &&
+            connectBody.phone.trim().length > 0;
+          if (participant.user_id && !hasBodyEmail && !hasBodyPhone) {
+            return createSuccessResponse(
+              {
+                participant,
+                connected: true,
+                already_connected: true,
+                code: CONNECT_CODES.ALREADY_CONNECTED,
+                message: "This person is already connected to that account.",
+              },
+              200,
+              0,
+              req,
+            );
+          }
+
+          const candidatesResult = resolveConnectCandidates({
+            bodyEmail: connectBody.email,
+            bodyPhone: connectBody.phone,
+            bodyCountryCode: connectBody.country_code,
+            storedEmail: participant.email,
+            storedPhone: participant.phone,
+          });
+
+          if (candidatesResult.error || candidatesResult.candidates.length === 0) {
+            const err = candidatesResult.error!;
+            return createErrorResponse(
+              err.status,
+              err.message,
+              err.code,
+              undefined,
+              req,
+            );
+          }
+
+          const candidates = candidatesResult.candidates;
+          const primaryIdentity = candidates[0];
+
+          let targetUserId: string | null = null;
           try {
-            targetUserId = await findUserIdByEmail(email);
+            for (const candidate of candidates) {
+              const foundUserId = candidate.kind === "email"
+                ? await findUserIdByEmail(candidate.value)
+                : await findUserIdByPhone(candidate.value);
+              if (!foundUserId) continue;
+
+              if (await isMutuallyBlocked(user.id, foundUserId)) {
+                // Neutral: do not reveal the block to either side, and do not
+                // fall through to a second contact identifier on a blocked match.
+                targetUserId = null;
+                break;
+              }
+              targetUserId = foundUserId;
+              break;
+            }
           } catch (error: unknown) {
             return handleError(error, "searching for user", req);
           }
 
           if (!targetUserId) {
-            return createErrorResponse(404, 'No SharedMoney account was found for this email yet', 'NOT_FOUND', undefined, req);
+            return createErrorResponse(
+              404,
+              primaryIdentity.kind === "email"
+                ? "No SharedMoney account was found for this email yet."
+                : "No SharedMoney account was found for this phone number yet.",
+              noAccountCodeFor(primaryIdentity.kind),
+              undefined,
+              req,
+            );
+          }
+
+          // Idempotent success when this participant is already the target.
+          if (participant.user_id && participant.user_id === targetUserId) {
+            return createSuccessResponse(
+              {
+                participant,
+                connected: true,
+                already_connected: true,
+                code: CONNECT_CODES.ALREADY_CONNECTED,
+                message: "This person is already connected to that account.",
+              },
+              200,
+              0,
+              req,
+            );
+          }
+
+          if (participant.user_id && participant.user_id !== targetUserId) {
+            return createErrorResponse(
+              409,
+              "This person is already connected to another account.",
+              "CONFLICT",
+              undefined,
+              req,
+            );
+          }
+
+          const { data: existingTargetParticipant, error: existingTargetError } =
+            await supabase
+              .from("participants")
+              .select("id")
+              .eq("group_id", participant.group_id)
+              .eq("user_id", targetUserId)
+              .maybeSingle();
+
+          if (existingTargetError) {
+            return handleError(
+              existingTargetError,
+              "checking existing group member",
+              req,
+            );
           }
 
           const { data: canonicalParticipantId, error: connectError } =
@@ -1004,7 +1223,23 @@ Deno.serve(async (req: Request) => {
             supabase,
             canonicalParticipantId as string,
           );
-          return createSuccessResponse(connectedParticipant, 200, 0, req);
+          const merged = Boolean(
+            existingTargetParticipant &&
+              existingTargetParticipant.id !== participant.id,
+          );
+          return createSuccessResponse(
+            {
+              participant: connectedParticipant,
+              connected: true,
+              merged,
+              message: merged
+                ? "Their history was merged into their existing account in this group."
+                : "Their history is now connected to their account.",
+            },
+            200,
+            0,
+            req,
+          );
         }
       }
 
