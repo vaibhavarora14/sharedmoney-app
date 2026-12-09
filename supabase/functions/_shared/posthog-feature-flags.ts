@@ -42,6 +42,26 @@ interface PostHogFlagResponse {
   flags?: Record<string, { enabled?: unknown }>;
 }
 
+const BLOCKED_PII_PROPERTY_KEYS = new Set([
+  'email',
+  'name',
+  '$email',
+  '$name',
+  'first_name',
+  'last_name',
+  'full_name',
+]);
+
+function sanitizePersonProperties(
+  properties?: Record<string, string>,
+): Record<string, string> | undefined {
+  if (!properties) return undefined;
+  const filtered = Object.entries(properties).filter(
+    ([propKey]) => !BLOCKED_PII_PROPERTY_KEYS.has(propKey.trim().toLowerCase()),
+  );
+  return filtered.length > 0 ? Object.fromEntries(filtered) : undefined;
+}
+
 /**
  * Remotely evaluates one PostHog boolean flag and fails closed whenever the
  * project token, network, or response is unavailable.
@@ -57,15 +77,20 @@ export async function evaluatePostHogBooleanFlag({
   if (!key || !distinctId || !projectToken) return false;
 
   try {
+    const sanitizedProperties = sanitizePersonProperties(personProperties);
+    const requestPayload: Record<string, unknown> = {
+      api_key: projectToken,
+      distinct_id: distinctId,
+      evaluation_contexts: ['production', 'notifications'],
+    };
+    if (sanitizedProperties) {
+      requestPayload.person_properties = sanitizedProperties;
+    }
+
     const response = await fetchImpl(`${host.replace(/\/$/, '')}/flags?v=2`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        api_key: projectToken,
-        distinct_id: distinctId,
-        person_properties: personProperties,
-        evaluation_contexts: ['production', 'notifications'],
-      }),
+      body: JSON.stringify(requestPayload),
       signal: AbortSignal.timeout(FLAG_TIMEOUT_MS),
     });
     if (!response.ok) return false;
@@ -93,7 +118,7 @@ export class PostHogFlagProvider implements FeatureFlagProvider {
     this.fetchImpl = fetchImpl;
   }
 
-  isEnabled(key: string, distinctId: string, properties: Record<string, string> = {}): Promise<boolean> {
+  isEnabled(key: string, distinctId: string, properties?: Record<string, string>): Promise<boolean> {
     return evaluatePostHogBooleanFlag({
       key,
       distinctId,
@@ -127,6 +152,5 @@ export function transactionNotificationsEnabled(
   return provider.isEnabled(
     TRANSACTION_NOTIFICATIONS_FLAG_KEY,
     distinctId,
-    { email: email.trim().toLowerCase() },
   );
 }
