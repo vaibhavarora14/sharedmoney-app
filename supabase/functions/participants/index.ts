@@ -579,9 +579,9 @@ Deno.serve(async (req: Request) => {
         }
 
         if (
-          updateData.email !== undefined &&
-          updateData.email !== null &&
-          typeof updateData.email !== "string"
+          createData.email !== undefined &&
+          createData.email !== null &&
+          typeof createData.email !== "string"
         ) {
           return createErrorResponse(
             400,
