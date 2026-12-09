@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -14,8 +13,12 @@ import {
   TextInput,
   useTheme,
 } from "react-native-paper";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { WEB_MAX_WIDTH } from "../constants/layout";
+import { useKeyboardOverlap } from "../hooks/useKeyboardOverlap";
 import { CountryCodePicker } from "./CountryCodePicker";
 import { Participant } from "../types";
+import { keyboardLift } from "../utils/addMemberSheetLayout";
 import {
   type CountryCode,
   getCountryByCode,
@@ -99,6 +102,10 @@ export const EditContactSheet: React.FC<EditContactSheetProps> = ({
   loading = false,
 }) => {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardOverlap(visible);
+  const [containerHeight, setContainerHeight] = useState(0);
+  const restingContainerHeight = useRef(0);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -108,6 +115,10 @@ export const EditContactSheet: React.FC<EditContactSheetProps> = ({
     defaultCountry(defaultCountryCode)
   );
   const [showCountryPicker, setShowCountryPicker] = useState(false);
+
+  if (keyboard.frame.height <= 0 && containerHeight > 0) {
+    restingContainerHeight.current = containerHeight;
+  }
 
   useEffect(() => {
     if (!visible || !participant) return;
@@ -122,6 +133,11 @@ export const EditContactSheet: React.FC<EditContactSheetProps> = ({
     setEmailError(null);
     setPhoneError(null);
   }, [visible, participant, defaultCountryCode]);
+
+  const handleDismiss = () => {
+    if (loading) return;
+    onDismiss();
+  };
 
   const handleSubmit = async () => {
     const trimmedName = fullName.trim();
@@ -160,6 +176,27 @@ export const EditContactSheet: React.FC<EditContactSheetProps> = ({
   const nameRequired =
     participant.type !== "invited" || !!participant.full_name?.trim();
   const canSave = !loading && (!nameRequired || fullName.trim().length > 0);
+  const effectiveHeight =
+    containerHeight > 0 ? containerHeight : keyboard.windowHeight;
+  const restingHeight =
+    restingContainerHeight.current > 0
+      ? restingContainerHeight.current
+      : keyboard.restingWindowHeight;
+  const lift = keyboardLift({
+    windowHeight: effectiveHeight,
+    restingWindowHeight: restingHeight,
+    keyboardHeight: keyboard.frame.height,
+    keyboardScreenY: keyboard.frame.screenY,
+  });
+  const shrunkBy = restingHeight - effectiveHeight;
+  const keyboardOpen =
+    lift > 0 ||
+    (keyboard.frame.height > 0 &&
+      shrunkBy >= Math.min(80, keyboard.frame.height * 0.5));
+  const maxSheetHeight =
+    effectiveHeight > 0
+      ? Math.max(240, effectiveHeight - lift - insets.top - 12)
+      : undefined;
 
   return (
     <>
@@ -167,152 +204,201 @@ export const EditContactSheet: React.FC<EditContactSheetProps> = ({
         visible={visible}
         transparent
         animationType={Platform.OS === "web" ? "fade" : "slide"}
-        onRequestClose={onDismiss}
+        statusBarTranslucent
+        onRequestClose={handleDismiss}
       >
         <View
-          style={[styles.overlay, { backgroundColor: "rgba(0,0,0,0.3)" }]}
+          style={styles.overlay}
+          onLayout={(event) => {
+            const nextHeight = event.nativeEvent.layout.height;
+            if (nextHeight > 0) setContainerHeight(nextHeight);
+          }}
           testID="edit-contact-sheet"
         >
-          <KeyboardAvoidingView
-            style={styles.overlay}
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
+          <Pressable
+            style={styles.backdrop}
+            onPress={handleDismiss}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Close edit contact"
+            testID="edit-contact-backdrop"
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                backgroundColor: theme.colors.surface,
+                marginBottom: lift,
+                paddingBottom: keyboardOpen
+                  ? 12
+                  : Math.max(24, insets.bottom + 12),
+                ...(maxSheetHeight ? { maxHeight: maxSheetHeight } : {}),
+              },
+            ]}
           >
             <View
               style={[
-                styles.sheet,
-                { backgroundColor: theme.colors.background },
+                styles.handle,
+                {
+                  backgroundColor: theme.dark
+                    ? theme.colors.outline
+                    : "#C4C7C5",
+                },
               ]}
+              testID="edit-contact-handle"
+            />
+            <Text
+              style={[styles.title, { color: theme.colors.onSurface }]}
             >
-              <ScrollView
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                <Text variant="titleLarge" style={styles.title}>
-                  Edit contact
+              Edit contact
+            </Text>
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[styles.helper, { color: theme.colors.onSurfaceVariant }]}
+              testID="edit-contact-helper"
+            >
+              Add an email or phone to connect them.
+            </Text>
+
+            <ScrollView
+              style={styles.formScroll}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              <TextInput
+                label="Name"
+                value={fullName}
+                onChangeText={setFullName}
+                mode="outlined"
+                style={[styles.input, { backgroundColor: theme.colors.surface }]}
+                outlineStyle={styles.fieldOutline}
+                autoCapitalize="words"
+                disabled={loading}
+                testID="edit-contact-name"
+              />
+
+              <TextInput
+                label="Email (optional)"
+                value={email}
+                onChangeText={(value) => {
+                  setEmail(value);
+                  setEmailError(null);
+                }}
+                onBlur={() => setEmailError(getOptionalEmailFormatError(email))}
+                mode="outlined"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[styles.input, { backgroundColor: theme.colors.surface }]}
+                outlineStyle={styles.fieldOutline}
+                disabled={loading}
+                error={!!emailError}
+                placeholder="name@example.com"
+                testID="edit-contact-email"
+              />
+              {emailError ? (
+                <Text
+                  variant="bodySmall"
+                  style={[styles.errorText, { color: theme.colors.error }]}
+                >
+                  {emailError}
                 </Text>
+              ) : null}
+
+              <View style={styles.phoneRow}>
+                <Pressable
+                  onPress={() => setShowCountryPicker(true)}
+                  disabled={loading}
+                  style={({ pressed }) => [
+                    styles.countryButton,
+                    {
+                      borderColor: theme.colors.outline,
+                      backgroundColor: theme.colors.surfaceVariant,
+                      opacity: pressed ? 0.8 : 1,
+                    },
+                  ]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Country code ${country.name} ${country.dialCode}`}
+                  testID="edit-contact-country"
+                >
+                  <Text style={styles.countryFlag}>{country.flag}</Text>
+                  <Text
+                    style={[
+                      styles.countryDialCode,
+                      { color: theme.colors.onSurface },
+                    ]}
+                  >
+                    {country.dialCode}
+                  </Text>
+                </Pressable>
+                <TextInput
+                  label="Phone (optional)"
+                  value={phone}
+                  onChangeText={(value) => {
+                    setPhone(value);
+                    setPhoneError(null);
+                  }}
+                  onBlur={() =>
+                    setPhoneError(getOptionalPhoneFormatError(phone, country.code))}
+                  mode="outlined"
+                  keyboardType="phone-pad"
+                  style={[
+                    styles.phoneInput,
+                    { backgroundColor: theme.colors.surface },
+                  ]}
+                  outlineStyle={styles.fieldOutline}
+                  disabled={loading}
+                  error={!!phoneError}
+                  placeholder="98765 43210"
+                  testID="edit-contact-phone"
+                />
+              </View>
+              {phoneError ? (
+                <Text
+                  variant="bodySmall"
+                  style={[styles.errorText, { color: theme.colors.error }]}
+                >
+                  {phoneError}
+                </Text>
+              ) : null}
+
+              {submitError ? (
                 <Text
                   variant="bodyMedium"
-                  style={{ color: theme.colors.onSurfaceVariant, marginBottom: 12 }}
+                  style={{ color: theme.colors.error, marginTop: 8 }}
                 >
-                  Change this person&apos;s name, email, or phone. You can then
-                  connect them to a SharedMoney account.
+                  {submitError}
                 </Text>
+              ) : null}
+            </ScrollView>
 
-                <TextInput
-                  label="Name"
-                  value={fullName}
-                  onChangeText={setFullName}
-                  mode="outlined"
-                  style={styles.input}
-                  autoCapitalize="words"
-                  disabled={loading}
-                  testID="edit-contact-name"
-                />
-
-                <TextInput
-                  label="Email (optional)"
-                  value={email}
-                  onChangeText={(value) => {
-                    setEmail(value);
-                    setEmailError(null);
-                  }}
-                  onBlur={() => setEmailError(getOptionalEmailFormatError(email))}
-                  mode="outlined"
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.input}
-                  disabled={loading}
-                  error={!!emailError}
-                  placeholder="name@example.com"
-                  testID="edit-contact-email"
-                />
-                {emailError ? (
-                  <Text
-                    variant="bodySmall"
-                    style={{ color: theme.colors.error, marginBottom: 8 }}
-                  >
-                    {emailError}
-                  </Text>
-                ) : null}
-
-                <View style={styles.phoneRow}>
-                  <Pressable
-                    onPress={() => setShowCountryPicker(true)}
-                    disabled={loading}
-                    style={({ pressed }) => [
-                      styles.countryButton,
-                      {
-                        borderColor: theme.colors.outline,
-                        backgroundColor: theme.colors.surfaceVariant,
-                        opacity: pressed ? 0.8 : 1,
-                      },
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Country code ${country.name} ${country.dialCode}`}
-                    testID="edit-contact-country"
-                  >
-                    <Text style={styles.countryFlag}>{country.flag}</Text>
-                    <Text
-                      variant="bodyMedium"
-                      style={{ color: theme.colors.onSurface }}
-                    >
-                      {country.dialCode}
-                    </Text>
-                  </Pressable>
-                  <TextInput
-                    label="Phone (optional)"
-                    value={phone}
-                    onChangeText={(value) => {
-                      setPhone(value);
-                      setPhoneError(null);
-                    }}
-                    onBlur={() =>
-                      setPhoneError(getOptionalPhoneFormatError(phone, country.code))}
-                    mode="outlined"
-                    keyboardType="phone-pad"
-                    style={styles.phoneInput}
-                    disabled={loading}
-                    error={!!phoneError}
-                    placeholder="98765 43210"
-                    testID="edit-contact-phone"
-                  />
-                </View>
-                {phoneError ? (
-                  <Text
-                    variant="bodySmall"
-                    style={{ color: theme.colors.error, marginBottom: 8 }}
-                  >
-                    {phoneError}
-                  </Text>
-                ) : null}
-
-                {submitError ? (
-                  <Text
-                    variant="bodyMedium"
-                    style={{ color: theme.colors.error, marginTop: 4 }}
-                  >
-                    {submitError}
-                  </Text>
-                ) : null}
-
-                <View style={styles.actions}>
-                  <Button onPress={onDismiss} disabled={loading}>
-                    Cancel
-                  </Button>
-                  <Button
-                    mode="contained"
-                    onPress={handleSubmit}
-                    loading={loading}
-                    disabled={!canSave}
-                    testID="edit-contact-save"
-                  >
-                    Save
-                  </Button>
-                </View>
-              </ScrollView>
+            <View style={styles.actions}>
+              <Button
+                mode="contained"
+                onPress={handleSubmit}
+                loading={loading}
+                disabled={!canSave}
+                style={styles.saveButton}
+                contentStyle={styles.actionButtonContent}
+                labelStyle={styles.actionButtonLabel}
+                testID="edit-contact-save"
+              >
+                Save
+              </Button>
+              <Button
+                mode="text"
+                onPress={handleDismiss}
+                disabled={loading}
+                style={styles.cancelButton}
+                contentStyle={styles.actionButtonContent}
+                labelStyle={styles.actionButtonLabel}
+                testID="edit-contact-cancel"
+              >
+                Cancel
+              </Button>
             </View>
-          </KeyboardAvoidingView>
+          </View>
         </View>
       </Modal>
       <CountryCodePicker
@@ -334,47 +420,105 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "flex-end",
   },
+  backdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "rgba(0, 0, 0, 0.35)",
+  },
   sheet: {
-    padding: 20,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    maxHeight: "90%",
+    width: "100%",
+    maxWidth: WEB_MAX_WIDTH,
+    alignSelf: "center",
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: "92%",
+  },
+  handle: {
+    width: 32,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: "center",
+    marginBottom: 16,
+  },
+  formScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   title: {
-    fontWeight: "bold",
-    marginBottom: 4,
+    fontSize: 20,
+    fontWeight: "700",
+    lineHeight: 28,
   },
+  helper: {
+    marginTop: 4,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  // Paper TextInput adds 8px labelPaddingTop and positions Outline at top: 6,
+  // so input height 54 yields a 56px visible outline box (54 + 8 - 6 = 56) and
+  // marginTop 10 produces a 16px visual gap from the previous block.
   input: {
-    marginBottom: 8,
+    height: 54,
+    marginTop: 10,
+  },
+  fieldOutline: {
+    borderRadius: 6,
+  },
+  errorText: {
+    marginTop: 4,
   },
   phoneRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 8,
-    marginBottom: 8,
+    marginTop: 10,
   },
   countryButton: {
-    minWidth: 92,
-    height: 50,
-    paddingHorizontal: 12,
-    borderRadius: 4,
+    width: 92,
+    height: 56,
+    marginTop: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6,
     borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    marginTop: 6,
   },
   countryFlag: {
     fontSize: 18,
   },
+  countryDialCode: {
+    fontSize: 14,
+    fontWeight: "600",
+  },
   phoneInput: {
     flex: 1,
+    height: 54,
   },
   actions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: 8,
-    marginTop: 12,
+    marginTop: 24,
+  },
+  saveButton: {
+    width: "100%",
+    height: 48,
+    borderRadius: 24,
+    justifyContent: "center",
+  },
+  cancelButton: {
+    width: "100%",
+    height: 48,
+    marginTop: 4,
+    borderRadius: 24,
+    justifyContent: "center",
+  },
+  actionButtonContent: {
+    height: 48,
+  },
+  actionButtonLabel: {
+    fontSize: 15,
+    fontWeight: "600",
+    marginVertical: 0,
   },
 });

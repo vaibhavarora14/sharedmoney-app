@@ -80,14 +80,18 @@ import {
   useRemoveParticipant,
   useUpdateParticipantContact,
 } from "../hooks/useParticipants";
+import { ConnectResultDialog } from "../components/ConnectResultDialog";
 import { EditContactSheet, type EditContactPayload } from "../components/EditContactSheet";
 import {
   CONNECT_ALREADY_MESSAGE,
   CONNECT_MERGE_MESSAGE,
   CONNECT_SUCCESS_MESSAGE,
   CONNECT_SUCCESS_TITLE,
+  resolveConnectDialogActions,
   resolveConnectErrorCopy,
   type ConnectAttemptContext,
+  type ConnectDialogAction,
+  type ConnectDialogActionKind,
   type ConnectResultCopy,
 } from "../utils/connectErrorCopy";
 import { errorCode, errorStatus } from "../types/api";
@@ -365,10 +369,16 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     message: string;
     confirmText: string;
     onConfirm: () => void;
-    secondaryText?: string;
-    onSecondary?: () => void;
     hideCancel?: boolean;
     destructive?: boolean;
+    primary?: boolean;
+  } | null>(null);
+  const [connectDialog, setConnectDialog] = useState<{
+    visible: boolean;
+    title: string;
+    message: string;
+    actions: ConnectDialogAction[];
+    onAction: (kind: ConnectDialogActionKind) => void;
   } | null>(null);
 
   // Stable handler for closing menu
@@ -2185,53 +2195,46 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         onInviteEmail?: () => void;
       },
     ) => {
-      const hasFollowUp =
-        copy.nextStep.kind !== "dismiss" &&
-        copy.nextStep.kind !== "retry_signin" &&
-        ((copy.nextStep.kind === "edit_contact" && !!actions.onEditContact) ||
-          (copy.nextStep.kind === "invite_email" && !!actions.onInviteEmail));
-      const offerEditAlongsideInvite =
-        copy.nextStep.kind === "invite_email" && !!actions.onEditContact;
+      const dialogActions = resolveConnectDialogActions(copy, {
+        canEditContact: !!actions.onEditContact,
+        canInviteEmail: !!actions.onInviteEmail,
+      });
 
-      const runFollowUp = () => {
-        if (copy.nextStep.kind === "edit_contact") actions.onEditContact?.();
-        else if (copy.nextStep.kind === "invite_email") actions.onInviteEmail?.();
+      const runAction = (kind: ConnectDialogActionKind) => {
+        if (kind === "edit_contact") actions.onEditContact?.();
+        else if (kind === "invite_email") actions.onInviteEmail?.();
       };
+
+      const followUpAction = dialogActions.find(
+        (action) =>
+          action.kind === "edit_contact" || action.kind === "invite_email",
+      );
 
       if (Platform.OS === "web") {
         setConfirmDialog({
           visible: true,
           title: copy.title,
           message: copy.message,
-          confirmText: hasFollowUp ? copy.nextStep.label : "OK",
-          hideCancel: !hasFollowUp,
-          secondaryText: offerEditAlongsideInvite ? "Edit contact" : undefined,
-          onSecondary: offerEditAlongsideInvite
-            ? () => {
-                setConfirmDialog(null);
-                actions.onEditContact?.();
-              }
-            : undefined,
+          confirmText: followUpAction ? followUpAction.label : "OK",
+          hideCancel: !followUpAction,
           destructive: false,
+          primary: true,
           onConfirm: () => {
             setConfirmDialog(null);
-            if (hasFollowUp) runFollowUp();
+            if (followUpAction) runAction(followUpAction.kind);
           },
         });
       } else {
-        const buttons = hasFollowUp
-          ? offerEditAlongsideInvite
-            ? [
-                { text: "Cancel", style: "cancel" as const },
-                { text: "Edit contact", onPress: actions.onEditContact },
-                { text: copy.nextStep.label, onPress: runFollowUp },
-              ]
-            : [
-                { text: "Cancel", style: "cancel" as const },
-                { text: copy.nextStep.label, onPress: runFollowUp },
-              ]
-          : [{ text: "OK", style: "default" as const }];
-        Alert.alert(copy.title, copy.message, buttons);
+        setConnectDialog({
+          visible: true,
+          title: copy.title,
+          message: copy.message,
+          actions: dialogActions,
+          onAction: (kind) => {
+            setConnectDialog(null);
+            runAction(kind);
+          },
+        });
       }
     },
     [],
@@ -3254,6 +3257,17 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         loading={updateParticipantContact.isLoading}
       />
 
+      {Platform.OS !== "web" && connectDialog && (
+        <ConnectResultDialog
+          visible={connectDialog.visible}
+          title={connectDialog.title}
+          message={connectDialog.message}
+          actions={connectDialog.actions}
+          onAction={connectDialog.onAction}
+          onDismiss={() => setConnectDialog(null)}
+        />
+      )}
+
       <BalanceBreakdownScreen
         visible={!!breakdownBalance}
         balance={breakdownBalance}
@@ -3551,25 +3565,62 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           <Dialog
             visible={confirmDialog.visible}
             onDismiss={() => setConfirmDialog(null)}
+            style={confirmDialog.primary ? styles.connectWebDialog : undefined}
           >
-            <Dialog.Title>{confirmDialog.title}</Dialog.Title>
+            <Dialog.Title
+              style={confirmDialog.primary ? styles.connectWebDialogTitle : undefined}
+            >
+              {confirmDialog.title}
+            </Dialog.Title>
             <Dialog.Content>
-              <Text variant="bodyMedium">{confirmDialog.message}</Text>
+              <Text
+                variant="bodyMedium"
+                style={
+                  confirmDialog.primary
+                    ? [
+                        styles.connectWebDialogMessage,
+                        { color: theme.colors.onSurfaceVariant },
+                      ]
+                    : undefined
+                }
+              >
+                {confirmDialog.message}
+              </Text>
             </Dialog.Content>
-            <Dialog.Actions>
+            <Dialog.Actions
+              style={confirmDialog.primary ? styles.connectWebDialogActions : undefined}
+            >
               {!confirmDialog.hideCancel && (
-                <Button onPress={() => setConfirmDialog(null)}>Cancel</Button>
-              )}
-              {confirmDialog.secondaryText && confirmDialog.onSecondary ? (
-                <Button onPress={confirmDialog.onSecondary}>
-                  {confirmDialog.secondaryText}
+                <Button
+                  onPress={() => setConfirmDialog(null)}
+                  mode="text"
+                  style={confirmDialog.primary ? styles.connectWebDialogButton : undefined}
+                  contentStyle={
+                    confirmDialog.primary ? styles.connectWebDialogCancelContent : undefined
+                  }
+                  labelStyle={
+                    confirmDialog.primary ? styles.connectWebDialogButtonLabel : undefined
+                  }
+                >
+                  Cancel
                 </Button>
-              ) : null}
+              )}
               <Button
                 onPress={confirmDialog.onConfirm}
-                mode={confirmDialog.destructive ? "contained" : "text"}
+                mode={
+                  confirmDialog.destructive || confirmDialog.primary
+                    ? "contained"
+                    : "text"
+                }
                 buttonColor={confirmDialog.destructive ? theme.colors.error : undefined}
                 textColor={confirmDialog.destructive ? theme.colors.onError : undefined}
+                style={confirmDialog.primary ? styles.connectWebDialogButton : undefined}
+                contentStyle={
+                  confirmDialog.primary ? styles.connectWebDialogPrimaryContent : undefined
+                }
+                labelStyle={
+                  confirmDialog.primary ? styles.connectWebDialogButtonLabel : undefined
+                }
               >
                 {confirmDialog.confirmText}
               </Button>
@@ -3753,5 +3804,42 @@ const styles = StyleSheet.create({
   filterChip: {
     marginRight: 8,
     minHeight: 32,
+  },
+  connectWebDialog: {
+    borderRadius: 12,
+  },
+  connectWebDialogTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    lineHeight: 24,
+  },
+  connectWebDialogMessage: {
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  connectWebDialogActions: {
+    gap: 4,
+    paddingBottom: 16,
+    paddingHorizontal: 24,
+  },
+  connectWebDialogButton: {
+    height: 44,
+    borderRadius: 22,
+    justifyContent: "center",
+  },
+  connectWebDialogCancelContent: {
+    height: 44,
+    paddingHorizontal: 16,
+  },
+  connectWebDialogPrimaryContent: {
+    height: 44,
+    paddingHorizontal: 22,
+  },
+  connectWebDialogButtonLabel: {
+    fontSize: 14,
+    fontWeight: "600",
+    lineHeight: 20,
+    marginVertical: 0,
+    marginHorizontal: 0,
   },
 });

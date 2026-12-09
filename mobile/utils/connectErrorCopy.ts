@@ -15,6 +15,17 @@ export type ConnectNextStepKind =
   | "invite_email"
   | "retry_signin";
 
+export type ConnectDialogActionKind =
+  | "cancel"
+  | "dismiss"
+  | "edit_contact"
+  | "invite_email";
+
+export interface ConnectDialogAction {
+  kind: ConnectDialogActionKind;
+  label: string;
+}
+
 export interface ConnectNextStep {
   kind: ConnectNextStepKind;
   /** Label shown on the action button. */
@@ -232,4 +243,38 @@ export function resolveConnectErrorCopy(
     nextStep: { kind: "dismiss", label: "OK" },
     expected: status !== undefined && status < 500,
   };
+}
+
+/**
+ * Resolves the exact dialog action list for both native `ConnectResultDialog`
+ * and web `confirmDialog`. Follow-up dialogs always show exactly two actions:
+ * Cancel plus the single next step (`Invite by email` when the member has an
+ * email, otherwise `Edit contact`).
+ */
+export function resolveConnectDialogActions(
+  copy: ConnectResultCopy,
+  capabilities: {
+    canEditContact?: boolean;
+    canInviteEmail?: boolean;
+  } = { canEditContact: true, canInviteEmail: true },
+): ConnectDialogAction[] {
+  if (
+    copy.nextStep.kind === "edit_contact" &&
+    capabilities.canEditContact !== false
+  ) {
+    return [
+      { kind: "cancel", label: "Cancel" },
+      { kind: "edit_contact", label: copy.nextStep.label },
+    ];
+  }
+  if (
+    copy.nextStep.kind === "invite_email" &&
+    capabilities.canInviteEmail !== false
+  ) {
+    return [
+      { kind: "cancel", label: "Cancel" },
+      { kind: "invite_email", label: copy.nextStep.label },
+    ];
+  }
+  return [{ kind: "dismiss", label: "OK" }];
 }

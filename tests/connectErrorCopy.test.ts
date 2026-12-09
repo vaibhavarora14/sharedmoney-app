@@ -3,6 +3,7 @@ import {
   CONNECT_ALREADY_MESSAGE,
   CONNECT_MERGE_MESSAGE,
   CONNECT_SUCCESS_MESSAGE,
+  resolveConnectDialogActions,
   resolveConnectErrorCopy,
 } from "../mobile/utils/connectErrorCopy.ts";
 
@@ -36,7 +37,7 @@ const ctxNoContact = {
   memberHasContact: false,
 };
 
-Deno.test("NO_ACCOUNT_FOR_EMAIL on an email member offers Invite by email next", () => {
+Deno.test("NO_ACCOUNT_FOR_EMAIL on an email member offers Cancel + Invite by email only (exact 2 buttons)", () => {
   const copy = resolveConnectErrorCopy(
     new ApiError("No SharedMoney account was found for this email yet.", {
       code: "NO_ACCOUNT_FOR_EMAIL",
@@ -47,9 +48,16 @@ Deno.test("NO_ACCOUNT_FOR_EMAIL on an email member offers Invite by email next",
   assertEquals(copy.title, "No matching account");
   assertEquals(copy.nextStep.kind, "invite_email");
   assertEquals(copy.expected, true);
+
+  const actions = resolveConnectDialogActions(copy);
+  assertEquals(actions.length, 2);
+  assertEquals(actions[0].kind, "cancel");
+  assertEquals(actions[0].label, "Cancel");
+  assertEquals(actions[1].kind, "invite_email");
+  assertEquals(actions[1].label, "Invite by email");
 });
 
-Deno.test("NO_ACCOUNT_FOR_PHONE on a phone-only member offers Edit contact (no email to invite)", () => {
+Deno.test("NO_ACCOUNT_FOR_PHONE on a phone-only member offers Cancel + Edit contact only (exact 2 buttons)", () => {
   const copy = resolveConnectErrorCopy(
     new ApiError("No SharedMoney account was found for this phone number yet.", {
       code: "NO_ACCOUNT_FOR_PHONE",
@@ -59,6 +67,28 @@ Deno.test("NO_ACCOUNT_FOR_PHONE on a phone-only member offers Edit contact (no e
   );
   assertEquals(copy.nextStep.kind, "edit_contact");
   assertEquals(copy.expected, true);
+
+  const actions = resolveConnectDialogActions(copy);
+  assertEquals(actions.length, 2);
+  assertEquals(actions[0].kind, "cancel");
+  assertEquals(actions[0].label, "Cancel");
+  assertEquals(actions[1].kind, "edit_contact");
+  assertEquals(actions[1].label, "Edit contact");
+});
+
+Deno.test("NO_ACCOUNT_FOR_PHONE on a member with email still offers Invite by email (exact 2 buttons)", () => {
+  const copy = resolveConnectErrorCopy(
+    new ApiError("No SharedMoney account was found for this phone number yet.", {
+      code: "NO_ACCOUNT_FOR_PHONE",
+      status: 404,
+    }),
+    ctxEmailMember,
+  );
+  const actions = resolveConnectDialogActions(copy);
+  assertEquals(actions.length, 2);
+  assertEquals(actions[0].kind, "cancel");
+  assertEquals(actions[1].kind, "invite_email");
+  assertEquals(actions[1].label, "Invite by email");
 });
 
 Deno.test("MEMBER_MISSING_CONTACT nudges Edit contact first", () => {
@@ -94,7 +124,7 @@ Deno.test("INVALID_EMAIL and INVALID_PHONE route back to Edit contact with the s
   assertEquals(invalidPhone.nextStep.kind, "edit_contact");
 });
 
-Deno.test("ALREADY_CONNECTED surfaces the idempotent success copy", () => {
+Deno.test("ALREADY_CONNECTED surfaces the idempotent success copy and single OK button", () => {
   const copy = resolveConnectErrorCopy(
     new ApiError("This person is already connected to that account.", {
       code: "ALREADY_CONNECTED",
@@ -105,6 +135,10 @@ Deno.test("ALREADY_CONNECTED surfaces the idempotent success copy", () => {
   assertEquals(copy.message, CONNECT_ALREADY_MESSAGE);
   assertEquals(copy.nextStep.kind, "dismiss");
   assertEquals(copy.expected, true);
+  const actions = resolveConnectDialogActions(copy);
+  assertEquals(actions.length, 1);
+  assertEquals(actions[0].kind, "dismiss");
+  assertEquals(actions[0].label, "OK");
 });
 
 Deno.test("PHONE_IN_USE and EMAIL_IN_USE return 409 friendly copy", () => {
