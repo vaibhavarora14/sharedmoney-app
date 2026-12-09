@@ -37,6 +37,16 @@ Deno.test("expense event is expense_created, not expense_added", () => {
   assertEquals(ANALYTICS_EVENTS.EXPENSE_CREATED, "expense_created");
 });
 
+Deno.test("a failed expense save has one event name for both operations", () => {
+  assertEquals(ANALYTICS_EVENTS.EXPENSE_SAVE_FAILED, "expense_save_failed");
+  assertEquals(
+    Object.values(ANALYTICS_EVENTS).filter((name) =>
+      name.startsWith("expense_") && name.endsWith("_failed")
+    ),
+    [ANALYTICS_EVENTS.EXPENSE_SAVE_FAILED],
+  );
+});
+
 Deno.test("group list perf event names are stable and PII-safe keys", () => {
   assertEquals(ANALYTICS_EVENTS.GROUP_LIST_SCROLL, "group_list_scroll");
   assertEquals(ANALYTICS_EVENTS.GROUP_LIST_PAGE_LOADED, "group_list_page_loaded");
