@@ -143,6 +143,73 @@ Deno.test("Network / timeout errors without a code are classified as expected", 
   );
   assertEquals(copy.title, "Connection problem");
   assertEquals(copy.expected, true);
+
+  const prodOffline = resolveConnectErrorCopy(
+    new Error("Unable to connect. Check your internet connection and try again."),
+    ctxEmailMember,
+  );
+  assertEquals(prodOffline.title, "Connection problem");
+  assertEquals(prodOffline.expected, true);
+
+  const prodTimeout = resolveConnectErrorCopy(
+    new Error("Request timed out. Check your connection and try again."),
+    ctxEmailMember,
+  );
+  assertEquals(prodTimeout.title, "Connection problem");
+  assertEquals(prodTimeout.expected, true);
+});
+
+Deno.test("401 Unauthorized / Not authenticated / 429 / 426 map cleanly and do not page Sentry", () => {
+  const unauthorized = resolveConnectErrorCopy(
+    new Error("Unauthorized"),
+    ctxEmailMember,
+  );
+  assertEquals(unauthorized.title, "Session expired");
+  assertEquals(unauthorized.nextStep.kind, "retry_signin");
+  assertEquals(unauthorized.expected, true);
+
+  const notAuth = resolveConnectErrorCopy(
+    new Error("Not authenticated"),
+    ctxEmailMember,
+  );
+  assertEquals(notAuth.title, "Session expired");
+  assertEquals(notAuth.expected, true);
+
+  const rateLimited = resolveConnectErrorCopy(
+    new Error("Too many requests. Please wait a moment and try again."),
+    ctxEmailMember,
+  );
+  assertEquals(rateLimited.title, "Too many requests");
+  assertEquals(rateLimited.expected, true);
+
+  const upgrade = resolveConnectErrorCopy(
+    new ApiError("UPGRADE_REQUIRED", { code: "UPGRADE_REQUIRED" }),
+    ctxEmailMember,
+  );
+  assertEquals(upgrade.expected, true);
+});
+
+Deno.test("Permission denied and guest sign-in are expected user-facing failures", () => {
+  const denied = resolveConnectErrorCopy(
+    new ApiError("You must be an active group member to manage people", {
+      code: "PERMISSION_DENIED",
+      status: 403,
+    }),
+    ctxEmailMember,
+  );
+  assertEquals(denied.title, "No permission");
+  assertEquals(denied.expected, true);
+
+  const guest = resolveConnectErrorCopy(
+    new ApiError("Sign in to continue", {
+      code: "GUEST_SIGNIN_REQUIRED",
+      status: 403,
+    }),
+    ctxEmailMember,
+  );
+  assertEquals(guest.title, "Sign in to continue");
+  assertEquals(guest.nextStep.kind, "retry_signin");
+  assertEquals(guest.expected, true);
 });
 
 Deno.test("Success copy constants stay stable so GroupDetailsScreen can map them", () => {

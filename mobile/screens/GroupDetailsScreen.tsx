@@ -82,6 +82,7 @@ import {
 } from "../hooks/useParticipants";
 import { EditContactSheet, type EditContactPayload } from "../components/EditContactSheet";
 import {
+  CONNECT_ALREADY_MESSAGE,
   CONNECT_MERGE_MESSAGE,
   CONNECT_SUCCESS_MESSAGE,
   CONNECT_SUCCESS_TITLE,
@@ -89,6 +90,8 @@ import {
   type ConnectAttemptContext,
   type ConnectResultCopy,
 } from "../utils/connectErrorCopy";
+import { errorCode, errorStatus } from "../types/api";
+import { logError } from "../utils/logger";
 import {
   useCreateSettlement,
   useDeleteSettlement,
@@ -362,6 +365,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     message: string;
     confirmText: string;
     onConfirm: () => void;
+    secondaryText?: string;
+    onSecondary?: () => void;
+    hideCancel?: boolean;
     destructive?: boolean;
   } | null>(null);
 
@@ -2118,9 +2124,48 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         participantId: participant.id,
         email: participant.email,
       });
-      Alert.alert("Invitation", result?.message || "Invitation sent successfully.");
+      const message = result?.message || "Invitation sent successfully.";
+      if (Platform.OS === "web") {
+        setConfirmDialog({
+          visible: true,
+          title: "Invitation",
+          message,
+          confirmText: "OK",
+          hideCancel: true,
+          onConfirm: () => setConfirmDialog(null),
+        });
+      } else {
+        Alert.alert("Invitation", message);
+      }
     } catch (error) {
-      showErrorAlert(error, signOut, "Error");
+      const code = errorCode(error);
+      if (code === "UPGRADE_REQUIRED" || code === "GUEST_SIGNIN_REQUIRED") {
+        // fetchWithAuth already triggered the Upgrade / Guest Sign-In modal.
+        return;
+      }
+      if (Platform.OS === "web") {
+        if (isSessionExpiredError(error)) {
+          void Promise.resolve(signOut()).catch((signOutError: unknown) => {
+            logError(signOutError, {
+              context: "signOut on invite session expiration",
+            });
+          });
+        } else {
+          logError(error instanceof Error ? error : new Error(String(error)), {
+            context: "handleInviteParticipant",
+          });
+        }
+        setConfirmDialog({
+          visible: true,
+          title: "Error",
+          message: getUserFriendlyErrorMessage(error),
+          confirmText: "OK",
+          hideCancel: true,
+          onConfirm: () => setConfirmDialog(null),
+        });
+      } else {
+        showErrorAlert(error, signOut, "Error");
+      }
     } finally {
       setWorkingParticipantId(null);
     }
@@ -2145,6 +2190,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         copy.nextStep.kind !== "retry_signin" &&
         ((copy.nextStep.kind === "edit_contact" && !!actions.onEditContact) ||
           (copy.nextStep.kind === "invite_email" && !!actions.onInviteEmail));
+      const offerEditAlongsideInvite =
+        copy.nextStep.kind === "invite_email" && !!actions.onEditContact;
 
       const runFollowUp = () => {
         if (copy.nextStep.kind === "edit_contact") actions.onEditContact?.();
@@ -2157,6 +2204,14 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           title: copy.title,
           message: copy.message,
           confirmText: hasFollowUp ? copy.nextStep.label : "OK",
+          hideCancel: !hasFollowUp,
+          secondaryText: offerEditAlongsideInvite ? "Edit contact" : undefined,
+          onSecondary: offerEditAlongsideInvite
+            ? () => {
+                setConfirmDialog(null);
+                actions.onEditContact?.();
+              }
+            : undefined,
           destructive: false,
           onConfirm: () => {
             setConfirmDialog(null);
@@ -2165,10 +2220,16 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         });
       } else {
         const buttons = hasFollowUp
-          ? [
-              { text: "Cancel", style: "cancel" as const },
-              { text: copy.nextStep.label, onPress: runFollowUp },
-            ]
+          ? offerEditAlongsideInvite
+            ? [
+                { text: "Cancel", style: "cancel" as const },
+                { text: "Edit contact", onPress: actions.onEditContact },
+                { text: copy.nextStep.label, onPress: runFollowUp },
+              ]
+            : [
+                { text: "Cancel", style: "cancel" as const },
+                { text: copy.nextStep.label, onPress: runFollowUp },
+              ]
           : [{ text: "OK", style: "default" as const }];
         Alert.alert(copy.title, copy.message, buttons);
       }
@@ -2200,12 +2261,24 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         setEditContactError(null);
         setEditContactParticipant(null);
       } catch (error) {
+        const code = errorCode(error);
+        if (code === "UPGRADE_REQUIRED" || code === "GUEST_SIGNIN_REQUIRED") {
+          setEditContactParticipant(null);
+          return;
+        }
+        if (isSessionExpiredError(error)) {
+          void Promise.resolve(signOut()).catch((signOutError: unknown) => {
+            logError(signOutError, {
+              context: "signOut on edit contact session expiration",
+            });
+          });
+        }
         setEditContactError(
           getUserFriendlyErrorMessage(error),
         );
       }
     },
-    [editContactParticipant, group.id, updateParticipantContact],
+    [editContactParticipant, group.id, signOut, updateParticipantContact],
   );
 
   const handleConnectParticipant = async (participant: Participant) => {
@@ -2222,7 +2295,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         phone: participant.phone,
       });
       const message = result?.already_connected
-        ? "This person is already connected to that account."
+        ? CONNECT_ALREADY_MESSAGE
         : result?.merged
           ? CONNECT_MERGE_MESSAGE
           : CONNECT_SUCCESS_MESSAGE;
@@ -2236,6 +2309,18 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         {},
       );
     } catch (error) {
+      const code = errorCode(error);
+      if (code === "UPGRADE_REQUIRED" || code === "GUEST_SIGNIN_REQUIRED") {
+        // fetchWithAuth already triggered the Upgrade / Guest Sign-In modal.
+        return;
+      }
+      if (isSessionExpiredError(error)) {
+        void Promise.resolve(signOut()).catch((signOutError: unknown) => {
+          logError(signOutError, {
+            context: "signOut on connect session expiration",
+          });
+        });
+      }
       const context: ConnectAttemptContext = {
         attemptedEmail: !!participant.email,
         attemptedPhone: !!participant.phone,
@@ -2245,7 +2330,12 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       const copy = resolveConnectErrorCopy(error, context);
       // Expected 4xx failures no longer flood Sentry (REACT-NATIVE-22).
       if (!copy.expected) {
-        showErrorAlert(error, signOut, copy.title);
+        logError(error instanceof Error ? error : new Error(String(error)), {
+          context: "handleConnectParticipant",
+          title: copy.title,
+          status: errorStatus(error),
+          code,
+        });
       }
       presentConnectResult(copy, {
         onEditContact: () => handleEditContactParticipant(participant),
@@ -3153,6 +3243,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       <EditContactSheet
         visible={!!editContactParticipant}
         participant={editContactParticipant}
+        defaultCountryCode={profile?.country_code}
         onDismiss={() => {
           if (updateParticipantContact.isLoading) return;
           setEditContactParticipant(null);
@@ -3466,7 +3557,14 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               <Text variant="bodyMedium">{confirmDialog.message}</Text>
             </Dialog.Content>
             <Dialog.Actions>
-              <Button onPress={() => setConfirmDialog(null)}>Cancel</Button>
+              {!confirmDialog.hideCancel && (
+                <Button onPress={() => setConfirmDialog(null)}>Cancel</Button>
+              )}
+              {confirmDialog.secondaryText && confirmDialog.onSecondary ? (
+                <Button onPress={confirmDialog.onSecondary}>
+                  {confirmDialog.secondaryText}
+                </Button>
+              ) : null}
               <Button
                 onPress={confirmDialog.onConfirm}
                 mode={confirmDialog.destructive ? "contained" : "text"}

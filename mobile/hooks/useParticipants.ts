@@ -243,7 +243,14 @@ export function useUpdateParticipantContact(onSuccess?: () => void) {
 
       return response.json() as Promise<Participant>;
     },
-    onSuccess: (_data, variables) => {
+    onSuccess: (updatedParticipant, variables) => {
+      queryClient.setQueryData<Participant[]>(
+        queryKeys.participants(variables.groupId),
+        (existing) =>
+          existing?.map((person) =>
+            person.id === updatedParticipant.id ? updatedParticipant : person
+          ),
+      );
       invalidateParticipantAdjacents(queryClient, variables.groupId);
       onSuccess?.();
     },

@@ -6,6 +6,8 @@
  */
 
 import { errorCode, errorStatus } from "../types/api";
+import { isSessionExpiredError } from "./errorMessages";
+import { isBenignConnectivityError } from "./networkErrors";
 
 export type ConnectNextStepKind =
   | "dismiss"
@@ -169,15 +171,54 @@ export function resolveConnectErrorCopy(
         nextStep: { kind: "retry_signin", label: "Sign in" },
         expected: true,
       };
+
+    case "UPGRADE_REQUIRED":
+      return {
+        title: "Update required",
+        message: "Please update your app to continue.",
+        nextStep: { kind: "dismiss", label: "OK" },
+        expected: true,
+      };
+
+    case "RATE_LIMIT":
+      return {
+        title: "Too many requests",
+        message:
+          "Too many requests. Please wait a moment and try again.",
+        nextStep: { kind: "dismiss", label: "OK" },
+        expected: true,
+      };
   }
 
-  // Network / timeout (fetchWithAuth threw an Error that was not an ApiError).
+  if (isSessionExpiredError(error)) {
+    return {
+      title: "Session expired",
+      message: "Your session has expired. Please sign in again.",
+      nextStep: { kind: "retry_signin", label: "Sign in" },
+      expected: true,
+    };
+  }
+
+  // Network / timeout (fetchWithAuth throws prod/dev connectivity Errors without ApiError).
   const lower = message.toLowerCase();
-  if (lower.includes("network") || lower.includes("timeout")) {
+  if (
+    isBenignConnectivityError(error) ||
+    lower.includes("network") ||
+    lower.includes("timeout")
+  ) {
     return {
       title: "Connection problem",
       message:
         "Couldn't reach SharedMoney. Check your connection and try again.",
+      nextStep: { kind: "dismiss", label: "OK" },
+      expected: true,
+    };
+  }
+
+  if (lower.includes("too many requests") || lower.includes("rate limit")) {
+    return {
+      title: "Too many requests",
+      message: "Too many requests. Please wait a moment and try again.",
       nextStep: { kind: "dismiss", label: "OK" },
       expected: true,
     };

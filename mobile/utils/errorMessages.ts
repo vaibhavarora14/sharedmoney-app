@@ -17,6 +17,17 @@ export function isSessionExpiredError(error: unknown): boolean {
   );
 }
 
+const PRESERVE_SERVER_MESSAGE_CODES = new Set([
+  "MEMBER_MISSING_CONTACT",
+  "INVALID_EMAIL",
+  "INVALID_PHONE",
+  "NO_ACCOUNT_FOR_EMAIL",
+  "NO_ACCOUNT_FOR_PHONE",
+  "ALREADY_CONNECTED",
+  "EMAIL_IN_USE",
+  "PHONE_IN_USE",
+]);
+
 /**
  * Maps server error messages to user-friendly messages
  * Centralizes error message handling for consistent UX
@@ -26,12 +37,11 @@ export function getUserFriendlyErrorMessage(error: unknown): string {
     return "An unexpected error occurred. Please try again.";
   }
 
-  // When the server returned a stable machine code, the caller is expected to
-  // handle it with specific copy. Keep the server's own message instead of
-  // rewriting it to the generic "resource not found" / "invalid input" copy
-  // that hides the real reason (see #646).
+  // When the server returned one of the specific #646 machine codes, keep its
+  // actionable copy instead of rewriting it to the generic "resource not
+  // found" / "invalid input" text.
   const code = errorCode(error);
-  if (code && code !== "AUTH_ERROR" && code !== "UPGRADE_REQUIRED") {
+  if (code && PRESERVE_SERVER_MESSAGE_CODES.has(code)) {
     return error.message;
   }
 

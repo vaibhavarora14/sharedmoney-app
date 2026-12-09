@@ -92,8 +92,23 @@ function menuPanel({ x, y, items }) {
 }
 
 function dialogPanel({ title, body, actions, footer }) {
-  const height = 240 + (footer ? 32 : 0);
+  const height = 230 + (footer ? 32 : 0);
   const top = 220;
+  const btnWidth = (label) => {
+    if (label.length > 13) return 120;
+    if (label.length > 9) return 102;
+    return 78;
+  };
+  const gap = actions.length >= 3 ? 6 : 8;
+  let rightCursor = WIDTH - 36;
+  const placedActions = [...actions].reverse().map((label, revIdx) => {
+    const w = btnWidth(label);
+    const x = rightCursor - w;
+    rightCursor = x - gap;
+    const isPrimary = revIdx === 0;
+    return { label, x, w, isPrimary };
+  }).reverse();
+
   return `
     <rect x="0" y="0" width="${WIDTH}" height="844" fill="${COLOR.dialogShade}" />
     <rect x="24" y="${top}" width="${WIDTH - 48}" height="${height}" rx="12"
@@ -106,18 +121,18 @@ function dialogPanel({ title, body, actions, footer }) {
         fill="${COLOR.onSurfaceVariant}">${esc(line)}</text>
     `).join("")}
     ${footer ? `
-      <text x="40" y="${top + 72 + body.length * 22 + 20}"
-        font-family="Inter, -apple-system, Helvetica, Arial" font-size="12"
+      <text x="40" y="${top + 72 + body.length * 22 + 18}"
+        font-family="Inter, -apple-system, Helvetica, Arial" font-size="11.5"
         font-style="italic" fill="${COLOR.onSurfaceVariant}">${esc(footer)}</text>
     ` : ""}
-    ${actions.map((label, idx) => `
-      <rect x="${WIDTH - 40 - 100 - (actions.length - 1 - idx) * 108}" y="${top + height - 46}"
-        width="100" height="34" rx="17" fill="${idx === actions.length - 1 ? COLOR.primary : "transparent"}"
-        stroke="${idx === actions.length - 1 ? COLOR.primary : COLOR.cardBorder}" />
-      <text x="${WIDTH - 40 - 50 - (actions.length - 1 - idx) * 108}" y="${top + height - 25}"
+    ${placedActions.map(({ label, x, w, isPrimary }) => `
+      <rect x="${x}" y="${top + height - 46}"
+        width="${w}" height="34" rx="17" fill="${isPrimary ? COLOR.primary : "transparent"}"
+        stroke="${isPrimary ? COLOR.primary : COLOR.cardBorder}" />
+      <text x="${x + w / 2}" y="${top + height - 25}"
         text-anchor="middle" font-family="Inter, -apple-system, Helvetica, Arial"
-        font-size="14" font-weight="600"
-        fill="${idx === actions.length - 1 ? "#FFFFFF" : COLOR.primary}">${esc(label)}</text>
+        font-size="12.5" font-weight="600"
+        fill="${isPrimary ? "#FFFFFF" : COLOR.primary}">${esc(label)}</text>
     `).join("")}
   `;
 }
@@ -162,31 +177,41 @@ const BEFORE = {
       title: "Error",
       body: [
         "The requested resource was not found.",
-        "",
-        "(generic copy, logged to Sentry as REACT-NATIVE-22)",
       ],
       actions: ["OK"],
+      footer: "generic copy · logged to Sentry REACT-NATIVE-22",
     })}
   `),
   "people-menu-phone.png": baseSvg(`
     ${peopleListMockup({ withPhoneOnly: true, dotsOnPhoneOnly: false })}
-    <text x="16" y="440" font-family="Inter, -apple-system, Helvetica, Arial"
+    <text x="16" y="430" font-family="Inter, -apple-system, Helvetica, Arial"
       font-size="13" font-style="italic" fill="${COLOR.onSurfaceVariant}">
-      No overflow menu for phone-only members; owner cannot Connect them.
+      No overflow menu for phone-only members;
+    </text>
+    <text x="16" y="450" font-family="Inter, -apple-system, Helvetica, Arial"
+      font-size="13" font-style="italic" fill="${COLOR.onSurfaceVariant}">
+      owner cannot Connect them.
     </text>
   `),
   "edit-contact.png": baseSvg(`
     ${peopleListMockup({ withPhoneOnly: true, dotsOnPhoneOnly: false })}
-    <text x="16" y="440" font-family="Inter, -apple-system, Helvetica, Arial"
+    <text x="16" y="430" font-family="Inter, -apple-system, Helvetica, Arial"
       font-size="13" font-style="italic" fill="${COLOR.onSurfaceVariant}">
-      No way to edit a member&#39;s contact; PATCH ignores phone.
+      No way to edit a member&#39;s contact;
+    </text>
+    <text x="16" y="450" font-family="Inter, -apple-system, Helvetica, Arial"
+      font-size="13" font-style="italic" fill="${COLOR.onSurfaceVariant}">
+      PATCH ignores phone.
     </text>
   `),
   "connect-success.png": baseSvg(`
     ${peopleListMockup({ withPhoneOnly: true, dotsOnPhoneOnly: false })}
     ${dialogPanel({
       title: "Connected",
-      body: ["Their existing history is now connected to their account."],
+      body: [
+        "Their existing history is now connected",
+        "to their account.",
+      ],
       actions: ["OK"],
     })}
   `),
@@ -226,8 +251,8 @@ const AFTER = {
         "We didn't find a SharedMoney account for that",
         "email yet.",
       ],
-      actions: ["Cancel", "Invite by email"],
-      footer: "code=NO_ACCOUNT_FOR_EMAIL · not reported to Sentry",
+      actions: ["Cancel", "Edit contact", "Invite by email"],
+      footer: "code=NO_ACCOUNT_FOR_EMAIL · not sent to Sentry",
     })}
   `),
   "people-menu-phone.png": baseSvg(`
@@ -250,11 +275,11 @@ const AFTER = {
         font-size="20" font-weight="700" fill="${COLOR.onSurface}">${esc(title)}</text>
       <text x="24" y="${top + 62}" font-family="Inter, -apple-system, Helvetica, Arial"
         font-size="13" fill="${COLOR.onSurfaceVariant}">
-        Change this person&#39;s name, email, or phone. You can then connect
+        Change this person&#39;s name, email, or phone.
       </text>
       <text x="24" y="${top + 78}" font-family="Inter, -apple-system, Helvetica, Arial"
         font-size="13" fill="${COLOR.onSurfaceVariant}">
-        them to a SharedMoney account.
+        You can then connect them to a SharedMoney account.
       </text>
       <!-- Name field -->
       <rect x="24" y="${top + 100}" width="${WIDTH - 48}" height="50" rx="4"
@@ -272,9 +297,9 @@ const AFTER = {
         font-size="15" fill="${COLOR.onSurface}">rohan@example.com</text>
       <!-- Country + phone row -->
       <rect x="24" y="${top + 224}" width="92" height="50" rx="4"
-        fill="transparent" stroke="${COLOR.cardBorder}" />
-      <text x="34" y="${top + 254}" font-family="Inter, -apple-system, Helvetica, Arial"
-        font-size="14" fill="${COLOR.onSurface}">🇮🇳 +91</text>
+        fill="${COLOR.surface}" stroke="${COLOR.cardBorder}" />
+      <text x="70" y="${top + 254}" text-anchor="middle" font-family="Inter, -apple-system, Helvetica, Arial"
+        font-size="14" font-weight="600" fill="${COLOR.onSurface}">IN +91</text>
       <rect x="124" y="${top + 224}" width="${WIDTH - 148}" height="50" rx="4"
         fill="transparent" stroke="${COLOR.cardBorder}" />
       <text x="136" y="${top + 242}" font-family="Inter, -apple-system, Helvetica, Arial"
@@ -296,7 +321,10 @@ const AFTER = {
     ${peopleListMockupAfter()}
     ${dialogPanel({
       title: "Connected",
-      body: ["Their history is now connected to their account."],
+      body: [
+        "Their history is now connected to their",
+        "account.",
+      ],
       actions: ["OK"],
     })}
   `),
