@@ -87,7 +87,8 @@ function createForm(overrides = {}) {
     isGroupExpense: true, areAllParticipantsSelected: false,
     payerMode: "single", paidAmong: [], payerSplitMode: "unequal",
     payerAmounts: {}, payerShares: {}, areAllPayersSelected: false,
-    availableParticipants: [], user: { id: "user-a" },
+    availableParticipants: [], user: { id: "user-a" }, session: {},
+    reportExpenseSaveValidationFailure() {},
     Alert: { alert() {} }, onDismiss() {},
     getUserFriendlyErrorMessage: (error) => String(error),
     receiptDrafts: [], removedReceiptIds: [],
@@ -390,6 +391,125 @@ test("mode switch to Amounts seeds only the Equal selection, not the full group"
   await form.render().handleSave();
   assert.deepEqual(form.saved[0].split_among_participant_ids, ["a"]);
   assert.deepEqual(form.saved[0].splits, [{ participant_id: "a", amount: 100 }]);
+});
+
+test("pressing Save with visible field errors reports one validation failure", async () => {
+  const failures = [];
+  const form = createForm({
+    description: "",
+    date: "",
+    reportExpenseSaveValidationFailure: ({ operation, errorCode }) => {
+      failures.push({ operation, errorCode });
+    },
+  });
+  assert.equal(form.render().isSaveDisabled, false);
+  assert.deepEqual(failures, []);
+  await form.render().handleSave();
+  assert.equal(form.scope.descriptionError, "Please enter a description");
+  assert.equal(form.scope.dateError, "Please enter a date");
+  assert.deepEqual(failures, [{ operation: "create", errorCode: "DESCRIPTION_INVALID" }]);
+  assert.deepEqual(form.saved, []);
+});
+
+test("a rejected transaction mutation reports once before the form shows the alert", async () => {
+  const { MutationObserver, QueryClient } = require("@tanstack/react-query");
+  const queryClient = new QueryClient({ defaultOptions: { mutations: { gcTime: Infinity } } });
+  const captures = [];
+  const requests = [];
+  const alerts = [];
+  const sharedError = new Error("Write failed");
+  const analytics = {
+    captureIdentifiedAnalyticsEvent: (_userId, event, props) => captures.push([event, props.operation]),
+  };
+  const mocks = {
+    "@tanstack/react-query": {
+      useQueryClient: () => queryClient,
+      useMutation: (options) => {
+        const observer = new MutationObserver(queryClient, options);
+        return { mutateAsync: observer.mutate };
+      },
+    },
+    "../contexts/AuthContext": { useAuth: () => ({ user: { id: "user-a" } }) },
+    "../utils/api": {
+      fetchWithAuth: async (_endpoint, options) => {
+        requests.push(options);
+        throw sharedError;
+      },
+    },
+    "../utils/groupCurrency": { normalizeGroupCurrency: () => undefined },
+    "../utils/groupSplit": { extractSplitAmongParticipantIds: () => [] },
+    "../utils/posthogAnalytics": analytics,
+    "./posthogAnalytics": analytics,
+    "expo-updates": {},
+    "react-native": { Platform: { OS: "ios" } },
+  };
+  const modules = new Set([
+    "../utils/expenseFailureAnalytics", "../utils/expenseSaveFailedEvent",
+    "../utils/posthogEvents", "../utils/transactionOptimisticCache",
+    "./expenseFailureAnalytics", "./posthogEvents",
+    "./queryKeys", "../hooks/queryKeys", "../constants/version",
+  ]);
+  function load(file) {
+    const module = { exports: {} };
+    const code = ts.transpileModule(readFileSync(file, "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    }).outputText;
+    const localRequire = (id) => {
+      if (Object.hasOwn(mocks, id)) return mocks[id];
+      if (modules.has(id)) return load(path.resolve(path.dirname(file), `${id}.ts`));
+      if (id === "../version.json") return require(id);
+      return {};
+    };
+    new Function("require", "module", "exports", code)(localRequire, module, module.exports);
+    return module.exports;
+  }
+  const { useCreateTransaction, useUpdateTransaction } =
+    load(path.join(__dirname, "../hooks/useTransactions.ts"));
+  try {
+    for (const [operation, mutate, transaction] of [
+      ["create", useCreateTransaction().mutate, undefined],
+      ["edit", useUpdateTransaction().mutate, { id: 1, group_id: "group-a" }],
+    ]) {
+      const form = createForm({
+        onSave: (payload) => mutate({ ...payload, ...transaction, group_id: "group-a" }),
+        Alert: { alert: (...args) => {
+          assert.deepEqual(captures, [["expense_save_failed", operation]]);
+          alerts.push(args);
+        } },
+      });
+      if (transaction) form.scope.transaction = transaction;
+      await form.render().handleSave();
+      assert.deepEqual(captures, [["expense_save_failed", operation]]);
+      assert.deepEqual(alerts, [["Error", "Error: Write failed"]]);
+      captures.length = 0;
+      alerts.length = 0;
+    }
+    assert.deepEqual(requests.map(({ method }) => method), ["POST", "PUT"]);
+    assert.ok(requests.every(({ body }) => !("analytics" in JSON.parse(body))));
+  } finally {
+    queryClient.clear();
+  }
+});
+
+test("receipt sync failure still shows the error after the expense saves", async () => {
+  const alerts = [];
+  let saved = false;
+  const form = createForm({
+    receiptDrafts: [{}],
+    onSave: async () => {
+      saved = true;
+      return { id: 1, group_id: "group-a" };
+    },
+    syncExpenseReceipts: async () => {
+      assert.equal(saved, true);
+      throw new Error("Receipt upload failed");
+    },
+    Alert: { alert: (...args) => alerts.push(args) },
+    reportExpenseSaveValidationFailure: () => assert.fail("Receipt failure reported as a save failure"),
+  });
+  await form.render().handleSave();
+  assert.deepEqual(alerts, [["Error", "Error: Receipt upload failed"]]);
+  assert.equal(form.scope.loading, false);
 });
 
 test("deselecting someone in Amounts excludes them from save on create", async () => {
