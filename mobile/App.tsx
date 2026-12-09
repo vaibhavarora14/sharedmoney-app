@@ -1615,11 +1615,18 @@ function AppContent() {
     }
 
     const isFirstRunExpense = firstRunPhase === "expense";
+    const createAnalytics =
+      transactionData.analytics || isFirstRunExpense
+        ? {
+            ...transactionData.analytics,
+            ...(isFirstRunExpense ? { source: "first_run" } : {}),
+          }
+        : undefined;
     const saved = await createTx.mutate({
       ...transactionData,
       group_id: selectedGroup.id,
       currency: transactionData.currency || getDefaultCurrency(),
-      ...(isFirstRunExpense ? { analytics: { source: "first_run" } } : {}),
+      ...(createAnalytics ? { analytics: createAnalytics } : {}),
     });
 
     // Going Back during the save already reported a skip.

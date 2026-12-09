@@ -1,12 +1,16 @@
 import { APP_VERSION } from "../constants/version";
 import { triggerGlobalUpgrade } from "../contexts/UpgradeContext";
 import { supabase } from "../supabase";
-import { ApiErrorResponse } from "../types/api";
 import {
   handleUnauthorizedResponse,
   type UnauthorizedPolicy,
 } from "./authenticatedFetchPolicy";
 import { authenticatedRequestHeaders } from "./authenticatedRequestHeaders";
+import {
+  attachApiErrorMetadata,
+  parseApiErrorBody,
+  type ParsedApiErrorBody,
+} from "./expenseFailureAnalytics";
 import { formatNetworkErrorMessage } from "./networkErrors";
 import { requestGuestSignIn } from "./guestGate";
 import { guestSignInCopy, type GuestSignInAction } from "./guestMode";
@@ -95,6 +99,17 @@ async function fetchWithTimeout(
   }
 }
 
+async function readParsedErrorBody(
+  response: Response,
+): Promise<ParsedApiErrorBody | null> {
+  try {
+    const responseText = await response.text();
+    return parseApiErrorBody(responseText);
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchWithAuth(
   endpoint: string,
   options: RequestInit = {},
@@ -144,54 +159,47 @@ export async function fetchWithAuth(
   }
 
   if (response.status === 401) {
-    return handleUnauthorizedResponse(
-      unauthorizedPolicy,
-      (options) => supabase.auth.signOut(options),
-    );
+    try {
+      return await handleUnauthorizedResponse(
+        unauthorizedPolicy,
+        (options) => supabase.auth.signOut(options),
+      );
+    } catch (error) {
+      if (error instanceof Error) {
+        attachApiErrorMetadata(error, { status: 401 });
+      }
+      throw error;
+    }
   }
 
   // Handle 426 Upgrade Required - app version is too old
   if (response.status === 426) {
-    let errorData: ApiErrorResponse | null = null;
-    try {
-      const responseText = await response.text();
-      if (responseText) {
-        errorData = JSON.parse(responseText) as ApiErrorResponse;
-      }
-    } catch {
-      // Ignore parse errors
-    }
-    
+    const errorData = await readParsedErrorBody(response);
+
     // Trigger the global upgrade modal
     triggerGlobalUpgrade(
       errorData?.error || "Please update your app to continue.",
       errorData?.details
     );
-    
+
     // Throw a special error that hooks can recognize
-    const error = new Error("UPGRADE_REQUIRED");
-    (error as any).code = "UPGRADE_REQUIRED";
-    throw error;
+    throw attachApiErrorMetadata(new Error("UPGRADE_REQUIRED"), {
+      status: 426,
+      code: errorData?.code || "UPGRADE_REQUIRED",
+    });
   }
 
   if (response.status === 429) {
-    throw new Error("Too many requests. Please wait a moment and try again.");
+    const errorData = await readParsedErrorBody(response);
+
+    throw attachApiErrorMetadata(
+      new Error("Too many requests. Please wait a moment and try again."),
+      { status: 429, code: errorData?.code },
+    );
   }
 
   if (!response.ok) {
-    let errorData: ApiErrorResponse | null = null;
-    try {
-      const responseText = await response.text();
-      if (responseText) {
-        try {
-          errorData = JSON.parse(responseText) as ApiErrorResponse;
-        } catch {
-          // Not JSON, use text as error message
-        }
-      }
-    } catch {
-      // Ignore
-    }
+    const errorData = await readParsedErrorBody(response);
 
     if (
       errorData?.code === "GUEST_SIGNIN_REQUIRED"
@@ -204,9 +212,10 @@ export async function fetchWithAuth(
           ? "cap_expenses"
           : "share_link";
       requestGuestSignIn(guestSignInCopy(action));
-      const guestError = new Error(errorData.error || "Sign in to continue");
-      (guestError as { code?: string }).code = errorData.code;
-      throw guestError;
+      throw attachApiErrorMetadata(
+        new Error(errorData.error || "Sign in to continue"),
+        { status: response.status, code: errorData.code },
+      );
     }
 
     const rawErrorMessage =
@@ -219,7 +228,10 @@ export async function fetchWithAuth(
     // Remove potentially sensitive information like stack traces, file paths, etc.
     const sanitizedMessage = sanitizeErrorMessage(rawErrorMessage);
 
-    throw new Error(sanitizedMessage);
+    throw attachApiErrorMetadata(new Error(sanitizedMessage), {
+      status: response.status,
+      code: errorData?.code,
+    });
   }
 
   return response;
