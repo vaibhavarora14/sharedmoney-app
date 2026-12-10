@@ -86,6 +86,10 @@
  * `app_update_started` (user chose Update and the store URL opened).
  */
 export const ANALYTICS_EVENTS = {
+  /** Invite handoff: source/reason enums and already_member boolean only. */
+  INVITE_LINK_OPENED: "invite_link_opened",
+  INVITE_AUTO_JOINED: "invite_auto_joined",
+  INVITE_JOIN_FAILED: "invite_join_failed",
   AUTH_SUCCEEDED: "auth_succeeded",
   /** Auth screen mount, and again when step or sign-in/sign-up mode changes. */
   AUTH_SCREEN_VIEWED: "auth_screen_viewed",

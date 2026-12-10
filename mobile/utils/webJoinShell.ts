@@ -11,6 +11,7 @@
  * The shared index.html gets the same shell, hidden until the path matches.
  */
 
+import { PENDING_INVITE_TOKEN_KEY } from "./inviteHandoff";
 import { STORE_URL_ANDROID, STORE_URL_IOS } from "../constants/storeUrls";
 import {
   INVITE_LANDING_CAPTURE_KEY,
@@ -166,7 +167,7 @@ export function webJoinShellHeadScript(): string {
 export function webJoinShellBodyScript(): string {
   const tokenRe = regexLiteral(TOKEN_PATH_SOURCE);
   const safeRe = regexLiteral(TOKEN_SAFE_SOURCE);
-  return `(function(){try{if(document.documentElement.getAttribute(${JSON.stringify(WEB_JOIN_SHELL_ATTR)})!=="1")return;var path=location.pathname||"";var search=location.search||"";var web=document.getElementById(${JSON.stringify(WEB_JOIN_WEB_ID)});if(web)web.setAttribute("href",path+search);var open=document.getElementById(${JSON.stringify(WEB_JOIN_OPEN_ID)});if(!open)return;var match=path.match(${tokenRe});var token=match?match[1]:"";if(!${safeRe}.test(token))return;open.setAttribute("href","sharedmoney://join/"+token);open.removeAttribute("hidden");}catch(e){}})();`;
+  return `(function(){try{if(document.documentElement.getAttribute(${JSON.stringify(WEB_JOIN_SHELL_ATTR)})!=="1")return;var path=location.pathname||"";var search=location.search||"";var web=document.getElementById(${JSON.stringify(WEB_JOIN_WEB_ID)});if(web)web.setAttribute("href",path+search);var open=document.getElementById(${JSON.stringify(WEB_JOIN_OPEN_ID)});if(!open)return;var match=path.match(${tokenRe});var token=match?match[1]:"";if(!${safeRe}.test(token))return;open.setAttribute("href","sharedmoney://join/"+token);open.removeAttribute("hidden");if(/^[a-f0-9]{64}$/i.test(token)){try{localStorage.setItem(${JSON.stringify(PENDING_INVITE_TOKEN_KEY)},token.toLowerCase());}catch(err){}var play=document.getElementById("sm-join-play");if(play)play.setAttribute("href",${JSON.stringify(STORE_URL_ANDROID)}+"&referrer="+encodeURIComponent("invite_token="+token.toLowerCase()));}}catch(e){}})();`;
 }
 
 function shellMark(logoSrc?: string): string {
@@ -177,7 +178,7 @@ function shellMark(logoSrc?: string): string {
 }
 
 function storeLink(label: string, href: string, cta: "play" | "app_store" | null): string {
-  const ctaAttr = cta ? ` data-invite-cta="${cta}"` : "";
+  const ctaAttr = cta ? ` data-invite-cta="${cta}"${cta === "play" ? ' id="sm-join-play"' : ""}` : "";
   return `<a class="sm-join-store"${ctaAttr} href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
@@ -190,6 +191,7 @@ function shellActions(): string {
     `<a id="${WEB_JOIN_OPEN_ID}" class="sm-join-open" data-invite-cta="open_app" href="sharedmoney://join" hidden>${WEB_JOIN_SHELL_OPEN_LABEL}</a>`,
     storeLink(WEB_JOIN_SHELL_PLAY_LABEL, STORE_URL_ANDROID, "play"),
     storeLink(WEB_JOIN_SHELL_IOS_LABEL, STORE_URL_IOS, "app_store"),
+    `<p class="sm-join-install-hint">After installing, return here and tap “Open in the app” to join your group.</p>`,
     `<a id="${WEB_JOIN_WEB_ID}" class="sm-join-web" data-invite-cta="web_app" href="">${WEB_JOIN_SHELL_WEB_LABEL}</a>`,
   ].join("");
 }
@@ -222,6 +224,7 @@ function shellCss(): string {
     `.sm-join-page svg,.sm-join-page img{display:block;width:${logo};height:${logo};margin:0 0 ${logoGap};}`,
     `.sm-join-page h1{margin:0;max-width:${column};font-size:${titleSize};line-height:${titleLine};font-weight:700;letter-spacing:0;text-align:center;text-wrap:balance;color:${LIGHT_INK};}`,
     `.sm-join-tagline{margin:12px 0 0;max-width:${column};font-size:16px;line-height:24px;font-weight:400;text-align:center;color:${LIGHT_SUBTITLE};}`,
+    `.sm-join-install-hint{margin:0;font-size:14px;line-height:20px;text-align:center;color:inherit;}`,
     `.sm-join-actions{width:100%;display:flex;flex-direction:column;gap:12px;margin-top:30px;}`,
     `.sm-join-store,.sm-join-open{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-height:48px;padding:0 16px;border-radius:24px;font-size:16px;line-height:24px;font-weight:600;text-align:center;text-decoration:none;}`,
     `.sm-join-store{border:1px solid ${LIGHT_OUTLINE};background:${LIGHT_SURFACE};color:${LIGHT_INK};}`,
@@ -231,7 +234,7 @@ function shellCss(): string {
     `.sm-join-store:focus-visible,.sm-join-open:focus-visible,.sm-join-web:focus-visible{outline:2px solid ${LIGHT_ACTION};outline-offset:2px;}`,
     `@media (prefers-color-scheme: dark){`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light),html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) body,html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID}.sm-join-page{background:${DARK_CANVAS};}`,
-    `html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} h1{color:${DARK_INK};}`,
+    `html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} h1,html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} .sm-join-install-hint{color:${DARK_INK};}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} .sm-join-tagline,html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} .sm-join-web{color:${DARK_SUBTITLE};}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} .sm-join-store{background:${DARK_SURFACE};border-color:${DARK_OUTLINE};color:${DARK_INK};}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"]:not(.sm-join-light) #${WEB_JOIN_SHELL_ID} .sm-join-open{background:${DARK_ACTION};color:#101827;}`,
@@ -241,7 +244,7 @@ function shellCss(): string {
     `#${WEB_JOIN_NOSCRIPT_ID} .sm-join-store{background:${DARK_SURFACE};border-color:${DARK_OUTLINE};color:${DARK_INK};}`,
     `}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark,html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark body,html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID}.sm-join-page{background:${DARK_CANVAS};}`,
-    `html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} h1{color:${DARK_INK};}`,
+    `html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} h1,html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} .sm-join-install-hint{color:${DARK_INK};}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} .sm-join-tagline,html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} .sm-join-web{color:${DARK_SUBTITLE};}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} .sm-join-store{background:${DARK_SURFACE};border-color:${DARK_OUTLINE};color:${DARK_INK};}`,
     `html[${WEB_JOIN_SHELL_ATTR}="1"].sm-join-dark #${WEB_JOIN_SHELL_ID} .sm-join-open{background:${DARK_ACTION};color:#101827;}`,
