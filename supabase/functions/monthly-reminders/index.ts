@@ -10,6 +10,7 @@ import {
   buildMemberOwedTotals,
   getDeliveryReservationMode,
   getPreviousMonthPeriodKey,
+  resolveReminderFromEmail,
   type ReminderEmail,
   type ReminderLastSeenApp,
   type ReminderGroup,
@@ -783,11 +784,10 @@ Deno.serve(async (req: Request) => {
     const logoUrl = getOptionalSecret('REMINDER_LOGO_URL');
 
     const emailProvider = getEmailProvider();
-    const fromEmail = getOptionalSecret('REMINDER_FROM_EMAIL') || 'SharedMoney <reminders@sharedmoney.app>';
+    const fromEmail = resolveReminderFromEmail(getOptionalSecret('REMINDER_FROM_EMAIL'));
 
     if (!dryRun && emailProvider instanceof ResendEmailProvider) {
       requireSecret('RESEND_API_KEY');
-      requireSecret('REMINDER_FROM_EMAIL');
     }
 
     const inputs = await fetchReminderInputs(supabase);
