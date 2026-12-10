@@ -15,8 +15,8 @@ type AnalyticsUser = { id: string } | null;
 /**
  * Include the JS bundle and binary versions when expo-updates provides them.
  */
-function readRuntime(): ExpenseSaveRuntime {
-  const runtime: ExpenseSaveRuntime = {
+export function readExpenseRuntime() {
+  const runtime: ExpenseSaveRuntime & { channel?: string | null } = {
     appVersion: APP_VERSION,
     platform: Platform.OS,
   };
@@ -25,6 +25,7 @@ function readRuntime(): ExpenseSaveRuntime {
     runtime.updateId = Updates.updateId;
     runtime.isEmbeddedLaunch = Updates.isEmbeddedLaunch;
     runtime.runtimeVersion = Updates.runtimeVersion;
+    runtime.channel = Updates.channel;
   } catch {
     // Runtime info is optional.
   }
@@ -47,7 +48,7 @@ export function reportExpenseSaveFailure(args: {
       buildExpenseSaveFailedProperties({
         operation: args.operation,
         error: args.error,
-        runtime: readRuntime(),
+        runtime: readExpenseRuntime(),
       }),
     );
   } catch {
@@ -69,7 +70,7 @@ export function reportExpenseSaveValidationFailure(args: {
       buildExpenseSaveFailedProperties({
         operation: args.operation,
         errorCode: args.errorCode,
-        runtime: readRuntime(),
+        runtime: readExpenseRuntime(),
       }),
     );
   } catch {
