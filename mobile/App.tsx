@@ -90,7 +90,6 @@ import { useProfile } from "./hooks/useProfile";
 import {
   fetchTransactionsPage,
   getGroupFormDefaultCurrency,
-  getGroupFormDefaultSplitAmong,
   TransactionsCursor,
   TransactionsPageResponse,
   useCreateTransaction,
@@ -506,8 +505,6 @@ function AppContent() {
   const [transactionReturnRoute, setTransactionReturnRoute] = useState<string>("group-details");
   const [transactionFormDefaultCurrency, setTransactionFormDefaultCurrency] =
     useState(() => getDefaultCurrency());
-  const [transactionFormDefaultSplitAmong, setTransactionFormDefaultSplitAmong] =
-    useState<string[] | undefined>(undefined);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
   const [statsContext, setStatsContext] = useState<{
@@ -1463,7 +1460,6 @@ function AppContent() {
     setTransactionFormDefaultCurrency(
       getGroupFormDefaultCurrency(queryClientInstance, createdGroup.id),
     );
-    setTransactionFormDefaultSplitAmong(undefined);
     setCurrentRoute("transaction-form");
   };
 
@@ -2251,12 +2247,8 @@ function AppContent() {
                   setTransactionFormDefaultCurrency(
                     getGroupFormDefaultCurrency(queryClientInstance, groupToDisplay.id)
                   );
-                  setTransactionFormDefaultSplitAmong(
-                    getGroupFormDefaultSplitAmong(queryClientInstance, groupToDisplay.id)
-                  );
                 } else {
                   setTransactionFormDefaultCurrency(getDefaultCurrency());
-                  setTransactionFormDefaultSplitAmong(undefined);
                 }
                 setCurrentRoute("transaction-form");
               }}
@@ -2313,7 +2305,6 @@ function AppContent() {
                 }}
                 onDelete={editingTransaction ? handleDeleteTransaction : undefined}
                 defaultCurrency={transactionFormDefaultCurrency}
-                defaultSplitAmong={transactionFormDefaultSplitAmong}
                 groupId={selectedGroup.id}
                 groupName={selectedGroup.name}
                 onSkipFirstRun={
