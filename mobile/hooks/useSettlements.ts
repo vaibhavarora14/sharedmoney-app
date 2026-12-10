@@ -10,6 +10,7 @@ import { guestEventProps, isGuestUser } from "../utils/guestMode";
 import { maybeRequestInAppReviewAfterSettlement } from "../utils/inAppReviewPrompt";
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
+import { blockedSettlementGroupsKey, recordWithMembershipRecovery } from "../utils/settlementMembership";
 import { queryKeys } from "./queryKeys";
 
 export async function fetchSettlements(groupId: string): Promise<SettlementsResponse> {
@@ -59,28 +60,41 @@ export function useSettlements(
   };
 }
 
+export function useBlockedSettlementGroups() {
+  const { user } = useAuth();
+  return useQuery<string[]>({
+    queryKey: blockedSettlementGroupsKey(user?.id),
+    initialData: [],
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  }).data;
+}
+
 export function useCreateSettlements(onSuccess?: () => void) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
   const mutation = useMutation<SettlementsResponse[], Error, SettlementCreateInput[]>({
-    mutationFn: (settlements) => recordSettlementBatch(settlements, async (settlementData) => {
-      const response = await fetchWithAuth("/settlements", {
-        method: "POST",
-        body: JSON.stringify({
-          group_id: settlementData.group_id,
-          from_participant_id: settlementData.from_participant_id,
-          to_participant_id: settlementData.to_participant_id,
-          amount: settlementData.amount,
-          currency: settlementData.currency,
-          notes: settlementData.notes,
-        }),
-      });
-      if (!response.ok) {
-        throw new Error("Failed to record settlements");
-      }
-      return response.json() as Promise<SettlementsResponse>;
-    }),
+    retry: false,
+    mutationFn: (settlements) => recordSettlementBatch(settlements, (settlementData) =>
+      recordWithMembershipRecovery(queryClient, user?.id, settlementData.group_id, async () => {
+        const response = await fetchWithAuth("/settlements", {
+          method: "POST",
+          body: JSON.stringify({
+            group_id: settlementData.group_id,
+            from_participant_id: settlementData.from_participant_id,
+            to_participant_id: settlementData.to_participant_id,
+            amount: settlementData.amount,
+            currency: settlementData.currency,
+            notes: settlementData.notes,
+          }),
+        });
+        if (!response.ok) {
+          throw new Error("Failed to record settlements");
+        }
+        return response.json() as Promise<SettlementsResponse>;
+      })),
     onSuccess: (_data, settlements) => {
       const groupIds = [...new Set(settlements.map((item) => item.group_id))];
       for (const groupId of groupIds) {
@@ -153,19 +167,21 @@ export function useCreateSettlement(onSuccess?: () => void) {
   }
 
   const mutation = useMutation<SettlementsResponse, Error, CreateSettlementInput>({
-    mutationFn: async (settlementData) => {
-      const { analytics: _analytics, ...payload } = settlementData;
-      const response = await fetchWithAuth("/settlements", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+    retry: false,
+    mutationFn: (settlementData) => recordWithMembershipRecovery(
+      queryClient, user?.id, settlementData.group_id, async () => {
+        const { analytics: _analytics, ...payload } = settlementData;
+        const response = await fetchWithAuth("/settlements", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
 
-      if (!response.ok) {
-        throw new Error("Failed to create settlement");
-      }
+        if (!response.ok) {
+          throw new Error("Failed to create settlement");
+        }
 
-      return response.json();
-    },
+        return response.json();
+      }),
     onSuccess: (data, variables) => {
       const created =
         data && typeof data === "object" && "settlement" in data

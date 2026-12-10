@@ -105,8 +105,8 @@ const payment: Settlement = {
 const goaPayments = simplestSettlementPlan(goaBalances);
 const flatPayments = simplestSettlementPlan(flatBalances);
 const homeRows = homeSettleGroups([
-  { groupId: "g-goa", groupName: "Goa trip", balances: goaBalances },
-  { groupId: "g-flat", groupName: "Flat 4B", balances: flatBalances },
+  { user_status: "active", groupId: "g-goa", groupName: "Goa trip", balances: goaBalances },
+  { user_status: "active", groupId: "g-flat", groupName: "Flat 4B", balances: flatBalances },
 ], VIEWER, "p-you");
 
 /**

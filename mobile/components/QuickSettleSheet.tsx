@@ -2,6 +2,7 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import {
+  Alert,
   Modal,
   Platform,
   Pressable,
@@ -13,6 +14,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ActivityIndicator, Text, useTheme } from "react-native-paper";
 import { useQueryClient } from "@tanstack/react-query";
+import { isSettlementMembershipError } from "../utils/settlementMembership";
+import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
 import { useAuth } from "../contexts/AuthContext";
 import { queryKeys } from "../hooks/queryKeys";
 import { useProfile } from "../hooks/useProfile";
@@ -494,7 +497,13 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
       });
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not record that");
+      if (isSettlementMembershipError(err)) {
+        setChosen(null);
+        setStep("people");
+        Alert.alert("Could not record settlement", getUserFriendlyErrorMessage(err));
+      } else {
+        setError(err instanceof Error ? err.message : "Could not record that");
+      }
     } finally {
       setSaving(false);
     }
@@ -535,7 +544,13 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
       setStep("success");
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not settle those groups");
+      if (isSettlementMembershipError(err)) {
+        setChosen(null);
+        setStep("people");
+        Alert.alert("Could not record settlement", getUserFriendlyErrorMessage(err));
+      } else {
+        setError(err instanceof Error ? err.message : "Could not settle those groups");
+      }
     } finally {
       setSaving(false);
     }

@@ -26,6 +26,7 @@ import {
   useTheme,
 } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { isSettlementMembershipError } from "../utils/settlementMembership";
 import { Skeleton, SkeletonGroup } from "../components/Skeleton";
 import { UpiQrCode } from "../components/UpiQrCode";
 import { WEB_MAX_WIDTH } from "../constants/layout";
@@ -959,6 +960,7 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
       setSelectedToParticipantId("");
       setAmountError("");
     } catch (error) {
+      if (isSettlementMembershipError(error)) onDismiss();
       Alert.alert("Error", getUserFriendlyErrorMessage(error));
     } finally {
       setLoading(false);

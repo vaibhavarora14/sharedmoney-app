@@ -37,6 +37,7 @@ import {
   ActivityFeedEmptyState,
   ActivityFeedRow,
 } from "../components/ActivityFeed";
+import { shouldReportSettlementError } from "../utils/settlementMembership";
 import { GroupDashboard } from "../components/GroupDashboard";
 import { SettlePayStep } from "../components/SettlePayStep";
 import { SettleUpPlan } from "../components/SettleUpPlan";
@@ -98,6 +99,7 @@ import { errorCode, errorStatus } from "../types/api";
 import { logError } from "../utils/logger";
 import {
   useCreateSettlement,
+  useBlockedSettlementGroups,
   useDeleteSettlement,
   useSettlements,
   useUpdateSettlement,
@@ -799,6 +801,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const [editContactParticipant, setEditContactParticipant] = useState<Participant | null>(null);
   const [editContactError, setEditContactError] = useState<string | null>(null);
   const cancelInvite = useCancelInvitation(refetchInvites);
+  const blockedGroups = useBlockedSettlementGroups();
   const createSettlement = useCreateSettlement(refetchAll);
   const updateSettlement = useUpdateSettlement(refetchAll);
   const deleteSettlement = useDeleteSettlement(refetchAll);
@@ -1477,6 +1480,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   };
 
   const openSettlePlan = () => {
+    if (!isActiveMember || balancesError) return;
     setSettlePlanPayments(simplestSettlementPlan(groupBalances));
     setTickedSettleKeys(new Set());
     setSettlePayPayment(null);
@@ -1485,6 +1489,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   };
 
   const recordPlanPayment = async (payment: SettlementPayment, notes?: string) => {
+    if (!isActiveMember || balancesError || recordingSettleKey) return;
     const payload = settlementInputFromPayment(group.id, payment, notes);
     if (!payload) {
       showErrorAlert(new Error("Missing people on this payment"), signOut, "Could not record settlement");
@@ -1496,7 +1501,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       setTickedSettleKeys((current) => new Set(current).add(payment.key));
       setSettlePayPayment(null);
     } catch (error) {
-      showErrorAlert(error, signOut, "Could not record settlement");
+      showErrorAlert(error, signOut, "Could not record settlement", {
+        skipLog: !shouldReportSettlementError(error),
+      });
     } finally {
       setRecordingSettleKey(null);
     }
@@ -1815,11 +1822,20 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     : group.user_status === "active" ||
       group.user_status === "left" ||
       group.user_status === "invited";
-  const isActiveMember = group.members
+  const isActiveMember = !blockedGroups.includes(group.id) && (group.members
     ? group.members.some(
         (m) => m.user_id === currentUserId && m.status === "active"
       )
-    : group.user_status === "active";
+    : group.user_status === "active");
+
+  useEffect(() => {
+    if (!isActiveMember) {
+      setShowSettlePlan(false);
+      setSettlePayPayment(null);
+      setShowSettlementForm(false);
+      setSettlingBalance(null);
+    }
+  }, [isActiveMember]);
 
   const settlingCounterpartyPresence = useMemo(() => {
     if (!settlingBalance) return undefined;

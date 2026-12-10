@@ -16,6 +16,7 @@ export async function recordSettlementBatch<TInput, TResult>(
       const reason = error instanceof Error ? error.message : "one group payment failed";
       throw new Error(
         `Recorded ${created.length} of ${settlements.length} group payments, then one failed: ${reason}`,
+        { cause: error },
       );
     }
   }
