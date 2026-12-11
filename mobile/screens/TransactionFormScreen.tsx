@@ -24,10 +24,8 @@ import {
     Button,
     Card,
     Chip,
-    Dialog,
     Divider,
     IconButton,
-    Portal,
     Searchbar,
     Surface,
     Text,
@@ -83,7 +81,7 @@ import {
   firstRunStep2GroupLabel,
 } from "../utils/firstRunOnboarding";
 import { resolveExpensePayers } from "../utils/expensePayers";
-import { expenseSaveSummary } from "../utils/expenseSaveSummary";
+import { expenseSaveSummary, type ExpenseSaveSummary } from "../utils/expenseSaveSummary";
 import {
     amountsFromShares,
     calculateEqualSplits,
@@ -112,6 +110,7 @@ interface TransactionFormScreenProps {
     transaction: Omit<Transaction, "id" | "created_at" | "user_id">
   ) => Promise<Transaction | void | null>;
   onDismiss: () => void;
+  onExpenseSaved?: (summary: ExpenseSaveSummary) => void;
   onDelete?: () => Promise<void>;
   defaultCurrency?: string;
   groupId?: string;
@@ -157,6 +156,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   transaction,
   onSave,
   onDismiss,
+  onExpenseSaved,
   onDelete,
   defaultCurrency,
   groupId,
@@ -224,7 +224,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   } = useCurrencyPreferences(effectiveGroupId);
   const settlementCurrency = groupSettings?.settlementCurrency;
   const [loading, setLoading] = useState(false);
-  const [savedSummary, setSavedSummary] = useState<string[] | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [paidBy, setPaidBy] = useState<string>("");
@@ -841,7 +840,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   };
 
   const handleSave = async () => {
-    if (loading || savedSummary) return;
+    if (loading) return;
     const invalidField = validateForm();
     if (invalidField) {
       reportExpenseSaveValidationFailure({
@@ -891,10 +890,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           splits: saved?.splits?.length ? saved.splits : payload.splits,
           payers: saved?.payers?.length ? saved.payers : payload.payers,
         }, availableParticipants, user?.id);
-        if (summary.length > 0) {
+        if (summary) {
           Keyboard.dismiss();
-          setSavedSummary(summary);
-          return;
+          onExpenseSaved?.(summary);
         }
       }
       onDismiss();
@@ -941,7 +939,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   });
 
   const isSaveDisabled = loading
-    || savedSummary !== null
     || (isGroupExpense && effectiveSplitIds.length === 0)
     || (isGroupExpense && !unequalSplitsReady)
     || (isGroupExpense && !equalSplitsReady)
@@ -2028,27 +2025,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           </View>
         </TouchableOpacity>
       </Modal>
-
-      <Portal>
-        <Dialog
-          visible={savedSummary !== null}
-          onDismiss={onDismiss}
-          testID="expense-saved-summary"
-        >
-          <Dialog.Title>Expense saved</Dialog.Title>
-          <Dialog.ScrollArea>
-            <ScrollView contentContainerStyle={{ paddingVertical: 16 }}>
-              <Text variant="bodyMedium">For this expense:</Text>
-              {savedSummary?.map((line, index) => (
-                <Text key={index} variant="bodyLarge">{line}</Text>
-              ))}
-            </ScrollView>
-          </Dialog.ScrollArea>
-          <Dialog.Actions>
-            <Button onPress={onDismiss} testID="expense-saved-done">Done</Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
 
       {showOneTimeSplit ? (
         <SplitBillScreen

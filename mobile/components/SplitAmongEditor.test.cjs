@@ -151,7 +151,7 @@ function createForm(overrides = {}) {
     onSave: async (payload) => saved.push(payload),
     ...overrides,
   };
-  for (const key of ["description", "amount", "date", "selectedDate", "type", "category", "useCustomCategoryInput", "currency", "paidBy", "splitMode", "splitAmong", "splitAmounts", "splitShares", "splitAmongError", "descriptionError", "amountError", "dateError", "paidByError", "loading", "payerMode", "paidAmong", "payerSplitMode", "payerAmounts", "payerShares", "savedSummary"]) {
+  for (const key of ["description", "amount", "date", "selectedDate", "type", "category", "useCustomCategoryInput", "currency", "paidBy", "splitMode", "splitAmong", "splitAmounts", "splitShares", "splitAmongError", "descriptionError", "amountError", "dateError", "paidByError", "loading", "payerMode", "paidAmong", "payerSplitMode", "payerAmounts", "payerShares"]) {
     scope[`set${key[0].toUpperCase()}${key.slice(1)}`] = (value) => {
       scope[key] = typeof value === "function" ? value(scope[key]) : value;
     };
@@ -164,14 +164,9 @@ function createForm(overrides = {}) {
   const initialize = new Function("scope", `with (scope) { ${compile(defaultBlock)} }`);
   const peopleBlock = source.slice(source.indexOf("  const activeParticipants ="), source.indexOf("  const areAllParticipantsSelected ="));
   const people = new Function("scope", `with (scope) { ${compile(peopleBlock)}; return { availableParticipants, allParticipantIds }; }`);
-  const summaryBlock = source.slice(source.indexOf("      <Portal>"), source.indexOf("      {showOneTimeSplit ?"));
-  const renderSummary = new Function("scope", `with (scope) { ${compile(`const summary = (${summaryBlock});`)}; return summary; }`);
+  scope.onExpenseSaved = overrides.onExpenseSaved ?? ((summary) => { scope.savedSummary = summary; });
   return {
     scope, saved, render: () => render({ ...scope }),
-    renderSummary: () => renderSummary({
-      ...scope, React, Portal: "Portal", ScrollView: "ScrollView", Text: "Text", Button: "Button",
-      Dialog: Object.assign(() => {}, { Title: "Dialog.Title", ScrollArea: "Dialog.ScrollArea", Actions: "Dialog.Actions" }),
-    }),
     initialize(participants) {
       if (participants) Object.assign(scope, people({ ...scope, participants }));
       initialize({ ...scope });
@@ -246,29 +241,19 @@ test("editing keeps saved subset, amounts and former participants", () => {
   assert.ok(form.scope.availableParticipants.some((person) => person.id === "former"));
 });
 
-test("successful save shows persisted debt summary and prevents saving again", async () => {
-  let dismissals = 0;
-  let saveCalls = 0;
+test("successful save hands persisted debt feedback to group details and dismisses immediately", async () => {
+  const events = [];
   const form = createForm({
     amount: "500", currency: "INR", splitAmong: ["a", "b"], availableParticipants: groupPeople,
-    onDismiss: () => dismissals++,
+    onExpenseSaved: (summary) => events.push(summary),
+    onDismiss: () => events.push("dismiss"),
     onSave: async (payload) => {
-      saveCalls++;
       assert.equal(form.scope.savedSummary, null);
       return { ...payload, id: 12, splits: [{ participant_id: "a", amount: 200 }, { participant_id: "b", amount: 300 }] };
     },
   });
   await form.render().handleSave();
-  assert.deepEqual(form.scope.savedSummary, ["Asha owes you ₹300"]);
-  assert.equal(dismissals, 0);
-  assert.equal(form.render().isSaveDisabled, true);
-  await form.render().handleSave();
-  assert.equal(saveCalls, 1);
-  const dialog = byId(form.renderSummary(), "expense-saved-summary");
-  assert.equal(dialog.props.visible, true);
-  assert.match(text(dialog), /Expense saved.*For this expense:.*Asha owes you ₹300/);
-  byId(dialog, "expense-saved-done").props.onPress();
-  assert.equal(dismissals, 1);
+  assert.deepEqual(events, [{ named: "Saved · Asha owes you ₹300", aggregate: "Saved · you’re owed ₹300" }, "dismiss"]);
 });
 
 test("save confirmation stays hidden until the save finishes, including empty success responses", async () => {
@@ -278,11 +263,35 @@ test("save confirmation stays hidden until the save finishes, including empty su
     onSave: () => new Promise((resolve) => { resolveSave = resolve; }),
   });
   const saving = form.render().handleSave();
-  assert.equal(byId(form.renderSummary(), "expense-saved-summary").props.visible, false);
+  assert.equal(form.scope.savedSummary, null);
+  await form.render().handleSave(); // Loading prevents a duplicate save.
   assert.equal(form.render().isSaveDisabled, true);
   resolveSave(null);
   await saving;
-  assert.deepEqual(form.scope.savedSummary, ["Asha owes you ₹250"]);
+  assert.deepEqual(form.scope.savedSummary, { named: "Saved · Asha owes you ₹250", aggregate: "Saved · you’re owed ₹250" });
+});
+
+test("receipt upload and cache work complete before feedback and dismissal", async () => {
+  const events = [];
+  let resolveReceipts;
+  let resolveCache;
+  const form = createForm({
+    splitAmong: ["a", "b"], availableParticipants: groupPeople, receiptDrafts: [{}],
+    onSave: async (payload) => ({ ...payload, id: 12, group_id: "group" }),
+    syncExpenseReceipts: () => new Promise((resolve) => { resolveReceipts = resolve; }),
+    commitExpenseReceiptsToCache: () => new Promise((resolve) => { resolveCache = resolve; }),
+    onExpenseSaved: () => events.push("feedback"), onDismiss: () => events.push("dismiss"),
+  });
+  const saving = form.render().handleSave();
+  await Promise.resolve();
+  assert.deepEqual(events, []);
+  resolveReceipts([]);
+  await Promise.resolve();
+  assert.deepEqual(events, []);
+  assert.equal(form.scope.loading, true);
+  resolveCache();
+  await saving;
+  assert.deepEqual(events, ["feedback", "dismiss"]);
 });
 
 test("a basic saved row without joined splits retains the submitted payer and split amounts", async () => {
@@ -293,7 +302,7 @@ test("a basic saved row without joined splits retains the submitted payer and sp
     onSave: async () => ({ id: 10, amount: 500, currency: "INR", type: "expense", paid_by_participant_id: "a" }),
   });
   await form.render().handleSave();
-  assert.deepEqual(form.scope.savedSummary, ["Asha owes you ₹100"]);
+  assert.deepEqual(form.scope.savedSummary, { named: "Saved · Asha owes you ₹100", aggregate: "Saved · you’re owed ₹100" });
 });
 
 test("a failed save keeps the form open without a success summary", async () => {
@@ -309,9 +318,11 @@ test("a failed save keeps the form open without a success summary", async () => 
   assert.equal(errors.length, 1);
 });
 
-test("successful edits and solo expenses retain immediate dismissal", async () => {
+test("successful edits, income and solo expenses retain immediate dismissal", async () => {
   for (const overrides of [
     { allParticipantIds: ["a"] },
+    { type: "income" },
+    { isGroupExpense: false },
     { transaction: { id: 10, description: "Lunch", date: "2026-12-01", amount: 100, paid_by_participant_id: "a", split_among_participant_ids: ["a"] } },
   ]) {
     let dismissals = 0;
@@ -688,6 +699,8 @@ test("receipt sync failure still shows the error after the expense saves", async
     },
     Alert: { alert: (...args) => alerts.push(args) },
     reportExpenseSaveValidationFailure: () => assert.fail("Receipt failure reported as a save failure"),
+    onExpenseSaved: () => assert.fail("Receipt failure must not show success"),
+    onDismiss: () => assert.fail("Receipt failure must keep form open"),
   });
   await form.render().handleSave();
   assert.deepEqual(alerts, [["Error", "Error: Receipt upload failed"]]);
