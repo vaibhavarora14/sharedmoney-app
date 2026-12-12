@@ -5,9 +5,11 @@ import {
   buildUpdateNudge,
   getDeliveryReservationMode,
   getPreviousMonthPeriodKey,
+  resolveReminderFromEmail,
   UPDATE_NUDGE_SENTENCE,
   type ReminderLastSeenApp,
 } from './monthly-reminders.ts';
+import { reminderHtml, reminderText } from './monthly-reminders.snapshot.ts';
 
 function assertEquals(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -76,6 +78,13 @@ const participants = [
 Deno.test('getPreviousMonthPeriodKey returns the previous calendar month', () => {
   assertEquals(getPreviousMonthPeriodKey(new Date('2026-09-01T09:00:00Z')), '2026-08');
   assertEquals(getPreviousMonthPeriodKey(new Date('2026-01-01T09:00:00Z')), '2025-12');
+});
+
+Deno.test('reminder sender uses configured value and defaults to the approved SharedMoney sender', () => {
+  for (const configured of [undefined, null, '', '   ']) {
+    assertEquals(resolveReminderFromEmail(configured), 'SharedMoney <reminders@sharedmoney.app>');
+  }
+  assertEquals(resolveReminderFromEmail(' SharedMoney <custom@example.com> '), 'SharedMoney <custom@example.com>');
 });
 
 Deno.test('buildGroupSettlementEdges creates debtor-to-creditor settlement actions by currency', () => {
@@ -497,4 +506,136 @@ Deno.test('getDeliveryReservationMode skips duplicates but allows failed retries
   assertEquals(getDeliveryReservationMode({ status: 'sent' }), 'skip_duplicate');
   assertEquals(getDeliveryReservationMode({ status: 'pending' }), 'skip_duplicate');
   assertEquals(getDeliveryReservationMode({ status: 'failed' }), 'retry_failed');
+});
+
+Deno.test('monthly reminder bodies use names or a generic label, never member emails', () => {
+  for (const fullName of [null, '   ', 'bob@example.com', 'Bob <bob@example.com>', ' Bob & Co ']) {
+    const edges = buildGroupSettlementEdges({
+      group: { id: 'group-1', name: 'Trip' },
+      participants: [participants[0], { ...participants[1], full_name: fullName }],
+      userIdToEmail: new Map([
+        ['alice-user', 'alice@example.com'], ['bob-user', 'bob@example.com'],
+      ]),
+      transactions: [{
+        id: 1, group_id: 'group-1', amount: 25, currency: 'USD',
+        paid_by_participant_id: 'alice-participant',
+        transaction_splits: [{ participant_id: 'bob-participant', amount: 25 }],
+      }],
+      settlements: [],
+    });
+    const emails = aggregateMonthlyReminderEmails({
+      periodKey: '2026-11', appUrl: 'https://sharedmoney.app/app', edges,
+    });
+    assertEquals(emails.length, 2);
+    const alice = emails.find((email) => email.user_id === 'alice-user')!;
+    assertEquals(alice.actions[0].counterparty_name, fullName === ' Bob & Co ' ? 'Bob & Co' : 'Group member');
+    if (fullName === ' Bob & Co ') assertEquals(alice.html.includes('Bob &amp; Co'), true);
+    for (const email of emails) {
+      assertEquals(email.html.includes('@'), false);
+      assertEquals(email.text.includes('@'), false);
+      assertEquals(email.subject, 'SharedMoney pending balances for November 2026');
+    }
+  }
+});
+
+Deno.test('duplicate user rows combine payer, split, and settlement balances before rendering', () => {
+  const input = {
+    group: { id: 'group-1', name: 'Trip' },
+    participants: [
+      { ...participants[0], email: 'alice@example.com' },
+      { ...participants[1], full_name: null, email: 'old@example.com' },
+      { ...participants[1], id: 'bob-duplicate', email: 'bob@example.com' },
+      { ...participants[1], id: 'bob-invite', user_id: null, type: 'invited', email: 'old@example.com' },
+    ],
+    userIdToEmail: new Map<string, string>(),
+    transactions: [{
+      id: 1, group_id: 'group-1', amount: 60, currency: 'USD',
+      paid_by_participant_id: 'alice-participant',
+      transaction_payers: [
+        { participant_id: 'alice-participant', amount: 50 },
+        { participant_id: 'bob-duplicate', amount: 10 },
+      ],
+      transaction_splits: [
+        { participant_id: 'bob-participant', amount: 20 },
+        { participant_id: 'bob-duplicate', amount: 30 },
+        { participant_id: 'bob-invite', amount: 10 },
+      ],
+    }],
+    settlements: [{
+      id: 'settlement', group_id: 'group-1', from_participant_id: 'bob-duplicate',
+      to_participant_id: 'alice-participant', amount: 5, currency: 'USD',
+    }],
+  };
+  const edges = buildGroupSettlementEdges(input);
+  assertEquals(edges.length, 1);
+  assertEquals(edges[0].amount, 45);
+  assertEquals(edges[0].from_name, 'Bob');
+  assertEquals(buildMemberOwedTotals(input).map(({ user_id, amount }) => ({ user_id, amount })), [
+    { user_id: 'bob-user', amount: 45 },
+  ]);
+  const emails = aggregateMonthlyReminderEmails({
+    periodKey: '2026-11', appUrl: 'https://sharedmoney.app/app', edges,
+  });
+  assertEquals(emails.map((email) => email.actions.length), [1, 1]);
+});
+
+Deno.test('digest merges the same counterparty only for matching group, currency, and direction', () => {
+  const emails = aggregateMonthlyReminderEmails({
+    periodKey: '2026-11', appUrl: 'https://sharedmoney.app/app',
+    edges: [
+      nudgeEdge,
+      { ...nudgeEdge, to_participant_id: 'duplicate', to_email: 'old@example.com', amount: 7.5 },
+      { ...nudgeEdge, group_id: 'group-2', group_name: 'House', amount: 3 },
+      { ...nudgeEdge, currency: 'EUR', amount: 4 },
+      { ...nudgeEdge, from_user_id: 'bob-user', from_name: 'Bob', from_email: 'bob@example.com',
+        to_user_id: 'alice-user', to_name: 'Alice', to_email: 'alice@example.com', amount: 5 },
+      { ...nudgeEdge, to_user_id: 'other-user', to_email: 'other@example.com', amount: 6 },
+    ],
+  });
+  const alice = emails.find((email) => email.user_id === 'alice-user')!;
+  assertEquals(alice.actions.map(({ direction, group_id, currency, amount }) =>
+    [direction, group_id, currency, amount]
+  ), [
+    ['owe', 'group-1', 'USD', 20],
+    ['owe', 'group-2', 'USD', 3],
+    ['owe', 'group-1', 'EUR', 4],
+    ['owed', 'group-1', 'USD', 5],
+    ['owe', 'group-1', 'USD', 6],
+  ]);
+});
+
+Deno.test('digest email fallback normalizes identity and sanitizes names at rendering boundary', () => {
+  const emails = aggregateMonthlyReminderEmails({
+    periodKey: '2026-11', appUrl: 'https://sharedmoney.app/app',
+    edges: [
+      { ...nudgeEdge, to_user_id: '', to_name: 'bob@example.com', amount: 0.1 },
+      { ...nudgeEdge, to_user_id: '', to_email: ' BOB@example.com ', to_name: '', amount: 0.2 },
+    ],
+  });
+  const alice = emails.find((email) => email.user_id === 'alice-user')!;
+  assertEquals(alice.actions.length, 1);
+  assertEquals(alice.actions[0].amount, 0.3);
+  assertEquals(alice.html.includes('Group member'), true);
+  assertEquals(alice.html.includes('@'), false);
+  assertEquals(alice.text.includes('@'), false);
+});
+
+Deno.test('rendered reminder HTML and plain text match the branded, private, merged snapshot', () => {
+  const edge = { ...nudgeEdge, to_name: '' };
+  const emails = aggregateMonthlyReminderEmails({
+    periodKey: '2026-11', appUrl: 'https://sharedmoney.app/app',
+    edges: [
+      edge,
+      { ...edge, to_participant_id: 'duplicate', to_email: 'old@example.com', amount: 7.5 },
+      { ...edge, from_user_id: 'bob-user', from_name: 'Bob & Co', from_email: 'bob@example.com',
+        to_user_id: 'alice-user', to_name: 'Alice', to_email: 'alice@example.com', amount: 5, currency: 'EUR' },
+    ],
+  });
+  const alice = emails.find((email) => email.user_id === 'alice-user')!;
+  assertEquals(alice.html, reminderHtml);
+  assertEquals(alice.text, reminderText);
+  assertEquals(alice.actions.length, 2);
+  assertEquals(alice.html.match(/Open group/g)?.length, 2);
+  assertEquals(alice.html.includes('@'), false);
+  assertEquals(alice.text.includes('@'), false);
 });
