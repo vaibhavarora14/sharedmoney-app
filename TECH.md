@@ -284,7 +284,7 @@ Set these in Supabase Dashboard > Project Settings > Edge Functions > Environmen
 - `APP_URL` - App URL used for links in reminder emails
 - `REMINDER_CRON_SECRET` - Random shared secret required to invoke `monthly-reminders`
 - `RESEND_API_KEY` - Resend API key
-- `REMINDER_FROM_EMAIL` - Verified Resend sender, e.g. `SharedMoney <reminders@sharedmoney.app>`
+- `REMINDER_FROM_EMAIL` - Verified Resend sender. Production must use exactly `SharedMoney <reminders@sharedmoney.app>` (also the code default). Issue #612 requires updating the hosted Supabase secret from the legacy sender; code changes do not update this setting. The issue's 10 Dec 2026 approval confirms the `sharedmoney.app` Resend DKIM and `send.sharedmoney.app` MX/SPF DNS records are configured.
 - `REMINDER_LOGO_URL` - Optional hosted logo URL for reminder emails; falls back to `${APP_URL}/icon.png`
 
 **Transaction notification Edge Function configuration:**

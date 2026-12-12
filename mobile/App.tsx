@@ -7,6 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import * as Linking from "expo-linking";
+import { getInstallReferrerAsync } from "expo-application";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { StatusBar } from "expo-status-bar";
@@ -90,7 +91,6 @@ import { useProfile } from "./hooks/useProfile";
 import {
   fetchTransactionsPage,
   getGroupFormDefaultCurrency,
-  getGroupFormDefaultSplitAmong,
   TransactionsCursor,
   TransactionsPageResponse,
   useCreateTransaction,
@@ -162,6 +162,7 @@ import { GuestModePreviewScreen } from "./screens/GuestModePreviewScreen";
 import { InvitePromptPreviewScreen } from "./screens/InvitePromptPreviewScreen";
 import { TodayRefinedPreviewScreen } from "./screens/TodayRefinedPreviewScreen";
 import { TransactionFormScreen } from "./screens/TransactionFormScreen";
+import type { ExpenseSaveSummary } from "./utils/expenseSaveSummary";
 import {
   getLastNotificationResponseData,
   syncEnabledPushRegistration,
@@ -181,7 +182,6 @@ import {
   extractGroupDeepLinkId,
   extractInviteToken,
   getConfiguredWebAppPath,
-  getInviteLinkErrorMessage,
   isProfileDeepLink,
 } from "./utils/inviteLinks";
 import {
@@ -190,6 +190,7 @@ import {
   routeAfterSessionChange,
   webHistoryPathForRoute,
 } from "./utils/profileLink";
+import { createInviteHandoff, PENDING_INVITE_TOKEN_KEY } from "./utils/inviteHandoff";
 import { log, logError } from "./utils/logger";
 import { isBenignConnectivityError } from "./utils/networkErrors";
 import { needsTermsAcceptance } from "./utils/onboardingFlow";
@@ -225,7 +226,7 @@ import {
 import { isExpectedAuthErrorEvent } from "./utils/expectedAuthErrors";
 import { enableSpeedInsights } from "./utils/speedInsights";
 import { dismissWebAuthShell } from "./utils/webAuthShell";
-import { dismissWebJoinShell } from "./utils/webJoinShell";
+import { dismissWebJoinShell, isWebJoinShellActive } from "./utils/webJoinShell";
 import { dismissWebProfileShell, isWebProfileShellActive } from "./utils/webProfileShell";
 import { ANALYTICS_EVENTS } from "./utils/posthogEvents";
 import {
@@ -267,7 +268,7 @@ function captureSentrySourceMapDiagnostic(): void {
   }
 }
 
-const PENDING_INVITE_TOKEN_KEY = "pending_invite_token";
+const inviteHandoff = createInviteHandoff(AsyncStorage);
 const REPORTED_EMAIL_INVITE_JOINS_KEY = "reported_email_invite_group_joins";
 const PENDING_GROUP_DEEP_LINK_KEY = "pending_group_deep_link";
 const PENDING_PROFILE_DEEP_LINK_KEY = "pending_profile_deep_link";
@@ -504,10 +505,16 @@ function AppContent() {
   const [groupRefreshTrigger, setGroupRefreshTrigger] = useState<number>(0);
   const [editingTransaction, setEditingTransaction] = useState<any>(null);
   const [transactionReturnRoute, setTransactionReturnRoute] = useState<string>("group-details");
+  const [expenseSavedFeedback, setExpenseSavedFeedback] = useState<{
+    groupId: string; summary: ExpenseSaveSummary;
+  } | null>(null);
+  useEffect(() => {
+    if (currentRoute !== "group-details" || expenseSavedFeedback?.groupId !== selectedGroup?.id) {
+      setExpenseSavedFeedback(null);
+    }
+  }, [currentRoute, selectedGroup?.id, expenseSavedFeedback]);
   const [transactionFormDefaultCurrency, setTransactionFormDefaultCurrency] =
     useState(() => getDefaultCurrency());
-  const [transactionFormDefaultSplitAmong, setTransactionFormDefaultSplitAmong] =
-    useState<string[] | undefined>(undefined);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
   const [statsContext, setStatsContext] = useState<{
@@ -521,7 +528,14 @@ function AppContent() {
   const initialUrlHandledRef = React.useRef(false);
   const initialNotificationHandledRef = React.useRef(false);
   const pushRegistrationSyncedUserRef = React.useRef<string | null>(null);
-  const redeemingTokenRef = React.useRef<string | null>(null);
+  const [inviteRevision, setInviteRevision] = useState(0);
+  const inviteAuthRef = React.useRef(user);
+  inviteAuthRef.current = user;
+  const inviteMountedRef = React.useRef(true);
+  useEffect(() => {
+    inviteMountedRef.current = true;
+    return () => { inviteMountedRef.current = false; };
+  }, []);
   const openingGroupDeepLinkRef = React.useRef<string | null>(null);
   const openingNotificationGroupRef = React.useRef(false);
   const emailInviteJoinsReportedForUserRef = React.useRef<string | null>(null);
@@ -641,71 +655,11 @@ function AppContent() {
     // `user` changes on every token refresh; only its identity matters here.
   }, [currentUserId, initialUrlProcessed, devForceFirstRun]);
 
-  /**
-   * Redeems an invite-link token for the signed-in user immediately — no
-   * confirmation ceremony. The outcome is reported through the non-blocking
-   * top banner on the groups screen instead of dialogs.
-   */
-  const redeemInviteToken = React.useCallback(async (token: string) => {
-    // Guard against double-processing (initial URL + url event, re-renders)
-    if (redeemingTokenRef.current === token) return;
-    redeemingTokenRef.current = token;
-    closeFirstRun();
-
-    // Land on the groups screen, where the banner lives.
-    setSelectedGroup(null);
-    setStatsContext(null);
-    setCurrentRoute("groups");
-
-    if (user?.is_anonymous) {
-      redeemingTokenRef.current = null;
-      requestGuestSignIn(guestSignInCopy("join"));
-      return;
-    }
-
-    try {
-      const result = await redeemGroupInviteLinkRPC(token);
-      groupsListRefetchRef.current?.();
-      setGroupRefreshTrigger((prev) => prev + 1);
-
-      if (result.status === "expired") {
-        setBanner({
-          type: "error",
-          message: "This invite link has expired. Ask for a new one.",
-        });
-      } else if (shouldCaptureGroupJoinedFromRedeem(result.status)) {
-        // Activation: join path users never fire group_created; emit group_joined
-        // so funnels can attribute invite/share entry separately from create.
-        // Resolve auth id at capture time (ref + session fallback) — do not rely
-        // on a possibly-stale `user?.id` closure; captureIdentifiedAnalyticsEvent
-        // silently no-ops when userId is null.
-        const analyticsUserId = await resolveAnalyticsUserId();
-        captureIdentifiedAnalyticsEvent(
-          analyticsUserId,
-          ANALYTICS_EVENTS.GROUP_JOINED,
-          buildGroupJoinedProperties({
-            groupId: result.group_id,
-            joinMethod: "invite_link",
-          }),
-        );
-      }
-      // 'already_member' stays quiet: the group is already in their list.
-    } catch (err) {
-      logError(err, { context: "redeemInviteToken" });
-      setBanner({ type: "error", message: getInviteLinkErrorMessage(err) });
-    } finally {
-      // Consume the token exactly once: clear storage and the URL so no
-      // re-render, remount, or auth-state change can re-trigger a redeem.
-      redeemingTokenRef.current = null;
-      await AsyncStorage.removeItem(PENDING_INVITE_TOKEN_KEY).catch(() => {});
-      clearJoinPathFromWebUrl();
-    }
-  }, [closeFirstRun, resolveAnalyticsUserId, user?.is_anonymous]);
-
   const openGroupDeepLink = React.useCallback(async (
     groupId: string,
     initialMode: "transactions" | "activity" = "transactions",
     transactionId: number | null = null,
+    canOpen: () => boolean = () => true,
   ) => {
     if (openingGroupDeepLinkRef.current === groupId) return;
     openingGroupDeepLinkRef.current = groupId;
@@ -718,6 +672,7 @@ function AppContent() {
         staleTime: 60_000,
       });
 
+      if (!canOpen()) return false;
       setBanner(null);
       setShowAddMember(false);
       setEditingTransaction(null);
@@ -727,7 +682,9 @@ function AppContent() {
       setGroupDetailsOpenStartedAtMs(Date.now());
       setSelectedGroup(group);
       setCurrentRoute("group-details");
+      return true;
     } catch (err) {
+      if (!canOpen()) return false;
       logError(err, { context: "openGroupDeepLink", groupId });
       setSelectedGroup(null);
       setHighlightedTransactionId(null);
@@ -737,6 +694,7 @@ function AppContent() {
         type: "error",
         message: "This invite link isn't working anymore. Ask whoever invited you to send a new one.",
       });
+      return false;
     } finally {
       await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY).catch(
         () => {}
@@ -984,20 +942,16 @@ function AppContent() {
 
       const token = extractInviteToken(url);
       if (token) {
-        if (session?.user?.id && hasAcceptedCurrentTerms) {
-          await redeemInviteToken(token);
-        } else {
-          // Stash the token until authentication and onboarding are complete.
-          // straight to the sign-in screen (no preview step). Clean the URL
-          // immediately — leaving /join/<token> in the address bar during the
-          // auth flow is what allowed re-processing (remounts, url events) to
-          // yank users back to a join screen mid-sign-in.
-          closeFirstRun();
-          await AsyncStorage.setItem(PENDING_INVITE_TOKEN_KEY, token).catch(
-            () => {}
-          );
-          clearJoinPathFromWebUrl();
-        }
+        closeFirstRun();
+        // Persist first, including for signed-in guests. The consumer reads the
+        // latest auth state after cold-start capture and onboarding finish.
+        const saved = await inviteHandoff.save(token);
+        if (saved || isWebJoinShellActive()) captureAnalyticsEvent(ANALYTICS_EVENTS.INVITE_LINK_OPENED, {
+          source: Platform.OS === "web" ? "web" : "deep_link",
+        });
+        setInviteRevision((revision) => revision + 1);
+        // Keep the landing URL reloadable while the visitor installs the app.
+        if (!isWebJoinShellActive()) clearJoinPathFromWebUrl();
         return;
       }
 
@@ -1029,7 +983,9 @@ function AppContent() {
     };
 
     const subscription = Linking.addEventListener("url", (event) =>
-      handleUrl(event.url)
+      handleUrl(event.url).catch(() => {
+        setBanner({ type: "error", message: "Couldn't save your invite. Open the invite link again to retry." });
+      })
     );
 
     if (!initialUrlHandledRef.current) {
@@ -1045,6 +1001,22 @@ function AppContent() {
             url = window.location.href;
           }
           await handleUrl(url);
+          if (Platform.OS === "android") {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const restored = await inviteHandoff.restoreInstallReferrer(() =>
+              Promise.race([
+                getInstallReferrerAsync(),
+                new Promise<string>((_, reject) => {
+                  timer = setTimeout(() => reject(new Error("referrer timeout")), 3000);
+                }),
+              ]).finally(() => clearTimeout(timer)),
+            );
+            if (restored) {
+              closeFirstRun();
+              captureAnalyticsEvent(ANALYTICS_EVENTS.INVITE_LINK_OPENED, { source: "play_referrer" });
+              setInviteRevision((revision) => revision + 1);
+            }
+          }
         } catch (err) {
           logError(err, { context: "deep link initial URL" });
         } finally {
@@ -1057,30 +1029,60 @@ function AppContent() {
   }, [
     session?.user?.id,
     hasAcceptedCurrentTerms,
-    redeemInviteToken,
     openGroupDeepLink,
     closeFirstRun,
   ]);
 
-  // After authentication and onboarding, consume any saved invite token.
+  // Provider-independent: Google, Apple, email, and same-id guest upgrades all
+  // resume this intent. Wait for initial URL/referrer persistence before reading.
   useEffect(() => {
-    if (!session?.user?.id || !hasAcceptedCurrentTerms) return;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const token = await AsyncStorage.getItem(PENDING_INVITE_TOKEN_KEY);
-        if (!token || cancelled) return;
-        await redeemInviteToken(token);
-      } catch (err) {
-        logError(err, { context: "pending invite token processing" });
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [session?.user?.id, hasAcceptedCurrentTerms, redeemInviteToken]);
+    const userId = session?.user?.id;
+    if (!userId || !hasAcceptedCurrentTerms || !initialUrlProcessed) return;
+    // URL updates can replace this effect while an RPC is in flight. Only an
+    // identity change/unmount invalidates the result, not a duplicate URL event.
+    const isCurrent = () => inviteMountedRef.current && inviteAuthRef.current?.id === userId
+      && inviteAuthRef.current?.is_anonymous === user?.is_anonymous;
+    void inviteHandoff.consume({
+      ready: true,
+      isGuest: user?.is_anonymous === true,
+      isCurrent,
+      requestSignIn: () => requestGuestSignIn(guestSignInCopy("join")),
+      redeem: redeemGroupInviteLinkRPC,
+      openGroup: async (groupId) => {
+        const opened = await openGroupDeepLink(groupId, "transactions", null, isCurrent);
+        if (!opened) throw new Error("Group unavailable");
+      },
+      onJoined: (status, groupId) => {
+        closeFirstRun();
+        groupsListRefetchRef.current?.();
+        setGroupRefreshTrigger((prev) => prev + 1);
+        captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_AUTO_JOINED, {
+          already_member: status === "already_member",
+        });
+        if (shouldCaptureGroupJoinedFromRedeem(status)) {
+          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.GROUP_JOINED,
+            buildGroupJoinedProperties({ groupId, joinMethod: "invite_link" }));
+        }
+        clearJoinPathFromWebUrl();
+      },
+      onFailure: (failure) => {
+        closeFirstRun();
+        setSelectedGroup(null);
+        setStatsContext(null);
+        setCurrentRoute("groups");
+        setBanner({ type: "error", message: failure.message });
+        captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
+          reason: failure.reason,
+        });
+        if (failure.terminal) clearJoinPathFromWebUrl();
+      },
+    }).catch(() => {
+      if (!isCurrent()) return;
+      // Storage failures contain no safe analytics payload. Keep the URL/intent.
+      setBanner({ type: "error", message: "Couldn't save your invite. Open the invite link again to retry." });
+    });
+  }, [session?.user?.id, user?.is_anonymous, hasAcceptedCurrentTerms,
+    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
 
   // Email invites are accepted server-side in handle_new_user() with no client
   // callback. After auth, attribute recent accepted email invitations once.
@@ -1415,7 +1417,13 @@ function AppContent() {
       return;
     }
 
+    firstRunPhaseRef.current = "group";
     setFirstRun({ userId: currentUserId, phase: "group" });
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.ONBOARDING_STEP_VIEWED,
+      { step: "group" },
+    );
     captureIdentifiedAnalyticsEvent(
       currentUserId,
       ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SHOWN,
@@ -1444,7 +1452,7 @@ function AppContent() {
 
     // Skip, a link, or sign-out ended the flow while the request was in flight.
     // The group exists and shows up on Home; do not pull the user into it.
-    if (firstRunPhaseRef.current !== "group") return;
+    if (authUserIdRef.current !== currentUserId || firstRunPhaseRef.current !== "group") return;
     if (!currentUserId || !createdGroup?.id) {
       closeFirstRun();
       return;
@@ -1453,6 +1461,7 @@ function AppContent() {
     void prefetchGroupData(createdGroup.id).catch((err) =>
       logError(err, { context: "prefetchFirstRunGroupData", groupId: createdGroup.id }),
     );
+    firstRunPhaseRef.current = "expense";
     setFirstRun({ userId: currentUserId, phase: "expense" });
     setSelectedGroup(createdGroup);
     setGroupInitialListMode("transactions");
@@ -1463,8 +1472,17 @@ function AppContent() {
     setTransactionFormDefaultCurrency(
       getGroupFormDefaultCurrency(queryClientInstance, createdGroup.id),
     );
-    setTransactionFormDefaultSplitAmong(undefined);
     setCurrentRoute("transaction-form");
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.ONBOARDING_STEP_COMPLETED,
+      { step: "group" },
+    );
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.ONBOARDING_STEP_VIEWED,
+      { step: "expense" },
+    );
   };
 
   const skipFirstRun = (step: FirstRunStep) => {
@@ -1629,8 +1647,17 @@ function AppContent() {
     });
 
     // Going Back during the save already reported a skip.
-    if (isFirstRunExpense && firstRunPhaseRef.current === "expense") {
+    if (
+      isFirstRunExpense &&
+      authUserIdRef.current === currentUserId &&
+      firstRunPhaseRef.current === "expense"
+    ) {
       closeFirstRun();
+      captureIdentifiedAnalyticsEvent(
+        currentUserId,
+        ANALYTICS_EVENTS.ONBOARDING_STEP_COMPLETED,
+        { step: "expense" },
+      );
       captureIdentifiedAnalyticsEvent(
         currentUserId,
         ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_COMPLETED,
@@ -2227,6 +2254,9 @@ function AppContent() {
               refreshTrigger={invitationsRefreshTrigger}
               groupRefreshTrigger={groupRefreshTrigger}
               captureHardwareBack={!transactionFormVisible}
+              expenseSavedSummary={!transactionFormVisible && expenseSavedFeedback?.groupId === groupToDisplay.id
+                ? expenseSavedFeedback.summary : null}
+              onExpenseSavedDismiss={() => setExpenseSavedFeedback(null)}
               onBack={() => {
                 setSelectedGroup(null);
                 setCurrentRoute("groups");
@@ -2251,12 +2281,8 @@ function AppContent() {
                   setTransactionFormDefaultCurrency(
                     getGroupFormDefaultCurrency(queryClientInstance, groupToDisplay.id)
                   );
-                  setTransactionFormDefaultSplitAmong(
-                    getGroupFormDefaultSplitAmong(queryClientInstance, groupToDisplay.id)
-                  );
                 } else {
                   setTransactionFormDefaultCurrency(getDefaultCurrency());
-                  setTransactionFormDefaultSplitAmong(undefined);
                 }
                 setCurrentRoute("transaction-form");
               }}
@@ -2307,13 +2333,17 @@ function AppContent() {
               <TransactionFormScreen
                 transaction={editingTransaction}
                 onSave={handleSaveTransaction}
+                onExpenseSaved={(summary) => {
+                  if ((transactionReturnRoute || "group-details") === "group-details") {
+                    setExpenseSavedFeedback({ groupId: selectedGroup.id, summary });
+                  }
+                }}
                 onDismiss={() => {
                   setCurrentRoute(transactionReturnRoute || "group-details");
                   setEditingTransaction(null);
                 }}
                 onDelete={editingTransaction ? handleDeleteTransaction : undefined}
                 defaultCurrency={transactionFormDefaultCurrency}
-                defaultSplitAmong={transactionFormDefaultSplitAmong}
                 groupId={selectedGroup.id}
                 groupName={selectedGroup.name}
                 onSkipFirstRun={

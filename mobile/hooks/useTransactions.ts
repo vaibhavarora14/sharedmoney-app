@@ -10,7 +10,8 @@ import {
   readTransactionResponseJson,
   runMutationFailureEffects,
 } from "../utils/expenseFailureAnalytics";
-import { reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
+import { buildExpenseCreatedDetails } from "../utils/expenseCreatedAnalytics";
+import { readExpenseRuntime, reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
 import {
   normalizeGroupCurrency,
   resolveGroupDefaultCurrency,
@@ -463,11 +464,19 @@ export function useCreateTransaction(onSuccess?: () => void) {
           queryKey: queryKeys.transactionsFeed(groupId),
         });
       }
+      const details = variables.type === "expense"
+        ? buildExpenseCreatedDetails(
+            created ?? variables,
+            variables.analytics?.split_type,
+            readExpenseRuntime(),
+          )
+        : {};
       captureIdentifiedAnalyticsEvent(user?.id, ANALYTICS_EVENTS.EXPENSE_CREATED, {
         currency: variables.currency,
         split_count: extractSplitAmongParticipantIds(variables).length,
         ...(groupId ? { group_id: groupId } : {}),
         ...variables.analytics,
+        ...details,
         ...guestEventProps(user),
       });
       onSuccess?.();

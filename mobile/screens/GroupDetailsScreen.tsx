@@ -37,6 +37,8 @@ import {
   ActivityFeedEmptyState,
   ActivityFeedRow,
 } from "../components/ActivityFeed";
+import { ExpenseSavedSnackbar } from "../components/ExpenseSavedSnackbar";
+import type { ExpenseSaveSummary } from "../utils/expenseSaveSummary";
 import { shouldReportSettlementError } from "../utils/settlementMembership";
 import { GroupDashboard } from "../components/GroupDashboard";
 import { SettlePayStep } from "../components/SettlePayStep";
@@ -251,6 +253,7 @@ type GroupDetailsListRow =
  * Tall enough that a settle list can scroll Dinner and the day header clear.
  */
 const LEDGER_FAB_INSET = 176;
+const EXPENSE_SNACKBAR_FAB_CLEARANCE = 76;
 
 interface GroupDetailsScreenProps {
   group: GroupWithMembers;
@@ -269,6 +272,8 @@ interface GroupDetailsScreenProps {
   highlightedTransactionId?: number | null;
   onHighlightedTransactionShown?: (transactionId: number) => void;
   captureHardwareBack?: boolean;
+  expenseSavedSummary?: ExpenseSaveSummary | null;
+  onExpenseSavedDismiss?: () => void;
   /** Epoch ms when the user started opening this group (tap / deep link). */
   openStartedAtMs?: number;
   /** Open the settle list after balances load (balance nudge deep link). */
@@ -293,6 +298,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   highlightedTransactionId = null,
   onHighlightedTransactionShown,
   captureHardwareBack = true,
+  expenseSavedSummary,
+  onExpenseSavedDismiss,
   openStartedAtMs,
   openSettleOnMount = false,
   onSettleOpened,
@@ -3644,6 +3651,13 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           </Dialog>
         </Portal>
       )}
+      {expenseSavedSummary && onExpenseSavedDismiss ? (
+        <ExpenseSavedSnackbar
+          summary={expenseSavedSummary}
+          onDismiss={onExpenseSavedDismiss}
+          bottomOffset={showGroupFab ? EXPENSE_SNACKBAR_FAB_CLEARANCE : 0}
+        />
+      ) : null}
     </View>
   );
 };

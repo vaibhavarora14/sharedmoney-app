@@ -5,6 +5,19 @@ const { test } = require("node:test");
 const ts = require("typescript");
 const React = require("react");
 
+function loadUtility(name) {
+  const filename = path.resolve(__dirname, "../utils", `${name}.ts`);
+  const module = { exports: {} };
+  const code = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  new Function("require", "exports", code)((id) => {
+    if (id.startsWith("./")) return loadUtility(id.slice(2));
+    return require(id);
+  }, module.exports);
+  return module.exports;
+}
+
 // Shallow component harness: native/Paper views are opaque boundaries. Execute
 // the real editor and split/currency helpers without requiring a native runtime.
 function createEditor(overrides = {}) {
@@ -76,13 +89,19 @@ function createForm(overrides = {}) {
   const source = readFileSync(path.join(__dirname, "../screens/TransactionFormScreen.tsx"), "utf8");
   const block = source.slice(source.indexOf("  const parsedTotalAmount ="), source.indexOf("  const filteredCurrencies ="));
   const compile = (source) => ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
   }).outputText;
   const module = { exports: {} };
   new Function("exports", compile(readFileSync(path.join(__dirname, "../utils/splits.ts"), "utf8")))(module.exports);
   const saved = [];
   const scope = {
     ...module.exports, useMemo: (fn) => fn(), useCallback: (fn) => fn,
+    ...loadUtility("groupSplit"), ...loadUtility("expenseSaveSummary"),
+    useEffect: (fn) => fn(),
+    groupDefaultQuery: { isFetched: true, data: { default_split_mode: "equal" } },
+    lastExpenseSplitQuery: { isFetched: true, data: ["a"] },
+    defaultSplitAmong: ["a"], effectiveGroupId: "group", savedSummary: null,
+    Keyboard: { dismiss() {} },
     transaction: undefined, didDefaultSplitRef: {}, isPresetCategory: () => false,
     amount: "100", splitAmong: ["a"], allParticipantIds: ["a", "b"],
     splitMode: "equal", splitAmounts: {}, splitShares: {}, splitAmongError: "",
@@ -141,8 +160,178 @@ function createForm(overrides = {}) {
   const loadBlock = source.slice(source.indexOf("  const loadTransactionData ="), source.indexOf("  // Handle loading transaction data for editing"));
   const load = new Function("scope", `with (scope) { ${compile(loadBlock)}; loadTransactionData(transaction); }`);
   if (scope.transaction) load(scope);
-  return { scope, saved, render: () => render({ ...scope }) };
+  const defaultBlock = source.slice(source.indexOf("  useEffect(() => {\n    if (transaction) return;"), source.indexOf("  const formatDateForInput ="));
+  const initialize = new Function("scope", `with (scope) { ${compile(defaultBlock)} }`);
+  const peopleBlock = source.slice(source.indexOf("  const activeParticipants ="), source.indexOf("  const areAllParticipantsSelected ="));
+  const people = new Function("scope", `with (scope) { ${compile(peopleBlock)}; return { availableParticipants, allParticipantIds }; }`);
+  scope.onExpenseSaved = overrides.onExpenseSaved ?? ((summary) => { scope.savedSummary = summary; });
+  return {
+    scope, saved, render: () => render({ ...scope }),
+    initialize(participants) {
+      if (participants) Object.assign(scope, people({ ...scope, participants }));
+      initialize({ ...scope });
+    },
+  };
 }
+
+const groupPeople = [
+  { id: "a", user_id: "user-a", full_name: "Alice", type: "member" },
+  { id: "b", full_name: "Asha", type: "member" },
+  { id: "former", full_name: "Former", type: "former" },
+];
+
+test("new group expense defaults to all active people despite payer-only history", () => {
+  const form = createForm({ splitAmong: [], paidBy: "" });
+  form.initialize(groupPeople);
+  assert.deepEqual(form.scope.splitAmong, ["a", "b"]);
+  assert.equal(form.scope.paidBy, "a");
+});
+
+test("defaults wait for participants and group weights, then preserve deselections on refetch", () => {
+  const form = createForm({ splitAmong: [], isGroupExpense: false, groupDefaultQuery: { isFetched: false } });
+  form.initialize([]);
+  assert.deepEqual(form.scope.splitAmong, []);
+  form.scope.isGroupExpense = true;
+  form.initialize(groupPeople);
+  assert.deepEqual(form.scope.splitAmong, []);
+  form.scope.groupDefaultQuery = { isFetched: true, data: {
+    default_split_mode: "weights", default_split_weights: { a: 2, b: 1 },
+  } };
+  form.initialize(groupPeople);
+  assert.deepEqual(form.scope.splitAmong, ["a", "b"]);
+  assert.deepEqual(form.scope.splitShares, { a: 2, b: 1 });
+  assert.equal(form.scope.splitMode, "shares");
+  form.render().handleToggleSplitMember("b");
+  form.initialize([...groupPeople]);
+  assert.deepEqual(form.scope.splitAmong, ["a"]);
+  form.render().handleToggleSplitMember("a");
+  form.initialize([...groupPeople]);
+  assert.deepEqual(form.scope.splitAmong, []);
+});
+
+test("an explicit selection made before group defaults load is retained", () => {
+  const form = createForm({ splitAmong: [], groupDefaultQuery: { isFetched: false } });
+  form.initialize(groupPeople);
+  form.render().handleToggleSplitMember("b");
+  form.render().handleToggleSplitMember("b");
+  form.scope.groupDefaultQuery = { isFetched: true };
+  form.initialize(groupPeople);
+  assert.deepEqual(form.scope.splitAmong, []);
+});
+
+test("failed group-default query falls back to all people and solo default does not wait", () => {
+  const form = createForm({ splitAmong: [], groupDefaultQuery: { error: new Error("offline") } });
+  form.initialize(groupPeople);
+  assert.deepEqual(form.scope.splitAmong, ["a", "b"]);
+  const solo = createForm({ splitAmong: [], groupDefaultQuery: { isFetched: false } });
+  solo.initialize([groupPeople[0]]);
+  assert.deepEqual(solo.scope.splitAmong, ["a"]);
+});
+
+test("editing keeps saved subset, amounts and former participants", () => {
+  const form = createForm({ transaction: {
+    id: 10, amount: 100, date: "2026-12-01", description: "Old dinner",
+    paid_by_participant_id: "a",
+    splits: [{ participant_id: "a", amount: 40 }, { participant_id: "former", amount: 60 }],
+  } });
+  form.initialize(groupPeople);
+  assert.deepEqual(form.scope.splitAmong, ["a", "former"]);
+  assert.deepEqual(form.scope.splitAmounts, { a: "40.00", former: "60.00" });
+  assert.equal(form.scope.splitMode, "unequal");
+  assert.ok(form.scope.availableParticipants.some((person) => person.id === "former"));
+});
+
+test("successful save hands persisted debt feedback to group details and dismisses immediately", async () => {
+  const events = [];
+  const form = createForm({
+    amount: "500", currency: "INR", splitAmong: ["a", "b"], availableParticipants: groupPeople,
+    onExpenseSaved: (summary) => events.push(summary),
+    onDismiss: () => events.push("dismiss"),
+    onSave: async (payload) => {
+      assert.equal(form.scope.savedSummary, null);
+      return { ...payload, id: 12, splits: [{ participant_id: "a", amount: 200 }, { participant_id: "b", amount: 300 }] };
+    },
+  });
+  await form.render().handleSave();
+  assert.deepEqual(events, [{ named: "Saved · Asha owes you ₹300", aggregate: "Saved · you’re owed ₹300" }, "dismiss"]);
+});
+
+test("save confirmation stays hidden until the save finishes, including empty success responses", async () => {
+  let resolveSave;
+  const form = createForm({
+    amount: "500", currency: "INR", splitAmong: ["a", "b"], availableParticipants: groupPeople,
+    onSave: () => new Promise((resolve) => { resolveSave = resolve; }),
+  });
+  const saving = form.render().handleSave();
+  assert.equal(form.scope.savedSummary, null);
+  await form.render().handleSave(); // Loading prevents a duplicate save.
+  assert.equal(form.render().isSaveDisabled, true);
+  resolveSave(null);
+  await saving;
+  assert.deepEqual(form.scope.savedSummary, { named: "Saved · Asha owes you ₹250", aggregate: "Saved · you’re owed ₹250" });
+});
+
+test("receipt upload and cache work complete before feedback and dismissal", async () => {
+  const events = [];
+  let resolveReceipts;
+  let resolveCache;
+  const form = createForm({
+    splitAmong: ["a", "b"], availableParticipants: groupPeople, receiptDrafts: [{}],
+    onSave: async (payload) => ({ ...payload, id: 12, group_id: "group" }),
+    syncExpenseReceipts: () => new Promise((resolve) => { resolveReceipts = resolve; }),
+    commitExpenseReceiptsToCache: () => new Promise((resolve) => { resolveCache = resolve; }),
+    onExpenseSaved: () => events.push("feedback"), onDismiss: () => events.push("dismiss"),
+  });
+  const saving = form.render().handleSave();
+  await Promise.resolve();
+  assert.deepEqual(events, []);
+  resolveReceipts([]);
+  await Promise.resolve();
+  assert.deepEqual(events, []);
+  assert.equal(form.scope.loading, true);
+  resolveCache();
+  await saving;
+  assert.deepEqual(events, ["feedback", "dismiss"]);
+});
+
+test("a basic saved row without joined splits retains the submitted payer and split amounts", async () => {
+  const form = createForm({
+    amount: "500", currency: "INR", splitAmong: ["a", "b"], availableParticipants: groupPeople,
+    splitMode: "unequal", splitAmounts: { a: "100", b: "400" },
+    payerMode: "multiple", paidAmong: ["a", "b"], payerAmounts: { a: "200", b: "300" },
+    onSave: async () => ({ id: 10, amount: 500, currency: "INR", type: "expense", paid_by_participant_id: "a" }),
+  });
+  await form.render().handleSave();
+  assert.deepEqual(form.scope.savedSummary, { named: "Saved · Asha owes you ₹100", aggregate: "Saved · you’re owed ₹100" });
+});
+
+test("a failed save keeps the form open without a success summary", async () => {
+  let dismissals = 0;
+  const errors = [];
+  const form = createForm({
+    onSave: async () => { throw new Error("offline"); },
+    onDismiss: () => dismissals++, Alert: { alert: (...args) => errors.push(args) },
+  });
+  await form.render().handleSave();
+  assert.equal(form.scope.savedSummary, null);
+  assert.equal(dismissals, 0);
+  assert.equal(errors.length, 1);
+});
+
+test("successful edits, income and solo expenses retain immediate dismissal", async () => {
+  for (const overrides of [
+    { allParticipantIds: ["a"] },
+    { type: "income" },
+    { isGroupExpense: false },
+    { transaction: { id: 10, description: "Lunch", date: "2026-12-01", amount: 100, paid_by_participant_id: "a", split_among_participant_ids: ["a"] } },
+  ]) {
+    let dismissals = 0;
+    const form = createForm({ ...overrides, onSave: async () => null, onDismiss: () => dismissals++ });
+    await form.render().handleSave();
+    assert.equal(form.scope.savedSummary, null);
+    assert.equal(dismissals, 1);
+  }
+});
 
 function nodes(tree) {
   if (!tree || typeof tree !== "object") return [];
@@ -510,6 +699,8 @@ test("receipt sync failure still shows the error after the expense saves", async
     },
     Alert: { alert: (...args) => alerts.push(args) },
     reportExpenseSaveValidationFailure: () => assert.fail("Receipt failure reported as a save failure"),
+    onExpenseSaved: () => assert.fail("Receipt failure must not show success"),
+    onDismiss: () => assert.fail("Receipt failure must keep form open"),
   });
   await form.render().handleSave();
   assert.deepEqual(alerts, [["Error", "Error: Receipt upload failed"]]);

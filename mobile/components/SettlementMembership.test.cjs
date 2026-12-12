@@ -14,6 +14,8 @@ function harness() {
   const cache = new Map();
   const overrides = {
     react: { useMemo: (fn) => fn() },
+    // The telemetry module imports the native Expo package, which Node cannot load.
+    "expo-updates": {},
     "react-native": { Alert: { alert: (...args) => alerts.push(args) } },
     "@tanstack/react-query": {
       useQueryClient: () => client,
@@ -33,6 +35,7 @@ function harness() {
     "../utils/guestMode": {},
     "../utils/inAppReviewPrompt": {},
     "../utils/posthogAnalytics": {},
+    "./posthogAnalytics": {},
     "../utils/posthogEvents": {},
   };
   function load(filename) {
