@@ -97,7 +97,7 @@ jobs:
           npm ci --prefix web
           npm ci --prefix mobile
           test -e node_modules || ln -s mobile/node_modules node_modules
-          npm run build --prefix web
+          VITE_WEB_HOST=cloudflare npm run build --prefix web
           npm run export:web:sharedmoney --prefix mobile
           bash scripts/cf-prepare.sh
       - name: Upload preview version
@@ -144,7 +144,7 @@ jobs:
           npm ci --prefix web
           npm ci --prefix mobile
           test -e node_modules || ln -s mobile/node_modules node_modules
-          npm run build --prefix web
+          VITE_WEB_HOST=cloudflare npm run build --prefix web
           npm run export:web:sharedmoney --prefix mobile
           bash scripts/cf-prepare.sh
       - name: Deploy
