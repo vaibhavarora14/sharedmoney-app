@@ -8,8 +8,8 @@
  */
 
 /**
- * Where a failed expense save stopped. Small and stable on purpose; every
- * value is decided from what the client can actually observe:
+ * Where a failed expense or settlement mutation stopped. Small and stable on
+ * purpose; every value is decided from what the client can actually observe:
  *
  * - `validate`       Save was pressed but the form blocked it and showed an
  *                    inline error (TransactionFormScreen `validateForm`). No
@@ -19,9 +19,10 @@
  *                    connection reset), the 15 s timeout aborted it, or there
  *                    was no session / API URL so the request was never sent.
  *                    The error carries no `status`.
- * - `edge_fn`        The transactions Edge Function (or the Supabase gateway
- *                    in front of it) answered with a non-2xx status and the
- *                    code is not a known database-write code. Covers 4xx
+ * - `edge_fn`        The transactions or settlements Edge Function (or the
+ *                    Supabase gateway in front of it) answered with a
+ *                    non-2xx status and the code is not a known database-write
+ *                    code. Covers 4xx
  *                    (`VALIDATION_ERROR`, `PERMISSION_DENIED`, `NOT_FOUND`,
  *                    guest caps, 401, 426, 429) and 5xx without a DB code
  *                    (`INTERNAL_ERROR`, gateway 502/503/504 with no JSON body).
@@ -32,8 +33,14 @@
  */
 type ExpenseSaveStep = "validate" | "request" | "edge_fn" | "db" | "response_parse";
 
-/** Same mutation saves income; it reports `create` / `edit` too. */
-export type ExpenseSaveOperation = "create" | "edit";
+/** Expense create/edit/delete and settlement mutations share one event. */
+export type ExpenseSaveOperation =
+  | "create"
+  | "edit"
+  | "delete"
+  | "settle_create"
+  | "settle_edit"
+  | "settle_delete";
 
 /**
  * Client validation codes for `step=validate`, one per form field that can
@@ -306,4 +313,23 @@ export function buildExpenseSaveFailedProperties(args: {
       : {}),
     ...(runtimeVersion ? { runtime_version: runtimeVersion } : {}),
   };
+}
+
+/**
+ * Shared mutation onError path: restore optimistic state first, then report
+ * once. Reporting is isolated so a telemetry failure cannot mask the original
+ * mutation error or prevent the caller's normal error handling.
+ */
+export function runMutationFailureEffects(args: {
+  operation: ExpenseSaveOperation;
+  error: unknown;
+  rollback: () => void;
+  report: (operation: ExpenseSaveOperation, error: unknown) => void;
+}): void {
+  args.rollback();
+  try {
+    args.report(args.operation, args.error);
+  } catch {
+    // Failure telemetry must never alter mutation behavior.
+  }
 }
