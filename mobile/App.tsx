@@ -91,7 +91,6 @@ import { useProfile } from "./hooks/useProfile";
 import {
   fetchTransactionsPage,
   getGroupFormDefaultCurrency,
-  getGroupFormDefaultSplitAmong,
   TransactionsCursor,
   TransactionsPageResponse,
   useCreateTransaction,
@@ -163,6 +162,7 @@ import { GuestModePreviewScreen } from "./screens/GuestModePreviewScreen";
 import { InvitePromptPreviewScreen } from "./screens/InvitePromptPreviewScreen";
 import { TodayRefinedPreviewScreen } from "./screens/TodayRefinedPreviewScreen";
 import { TransactionFormScreen } from "./screens/TransactionFormScreen";
+import type { ExpenseSaveSummary } from "./utils/expenseSaveSummary";
 import {
   getLastNotificationResponseData,
   syncEnabledPushRegistration,
@@ -505,10 +505,16 @@ function AppContent() {
   const [groupRefreshTrigger, setGroupRefreshTrigger] = useState<number>(0);
   const [editingTransaction, setEditingTransaction] = useState<any>(null);
   const [transactionReturnRoute, setTransactionReturnRoute] = useState<string>("group-details");
+  const [expenseSavedFeedback, setExpenseSavedFeedback] = useState<{
+    groupId: string; summary: ExpenseSaveSummary;
+  } | null>(null);
+  useEffect(() => {
+    if (currentRoute !== "group-details" || expenseSavedFeedback?.groupId !== selectedGroup?.id) {
+      setExpenseSavedFeedback(null);
+    }
+  }, [currentRoute, selectedGroup?.id, expenseSavedFeedback]);
   const [transactionFormDefaultCurrency, setTransactionFormDefaultCurrency] =
     useState(() => getDefaultCurrency());
-  const [transactionFormDefaultSplitAmong, setTransactionFormDefaultSplitAmong] =
-    useState<string[] | undefined>(undefined);
   const [banner, setBanner] = useState<BannerNotice | null>(null);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
   const [statsContext, setStatsContext] = useState<{
@@ -1459,7 +1465,6 @@ function AppContent() {
     setTransactionFormDefaultCurrency(
       getGroupFormDefaultCurrency(queryClientInstance, createdGroup.id),
     );
-    setTransactionFormDefaultSplitAmong(undefined);
     setCurrentRoute("transaction-form");
   };
 
@@ -2223,6 +2228,9 @@ function AppContent() {
               refreshTrigger={invitationsRefreshTrigger}
               groupRefreshTrigger={groupRefreshTrigger}
               captureHardwareBack={!transactionFormVisible}
+              expenseSavedSummary={!transactionFormVisible && expenseSavedFeedback?.groupId === groupToDisplay.id
+                ? expenseSavedFeedback.summary : null}
+              onExpenseSavedDismiss={() => setExpenseSavedFeedback(null)}
               onBack={() => {
                 setSelectedGroup(null);
                 setCurrentRoute("groups");
@@ -2247,12 +2255,8 @@ function AppContent() {
                   setTransactionFormDefaultCurrency(
                     getGroupFormDefaultCurrency(queryClientInstance, groupToDisplay.id)
                   );
-                  setTransactionFormDefaultSplitAmong(
-                    getGroupFormDefaultSplitAmong(queryClientInstance, groupToDisplay.id)
-                  );
                 } else {
                   setTransactionFormDefaultCurrency(getDefaultCurrency());
-                  setTransactionFormDefaultSplitAmong(undefined);
                 }
                 setCurrentRoute("transaction-form");
               }}
@@ -2303,13 +2307,17 @@ function AppContent() {
               <TransactionFormScreen
                 transaction={editingTransaction}
                 onSave={handleSaveTransaction}
+                onExpenseSaved={(summary) => {
+                  if ((transactionReturnRoute || "group-details") === "group-details") {
+                    setExpenseSavedFeedback({ groupId: selectedGroup.id, summary });
+                  }
+                }}
                 onDismiss={() => {
                   setCurrentRoute(transactionReturnRoute || "group-details");
                   setEditingTransaction(null);
                 }}
                 onDelete={editingTransaction ? handleDeleteTransaction : undefined}
                 defaultCurrency={transactionFormDefaultCurrency}
-                defaultSplitAmong={transactionFormDefaultSplitAmong}
                 groupId={selectedGroup.id}
                 groupName={selectedGroup.name}
                 onSkipFirstRun={

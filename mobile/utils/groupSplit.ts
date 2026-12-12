@@ -189,17 +189,15 @@ export function storedExpenseSplitState(expense: {
 }
 
 /**
- * Prefill for a new expense. Equal keeps the last expense's people.
- * Weights include every current person and do not consult that memory.
+ * Prefill for a new expense. Both modes include every current person;
+ * saved group weights only change how the amount is divided.
  */
 export function newExpenseSplitFromGroupDefault({
   groupDefault,
   availableParticipantIds,
-  rememberedIds,
 }: {
   groupDefault: GroupDefaultSplit;
   availableParticipantIds: string[];
-  rememberedIds?: string[] | null;
 }): Pick<ExpenseSplitFormState, "mode" | "selectedIds" | "shares"> {
   const available = uniqueIds(availableParticipantIds);
 
@@ -212,12 +210,10 @@ export function newExpenseSplitFromGroupDefault({
       return { mode: "shares", selectedIds: available, shares };
     }
     case "equal": {
-      const remembered = intersectSplitAmongWithAvailable(rememberedIds, available);
-      const selectedIds = remembered.length > 0 ? remembered : available;
       return {
         mode: "equal",
-        selectedIds,
-        shares: defaultShareMap(selectedIds),
+        selectedIds: available,
+        shares: defaultShareMap(available),
       };
     }
     default: {
