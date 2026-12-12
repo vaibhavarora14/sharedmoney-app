@@ -1,5 +1,7 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { hasActiveSettlementMembership } from "../utils/settlementMembership";
+import { useBlockedSettlementGroups } from "./useSettlements";
 import { useAuth } from "../contexts/AuthContext";
 import { getDefaultCurrency } from "../utils/currency";
 import { groupSettingsFromGroup, overrideMapFromResponse } from "../utils/rateBook";
@@ -30,6 +32,7 @@ export type UsePeopleSettlementsOptions = {
 
 export function usePeopleSettlements(options?: UsePeopleSettlementsOptions) {
   const { user } = useAuth();
+  const blockedGroups = useBlockedSettlementGroups();
   const enabled = options?.enabled !== false;
   const groupsQuery = useGroups({ enabled });
   const balancesQuery = useBalances(undefined, { enabled });
@@ -44,13 +47,14 @@ export function usePeopleSettlements(options?: UsePeopleSettlementsOptions) {
       const stored = currency.prefs.groups[groupBalance.group_id];
       const group = groupById.get(groupBalance.group_id);
       // Left groups 403 on GET /rates?group_id= (not an active member).
-      if (group?.user_status === "left") continue;
+      if (!hasActiveSettlementMembership(group) || blockedGroups.includes(groupBalance.group_id)) continue;
       const settings = stored || groupSettingsFromGroup(group, fallback);
       if (settings.enabled === true) ids.push(groupBalance.group_id);
     }
     return ids;
   }, [
     enabled,
+    blockedGroups,
     balancesQuery.data.group_balances,
     groupsQuery.data,
     currency.prefs.groups,
@@ -102,7 +106,7 @@ export function usePeopleSettlements(options?: UsePeopleSettlementsOptions) {
   const people = useMemo(() => {
     if (!enabled || !user?.id) return [] as PersonSettlementView[];
     const contexts = groupContextsFromBalances({
-      groupBalances: balancesQuery.data.group_balances,
+      groupBalances: balancesQuery.data.group_balances.filter((entry) => !blockedGroups.includes(entry.group_id)),
       groups: groupsQuery.data,
       prefsGroups: currency.prefs.groups,
       marketBook: currency.rateBook,
@@ -120,6 +124,7 @@ export function usePeopleSettlements(options?: UsePeopleSettlementsOptions) {
     }));
   }, [
     enabled,
+    blockedGroups,
     user?.id,
     balancesQuery.data.group_balances,
     groupsQuery.data,

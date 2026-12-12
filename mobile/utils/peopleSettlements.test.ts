@@ -321,6 +321,7 @@ Deno.test("groupContextsFromBalances uses each group's own unify setting", () =>
     created_by: YOU,
     created_at: "",
     updated_at: "",
+    user_status: "active",
     unify_balances: true,
     settlement_currency: "INR",
   }];
@@ -386,6 +387,7 @@ Deno.test("groupContextsFromBalances applies per-group custom rates like the gro
     created_by: YOU,
     created_at: "",
     updated_at: "",
+    user_status: "active",
     unify_balances: true,
     settlement_currency: "INR",
   }];
@@ -476,4 +478,25 @@ Deno.test("groupContextsFromBalances omits groups the viewer has left", () => {
   const plan = personSettlePlan(maya, personSettleNotes(maya));
   assertEquals(plan.canSettleAll, true);
   assertEquals(plan.recordable.map((item) => item.group_id), ["home"]);
+});
+
+Deno.test("cross-group settle-all only records confirmed active memberships, including direct groups", () => {
+  const groups = (["active", "left", "invited", undefined] as const).map((user_status) => ({
+    id: String(user_status), name: String(user_status), user_status,
+    created_by: YOU, created_at: "", updated_at: "", kind: "direct" as const,
+  }));
+  const groupBalances = [...groups, { id: "missing", name: "Missing" }].map((group) => ({
+    group_id: group.id, group_name: group.name,
+    balances: [
+      balance(YOU, -25, { participant_id: "p-you" }),
+      balance(MAYA, 25, { participant_id: "p-maya", full_name: "Maya" }),
+    ],
+  }));
+  const contexts = groupContextsFromBalances({
+    groupBalances, groups, prefsGroups: {}, marketBook: book, preferredCurrency: "INR",
+  });
+  assertEquals(contexts.map((context) => context.groupId), ["active"]);
+  const [person] = clubPersonSettlements(contexts, YOU);
+  assertEquals(personSettlePlan(person).recordable.map((row) => row.group_id), ["active"]);
+  assertEquals(groupBalances.length, 5);
 });

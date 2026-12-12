@@ -1,3 +1,4 @@
+import { hasActiveSettlementMembership } from "./settlementMembership";
 import { Balance, Group, GroupBalance, GroupMember, Participant } from "../types";
 import { formatCurrency, getDefaultCurrency } from "./currency";
 import { formatShareCurrency } from "./settleShareMessage";
@@ -380,7 +381,7 @@ export function groupContextsFromBalances(options: {
     // inserts require group_members.status = 'active'. Including a left group
     // in settle-all makes Postgres reject the row and the client report
     // "Couldn't settle all groups" (Sentry REACT-NATIVE-22).
-    if (group?.user_status === "left") return [];
+    if (!hasActiveSettlementMembership(group)) return [];
     const stored = options.prefsGroups[groupBalance.group_id];
     const settings = stored || groupSettingsFromGroup(group, fallback);
     const customRates = options.groupCustomRates?.[groupBalance.group_id]

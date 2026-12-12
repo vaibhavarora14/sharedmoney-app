@@ -9,6 +9,7 @@ import {
   Text,
   useTheme,
 } from "react-native-paper";
+import { isSettlementMembershipError, shouldReportSettlementError } from "../utils/settlementMembership";
 import { PeopleSettlementsList } from "../components/PeopleSettlementsList";
 import { useAuth } from "../contexts/AuthContext";
 import { usePeopleSettlements, type PersonSettlementView } from "../hooks/usePeopleSettlements";
@@ -290,7 +291,10 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
                     await createSettlements.mutate(plan.recordable);
                     setSelectedPerson(null);
                   } catch (error) {
-                    showErrorAlert(error, signOut, "Couldn’t settle all groups");
+                    if (isSettlementMembershipError(error)) setSelectedPerson(null);
+                    showErrorAlert(error, signOut, "Couldn’t settle all groups", {
+                      skipLog: !shouldReportSettlementError(error),
+                    });
                   }
                 }}
                 onSettleLine={(line) => {

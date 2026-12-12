@@ -1,4 +1,5 @@
-import type { Balance } from "../types";
+import { hasActiveSettlementMembership } from "./settlementMembership";
+import type { Balance, Group } from "../types";
 import {
   simplestSettlementPlan,
   viewerPlanLine,
@@ -9,6 +10,7 @@ export type HomeSettleGroupInput = {
   groupId: string;
   groupName: string;
   balances: Balance[];
+  user_status: Group["user_status"];
 };
 
 export type HomeSettleGroupPlan = {
@@ -25,6 +27,7 @@ export function homeSettleGroups(
 ): HomeSettleGroupPlan[] {
   const rows: HomeSettleGroupPlan[] = [];
   for (const group of groups) {
+    if (!hasActiveSettlementMembership(group)) continue;
     const payments = simplestSettlementPlan(group.balances);
     const payment = viewerPlanLine(payments, userId, participantId);
     if (!payment) continue;

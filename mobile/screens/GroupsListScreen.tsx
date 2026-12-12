@@ -16,6 +16,7 @@ import {
   GuestSnackbar,
   useGuestCleanupBannerDismiss,
 } from "../components/guest/GuestChrome";
+import { hasActiveSettlementMembership, shouldReportSettlementError } from "../utils/settlementMembership";
 import { DenseAvatarSlot } from "../components/AvatarStack";
 import { DenseListCard } from "../components/DenseListCard";
 import { GroupBalanceBadge } from "../components/GroupBalanceBadge";
@@ -34,7 +35,7 @@ import {
   useUpdateNotificationPreference,
 } from "../hooks/useNotifications";
 import { enablePushNotifications } from "../services/pushNotifications";
-import { useCreateSettlement } from "../hooks/useSettlements";
+import { useBlockedSettlementGroups, useCreateSettlement } from "../hooks/useSettlements";
 import { supabase } from "../supabase";
 import { Balance, Group, Participant } from "../types";
 import { showErrorAlert } from "../utils/errorHandling";
@@ -302,6 +303,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     hasData: balancesHaveData,
     refetch: refetchBalances,
   } = useBalances();
+  const blockedGroups = useBlockedSettlementGroups();
   const createSettlement = useCreateSettlement(() => {
     void refetchBalances();
   });
@@ -457,15 +459,16 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const homeSettleRows = useMemo(
     () => homeSettleGroups(
       (balancesData?.group_balances ?? [])
-        .filter((entry) => entry.group_kind !== "direct")
+        .filter((entry) => entry.group_kind !== "direct" && !blockedGroups.includes(entry.group_id))
         .map((entry) => ({
           groupId: entry.group_id,
           groupName: entry.group_name,
+          user_status: groups.find((group) => group.id === entry.group_id)?.user_status,
           balances: entry.balances,
         })),
       user?.id,
     ),
-    [balancesData?.group_balances, user?.id],
+    [balancesData?.group_balances, groups, blockedGroups, user?.id],
   );
 
   const closeHomeSettle = () => {
@@ -476,8 +479,17 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     setHomeTickedKeys(new Set());
   };
 
+  useEffect(() => {
+    if (homePlan && (blockedGroups.includes(homePlan.groupId)
+      || !hasActiveSettlementMembership(groups.find((group) => group.id === homePlan.groupId)))) {
+      setHomePlan(null);
+      setHomeSettlePay(null);
+      setHomeUpiBalance(null);
+    }
+  }, [homePlan, groups, blockedGroups]);
+
   const recordHomePayment = async (payment: SettlementPayment, notes?: string) => {
-    if (!homePlan) return;
+    if (!homePlan || homeRecordingKey || blockedGroups.includes(homePlan.groupId)) return;
     const payload = settlementInputFromPayment(homePlan.groupId, payment, notes);
     if (!payload) {
       showErrorAlert(new Error("Missing people on this payment"), signOut, "Could not record settlement");
@@ -489,7 +501,9 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
       setHomeTickedKeys((current) => new Set(current).add(payment.key));
       setHomeSettlePay(null);
     } catch (error) {
-      showErrorAlert(error, signOut, "Could not record settlement");
+      showErrorAlert(error, signOut, "Could not record settlement", {
+        skipLog: !shouldReportSettlementError(error),
+      });
     } finally {
       setHomeRecordingKey(null);
     }
