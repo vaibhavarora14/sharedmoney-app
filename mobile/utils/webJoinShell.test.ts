@@ -378,3 +378,41 @@ Deno.test("bootstrap paints the invite shell, queues a view, and fills the deep 
   assertEquals(clicked[1]?.properties, { source: "invite_join", cta: "web_app" });
   assertEquals(JSON.stringify(clicked).includes(TOKEN), false);
 });
+
+Deno.test("pre-bundle landing persists token and sends a round-trippable Play referrer", () => {
+  const stored = new Map<string, string>();
+  const hrefs = new Map<string, string>();
+  const document = {
+    documentElement: { getAttribute: () => "1" },
+    getElementById: (id: string) => ({
+      setAttribute: (key: string, value: string) => { if (key === "href") hrefs.set(id, value); },
+      removeAttribute: () => {},
+    }),
+  };
+  new Function("document", "location", "localStorage", webJoinShellBodyScript())(
+    document, { pathname: `/app/join/${TOKEN}`, search: "" },
+    { setItem: (key: string, value: string) => stored.set(key, value) },
+  );
+  assertEquals(stored.get("pending_invite_token"), TOKEN);
+  const play = new URL(hrefs.get("sm-join-play")!);
+  assertEquals(play.origin, "https://play.google.com");
+  assertEquals(new URLSearchParams(play.searchParams.get("referrer")!).get("invite_token"), TOKEN);
+  assertEquals(hrefs.get(WEB_JOIN_OPEN_ID), `sharedmoney://join/${TOKEN}`);
+});
+
+Deno.test("blocked browser storage still leaves the token in the open-app and store links", () => {
+  const hrefs = new Map<string, string>();
+  new Function("document", "location", "localStorage", webJoinShellBodyScript())(
+    {
+      documentElement: { getAttribute: () => "1" },
+      getElementById: (id: string) => ({
+        setAttribute: (key: string, value: string) => { if (key === "href") hrefs.set(id, value); },
+        removeAttribute: () => {},
+      }),
+    },
+    { pathname: `/app/join/${TOKEN}`, search: "" },
+    { setItem: () => { throw new Error("blocked"); } },
+  );
+  assertEquals(hrefs.get(WEB_JOIN_OPEN_ID), `sharedmoney://join/${TOKEN}`);
+  assertEquals(new URL(hrefs.get("sm-join-play")!).searchParams.has("referrer"), true);
+});

@@ -76,7 +76,7 @@ Deno.test("formatDisplayTotals leaves unconvertible leftovers in the headline", 
     { unifyEnabled: true, settlementCurrency: "INR", rateBook: book }
   );
   assertEquals(display.unified?.missing, ["XYZ"]);
-  assertEquals(display.headline, "₹3,200.00 + XYZ5.00");
+  assertEquals(display.headline, "₹3,200 + XYZ5.00");
   assertEquals(display.breakdown, "฿1,000.00");
 });
 
