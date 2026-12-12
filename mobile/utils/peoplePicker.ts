@@ -15,11 +15,50 @@ interface RemovablePerson {
   user_id?: string | null;
 }
 
+export interface MemberRowActions {
+  /** Owner can send an email invitation (requires email). */
+  canInvite: boolean;
+  /** Owner can link this placeholder to an existing account via email or phone. */
+  canConnect: boolean;
+  /** Owner can change this person's name / email / phone (unlinked only). */
+  canEditContact: boolean;
+  /** Owner can block this linked member app-wide. */
+  canBlock: boolean;
+}
+
+export function memberRowActions(
+  person: {
+    type: string;
+    user_id?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  },
+  options: {
+    canManageMembers: boolean;
+    currentUserId?: string;
+    canBlock: boolean;
+  },
+): MemberRowActions {
+  const isCurrentUser = person.user_id === options.currentUserId;
+  const isActive = person.type !== "former";
+  const isUnlinkedActive = options.canManageMembers && !person.user_id && isActive;
+  const hasEmail = !!person.email?.trim();
+  const hasPhone = !!person.phone?.trim();
+
+  return {
+    canInvite: isUnlinkedActive && hasEmail,
+    canConnect: isUnlinkedActive && (hasEmail || hasPhone),
+    canEditContact: isUnlinkedActive,
+    canBlock: options.canBlock && !!person.user_id && !isCurrentUser,
+  };
+}
+
 export function memberRowShowsMenu(
   person: {
     type: string;
     user_id?: string | null;
     email?: string | null;
+    phone?: string | null;
   },
   options: {
     canManageMembers: boolean;
@@ -27,12 +66,13 @@ export function memberRowShowsMenu(
     canBlock: boolean;
   },
 ): boolean {
-  const isCurrentUser = person.user_id === options.currentUserId;
-  const isActive = person.type !== "former";
-  const canInviteOrConnect =
-    options.canManageMembers && !person.user_id && !!person.email && isActive;
-  const canBlock = options.canBlock && !!person.user_id && !isCurrentUser;
-  return canInviteOrConnect || canBlock;
+  const actions = memberRowActions(person, options);
+  return (
+    actions.canInvite ||
+    actions.canConnect ||
+    actions.canEditContact ||
+    actions.canBlock
+  );
 }
 
 /** An unlinked, non-invited person can be removed by a member who manages people. */
