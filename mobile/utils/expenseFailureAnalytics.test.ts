@@ -6,6 +6,7 @@ import {
   parseApiErrorBody,
   readTransactionResponseJson,
   resolveSafeErrorCode,
+  runMutationFailureEffects,
 } from "./expenseFailureAnalytics.ts";
 
 Deno.test("parseApiErrorBody extracts safe API code and drops non-JSON noise", () => {
@@ -158,6 +159,51 @@ Deno.test("form validation reports the first invalid field code with no HTTP sta
       runtime_version: "2.78.0",
     },
   );
+});
+
+Deno.test("failure builder supports delete and settlement operation vocabulary", () => {
+  for (const operation of [
+    "delete",
+    "settle_create",
+    "settle_edit",
+    "settle_delete",
+  ] as const) {
+    const props = buildExpenseSaveFailedProperties({
+      operation,
+      error: attachApiErrorMetadata(new Error("Request failed"), {
+        status: 500,
+        code: "INTERNAL_ERROR",
+      }),
+      runtime,
+    });
+    assertEquals(props.operation, operation);
+    assertEquals(props.step, "edge_fn");
+    assertEquals(props.error_code, "INTERNAL_ERROR");
+    assertEquals(props.http_status, 500);
+  }
+});
+
+Deno.test("delete mutation failure effects roll back before reporting and swallow telemetry throws", () => {
+  const originalError = new Error("delete failed");
+  const effects: string[] = [];
+  let reportedOperation: string | undefined;
+
+  // useDeleteTransaction's onError delegates to this shared effect runner.
+  runMutationFailureEffects({
+    operation: "delete",
+    error: originalError,
+    rollback: () => effects.push("rollback"),
+    report: (operation, error) => {
+      assertEquals(error, originalError);
+      reportedOperation = operation;
+      effects.push("report");
+      throw new Error("telemetry unavailable");
+    },
+  });
+
+  assertEquals(effects, ["rollback", "report"]);
+  assertEquals(reportedOperation, "delete");
+  assertEquals(originalError.message, "delete failed");
 });
 
 Deno.test("failure props exclude messages, details, IDs, values, and unrecognized codes", async () => {

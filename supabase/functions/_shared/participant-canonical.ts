@@ -1,7 +1,7 @@
 /**
  * When a user joins after being invited, a stale `invited` participant row can remain
- * alongside their `member` row (same email). Splits and balances key by participant_id,
- * so we map invited IDs to the canonical member/former row for that email.
+ * alongside their `member` row. Splits and balances key by participant_id,
+ * so merge linked rows by user_id first, then unlinked rows by normalized email.
  */
 
 export interface ParticipantForCanonical {
@@ -19,7 +19,7 @@ function emailForParticipant(
   p: ParticipantForCanonical,
   userIdToEmail: Map<string, string>
 ): string | null {
-  if (p.email) return normEmail(p.email);
+  if (p.email?.trim()) return normEmail(p.email);
   if (p.user_id) {
     const e = userIdToEmail.get(p.user_id);
     return e ? normEmail(e) : null;
@@ -40,23 +40,38 @@ export function buildParticipantCanonicalResolver(
   participants: ParticipantForCanonical[],
   userIdToEmail: Map<string, string>
 ): (participantId: string) => string {
-  const emailBest = new Map<string, { id: string; rank: number }>();
+  const userBest = new Map<string, ParticipantForCanonical>();
+  for (const p of participants) {
+    if (!p.user_id) continue;
+    const cur = userBest.get(p.user_id);
+    if (!cur || rankForType(p.type) > rankForType(cur.type)) {
+      userBest.set(p.user_id, p);
+    }
+  }
+
+  const emailBest = new Map<string, ParticipantForCanonical>();
 
   for (const p of participants) {
-    const em = emailForParticipant(p, userIdToEmail);
-    if (!em) continue;
-    const rank = rankForType(p.type);
-    const cur = emailBest.get(em);
-    if (!cur || rank > cur.rank) {
-      emailBest.set(em, { id: p.id, rank });
+    const best = (p.user_id && userBest.get(p.user_id)) || p;
+    // Keep old participant addresses and the current account address as aliases.
+    const aliases = [emailForParticipant(p, userIdToEmail),
+      p.user_id ? userIdToEmail.get(p.user_id) : null];
+    for (const alias of aliases) {
+      const em = alias ? normEmail(alias) : '';
+      if (!em) continue;
+      const cur = emailBest.get(em);
+      if (!cur || rankForType(best.type) > rankForType(cur.type) ||
+        (rankForType(best.type) === rankForType(cur.type) && best.user_id && !cur.user_id)) {
+        emailBest.set(em, best);
+      }
     }
   }
 
   const remap = new Map<string, string>();
   for (const p of participants) {
     const em = emailForParticipant(p, userIdToEmail);
-    if (!em) continue;
-    const best = emailBest.get(em);
+    // An email match must never override a known, different linked user.
+    const best = p.user_id ? userBest.get(p.user_id) : em ? emailBest.get(em) : undefined;
     if (best && best.id !== p.id) {
       remap.set(p.id, best.id);
     }

@@ -11,7 +11,8 @@ missing, those jobs skip and the workflow succeeds. Do not add the preview or
 production job names as required checks. Production deploy is
 `workflow_dispatch` only.
 
-Local deploy: build web + `npm run export:web:sharedmoney --prefix mobile`, then
+Local deploy: build with `VITE_WEB_HOST=cloudflare npm run build --prefix web`,
+run `npm run export:web:sharedmoney --prefix mobile`, then
 `bash scripts/cf-prepare.sh && wrangler deploy`. Preview URL (already live from
 the box): https://share-money-web.varora1406.workers.dev
 
