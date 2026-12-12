@@ -8,6 +8,7 @@ import { getDefaultCurrency } from "../utils/currency";
 import {
   createTransactionResponseError,
   readTransactionResponseJson,
+  runMutationFailureEffects,
 } from "../utils/expenseFailureAnalytics";
 import { buildExpenseCreatedDetails } from "../utils/expenseCreatedAnalytics";
 import { readExpenseRuntime, reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
@@ -601,6 +602,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
 
 export function useDeleteTransaction(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   const mutation = useMutation<
     { id: number; group_id?: string },
@@ -637,13 +639,24 @@ export function useDeleteTransaction(onSuccess?: () => void) {
 
       return { previous, groupId };
     },
-    onError: (_error, _variables, context) => {
-      if (context?.groupId && context.previous) {
-        queryClient.setQueryData(
-          queryKeys.transactionsFeed(context.groupId),
-          context.previous
-        );
-      }
+    onError: (error, _variables, context) => {
+      runMutationFailureEffects({
+        operation: "delete",
+        error,
+        rollback: () => {
+          if (context?.groupId && context.previous) {
+            queryClient.setQueryData(
+              queryKeys.transactionsFeed(context.groupId),
+              context.previous
+            );
+          }
+        },
+        report: (operation, failure) => reportExpenseSaveFailure({
+          user,
+          operation,
+          error: failure,
+        }),
+      });
     },
     onSuccess: (_data, variables, context) => {
       const groupId = variables.group_id;

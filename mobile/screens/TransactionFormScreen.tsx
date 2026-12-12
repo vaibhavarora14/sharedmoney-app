@@ -46,7 +46,6 @@ import { useAuth } from "../contexts/AuthContext";
 import { useCurrencyPreferences } from "../hooks/useCurrencyPreferences";
 import { useKeyboardOverlap } from "../hooks/useKeyboardOverlap";
 import { useParticipants } from "../hooks/useParticipants";
-import { useGroupLastExpenseSplitAmong } from "../hooks/useTransactions";
 import { Participant, Transaction } from "../types";
 import { keyboardLift } from "../utils/addMemberSheetLayout";
 import { normalizeTransactionReceipts } from "../utils/expenseReceipts";
@@ -62,7 +61,6 @@ import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
 import type { ExpenseValidationErrorCode } from "../utils/expenseFailureAnalytics";
 import { reportExpenseSaveValidationFailure } from "../utils/expenseSaveFailedEvent";
 import {
-  intersectSplitAmongWithAvailable,
   newExpenseSplitFromGroupDefault,
   normalizeGroupDefaultSplit,
   storedExpenseSplitState,
@@ -83,6 +81,7 @@ import {
   firstRunStep2GroupLabel,
 } from "../utils/firstRunOnboarding";
 import { resolveExpensePayers } from "../utils/expensePayers";
+import { expenseSaveSummary, type ExpenseSaveSummary } from "../utils/expenseSaveSummary";
 import {
     amountsFromShares,
     calculateEqualSplits,
@@ -111,9 +110,9 @@ interface TransactionFormScreenProps {
     transaction: Omit<Transaction, "id" | "created_at" | "user_id">
   ) => Promise<Transaction | void | null>;
   onDismiss: () => void;
+  onExpenseSaved?: (summary: ExpenseSaveSummary) => void;
   onDelete?: () => Promise<void>;
   defaultCurrency?: string;
-  defaultSplitAmong?: string[];
   groupId?: string;
   groupName?: string;
   /**
@@ -157,9 +156,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   transaction,
   onSave,
   onDismiss,
+  onExpenseSaved,
   onDelete,
   defaultCurrency,
-  defaultSplitAmong,
   groupId,
   groupName,
   onOpenOneTimeSplit,
@@ -254,9 +253,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     isLoading: isLoadingParticipants,
     error: participantsError,
   } = useParticipants(effectiveGroupId || null);
-  const lastExpenseSplitQuery = useGroupLastExpenseSplitAmong(
-    transaction || !effectiveGroupId ? null : effectiveGroupId
-  );
 
   // Memoized values
   const isGroupExpense = useMemo(
@@ -460,60 +456,23 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setPaidBy("");
       didDefaultSplitRef.current = false;
     } else {
-      // For a new group expense, prefill once from the group default.
-      // A 1-member (solo) group has only one member, so select them immediately
-      // without waiting on group-default or last-expense queries.
-      // Weights include everyone. Equal still starts from the last expense's people.
-      // After that, an empty selection is an intentional user state and should remain empty.
+      // Prefill once with all active members, preserving saved group weights.
+      // Subsequent deselections (including an empty selection) stay intentional.
       if (!didDefaultSplitRef.current && splitAmong.length === 0 && allParticipantIds.length > 0) {
-        if (allParticipantIds.length === 1) {
-          const soloId = allParticipantIds[0];
-          setSplitAmong([soloId]);
-          setSplitShares({ [soloId]: 1 });
-          setSplitMode("equal");
+        const defaultReady = groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
+        if (allParticipantIds.length === 1 || defaultReady) {
+          const groupDefault = allParticipantIds.length === 1
+            ? normalizeGroupDefaultSplit(null)
+            : normalizeGroupDefaultSplit(groupDefaultQuery.data);
+          const prefill = newExpenseSplitFromGroupDefault({
+            groupDefault,
+            availableParticipantIds: allParticipantIds,
+          });
+          setSplitAmong(prefill.selectedIds);
+          setSplitShares(prefill.shares);
+          setSplitMode(prefill.mode);
           setSplitAmounts({});
           didDefaultSplitRef.current = true;
-        } else {
-          const defaultReady = groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
-          if (defaultReady) {
-            const groupDefault = normalizeGroupDefaultSplit(groupDefaultQuery.data);
-            if (groupDefault.mode === "weights") {
-              const prefill = newExpenseSplitFromGroupDefault({
-                groupDefault,
-                availableParticipantIds: allParticipantIds,
-              });
-              setSplitAmong(prefill.selectedIds);
-              setSplitShares(prefill.shares);
-              setSplitMode(prefill.mode);
-              setSplitAmounts({});
-              didDefaultSplitRef.current = true;
-            } else {
-              const rememberedSource =
-                (defaultSplitAmong && defaultSplitAmong.length > 0)
-                  ? defaultSplitAmong
-                  : lastExpenseSplitQuery.data;
-              const rememberedIds = intersectSplitAmongWithAvailable(
-                rememberedSource,
-                allParticipantIds,
-              );
-              const lastSplitResolved =
-                lastExpenseSplitQuery.isFetched
-                || lastExpenseSplitQuery.isError
-                || !effectiveGroupId
-                || Boolean(defaultSplitAmong && defaultSplitAmong.length > 0);
-              if (rememberedIds.length > 0 || lastSplitResolved) {
-                const prefill = newExpenseSplitFromGroupDefault({
-                  groupDefault,
-                  availableParticipantIds: allParticipantIds,
-                  rememberedIds,
-                });
-                setSplitAmong(prefill.selectedIds);
-                setSplitShares(prefill.shares);
-                setSplitMode(prefill.mode);
-                didDefaultSplitRef.current = true;
-              }
-            }
-          }
         }
       }
 
@@ -538,10 +497,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     splitAmong.length,
     user,
     paidBy,
-    defaultSplitAmong,
-    lastExpenseSplitQuery.data,
-    lastExpenseSplitQuery.isFetched,
-    lastExpenseSplitQuery.isError,
     effectiveGroupId,
     groupDefaultQuery.isFetched,
     groupDefaultQuery.error,
@@ -596,6 +551,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const effectiveSplitIds = splitAmong;
 
   const handleToggleSplitMember = (participantId: string) => {
+    didDefaultSplitRef.current = true;
     const uniquePrev = [...new Set(splitAmong)];
     if (allParticipantIds.length === 1 && uniquePrev.includes(participantId)) {
       return;
@@ -607,11 +563,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   };
 
   const handleToggleAllMembers = () => {
+    didDefaultSplitRef.current = true;
     setSplitAmong(areAllParticipantsSelected ? [] : [...new Set(allParticipantIds)]);
     if (splitAmongError) setSplitAmongError("");
   };
 
   const handleSplitModeChange = (mode: SplitMode) => {
+    didDefaultSplitRef.current = true;
     setSplitMode(mode);
     const selectedIds = [...new Set(splitAmong)];
     if (mode === "unequal" && parsedTotalAmount && selectedIds.length > 0) {
@@ -882,6 +840,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   };
 
   const handleSave = async () => {
+    if (loading) return;
     const invalidField = validateForm();
     if (invalidField) {
       reportExpenseSaveValidationFailure({
@@ -895,7 +854,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     const amountValue = parseFloat(amount);
     setLoading(true);
     try {
-      const saved = await onSave({
+      const payload = {
         description: description.trim(),
         amount: amountValue,
         date: date.trim(),
@@ -909,7 +868,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         split_among_participant_ids: isGroupExpense ? effectiveSplitIds : undefined,
         splits: customSplitsForSave(),
         ...(isGroupExpense ? { analytics: { split_type: splitMode } } : {}),
-      });
+      };
+      const saved = await onSave(payload);
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? effectiveGroupId;
       if (savedId && savedGroupId && (receiptDrafts.length > 0 || removedReceiptIds.length > 0)) {
@@ -921,6 +881,19 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         });
         setRemovedReceiptIds([]);
         await commitExpenseReceiptsToCache(queryClient, savedGroupId, savedId, receipts);
+      }
+      if (!transaction && isGroupExpense && allParticipantIds.length >= 2) {
+        // The API can return a basic row if its post-save detail fetch fails.
+        const summary = expenseSaveSummary({
+          ...payload,
+          ...saved,
+          splits: saved?.splits?.length ? saved.splits : payload.splits,
+          payers: saved?.payers?.length ? saved.payers : payload.payers,
+        }, availableParticipants, user?.id);
+        if (summary) {
+          Keyboard.dismiss();
+          onExpenseSaved?.(summary);
+        }
       }
       onDismiss();
     } catch (error) {

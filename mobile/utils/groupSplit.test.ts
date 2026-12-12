@@ -225,19 +225,18 @@ Deno.test("resolveGroupDefaultSplitAmong falls back to the group feed", () => {
   );
 });
 
-Deno.test("equal group default keeps the last expense's people and ignores stored weights", () => {
+Deno.test("equal group default includes everyone and ignores stored weights", () => {
   const prefill = newExpenseSplitFromGroupDefault({
     groupDefault: normalizeGroupDefaultSplit({
       default_split_mode: "equal",
       default_split_weights: { a: 2, b: 5 },
     }),
     availableParticipantIds: ["a", "b", "c"],
-    rememberedIds: ["b", "a", "gone"],
   });
 
   assertEquals(prefill.mode, "equal");
-  assertEquals(prefill.selectedIds, ["b", "a"]);
-  assertEquals(prefill.shares, { b: 1, a: 1 });
+  assertEquals(prefill.selectedIds, ["a", "b", "c"]);
+  assertEquals(prefill.shares, { a: 1, b: 1, c: 1 });
 });
 
 Deno.test("weights group default prefills every current person, including a couple share of 2", () => {
@@ -247,7 +246,6 @@ Deno.test("weights group default prefills every current person, including a coup
       default_split_weights: { a: 2, b: "1", gone: 4, c: 0 },
     }),
     availableParticipantIds: ["c", "a", "b"],
-    rememberedIds: ["a"],
   });
 
   assertEquals(prefill.mode, "shares");

@@ -11,6 +11,8 @@ import { maybeRequestInAppReviewAfterSettlement } from "../utils/inAppReviewProm
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { queryKeys } from "./queryKeys";
+import { reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
+import { runMutationFailureEffects } from "../utils/expenseFailureAnalytics";
 
 export async function fetchSettlements(groupId: string): Promise<SettlementsResponse> {
   const response = await fetchWithAuth(`/settlements?group_id=${groupId}`);
@@ -126,6 +128,13 @@ export function useCreateSettlements(onSuccess?: () => void) {
         });
       }
     },
+    onError: (error) => {
+      reportExpenseSaveFailure({
+        user,
+        operation: "settle_create",
+        error,
+      });
+    },
   });
 
   return {
@@ -206,6 +215,13 @@ export function useCreateSettlement(onSuccess?: () => void) {
         isGuest: isGuestUser(user),
       });
     },
+    onError: (error) => {
+      reportExpenseSaveFailure({
+        user,
+        operation: "settle_create",
+        error,
+      });
+    },
   });
 
   return {
@@ -217,6 +233,7 @@ export function useCreateSettlement(onSuccess?: () => void) {
 
 export function useUpdateSettlement(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   interface UpdateSettlementInput {
     id: string;
@@ -265,6 +282,13 @@ export function useUpdateSettlement(onSuccess?: () => void) {
       invalidateSettlementAdjacents(queryClient, groupId);
       onSuccess?.();
     },
+    onError: (error) => {
+      reportExpenseSaveFailure({
+        user,
+        operation: "settle_edit",
+        error,
+      });
+    },
   });
 
   return {
@@ -276,6 +300,7 @@ export function useUpdateSettlement(onSuccess?: () => void) {
 
 export function useDeleteSettlement(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   interface DeleteSettlementInput {
     id: string;
@@ -315,13 +340,24 @@ export function useDeleteSettlement(onSuccess?: () => void) {
 
       return { groupId, previous };
     },
-    onError: (_error, _variables, context: any) => {
-      if (context?.groupId && context.previous) {
-        queryClient.setQueryData(
-          queryKeys.settlements(context.groupId),
-          context.previous
-        );
-      }
+    onError: (error, _variables, context: any) => {
+      runMutationFailureEffects({
+        operation: "settle_delete",
+        error,
+        rollback: () => {
+          if (context?.groupId && context.previous) {
+            queryClient.setQueryData(
+              queryKeys.settlements(context.groupId),
+              context.previous
+            );
+          }
+        },
+        report: (operation, failure) => reportExpenseSaveFailure({
+          user,
+          operation,
+          error: failure,
+        }),
+      });
     },
     onSuccess: (_data, variables, context: any) => {
       invalidateSettlementAdjacents(queryClient, variables.groupId);

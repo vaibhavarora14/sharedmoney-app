@@ -14,14 +14,18 @@
  *    First-run onboarding passes `source: 'first_run'`. Expense saves include
  *    `split_type` (equal, unequal, shares or unknown), `payer_count` when known,
  *    and native `update_id`, `channel`, and `runtime_version` when available.
- *    Every failed expense save (create or edit, network or server error, or
- *    Save blocked by form validation) emits exactly one `expense_save_failed`
+ *    Every failed expense mutation (create/edit/delete, network or server
+ *    error, or Save blocked by form validation) and settlement mutation
+ *    (settle_create/settle_edit/settle_delete) emits exactly one
+ *    `expense_save_failed`
  *    with non-PII props only: `step` (`validate` | `request` | `edge_fn` |
- *    `db` | `response_parse`), `operation` (`create` | `edit`), `error_code`,
+ *    `db` | `response_parse`), `operation` (`create` | `edit` | `delete` |
+ *    `settle_create` | `settle_edit` | `settle_delete`), `error_code`,
  *    `http_status`, `app_version`, `platform`, and optional expo-updates
- *    `update_id` / `is_embedded_launch` / `runtime_version`.
- *    Never raw messages, details, names, amounts, or group ids. Step mapping
- *    lives in `utils/expenseFailureAnalytics.ts`.
+ *    `update_id` / `is_embedded_launch` / `runtime_version`. Mutation hooks
+ *    report from `onError` so callers (including undo and alert paths) do not
+ *    add duplicate events. Never raw messages, details, names, amounts, or ids.
+ *    Step mapping lives in `utils/expenseFailureAnalytics.ts`.
  * 4. `settlement_recorded` — settlement create
  *
  * First-run onboarding funnel (SP-22; signed-in zero-group users; enums/booleans only, no PII):
@@ -89,6 +93,10 @@
  * `app_update_started` (user chose Update and the store URL opened).
  */
 export const ANALYTICS_EVENTS = {
+  /** Invite handoff: source/reason enums and already_member boolean only. */
+  INVITE_LINK_OPENED: "invite_link_opened",
+  INVITE_AUTO_JOINED: "invite_auto_joined",
+  INVITE_JOIN_FAILED: "invite_join_failed",
   AUTH_SUCCEEDED: "auth_succeeded",
   /** Auth screen mount, and again when step or sign-in/sign-up mode changes. */
   AUTH_SCREEN_VIEWED: "auth_screen_viewed",
@@ -99,7 +107,7 @@ export const ANALYTICS_EVENTS = {
   GROUP_CREATED: "group_created",
   GROUP_JOINED: "group_joined",
   EXPENSE_CREATED: "expense_created",
-  /** One per failed expense save (create/edit). Non-PII diagnostics only. */
+  /** One per failed expense or settlement mutation. Non-PII diagnostics only. */
   EXPENSE_SAVE_FAILED: "expense_save_failed",
   SETTLEMENT_RECORDED: "settlement_recorded",
   INVITE_LINK_CREATED: "invite_link_created",

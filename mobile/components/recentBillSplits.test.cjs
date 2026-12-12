@@ -4,6 +4,20 @@ const path = require("node:path");
 const { test } = require("node:test");
 const ts = require("typescript");
 
+function loadCurrencyModule(filename) {
+  const module = { exports: {} };
+  const code = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  new Function("require", "module", "exports", code)((id) => {
+    if (id.startsWith(".")) {
+      return loadCurrencyModule(path.resolve(path.dirname(filename), `${id}.ts`));
+    }
+    return require(id);
+  }, module, module.exports);
+  return module.exports;
+}
+
 function loadRecent() {
   const store = new Map();
   const filename = path.join(__dirname, "../utils/recentBillSplits.ts");
@@ -30,12 +44,7 @@ function loadRecent() {
       };
     }
     if (id === "./currency" || id.endsWith("/currency")) {
-      return {
-        formatCurrency: (amount, currency) => {
-          const symbol = currency === "EUR" ? "€" : currency === "INR" ? "₹" : "$";
-          return `${symbol}${Number(amount).toFixed(2)}`;
-        },
-      };
+      return loadCurrencyModule(path.join(__dirname, "../utils/currency.ts"));
     }
     return require(id);
   }, module, module.exports);
@@ -53,7 +62,9 @@ test("recent bill identity prefers name, then With <person> fallbacks", () => {
 test("formatRecentBillAmount uses symbol currency formatting", () => {
   const { formatRecentBillAmount } = loadRecent();
   assert.equal(formatRecentBillAmount(1250, "USD"), "$12.50");
-  assert.equal(formatRecentBillAmount(120000, "INR"), "₹1200.00");
+  assert.equal(formatRecentBillAmount(120000, "INR"), "₹1,200");
+  assert.equal(formatRecentBillAmount(12000000, "INR"), "₹1,20,000");
+  assert.equal(formatRecentBillAmount(42050, "INR"), "₹420.50");
 });
 
 test("relativeBillDate covers Today and Nd ago", () => {

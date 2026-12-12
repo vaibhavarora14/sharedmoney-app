@@ -37,7 +37,7 @@ Deno.test("expense event is expense_created, not expense_added", () => {
   assertEquals(ANALYTICS_EVENTS.EXPENSE_CREATED, "expense_created");
 });
 
-Deno.test("a failed expense save has one event name for both operations", () => {
+Deno.test("failed expense and settlement mutations share one event name", () => {
   assertEquals(ANALYTICS_EVENTS.EXPENSE_SAVE_FAILED, "expense_save_failed");
   assertEquals(
     Object.values(ANALYTICS_EVENTS).filter((name) =>

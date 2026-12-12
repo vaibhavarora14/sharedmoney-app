@@ -20,9 +20,10 @@ function getCurrencyDecimals(currencyCode: string): number {
 
 /**
  * Formats currency amount for display
+ * INR uses en-IN grouping and omits zero paise; other currencies use en-US.
  * @param amount - Amount to format (number or string)
  * @param currencyCode - Currency code (e.g., 'USD', 'INR'). Defaults to 'USD'
- * @returns Formatted currency string (e.g., "$50.00" or "₹50.00")
+ * @returns Formatted currency string (e.g., "$50.00" or "₹50")
  */
 export function formatCurrency(amount: number | string, currencyCode: string = DEFAULT_CURRENCY): string {
   const num = typeof amount === 'string' ? parseFloat(amount) : amount;
@@ -32,9 +33,10 @@ export function formatCurrency(amount: number | string, currencyCode: string = D
     return `${symbol}${decimals === 0 ? '0' : '0.00'}`;
   }
 
-  const formattedAmount = Math.abs(num).toLocaleString('en-US', {
+  const isInr = currencyCode.toUpperCase() === 'INR';
+  const formattedAmount = Math.abs(num).toLocaleString(isInr ? 'en-IN' : 'en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  return `${symbol}${formattedAmount}`;
+  return `${symbol}${isInr ? formattedAmount.replace(/\.00$/, '') : formattedAmount}`;
 }
