@@ -11,7 +11,9 @@
  * 3. `expense_created` — expense create (NOT `expense_added`).
  *    A quick-settle debt is an expense, so it fires this event with
  *    `group_kind=direct` and `source=quick_settle`. A quick-settle payment does not.
- *    First-run onboarding passes `source: 'first_run'`.
+ *    First-run onboarding passes `source: 'first_run'`. Expense saves include
+ *    `split_type` (equal, unequal, shares or unknown), `payer_count` when known,
+ *    and native `update_id`, `channel`, and `runtime_version` when available.
  *    Every failed expense mutation (create/edit/delete, network or server
  *    error, or Save blocked by form validation) and settlement mutation
  *    (settle_create/settle_edit/settle_delete) emits exactly one
@@ -27,6 +29,7 @@
  * 4. `settlement_recorded` — settlement create
  *
  * First-run onboarding funnel (SP-22; signed-in zero-group users; enums/booleans only, no PII):
+ * - `onboarding_step_viewed` / `onboarding_step_completed` — only `step` ('group' | 'expense').
  * - `first_run_onboarding_shown` — props: `platform`, `is_guest`
  * - `first_run_onboarding_skipped` — props: `step` (`'group'` | `'expense'`), `platform`
  * - `first_run_onboarding_completed` — fired when the first expense from this flow saves;
@@ -169,6 +172,8 @@ export const ANALYTICS_EVENTS = {
   GUEST_EXPIRED: "guest_expired",
   /** First-run empty-user onboarding step 1 displayed. Props: platform, is_guest. */
   FIRST_RUN_ONBOARDING_SHOWN: "first_run_onboarding_shown",
+  ONBOARDING_STEP_VIEWED: "onboarding_step_viewed",
+  ONBOARDING_STEP_COMPLETED: "onboarding_step_completed",
   /** First-run onboarding skipped. Props: step ('group' | 'expense'), platform. */
   FIRST_RUN_ONBOARDING_SKIPPED: "first_run_onboarding_skipped",
   /** First-run onboarding completed when the first expense saves. Props: platform, is_guest. */

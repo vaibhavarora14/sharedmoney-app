@@ -1417,7 +1417,13 @@ function AppContent() {
       return;
     }
 
+    firstRunPhaseRef.current = "group";
     setFirstRun({ userId: currentUserId, phase: "group" });
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.ONBOARDING_STEP_VIEWED,
+      { step: "group" },
+    );
     captureIdentifiedAnalyticsEvent(
       currentUserId,
       ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_SHOWN,
@@ -1446,7 +1452,7 @@ function AppContent() {
 
     // Skip, a link, or sign-out ended the flow while the request was in flight.
     // The group exists and shows up on Home; do not pull the user into it.
-    if (firstRunPhaseRef.current !== "group") return;
+    if (authUserIdRef.current !== currentUserId || firstRunPhaseRef.current !== "group") return;
     if (!currentUserId || !createdGroup?.id) {
       closeFirstRun();
       return;
@@ -1455,6 +1461,7 @@ function AppContent() {
     void prefetchGroupData(createdGroup.id).catch((err) =>
       logError(err, { context: "prefetchFirstRunGroupData", groupId: createdGroup.id }),
     );
+    firstRunPhaseRef.current = "expense";
     setFirstRun({ userId: currentUserId, phase: "expense" });
     setSelectedGroup(createdGroup);
     setGroupInitialListMode("transactions");
@@ -1466,6 +1473,16 @@ function AppContent() {
       getGroupFormDefaultCurrency(queryClientInstance, createdGroup.id),
     );
     setCurrentRoute("transaction-form");
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.ONBOARDING_STEP_COMPLETED,
+      { step: "group" },
+    );
+    captureIdentifiedAnalyticsEvent(
+      currentUserId,
+      ANALYTICS_EVENTS.ONBOARDING_STEP_VIEWED,
+      { step: "expense" },
+    );
   };
 
   const skipFirstRun = (step: FirstRunStep) => {
@@ -1630,8 +1647,17 @@ function AppContent() {
     });
 
     // Going Back during the save already reported a skip.
-    if (isFirstRunExpense && firstRunPhaseRef.current === "expense") {
+    if (
+      isFirstRunExpense &&
+      authUserIdRef.current === currentUserId &&
+      firstRunPhaseRef.current === "expense"
+    ) {
       closeFirstRun();
+      captureIdentifiedAnalyticsEvent(
+        currentUserId,
+        ANALYTICS_EVENTS.ONBOARDING_STEP_COMPLETED,
+        { step: "expense" },
+      );
       captureIdentifiedAnalyticsEvent(
         currentUserId,
         ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_COMPLETED,

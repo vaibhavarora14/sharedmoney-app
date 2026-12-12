@@ -94,3 +94,8 @@ Deno.test("first-run onboarding event names stay stable and PII-free", () => {
     "first_run_onboarding_completed",
   );
 });
+
+Deno.test("first-expense onboarding step event names are stable", () => {
+  assertEquals(ANALYTICS_EVENTS.ONBOARDING_STEP_VIEWED, "onboarding_step_viewed");
+  assertEquals(ANALYTICS_EVENTS.ONBOARDING_STEP_COMPLETED, "onboarding_step_completed");
+});
