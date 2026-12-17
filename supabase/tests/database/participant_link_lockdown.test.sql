@@ -3,8 +3,11 @@
 -- * connect_group_participant: outsiders, former members and guests cannot
 --   link; an active member can, including the merge path; an already linked
 --   person cannot be re-pointed; service_role still works.
--- * service_role and trusted SQL can still write participants.user_id. (The
---   trigger blocking direct client writes is deferred to a follow-up.)
+-- * service_role and trusted SQL can still write participants.user_id. (Client
+--   writes are refused by prevent_client_participant_user_id_change; see
+--   participant_user_id_client_lockdown.test.sql.)
+-- * Every refusal asserts the error code AND message, so each one is tied to
+--   the guard that should raise it.
 -- * The participants UPDATE policy only lets active members edit.
 
 BEGIN;
@@ -65,7 +68,8 @@ SELECT throws_ok(
   $$SELECT public.connect_group_participant(
       'c0000000-0000-4000-8000-000000000001'::uuid,
       'a0000000-0000-4000-8000-000000000004'::uuid, 'member')$$,
-  '42501', NULL,
+  '42501',
+  'Permission denied: you must be an active member of this group to connect people',
   'a non-member cannot link a participant'
 );
 RESET ROLE;
@@ -78,7 +82,8 @@ SELECT throws_ok(
   $$SELECT public.connect_group_participant(
       'c0000000-0000-4000-8000-000000000001'::uuid,
       'a0000000-0000-4000-8000-000000000003'::uuid, 'member')$$,
-  '42501', NULL,
+  '42501',
+  'Permission denied: you must be an active member of this group to connect people',
   'a former member cannot link a participant'
 );
 RESET ROLE;
@@ -91,7 +96,8 @@ SELECT throws_ok(
   $$SELECT public.connect_group_participant(
       'c0000000-0000-4000-8000-000000000001'::uuid,
       'a0000000-0000-4000-8000-000000000005'::uuid, 'member')$$,
-  '42501', NULL,
+  '42501',
+  'Permission denied: you must be an active member of this group to connect people',
   'a guest session cannot link a participant'
 );
 RESET ROLE;
@@ -179,7 +185,8 @@ SELECT throws_ok(
        WHERE group_id = 'b0000000-0000-4000-8000-000000000001'
          AND user_id = 'a0000000-0000-4000-8000-000000000005'),
       'a0000000-0000-4000-8000-000000000006'::uuid, 'member')$$,
-  '23505', NULL,
+  '23505',
+  'Participant is already connected to another account',
   'a linked participant cannot be re-pointed to a different account'
 );
 RESET ROLE;
