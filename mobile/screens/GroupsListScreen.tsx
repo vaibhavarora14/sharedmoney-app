@@ -20,6 +20,7 @@ import {
 import { hasActiveSettlementMembership, shouldReportSettlementError } from "../utils/settlementMembership";
 import { DenseAvatarSlot } from "../components/AvatarStack";
 import { DenseListCard } from "../components/DenseListCard";
+import { FLOATING_NAV_LIST_GAP } from "../components/FloatingNavBar";
 import { GroupBalanceBadge } from "../components/GroupBalanceBadge";
 import { GroupDenseCard } from "../components/GroupDenseCard";
 import { SettledFoldRow } from "../components/SettledFoldRow";
@@ -122,6 +123,11 @@ interface GroupsListScreenProps {
   peopleShell?: boolean;
   /** Space under the list; the shell's floating nav needs nav height + 16. */
   listBottomPadding?: number;
+  /**
+   * people_home shell: the People tab's Settle up entry. Shell rows that used
+   * to open QuickSettle here go there instead, so People stays the one entry.
+   */
+  onSettleUp?: () => void;
 }
 
 /** 13-groups subtitle under the Groups title in the people_home shell. */
@@ -286,6 +292,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   headerAccessory,
   peopleShell = false,
   listBottomPadding = 32,
+  onSettleUp,
 }) => {
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
   const [quickSettleOpen, setQuickSettleOpen] = useState(false);
@@ -899,6 +906,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       testID={row.kind === "grouped" ? "direct-grouped-row" : `direct-row-${row.groupIds[0]}`}
                       onPress={() => {
                         if (group) handleGroupPress(group);
+                        else if (peopleShell && onSettleUp) onSettleUp();
                         else openQuickSettle("home_header");
                       }}
                       accessibilityLabel={`${row.title}${row.subtitle ? `, ${row.subtitle}` : ""}, ${words}`}
@@ -1035,7 +1043,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                         accessibilityRole="button"
                         accessibilityState={{ expanded: archivedGroupsExpanded }}
                         testID="archived-groups-accordion"
-                        style={[styles.footerText, { color: theme.colors.onSurfaceVariant }]}
+                        style={[styles.footerText, styles.shellFooterHit, { color: theme.colors.onSurfaceVariant }]}
                       >
                         {`Archived ${archivedGroups.length}`}
                       </Text>
@@ -1152,11 +1160,27 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
         </ScrollView>
       )}
       {guestDeviceSnack ? (
-        <GuestSnackbar
-          message="Saved on this phone only"
-          actionLabel="Sign in"
-          onAction={openGuestSave}
-        />
+        peopleShell ? (
+          // The shell's nav floats over this screen: lift the one-time warning
+          // above it (measured nav height) so it and "Sign in" stay visible.
+          <View
+            testID="guest-snackbar-shell-slot"
+            pointerEvents="box-none"
+            style={{ marginBottom: listBottomPadding - FLOATING_NAV_LIST_GAP }}
+          >
+            <GuestSnackbar
+              message="Saved on this phone only"
+              actionLabel="Sign in"
+              onAction={openGuestSave}
+            />
+          </View>
+        ) : (
+          <GuestSnackbar
+            message="Saved on this phone only"
+            actionLabel="Sign in"
+            onAction={openGuestSave}
+          />
+        )
       ) : null}
 
       {showSplitBill ? (
@@ -1342,6 +1366,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     fontWeight: "500",
+  },
+  // people_home shell: 20 pt line + 12 + 12 = a 44 pt tap target.
+  shellFooterHit: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingVertical: 12,
   },
   primerRow: {
     minHeight: 44,

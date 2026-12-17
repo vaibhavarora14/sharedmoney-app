@@ -2599,6 +2599,7 @@ function AppContent() {
             headerAccessory={peopleShellHeaderRight}
             peopleShell
             listBottomPadding={shellListPadding}
+            onSettleUp={goToSettlements}
           />
         )}
         <InAppBanner notice={banner} onDismiss={dismissBanner} />
