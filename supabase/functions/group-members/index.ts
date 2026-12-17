@@ -3,9 +3,8 @@ import { guestSignInRequiredResponse } from '../_shared/guest.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, InviteIdentity, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
-import { acceptPhoneInviteAndLinkParticipant, phoneInviteErrorContext } from '../_shared/phone-invite-link.ts';
+import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
-import { createServiceRoleClient } from '../_shared/service-client.ts';
 import { findUserIdByEmail, findUserIdByPhone } from '../_shared/user-lookup.ts';
 import { isValidUUID, validateBodySize } from '../_shared/validation.ts';
 
@@ -264,23 +263,25 @@ Deno.serve(async (req: Request) => {
           }
         }
       } else if (pendingInvitation && identity.kind === 'phone') {
-        const acceptedAt = new Date().toISOString();
-        // Checks the caller first, then accepts the invitation, then links.
-        const linkResult = await acceptPhoneInviteAndLinkParticipant(supabase, createServiceRoleClient(), {
+        // One RPC checks the caller, accepts the invitation, links the
+        // placeholder and adds the membership atomically (#673).
+        const linkResult = await acceptPhoneInviteForExistingUser(supabase, {
           invitationId: pendingInvitation.id,
           groupId: requestData.group_id,
-          phone: identity.value,
           userId: targetUserId as string,
           role: requestData.role || 'member',
-          acceptedAt,
-        });
+        }, 'You must be an active group member to add members');
 
-        if (!linkResult.ok && linkResult.reason === 'not_active_member') {
-          return createErrorResponse(403, 'You must be an active group member to add members', 'PERMISSION_DENIED', undefined, req);
+        if (linkResult.ok) {
+          return createSuccessResponse({
+            ...linkResult.member,
+            [identity.kind]: identity.value,
+          }, 201, 0, req);
         }
-        if (!linkResult.ok) {
-          return handleError(linkResult.error, phoneInviteErrorContext[linkResult.stage], req);
+        if (linkResult.status === 500) {
+          return handleError(linkResult.error, PHONE_INVITE_ERROR_CONTEXT, req);
         }
+        return createErrorResponse(linkResult.status, linkResult.message, linkResult.code, undefined, req);
       }
 
       const { data: member, error: addError } = await supabase
