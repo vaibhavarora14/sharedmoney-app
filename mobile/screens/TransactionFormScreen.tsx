@@ -1,3 +1,4 @@
+import { isHiddenLedger } from "../../shared/groupKind";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -277,7 +278,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     : null;
   const selectableGroups = useMemo(
     () => (allGroups || []).filter((group) => (
-      group.user_status !== "left" && !group.archived_at && group.kind !== "direct"
+      group.user_status !== "left" && !group.archived_at && !isHiddenLedger(group.kind)
     )),
     [allGroups],
   );

@@ -172,7 +172,8 @@ SELECT is(
     public.create_or_get_direct_group(
       '22222222-2222-4222-8222-222222222222',
       'Kabir Account',
-      NULL,
+      -- The account is found by its email, as the app does.
+      'kabir@example.com',
       NULL
     ) ->> 'group_id'
   ),

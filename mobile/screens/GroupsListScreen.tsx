@@ -1,3 +1,4 @@
+import { isHiddenLedger } from "../../shared/groupKind";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useMemo, useState } from "react";
@@ -431,7 +432,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     hasError: !!error && !sessionExpired,
   });
 
-  const standardGroups = groups.filter((group) => group.kind !== "direct");
+  const standardGroups = groups.filter((group) => !isHiddenLedger(group.kind));
   const { activeGroups, archivedGroups, formerGroups } =
     partitionGroupsBySection(standardGroups);
   const { openGroups, settledGroups } = partitionActiveGroupsBySettlement(
@@ -459,7 +460,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const homeSettleRows = useMemo(
     () => homeSettleGroups(
       (balancesData?.group_balances ?? [])
-        .filter((entry) => entry.group_kind !== "direct" && !blockedGroups.includes(entry.group_id))
+        .filter((entry) => !isHiddenLedger(entry.group_kind) && !blockedGroups.includes(entry.group_id))
         .map((entry) => ({
           groupId: entry.group_id,
           groupName: entry.group_name,

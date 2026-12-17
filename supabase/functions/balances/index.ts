@@ -4,6 +4,7 @@ import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { log } from '../_shared/logger.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 import { fetchUserEmails } from '../_shared/user-email.ts';
+import { type GroupKind, normalizeGroupKind } from '../_shared/groupKind.ts';
 import { fetchUserProfiles } from '../_shared/user-profiles.ts';
 import { resolveExpensePayers } from '../_shared/payers.ts';
 import { isValidUUID } from '../_shared/validation.ts';
@@ -35,8 +36,12 @@ import {
   toPublicYouOweView,
 } from './public-you-owe.ts';
 
+// group_kind carries 'oneoff' too, so the app can keep one-off ledgers out of
+// group rows. Older apps compare with 'direct' only and are unaffected.
+type ListedGroupBalance = Omit<GroupBalance, 'group_kind'> & { group_kind?: GroupKind };
+
 interface BalancesResponse {
-  group_balances: GroupBalance[];
+  group_balances: ListedGroupBalance[];
   overall_balances: Balance[];
   group_stats?: GroupStatsResponse;
 }
@@ -519,10 +524,10 @@ Deno.serve(async (req: Request) => {
         balances = [];
       }
 
-      const groupBalances: GroupBalance[] = [{
+      const groupBalances: ListedGroupBalance[] = [{
         group_id: groupId,
         group_name: groupName,
-        group_kind: groupResult.data?.kind === 'direct' ? 'direct' : 'standard',
+        group_kind: normalizeGroupKind(groupResult.data?.kind),
         balances,
       }];
 
@@ -613,12 +618,17 @@ Deno.serve(async (req: Request) => {
       fetchUserProfiles(supabase, lookupIds),
     ]);
 
-    const groupBalances = assembleHomeGroupBalances({
+    const listedGroups = (groupsResult.data || []) as Group[];
+    const kindByGroupId = new Map(listedGroups.map((group) => [group.id, group.kind]));
+    const groupBalances: ListedGroupBalance[] = assembleHomeGroupBalances({
       groupIds: targetGroupIds,
-      groups: (groupsResult.data || []) as Group[],
+      groups: listedGroups,
       ledgers,
       userIdToEmail: emailMap,
-    });
+    }).map((groupBalance) => ({
+      ...groupBalance,
+      group_kind: normalizeGroupKind(kindByGroupId.get(groupBalance.group_id)),
+    }));
 
     const overallBalanceMap = new Map<string, Map<string, number>>();
 

@@ -1,3 +1,4 @@
+import { type GroupKind, isHiddenLedger, normalizeGroupKind } from "../../shared/groupKind";
 import { hasActiveSettlementMembership } from "./settlementMembership";
 import { Balance, Group, GroupBalance, GroupMember, Participant } from "../types";
 import { formatCurrency, getDefaultCurrency } from "./currency";
@@ -18,7 +19,7 @@ import { formatSettleBreakdown } from "./settleBreakdown";
 export type GroupSettlementContext = {
   groupId: string;
   groupName: string;
-  kind?: "standard" | "direct";
+  kind?: GroupKind;
   balances: Balance[];
   unifyEnabled: boolean;
   settlementCurrency: string;
@@ -29,7 +30,7 @@ export type GroupSettlementContext = {
 export type GroupSettlementLine = {
   groupId: string;
   groupName: string;
-  kind?: "standard" | "direct";
+  kind?: GroupKind;
   amount: number;
   currency: string;
   direction: "pay" | "receive";
@@ -205,7 +206,7 @@ export function buildGroupSettlementLines(
     lines.push({
       groupId: group.groupId,
       groupName: group.groupName,
-      kind: group.kind === "direct" ? "direct" : "standard",
+      kind: normalizeGroupKind(group.kind),
       amount: edge.amount,
       currency: edge.currency,
       direction,
@@ -387,9 +388,9 @@ export function groupContextsFromBalances(options: {
     const customRates = options.groupCustomRates?.[groupBalance.group_id]
       ?? settings.customRates
       ?? {};
-    const kind = groupBalance.group_kind === "direct" || group?.kind === "direct"
-      ? "direct"
-      : "standard";
+    const kind = normalizeGroupKind(
+      isHiddenLedger(groupBalance.group_kind) ? groupBalance.group_kind : group?.kind,
+    );
     return [{
       groupId: groupBalance.group_id,
       groupName: groupBalance.group_name || group?.name || "Group",

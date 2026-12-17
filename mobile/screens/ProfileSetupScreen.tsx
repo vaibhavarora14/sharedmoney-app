@@ -1,3 +1,4 @@
+import { isHiddenLedger } from "../../shared/groupKind";
 import React, { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -141,7 +142,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   });
   const updateBalanceNudges = useUpdateGroupBalanceNudges();
   const muteableGroups = (groupsQuery.data || []).filter((group) =>
-    group.kind !== "direct" && group.user_status !== "left"
+    !isHiddenLedger(group.kind) && group.user_status !== "left"
   );
 
   useEffect(() => {
