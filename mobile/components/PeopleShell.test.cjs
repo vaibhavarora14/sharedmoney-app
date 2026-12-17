@@ -388,22 +388,16 @@ test('People home in dark mode keeps card and row ink readable', () => {
   }
 });
 
-test('Activity tab is a placeholder that points to Groups and notifications', () => {
-  const app = harness();
-  const calls = [];
-  const tree = app.render('screens/PeopleActivityScreen.tsx', 'PeopleActivityScreen', {
-    onOpenGroups: () => calls.push('groups'),
-    onOpenNotifications: () => calls.push('notifications'),
+test('Activity tab is the cross-group feed now, not the placeholder (slice 6)', () => {
+  const app = harness({ stub: id => id === '../contexts/AuthContext' || id === '../hooks/useMyActivity' });
+  const tree = app.render('screens/PeopleActivityScreen.tsx', 'PeopleActivityView', {
+    kind: 'all', onKindChange: () => {}, activities: [], loading: true, loadFailed: false, refreshFailed: false,
+    refreshing: false, loadingMore: false, loadMoreFailed: false, hasMore: false,
+    onRefresh: () => {}, onRetry: () => {}, onLoadMore: () => {}, onOpenActivity: () => {},
   });
-  assert.equal((text(tree).match(/coming soon/gi) || []).length, 1, 'says "coming soon" once');
-  assert.match(text(tree), /Activity is coming soon/);
-  assert.match(text(tree), /For now, open a group to see what changed\./);
-  assert.equal(flatten(nodes(tree).find(n => n.type === 'ScrollView').props.contentContainerStyle).paddingBottom, 100);
-  byTestId(tree, 'activity-open-groups').props.onPress();
-  byTestId(tree, 'activity-open-notifications').props.onPress();
-  assert.deepEqual(calls, ['groups', 'notifications']);
-  const noInbox = app.render('screens/PeopleActivityScreen.tsx', 'PeopleActivityScreen', { onOpenGroups: () => {} });
-  assert.equal(byTestId(noInbox, 'activity-open-notifications'), undefined);
+  assert.ok(byTestId(tree, 'people-activity'));
+  assert.doesNotMatch(text(tree), /coming soon/i);
+  // Full coverage lives in screens/PeopleActivityScreen.test.cjs.
 });
 
 // --- Design round 1 -------------------------------------------------------

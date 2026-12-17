@@ -298,3 +298,18 @@ export interface ActivityFeedResponse {
   total: number;
   has_more: boolean;
 }
+
+/** Activity across every group the user is active in (GET /activity without group_id). */
+export type MyActivityKind = 'all' | 'bills' | 'payments';
+
+export interface MyActivityItem extends ActivityItem {
+  group_name: string | null;
+  group_kind: string | null;
+}
+
+export interface MyActivityPage {
+  activities: MyActivityItem[];
+  has_more: boolean;
+  /** Opaque keyset cursor for the next page; null on the last page. */
+  next_cursor: string | null;
+}

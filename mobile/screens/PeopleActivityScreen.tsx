@@ -1,75 +1,563 @@
-import React from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { Appbar, Button, Icon, Text, useTheme } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
+import { PersonAvatar } from "../components/PersonAvatar";
+import { useAuth } from "../contexts/AuthContext";
+import { useMyActivity } from "../hooks/useMyActivity";
+import type { MyActivityItem, MyActivityKind } from "../types";
+import {
+  DENSE_AVATAR_SIZE,
+  DENSE_AVATAR_TITLE_GAP,
+  DENSE_CARD_PADDING_H,
+  DENSE_CARD_PADDING_V,
+  DENSE_ROW_MIN_HEIGHT,
+  denseCardSurface,
+} from "../utils/denseListTokens";
+import { isGuestUser } from "../utils/guestMode";
+import {
+  MY_ACTIVITY_BADGE_ICONS,
+  buildMyActivityEntries,
+  myActivityRowModel,
+  type MyActivityEntry,
+} from "../utils/myActivityRows";
 
-type PeopleActivityScreenProps = {
-  headerRight?: React.ReactNode;
-  onOpenGroups: () => void;
-  /** Present only when the notification inbox is available. */
-  onOpenNotifications?: () => void;
-  /** Space under the content so it scrolls clear of the floating nav (nav height + 16). */
-  listBottomPadding?: number;
+export const MY_ACTIVITY_CHIPS: ReadonlyArray<{ kind: MyActivityKind; label: string }> = [
+  { kind: "all", label: "All" },
+  { kind: "bills", label: "Bills" },
+  { kind: "payments", label: "Payments" },
+];
+
+const EMPTY_COPY: Record<MyActivityKind, { title: string; body: string }> = {
+  all: {
+    title: "No activity yet",
+    body: "Bills and payments from all your groups show up here.",
+  },
+  bills: { title: "No bills yet", body: "Bills added in your groups show up here." },
+  payments: { title: "No payments yet", body: "Payments recorded in your groups show up here." },
 };
 
-/**
- * Activity tab placeholder for the people_home shell. A cross-group feed needs
- * a new backend read, which is out of scope for this slice.
- */
-export function PeopleActivityScreen({
-  headerRight,
-  onOpenGroups,
-  onOpenNotifications,
-  listBottomPadding = floatingNavListClearance(),
-}: PeopleActivityScreenProps) {
+/** Minimum touch target for chips, retry links and rows. */
+const TOUCH_TARGET = 44;
+const BADGE_SIZE = 18;
+
+export type PeopleActivityViewProps = {
+  kind: MyActivityKind;
+  onKindChange: (kind: MyActivityKind) => void;
+  activities: MyActivityItem[];
+  currentUserId?: string;
+  /** First load with nothing cached yet. */
+  loading: boolean;
+  /** First load failed and there is nothing to show. */
+  loadFailed: boolean;
+  /** A refresh failed; the rows already shown stay. */
+  refreshFailed: boolean;
+  /** Pull to refresh in progress. */
+  refreshing: boolean;
+  loadingMore: boolean;
+  loadMoreFailed: boolean;
+  hasMore: boolean;
+  onRefresh: () => void;
+  onRetry: () => void;
+  onLoadMore: () => void;
+  onOpenActivity: (activity: MyActivityItem) => void;
+  onSplitPress?: () => void;
+  headerRight?: React.ReactNode;
+  /** Space under the list so it scrolls clear of the floating nav (nav height + 16). */
+  listBottomPadding?: number;
+  /** Restores the scroll position after coming back from a group. */
+  initialScrollOffset?: number;
+  onScrollOffsetChange?: (offset: number) => void;
+  /** For tests: the clock date headers are computed against. */
+  now?: Date;
+};
+
+function KindChips({
+  kind,
+  onKindChange,
+}: {
+  kind: MyActivityKind;
+  onKindChange: (kind: MyActivityKind) => void;
+}) {
   const theme = useTheme();
+  return (
+    <View testID="activity-chips" accessibilityRole="tablist" style={styles.chips}>
+      {MY_ACTIVITY_CHIPS.map((chip) => {
+        const selected = chip.kind === kind;
+        return (
+          <Pressable
+            key={chip.kind}
+            testID={`activity-chip-${chip.kind}`}
+            accessibilityRole="tab"
+            accessibilityLabel={`${chip.label}${selected ? ", selected" : ""}`}
+            accessibilityHint={selected ? undefined : `Shows ${chip.label.toLowerCase()} activity`}
+            accessibilityState={{ selected }}
+            onPress={() => {
+              if (!selected) onKindChange(chip.kind);
+            }}
+            style={[
+              styles.chip,
+              selected
+                ? { backgroundColor: theme.colors.onSurface, borderColor: theme.colors.onSurface }
+                : { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+            ]}
+          >
+            <Text
+              variant="labelLarge"
+              style={{ color: selected ? theme.colors.surface : theme.colors.onSurface }}
+            >
+              {chip.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+function RefreshFailedBanner({ onRetry }: { onRetry: () => void }) {
+  const theme = useTheme();
+  return (
+    <View
+      testID="activity-refresh-error"
+      accessibilityLiveRegion="polite"
+      style={[styles.banner, { backgroundColor: theme.colors.secondaryContainer }]}
+    >
+      <Icon source="refresh" size={22} color={theme.colors.onSecondaryContainer} />
+      <View style={styles.bannerText}>
+        <Text variant="titleSmall" style={{ color: theme.colors.onSecondaryContainer }}>
+          Couldn’t refresh
+        </Text>
+        <Text variant="bodyMedium" style={{ color: theme.colors.onSecondaryContainer }}>
+          Showing the activity already loaded.
+        </Text>
+      </View>
+      <Button
+        mode="outlined"
+        testID="activity-refresh-retry"
+        accessibilityLabel="Try loading activity again"
+        onPress={onRetry}
+        contentStyle={styles.buttonContent}
+      >
+        Try again
+      </Button>
+    </View>
+  );
+}
+
+export function MyActivityRow({
+  activity,
+  currentUserId,
+  first,
+  last,
+  expandedText,
+  now,
+  onPress,
+}: {
+  activity: MyActivityItem;
+  currentUserId?: string;
+  first: boolean;
+  last: boolean;
+  expandedText: boolean;
+  now?: Date;
+  onPress: (activity: MyActivityItem) => void;
+}) {
+  const theme = useTheme();
+  const surface = denseCardSurface(theme);
+  const model = myActivityRowModel(activity, currentUserId, now);
+  return (
+    <View
+      style={[
+        styles.rowCard,
+        { backgroundColor: surface.backgroundColor },
+        first ? styles.rowCardFirst : null,
+        last ? styles.rowCardLast : null,
+      ]}
+    >
+      {first ? null : (
+        <View style={[styles.divider, { backgroundColor: theme.colors.outlineVariant }]} />
+      )}
+      <Pressable
+        testID={`activity-row-${activity.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={model.accessibilityLabel}
+        accessibilityHint="Opens the group's activity"
+        onPress={() => onPress(activity)}
+        style={({ pressed }) => [
+          styles.row,
+          pressed ? { backgroundColor: theme.colors.surfaceVariant } : null,
+        ]}
+      >
+        <View style={styles.avatarWrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <PersonAvatar
+            name={model.avatarName}
+            uri={model.avatarUri}
+            personKey={model.actorKey}
+            size={DENSE_AVATAR_SIZE + 4}
+          />
+          <View
+            testID={`activity-badge-${activity.id}-${model.badge}`}
+            style={[
+              styles.badge,
+              {
+                backgroundColor: model.badge === "delete" ? theme.colors.error : theme.colors.onSurfaceVariant,
+                borderColor: surface.backgroundColor,
+              },
+            ]}
+          >
+            <Icon
+              source={MY_ACTIVITY_BADGE_ICONS[model.badge]}
+              size={11}
+              color={model.badge === "delete" ? theme.colors.onError : theme.colors.surface}
+            />
+          </View>
+        </View>
+        <View style={styles.rowText}>
+          {/* Titles wrap; at large text nothing is cut. */}
+          <Text
+            variant="titleMedium"
+            testID={`activity-title-${activity.id}`}
+            style={[styles.rowTitle, { color: theme.colors.onSurface }]}
+          >
+            {model.title}
+          </Text>
+          <Text
+            variant="bodyMedium"
+            testID={`activity-subtitle-${activity.id}`}
+            numberOfLines={expandedText ? undefined : 1}
+            style={{ color: theme.colors.onSurfaceVariant }}
+          >
+            {model.subtitle}
+          </Text>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+function ListFooter({
+  hasRows,
+  loadingMore,
+  loadMoreFailed,
+  hasMore,
+  onLoadMore,
+  listBottomPadding,
+}: {
+  hasRows: boolean;
+  loadingMore: boolean;
+  loadMoreFailed: boolean;
+  hasMore: boolean;
+  onLoadMore: () => void;
+  listBottomPadding: number;
+}) {
+  const theme = useTheme();
+  let content: React.ReactNode = null;
+  if (hasRows && loadingMore) {
+    content = (
+      <View testID="activity-loading-more" style={styles.footerRow} accessibilityLiveRegion="polite">
+        <ActivityIndicator color={theme.colors.primary} accessibilityLabel="Loading more activity" />
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          Loading more…
+        </Text>
+      </View>
+    );
+  } else if (hasRows && loadMoreFailed) {
+    content = (
+      <View testID="activity-load-more-error" style={styles.footerRow}>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          Couldn’t load more.
+        </Text>
+        <Button
+          mode="text"
+          testID="activity-load-more-retry"
+          accessibilityLabel="Try loading more activity again"
+          onPress={onLoadMore}
+          contentStyle={styles.buttonContent}
+        >
+          Try again
+        </Button>
+      </View>
+    );
+  } else if (hasRows && !hasMore) {
+    content = (
+      <Text
+        testID="activity-end"
+        variant="bodySmall"
+        style={[styles.endText, { color: theme.colors.onSurfaceVariant }]}
+      >
+        That’s everything
+      </Text>
+    );
+  }
+  return (
+    <View>
+      {content}
+      {/* The nav floats over this list: nav height + 16 lets the last row scroll fully clear. */}
+      <View testID="activity-list-clearance" style={{ height: listBottomPadding }} />
+    </View>
+  );
+}
+
+/** Presentational Activity tab; the screen below feeds it live data. */
+export function PeopleActivityView({
+  kind,
+  onKindChange,
+  activities,
+  currentUserId,
+  loading,
+  loadFailed,
+  refreshFailed,
+  refreshing,
+  loadingMore,
+  loadMoreFailed,
+  hasMore,
+  onRefresh,
+  onRetry,
+  onLoadMore,
+  onOpenActivity,
+  onSplitPress,
+  headerRight,
+  listBottomPadding = floatingNavListClearance(),
+  initialScrollOffset = 0,
+  onScrollOffsetChange,
+  now,
+}: PeopleActivityViewProps) {
+  const theme = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const expandedText = fontScale > 1;
+  const entries = useMemo(() => buildMyActivityEntries(activities, now), [activities, now]);
+  const hasRows = entries.length > 0;
+  const listRef = useRef<FlatList<MyActivityEntry> | null>(null);
+  const restoredRef = useRef(false);
+
+  // Coming back from a group: put the list where it was, once rows are there.
+  useEffect(() => {
+    if (restoredRef.current || !hasRows) return;
+    restoredRef.current = true;
+    if (initialScrollOffset > 0) {
+      listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
+    }
+  }, [hasRows, initialScrollOffset]);
+
+  const renderItem = ({ item, index }: { item: MyActivityEntry; index: number }) => {
+    if (item.kind === "header") {
+      return (
+        <Text
+          variant="titleSmall"
+          accessibilityRole="header"
+          testID={`activity-date-${index}`}
+          style={[styles.dateHeader, { color: theme.colors.onSurfaceVariant }]}
+        >
+          {item.title}
+        </Text>
+      );
+    }
+    const previous = entries[index - 1];
+    const next = entries[index + 1];
+    return (
+      <MyActivityRow
+        activity={item.activity}
+        currentUserId={currentUserId}
+        first={!previous || previous.kind === "header"}
+        last={!next || next.kind === "header"}
+        expandedText={expandedText}
+        now={now}
+        onPress={onOpenActivity}
+      />
+    );
+  };
+
+  let emptyBody: React.ReactNode = null;
+  if (!hasRows) {
+    if (loading) {
+      emptyBody = (
+        <View
+          testID="activity-loading"
+          style={styles.loading}
+          accessibilityRole="progressbar"
+          accessibilityLabel="Loading activity"
+          accessibilityLiveRegion="polite"
+        >
+          {[0, 1, 2].map((key) => (
+            <View key={key} style={[styles.loadingRow, { backgroundColor: theme.colors.surfaceVariant }]} />
+          ))}
+          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            Loading activity…
+          </Text>
+        </View>
+      );
+    } else if (loadFailed) {
+      emptyBody = (
+        <View testID="activity-load-error" style={styles.empty} accessibilityLiveRegion="polite">
+          <Text
+            variant="titleMedium"
+            accessibilityRole="header"
+            style={[styles.emptyTitle, { color: theme.colors.onSurface }]}
+          >
+            Couldn’t load activity
+          </Text>
+          <Text variant="bodyMedium" style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
+            Check your connection and try again.
+          </Text>
+          <Button
+            mode="contained"
+            testID="activity-load-retry"
+            accessibilityLabel="Try loading activity again"
+            onPress={onRetry}
+            style={styles.emptyButton}
+            contentStyle={styles.buttonContent}
+          >
+            Try again
+          </Button>
+        </View>
+      );
+    } else {
+      const copy = EMPTY_COPY[kind];
+      emptyBody = (
+        <View testID={`activity-empty-${kind}`} style={styles.empty}>
+          <View
+            style={[styles.emptyIcon, { backgroundColor: theme.colors.primaryContainer }]}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          >
+            <Icon source="history" size={28} color={theme.colors.onPrimaryContainer} />
+          </View>
+          <Text
+            variant="titleMedium"
+            accessibilityRole="header"
+            style={[styles.emptyTitle, { color: theme.colors.onSurface }]}
+          >
+            {copy.title}
+          </Text>
+          <Text variant="bodyMedium" style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
+            {copy.body}
+          </Text>
+          {kind === "all" && onSplitPress ? (
+            <Button
+              mode="contained"
+              icon="plus"
+              testID="activity-empty-split"
+              accessibilityLabel="Split a bill"
+              onPress={onSplitPress}
+              style={styles.emptyButton}
+              contentStyle={styles.buttonContent}
+            >
+              Split a bill
+            </Button>
+          ) : null}
+        </View>
+      );
+    }
+  }
+
   return (
     <View testID="people-activity" style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
         <Appbar.Content title="Activity" titleStyle={styles.title} />
         {headerRight}
       </Appbar.Header>
-      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
-        <View
-          style={[styles.icon, { backgroundColor: theme.colors.primaryContainer }]}
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-        >
-          <Icon source="history" size={28} color={theme.colors.onPrimaryContainer} />
-        </View>
-        <Text
-          variant="titleLarge"
-          accessibilityRole="header"
-          style={[styles.heading, { color: theme.colors.onSurface }]}
-        >
-          Activity is coming soon
-        </Text>
-        <Text variant="bodyLarge" style={[styles.body, { color: theme.colors.onSurfaceVariant }]}>
-          For now, open a group to see what changed.
-        </Text>
-        <Button
-          mode="contained"
-          testID="activity-open-groups"
-          accessibilityLabel="Open Groups"
-          onPress={onOpenGroups}
-          style={styles.button}
-          contentStyle={styles.buttonContent}
-        >
-          Open Groups
-        </Button>
-        {onOpenNotifications ? (
-          <Button
-            mode="text"
-            testID="activity-open-notifications"
-            accessibilityLabel="See notifications"
-            onPress={onOpenNotifications}
-            contentStyle={styles.buttonContent}
-          >
-            See notifications
-          </Button>
-        ) : null}
-      </ScrollView>
+      <FlatList
+        ref={listRef}
+        testID="activity-list"
+        data={entries}
+        keyExtractor={(entry) => entry.key}
+        renderItem={renderItem}
+        ListHeaderComponent={
+          <View>
+            <KindChips kind={kind} onKindChange={onKindChange} />
+            {refreshFailed && hasRows ? <RefreshFailedBanner onRetry={onRetry} /> : null}
+          </View>
+        }
+        ListEmptyComponent={emptyBody ? <>{emptyBody}</> : undefined}
+        ListFooterComponent={
+          <ListFooter
+            hasRows={hasRows}
+            loadingMore={loadingMore}
+            loadMoreFailed={loadMoreFailed}
+            hasMore={hasMore}
+            onLoadMore={onLoadMore}
+            listBottomPadding={listBottomPadding}
+          />
+        }
+        onEndReached={() => {
+          if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
+        }}
+        onEndReachedThreshold={0.5}
+        onScroll={(event) => onScrollOffsetChange?.(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={100}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            colors={[theme.colors.primary]}
+            tintColor={theme.colors.primary}
+          />
+        }
+        contentContainerStyle={styles.listContent}
+      />
     </View>
+  );
+}
+
+type PeopleActivityScreenProps = Pick<
+  PeopleActivityViewProps,
+  "headerRight" | "listBottomPadding" | "onSplitPress" | "initialScrollOffset" | "onScrollOffsetChange"
+> & {
+  kind: MyActivityKind;
+  onKindChange: (kind: MyActivityKind) => void;
+  /** Opens the row's group on its Activity list. */
+  onOpenGroupActivity: (groupId: string) => void;
+};
+
+/** Activity across every group the viewer is active in (people_home flag only). */
+export function PeopleActivityScreen({
+  kind,
+  onKindChange,
+  onOpenGroupActivity,
+  ...props
+}: PeopleActivityScreenProps) {
+  const { user } = useAuth();
+  const [pulled, setPulled] = useState(false);
+  // Mounted only while the Activity tab is shown, so this never fetches off-tab.
+  const feed = useMyActivity(kind, { enabled: true });
+  const hasRows = feed.activities.length > 0;
+  // A guest session that cannot read the feed sees the empty state, not an error loop.
+  const guest = isGuestUser(user);
+  const firstLoadFailed = !hasRows && !!feed.error && !feed.isLoading;
+  return (
+    <PeopleActivityView
+      {...props}
+      kind={kind}
+      onKindChange={onKindChange}
+      activities={feed.activities}
+      currentUserId={user?.id}
+      loading={feed.isLoading}
+      loadFailed={firstLoadFailed && !guest}
+      refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
+      refreshing={pulled && feed.isRefetching}
+      loadingMore={feed.isFetchingNextPage}
+      loadMoreFailed={feed.isFetchNextPageError}
+      hasMore={!!feed.hasNextPage}
+      onRefresh={() => {
+        setPulled(true);
+        void feed.refetch().finally(() => setPulled(false));
+      }}
+      onRetry={() => {
+        void feed.refetch();
+      }}
+      onLoadMore={() => {
+        void feed.fetchNextPage();
+      }}
+      onOpenActivity={(activity) => onOpenGroupActivity(activity.group_id)}
+    />
   );
 }
 
@@ -80,32 +568,136 @@ const styles = StyleSheet.create({
   title: {
     fontWeight: "bold",
   },
-  content: {
+  listContent: {
+    paddingHorizontal: 16,
+    flexGrow: 1,
+  },
+  chips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  chip: {
+    minHeight: TOUCH_TARGET,
+    minWidth: TOUCH_TARGET,
+    paddingHorizontal: 18,
+    borderRadius: TOUCH_TARGET / 2,
+    borderWidth: 1,
     alignItems: "center",
-    paddingHorizontal: 24,
+    justifyContent: "center",
+  },
+  banner: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 20,
+    padding: 16,
+    marginTop: 8,
+  },
+  bannerText: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 150,
+  },
+  buttonContent: {
+    minHeight: TOUCH_TARGET + 4,
+  },
+  dateHeader: {
+    marginTop: 20,
+    marginBottom: 8,
+    marginHorizontal: 4,
+  },
+  rowCard: {
+    overflow: "hidden",
+  },
+  rowCardFirst: {
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+  },
+  rowCardLast: {
+    borderBottomLeftRadius: 20,
+    borderBottomRightRadius: 20,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: DENSE_CARD_PADDING_H + DENSE_AVATAR_SIZE + 4 + DENSE_AVATAR_TITLE_GAP,
+  },
+  row: {
+    minHeight: DENSE_ROW_MIN_HEIGHT,
+    paddingHorizontal: DENSE_CARD_PADDING_H,
+    paddingVertical: DENSE_CARD_PADDING_V,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: DENSE_AVATAR_TITLE_GAP,
+  },
+  avatarWrap: {
+    alignSelf: "flex-start",
+  },
+  badge: {
+    position: "absolute",
+    right: -4,
+    bottom: -4,
+    width: BADGE_SIZE + 4,
+    height: BADGE_SIZE + 4,
+    borderRadius: (BADGE_SIZE + 4) / 2,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rowText: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  rowTitle: {
+    fontWeight: "600",
+  },
+  footerRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 16,
+  },
+  endText: {
+    textAlign: "center",
+    paddingVertical: 16,
+  },
+  loading: {
+    gap: 12,
+    paddingTop: 16,
+  },
+  loadingRow: {
+    height: DENSE_ROW_MIN_HEIGHT,
+    borderRadius: 20,
+  },
+  empty: {
+    alignItems: "center",
+    paddingHorizontal: 8,
     paddingVertical: 48,
     gap: 12,
   },
-  icon: {
+  emptyIcon: {
     width: 56,
     height: 56,
     borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
   },
-  heading: {
+  emptyTitle: {
     fontWeight: "700",
     textAlign: "center",
   },
-  body: {
+  emptyText: {
     textAlign: "center",
   },
-  button: {
+  emptyButton: {
     alignSelf: "stretch",
     marginTop: 12,
     borderRadius: 16,
-  },
-  buttonContent: {
-    minHeight: 48,
   },
 });

@@ -185,7 +185,7 @@ import {
   subscribeToReceivedNotifications,
 } from "./services/pushNotifications";
 import { darkTheme, lightTheme } from "./theme";
-import { Group, GroupWithMembers } from "./types";
+import { Group, GroupWithMembers, MyActivityKind } from "./types";
 import { getDefaultCurrency } from "./utils/currency";
 import { isTransactionNotificationsEnabled } from "./utils/featureFlags";
 import {
@@ -434,6 +434,9 @@ function AppContent() {
   const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
   // Person screen (slice 5): the person a People row opened, by selector key.
   const [personRoute, setPersonRoute] = useState<{ key: string; name: string } | null>(null);
+  // Activity tab filter and scroll survive opening a group and coming back.
+  const [activityKind, setActivityKind] = useState<MyActivityKind>("all");
+  const activityScrollOffsetRef = React.useRef(0);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
   // Measured floating nav height; the shell tabs pad their lists by it + 16.
   const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
@@ -2621,8 +2624,26 @@ function AppContent() {
           <PeopleActivityScreen
             headerRight={peopleHeaderRight}
             listBottomPadding={shellListPadding}
-            onOpenGroups={() => selectPeopleTab("groups")}
-            onOpenNotifications={notificationsInHeader ? openNotifications : undefined}
+            kind={activityKind}
+            onKindChange={(kind) => {
+              activityScrollOffsetRef.current = 0;
+              setActivityKind(kind);
+            }}
+            initialScrollOffset={activityScrollOffsetRef.current}
+            onScrollOffsetChange={(offset) => {
+              activityScrollOffsetRef.current = offset;
+            }}
+            onSplitPress={openGlobalExpense}
+            onOpenGroupActivity={(groupId) => {
+              const group = homeGroups.find((item) => item.id === groupId);
+              // A stale list falls back to the Groups tab instead of a dead tap.
+              if (!group) {
+                selectPeopleTab("groups");
+                return;
+              }
+              handleGroupPress(group);
+              setGroupInitialListMode("activity");
+            }}
           />
         ) : (
           <GroupsListScreen
