@@ -2,9 +2,10 @@
  * Accepts a pending phone invitation for an existing account and links the
  * phone placeholder participant to that account.
  *
- * Clients cannot change participants.user_id (database trigger
- * prevent_client_participant_user_id_change), so the participant write runs
- * with the service-role client. Because that bypasses RLS, the caller is
+ * A database trigger that blocks client writes to participants.user_id is
+ * deferred to a follow-up PR. The participant write runs with the
+ * service-role client so this path keeps working once that trigger blocks
+ * client writes to user_id. Because that bypasses RLS, the caller is
  * checked first with their own client using the same rule as
  * connect_group_participant (current_user_can_link_group_participants): an
  * ACTIVE group_members row (no group-creator fallback) and not a guest.
