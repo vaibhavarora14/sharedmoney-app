@@ -259,7 +259,7 @@ SELECT is(
 
 -- Lookups cover only the groups on the page (page 1: Flat and the direct group).
 SELECT is(
-  (SELECT array_agg(g->>'name' || ':' || (g->>'kind') ORDER BY g->>'name')
+  (SELECT array_agg(g->>'name' || ':' || (g->>'kind') ORDER BY (g->>'name') COLLATE "C")
    FROM jsonb_array_elements((SELECT group_names FROM public.get_my_activity_page(3, NULL, NULL, 'all'))) g),
   ARRAY['S6 Flat:standard', 'S6 direct ledger:direct'],
   'group_names lists only the groups on the page, with their kind'
