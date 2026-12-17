@@ -1,6 +1,12 @@
 import type { Group, GroupBalance, GroupLastActivity } from "../types";
 import { directActivitySubtitle } from "./groupRecency";
-import type { GroupSettlementLine, PersonSettlement } from "./peopleSettlements";
+import type { RateBook } from "./currencyMerge";
+import {
+  personSettleActionLabel,
+  personSettlementHeadline,
+  type GroupSettlementLine,
+  type PersonSettlement,
+} from "./peopleSettlements";
 import { formatShareCurrency, settleFirstName } from "./settleShareMessage";
 
 const MATERIAL = 0.01;
@@ -200,6 +206,35 @@ export function groupDebtOffer(person: PersonSettlement): GroupDebtOffer | null 
     headline = `${name} is even across ${groups} ${groupWord}`;
   }
   return { headline, lines, net, currency, canSum };
+}
+
+/**
+ * Label for the "settle these" button. One currency keeps the summed amount.
+ * Several currencies show the single converted amount the Settle tab shows,
+ * from the same headline helper, but only for the lines this tap records
+ * (no direct balance), so the button never promises more than it saves.
+ * No rate for a currency means no amount rather than a guess.
+ */
+export function quickSettleOfferLabel(
+  person: PersonSettlement,
+  offer: GroupDebtOffer,
+  preferredCurrency: string,
+  rateBook: RateBook,
+): string {
+  if (offer.canSum && offer.currency) {
+    return `Settle these ${formatShareCurrency(Math.abs(offer.net), offer.currency)}`;
+  }
+  const netsByCurrency: Record<string, number> = {};
+  for (const line of offer.lines) {
+    const code = line.currency.toUpperCase();
+    netsByCurrency[code] = (netsByCurrency[code] || 0) + line.signedAmount;
+  }
+  const recorded: PersonSettlement = { ...person, lines: offer.lines, netsByCurrency };
+  const headline = personSettlementHeadline(recorded, preferredCurrency, rateBook);
+  if ((headline.verb === "pay" || headline.verb === "receive") && !headline.leftover) {
+    return personSettleActionLabel(recorded, headline, { compact: true });
+  }
+  return "Settle these";
 }
 
 export type DirectBalanceTone = "owed" | "owe" | "even" | "mixed";
