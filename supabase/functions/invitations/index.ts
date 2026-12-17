@@ -1,5 +1,6 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { guestSignInRequiredResponse } from '../_shared/guest.ts';
+import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-group-member.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
@@ -181,16 +182,20 @@ Deno.serve(async (req: Request) => {
               return handleError(reactivateError, 'reactivating member', req);
             }
           } else {
-            const { error: addError } = await supabase
-              .from('group_members')
-              .insert({
-                group_id: requestData.group_id,
-                user_id: targetUserId,
-                role: 'member',
-              });
+            // Checked path: caller rule, then the account must match the
+            // contact that found it, not be a guest and not be blocked.
+            const added = await addGroupMember(supabase, {
+              groupId: requestData.group_id,
+              userId: targetUserId as string,
+              role: 'member',
+              contact: { kind: identity.kind, value: identity.value },
+            });
 
-            if (addError) {
-              return handleError(addError, 'adding member', req);
+            if (!added.ok && added.reason === 'account_refused') {
+              return createErrorResponse(403, ACCOUNT_NOT_ADDABLE_MESSAGE, 'PERMISSION_DENIED', undefined, req);
+            }
+            if (!added.ok) {
+              return handleError(added.error, 'adding member', req);
             }
           }
 

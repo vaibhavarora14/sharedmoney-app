@@ -218,7 +218,8 @@ SELECT set_config('request.jwt.claims',
 SELECT lives_ok(
   $$SELECT public.connect_group_participant(
       'c6000000-0000-4000-8000-000000000001'::uuid,
-      'a6000000-0000-4000-8000-000000000005'::uuid, 'member')$$,
+      'a6000000-0000-4000-8000-000000000005'::uuid, 'member',
+      'target-676@example.com')$$,
   'an active member can still connect a placeholder'
 );
 RESET ROLE;
@@ -269,15 +270,15 @@ SELECT throws_ok(
 RESET ROLE;
 SELECT set_config('request.jwt.claims', '', true);
 
--- 19-20. An owner adding a member from the client: the SECURITY DEFINER
---        group_members trigger still creates the linked participant.
+-- 19-20. An owner adding a member through add_group_member: the SECURITY
+--        DEFINER group_members trigger still creates the linked participant.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a6000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 SELECT lives_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b6000000-0000-4000-8000-000000000001',
-            'a6000000-0000-4000-8000-000000000006', 'member')$$,
+  $$SELECT public.add_group_member('b6000000-0000-4000-8000-000000000001',
+            'a6000000-0000-4000-8000-000000000006', 'member',
+            p_contact_email => 'added-676@example.com')$$,
   'an owner can still add a member (definer trigger writes user_id)'
 );
 RESET ROLE;

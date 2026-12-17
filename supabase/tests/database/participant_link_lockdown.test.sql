@@ -105,7 +105,7 @@ RESET ROLE;
 -- 4. anon has no EXECUTE.
 SELECT ok(
   NOT has_function_privilege('anon',
-    'public.connect_group_participant(uuid, uuid, text)', 'EXECUTE'),
+    'public.connect_group_participant(uuid, uuid, text, text, text)', 'EXECUTE'),
   'anon cannot execute connect_group_participant'
 );
 
@@ -133,7 +133,8 @@ SELECT set_config('request.jwt.claims',
 SELECT lives_ok(
   $$SELECT public.connect_group_participant(
       'c0000000-0000-4000-8000-000000000001'::uuid,
-      'a0000000-0000-4000-8000-000000000005'::uuid, 'member')$$,
+      'a0000000-0000-4000-8000-000000000005'::uuid, 'member',
+      'target-s0@example.com')$$,
   'an active member can link a placeholder'
 );
 RESET ROLE;
@@ -184,7 +185,8 @@ SELECT throws_ok(
       (SELECT id FROM public.participants
        WHERE group_id = 'b0000000-0000-4000-8000-000000000001'
          AND user_id = 'a0000000-0000-4000-8000-000000000005'),
-      'a0000000-0000-4000-8000-000000000006'::uuid, 'member')$$,
+      'a0000000-0000-4000-8000-000000000006'::uuid, 'member',
+      'second-s0@example.com')$$,
   '23505',
   'Participant is already connected to another account',
   'a linked participant cannot be re-pointed to a different account'

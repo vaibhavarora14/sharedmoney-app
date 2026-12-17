@@ -71,6 +71,34 @@ export async function findUserIdByPhone(phone: string): Promise<string | null> {
 }
 
 /**
+ * Returns true if the account is a guest (auth.users.is_anonymous). Needs
+ * service role to read another user's auth record.
+ */
+export async function isGuestAccount(userId: string): Promise<boolean> {
+  if (!SUPABASE_SERVICE_ROLE_KEY) {
+    throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
+  }
+
+  const adminClient = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+
+  const { data, error } = await adminClient.auth.admin.getUserById(userId);
+  if (error) {
+    log.error('Failed to look up account', 'user-lookup', {
+      error: error.message,
+    });
+    throw new Error(`Failed to look up account: ${error.message}`);
+  }
+
+  return data.user?.is_anonymous === true;
+}
+
+/**
  * Returns true if either user has blocked the other. Needs service role
  * because user_blocks RLS lets each side see only the rows they authored.
  */
