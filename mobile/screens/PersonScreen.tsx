@@ -15,23 +15,16 @@ import { PersonStatusChip } from "../components/PersonStatusChip";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
-import { useCreateSettlement, useSettlements } from "../hooks/useSettlements";
+import { useSettlements } from "../hooks/useSettlements";
 import { useTransactions } from "../hooks/useTransactions";
-import { useUserProfiles } from "../hooks/useUserProfiles";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
-import { getDefaultCurrency } from "../utils/currency";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { showErrorAlert } from "../utils/errorHandling";
 import { getGroupLinkUrl } from "../utils/inviteLinks";
-import { emailLocalPart } from "../utils/memberDisplayName";
-import { openSettleRemind, settleRemindLabel } from "../utils/openSettleRemind";
+import { openSettleRemind } from "../utils/openSettleRemind";
 import { peopleBalancesByCurrency, type PersonBalances } from "../utils/peopleBalances";
 import { formatPeopleAmount, personNameLayout } from "../utils/peopleHome";
-import {
-  membersFromSettlementLine,
-  settleBalanceFromLine,
-  type GroupSettlementLine,
-} from "../utils/peopleSettlements";
+import type { GroupSettlementLine } from "../utils/peopleSettlements";
 import {
   personBalanceTabs,
   personHistoryDays,
@@ -47,19 +40,17 @@ import {
 } from "../utils/personScreen";
 import { accountUserId, personStatus } from "../utils/personStatus";
 import { settleFirstName } from "../utils/settleShareMessage";
-import { SettlementFormScreen } from "./SettlementFormScreen";
+import {
+  PeopleSettleForm,
+  usePayeeUpiId,
+  usePeopleRecordSettlement,
+  type SettlementSaveInput,
+} from "./PeopleSettleForm";
 
 /** Which button opened the settle form. All three open the same existing form. */
 export type PersonSettleIntent = "record" | "remind" | "pay";
 
-export type SettlementSaveInput = {
-  group_id: string;
-  from_participant_id: string;
-  to_participant_id: string;
-  amount: number;
-  currency: string;
-  notes?: string;
-};
+export type { SettlementSaveInput };
 
 export type PersonHistoryState = {
   lines: PersonHistoryLine[];
@@ -498,7 +489,6 @@ export function PersonView({
   }
 
   const line = settle?.tab.line ?? null;
-  const members = line && currentUserId ? membersFromSettlementLine(line, currentUserId) : null;
 
   return (
     <View testID="person-screen" style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -535,36 +525,14 @@ export function PersonView({
         {body}
         <View style={styles.clearance} />
       </ScrollView>
-      {settle && line && members && currentUserId ? (
-        <SettlementFormScreen
-          visible
-          balance={settleBalanceFromLine(line)}
-          settlement={null}
-          groupMembers={members.members}
-          participants={members.participants}
+      {settle && line && currentUserId ? (
+        <PeopleSettleForm
+          line={line}
+          name={name}
           currentUserId={currentUserId}
-          groupId={line.groupId}
-          groupName={line.groupName}
-          defaultCurrency={line.currency || getDefaultCurrency()}
-          fromParticipantId={line.direction === "pay" ? line.you.participant_id : line.other.participant_id}
-          toParticipantId={line.direction === "pay" ? line.other.participant_id : line.you.participant_id}
-          initialAmount={line.amount}
-          initialCurrency={line.currency}
-          {...(line.direction === "receive"
-            ? {
-              remindLabel: settleRemindLabel(
-                "share",
-                settleFirstName(line.other.full_name || emailLocalPart(line.other.email) || "Someone"),
-              ),
-              remindShareAnotherWay: false,
-              onRemindPress: () => onRemind(line),
-            }
-            : {})}
-          onSave={async (data) => {
-            await onRecordSettlement(data);
-            setSettle(null);
-          }}
-          onDismiss={() => setSettle(null)}
+          onRecordSettlement={onRecordSettlement}
+          onRemind={onRemind}
+          onClose={() => setSettle(null)}
         />
       ) : null}
     </View>
@@ -584,7 +552,7 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   const { user, signOut } = useAuth();
   const settlements = usePeopleSettlements();
   const { data: groups } = useGroups();
-  const createSettlement = useCreateSettlement();
+  const recordSettlement = usePeopleRecordSettlement();
   const people = useMemo(
     () => peopleBalancesByCurrency(settlements.people, { groups }),
     [settlements.people, groups],
@@ -601,13 +569,7 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
 
   // UPI is only ever offered to an INR payee with an account (the form checks again).
   // No profile lookup for a name-only or invited payee: they have no UPI ID.
-  const payeeUserId = tab && tab.direction === "pay" && tab.currency === "INR"
-    ? accountUserId(tab.line.other) ?? ""
-    : "";
-  const profiles = useUserProfiles(payeeUserId ? [payeeUserId] : []);
-  const payeeUpiId = !payeeUserId || profiles.isLoading || profiles.error
-    ? undefined
-    : (profiles.data.get(payeeUserId)?.upi_id ?? null);
+  const payeeUpiId = usePayeeUpiId(tab);
 
   const lines = useMemo(() => {
     if (!tab || !person) return [];
@@ -663,9 +625,7 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
       currentUserId={user?.id ?? null}
       onBack={onBack}
       onOpenGroup={onOpenGroup}
-      onRecordSettlement={async (data) => {
-        await createSettlement.mutate(data);
-      }}
+      onRecordSettlement={recordSettlement}
       onRemind={(line) => {
         const message = personRemindMessage(line, getGroupLinkUrl(line.groupId));
         void openSettleRemind({ message, forceShare: true }).catch((error) => {
