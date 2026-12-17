@@ -5,6 +5,7 @@
  * (non-direct) group. Persistence is a device-local AsyncStorage flag.
  */
 
+import { isHiddenLedger } from "../../shared/groupKind";
 import { countActiveMembers } from "./transactionsEmptyCopy";
 
 /** Delay after a successful save so the expense form overlay has dismissed. */
@@ -92,7 +93,7 @@ export function shouldShowInvitePrompt(input: {
   if (input.transactionType !== "expense") return false;
   if (!input.isFirstExpense) return false;
   if (input.activeMemberCount !== 1) return false;
-  if ((input.groupKind ?? "standard") === "direct") return false;
+  if (isHiddenLedger(input.groupKind)) return false;
   return true;
 }
 

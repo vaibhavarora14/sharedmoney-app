@@ -2,7 +2,6 @@
 # from the schema (e.g. explicit participant inserts now collide with the
 # trigger-created participant rows). CI runs them report-only until fixed;
 # delete a line once its file passes. One file name per line.
-direct_groups.test.sql
 group_default_split.test.sql
 group_membership_archive_hide.test.sql
 transaction_payers.test.sql

@@ -1,3 +1,5 @@
+import type { GroupKind } from "../shared/groupKind";
+
 export interface Participant {
   id: string;
   group_id: string;
@@ -99,8 +101,11 @@ export interface Group {
   default_split_mode?: "equal" | "weights";
   /** Participant id to share count. Used only when default_split_mode is weights. */
   default_split_weights?: Record<string, number>;
-  /** standard groups are listed. direct is a hidden 1:1 ledger. */
-  kind?: "standard" | "direct";
+  /**
+   * standard groups are listed. direct is a hidden 1:1 ledger; oneoff is a
+   * hidden ledger for a bill with two or more other people.
+   */
+  kind?: GroupKind;
   /** Automatic balance nudge cadence. Default off. */
   balance_nudge_cadence?: "off" | "weekly" | "monthly";
   /** Whether the current user muted balance nudges for this group. */
@@ -193,7 +198,7 @@ export interface Balance {
 export interface GroupBalance {
   group_id: string;
   group_name: string;
-  group_kind?: "standard" | "direct";
+  group_kind?: GroupKind;
   balances: Balance[];
 }
 

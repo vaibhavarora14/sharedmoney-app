@@ -102,6 +102,7 @@ import {
 import { CreateGroupScreen } from "./CreateGroupScreen";
 import { SettlementFormScreen } from "./SettlementFormScreen";
 import { SplitBillScreen } from "./SplitBillScreen";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface GroupsListScreenProps {
   onGroupPress: (group: Group) => void;
@@ -484,7 +485,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     hasError: !!error && !sessionExpired,
   });
 
-  const standardGroups = groups.filter((group) => group.kind !== "direct");
+  const standardGroups = groups.filter((group) => !isHiddenLedger(group.kind));
   const { activeGroups, archivedGroups, formerGroups } =
     partitionGroupsBySection(standardGroups);
   const settlementPartition = partitionActiveGroupsBySettlement(
@@ -517,7 +518,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const homeSettleRows = useMemo(
     () => homeSettleGroups(
       (balancesData?.group_balances ?? [])
-        .filter((entry) => entry.group_kind !== "direct" && !blockedGroups.includes(entry.group_id))
+        .filter((entry) => !isHiddenLedger(entry.group_kind) && !blockedGroups.includes(entry.group_id))
         .map((entry) => ({
           groupId: entry.group_id,
           groupName: entry.group_name,

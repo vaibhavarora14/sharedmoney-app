@@ -6,6 +6,7 @@ import {
 import {
   applyBalanceNudgeMutes,
   flattenListedGroups,
+  listedGroupKinds,
   loadGroupsListFromTables,
   visibleMemberships,
   type GroupMembershipRow,
@@ -115,4 +116,66 @@ Deno.test("loadGroupsListFromTables loads memberships then groups, mutes, and ac
   assertEquals(started[0], "group_members");
   const parallel = started.slice(1, 4).sort();
   assertEquals(parallel, ["activity", "group_balance_nudge_mutes", "groups"]);
+});
+
+Deno.test("listedGroupKinds always leaves one-off ledgers out", () => {
+  assertEquals(listedGroupKinds(false), ["standard"]);
+  assertEquals(listedGroupKinds(true), ["standard", "direct"]);
+});
+
+Deno.test("loadGroupsListFromTables hides one-off ledgers, and direct ones unless asked", async () => {
+  const STANDARD = "aaaaaaaa-0000-4000-8000-000000000001";
+  const DIRECT = "aaaaaaaa-0000-4000-8000-000000000002";
+  const ONEOFF = "aaaaaaaa-0000-4000-8000-000000000003";
+  const rows = [
+    { id: STANDARD, name: "Trip", kind: "standard" },
+    { id: DIRECT, name: "Asha", kind: "direct" },
+    { id: ONEOFF, name: "Asha, Dev +1", kind: "oneoff" },
+  ];
+  const chain = (data: Record<string, unknown>[]) => {
+    let filtered = data;
+    const builder: Record<string, unknown> = {};
+    builder.select = () => builder;
+    builder.eq = () => builder;
+    builder.order = () => builder;
+    builder.in = (column: string, values: unknown[]) => {
+      filtered = filtered.filter((row) => !(column in row) || values.includes(row[column]));
+      return builder;
+    };
+    builder.neq = (column: string, value: unknown) => {
+      filtered = filtered.filter((row) => row[column] !== value);
+      return builder;
+    };
+    builder.then = (
+      onFulfilled?: (value: unknown) => unknown,
+      onRejected?: (reason: unknown) => unknown,
+    ) => Promise.resolve({ data: filtered, error: null }).then(onFulfilled, onRejected);
+    return builder;
+  };
+  const client = {
+    from(table: string) {
+      if (table === "group_members") {
+        return chain(rows.map((row) => ({
+          group_id: row.id,
+          status: "active",
+          archived_at: null,
+          hidden_at: null,
+        })));
+      }
+      if (table === "groups") return chain(rows);
+      if (table === "group_balance_nudge_mutes") return chain([]);
+      if (table === "profiles") return chain([]);
+      if (table === "participants") return chain([]);
+      throw new Error(`unexpected table ${table}`);
+    },
+    rpc() {
+      return Promise.resolve({ data: [], error: null });
+    },
+  };
+
+  const listed = await loadGroupsListFromTables(client, VIEWER, false);
+  assertEquals(listed.map((group) => group.id), [STANDARD]);
+
+  const withDirect = await loadGroupsListFromTables(client, VIEWER, true);
+  assertEquals(withDirect.map((group) => group.id).sort(), [STANDARD, DIRECT].sort());
 });

@@ -244,6 +244,7 @@ import { TransactionDetailScreen } from "./TransactionDetailScreen";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { hydrateGroupOpenCache, rememberGroupOpen, seedGroupOpenQueries } from "../utils/groupOpenCache";
 import { emailLocalPart } from "../utils/memberDisplayName";
+import { isHiddenLedger } from "../../shared/groupKind";
 import { groupDetailsTitle } from "../utils/groupDetailsTitle";
 
 type GroupDetailsListRow =
@@ -1908,7 +1909,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     ) ?? false;
 
   const canManageMembers = isActiveMember;
-  const canManageInvites = isActiveMember && group.kind !== "direct";
+  const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
   // invite_claim: one stable object, so the members list rows aren't rebuilt every render.
   const memberSendLink = useMemo(() => (inviteClaim
@@ -2660,7 +2661,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   leadingIcon="percent"
                   testID="group-menu-rates"
                 />
-                {isOwner && group.kind !== "direct" && (
+                {isOwner && !isHiddenLedger(group.kind) && (
                   <Menu.Item
                     onPress={() => {
                       handleCloseMenu();
@@ -2671,7 +2672,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     testID="group-menu-edit-details"
                   />
                 )}
-                {group.kind !== "direct" ? (
+                {!isHiddenLedger(group.kind) ? (
                 <Menu.Item
                   onPress={() => {
                     handleCloseMenu();
@@ -2683,7 +2684,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   testID="group-menu-default-split"
                 />
                 ) : null}
-                {isActiveMember && group.kind !== "direct" ? (
+                {isActiveMember && !isHiddenLedger(group.kind) ? (
                 <Menu.Item
                   onPress={() => {
                     handleCloseMenu();
@@ -2696,7 +2697,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   testID="group-menu-balance-nudges"
                 />
                 ) : null}
-                {isActiveMember && group.kind !== "direct" ? (
+                {isActiveMember && !isHiddenLedger(group.kind) ? (
                 <Menu.Item
                   onPress={() => {
                     handleCloseMenu();
