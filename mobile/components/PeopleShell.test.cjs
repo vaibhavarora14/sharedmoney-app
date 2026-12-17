@@ -1025,8 +1025,9 @@ test('mixed-currency rows use the single-currency style: small label, same amoun
   // Same direction: one shared label, amounts stacked under it.
   const sameOrder = nodes(byTestId(tree, 'person-amounts-user:same')).filter(n => n.type === 'Text').map(n => n.props.testID);
   assert.deepEqual(sameOrder, ['person-amount-label-user:same-INR', 'person-amount-user:same-INR', 'person-amount-user:same-USD']);
-  // Display only: amounts and spoken label are unchanged.
-  assert.equal(byTestId(tree, 'person-row-user:split').props.accessibilityLabel, "Meera, Meera's flat, you owe ₹431.20, owes you $5");
+  // Display only: amounts and spoken label are unchanged (the label carries the
+  // person status from the shared status chip, here "Name only").
+  assert.equal(byTestId(tree, 'person-row-user:split').props.accessibilityLabel, "Meera, Name only, Meera's flat, you owe ₹431.20, owes you $5");
 });
 
 test('People badge has a 2 px ring in the pill surface colour (light and dark)', () => {
