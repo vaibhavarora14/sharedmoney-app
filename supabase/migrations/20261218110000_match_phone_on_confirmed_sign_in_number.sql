@@ -23,6 +23,11 @@
 --     uses the confirmed sign-in number.
 --   * create_or_get_direct_group: the p_phone match for a new direct ledger
 --     uses the confirmed sign-in number.
+--   * accept_group_invitation: a phone invitation is accepted only for an
+--     account whose confirmed sign-in number is the invitation number and,
+--     for a signed-in caller, only for the caller's own account. An
+--     invitation with neither email nor phone (invite link) is redeemed
+--     through its own token RPCs, not here. search_path is now pinned.
 --
 -- New:
 --   * public.user_has_confirmed_phone(uuid, text): helper for the functions
@@ -751,5 +756,80 @@ $$;
 
 REVOKE ALL ON FUNCTION public.create_or_get_direct_group(UUID, TEXT, TEXT, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.create_or_get_direct_group(UUID, TEXT, TEXT, TEXT) TO authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
+-- accept_group_invitation
+-- ---------------------------------------------------------------------------
+-- Same body as 20260408120000 with three changes:
+--   * a phone invitation is accepted only for an account whose confirmed
+--     sign-in number is the invitation number, and, when the caller is a
+--     signed-in user, only for the caller's own account;
+--   * an invitation with neither an email nor a phone (an invite link) is
+--     not accepted here; links are redeemed by token through their own RPCs;
+--   * search_path is pinned.
+-- Email invitations behave as before. A refusal raises 42501 before any
+-- write, so the invitation stays pending.
+
+CREATE OR REPLACE FUNCTION public.accept_group_invitation(
+  invitation_id UUID,
+  accepting_user_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_caller UUID := auth.uid();
+  v_invitation RECORD;
+  v_email TEXT;
+BEGIN
+  -- 1. Get user email
+  SELECT email INTO v_email FROM auth.users WHERE id = accepting_user_id;
+
+  -- 2. Lock and Check Invitation
+  SELECT * INTO v_invitation FROM public.group_invitations
+  WHERE id = invitation_id AND status = 'pending' AND expires_at >= CURRENT_TIMESTAMP
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Invitation not found or expired';
+  END IF;
+
+  IF v_invitation.email IS NULL THEN
+    IF v_invitation.phone IS NULL
+       OR (v_caller IS NOT NULL AND v_caller IS DISTINCT FROM accepting_user_id)
+       OR NOT public.user_has_confirmed_phone(accepting_user_id, v_invitation.phone) THEN
+      RAISE EXCEPTION 'Permission denied: this invitation cannot be accepted for this account'
+        USING ERRCODE = '42501';
+    END IF;
+  ELSIF LOWER(v_invitation.email) != LOWER(v_email) THEN
+    RAISE EXCEPTION 'Invitation email mismatch';
+  END IF;
+
+  -- 3. Update Invitation
+  UPDATE public.group_invitations
+  SET status = 'accepted', accepted_at = CURRENT_TIMESTAMP
+  WHERE id = invitation_id;
+
+  -- 4. Sync participant and ensure membership.
+  PERFORM public.sync_participant_state(
+    v_invitation.group_id,
+    accepting_user_id,
+    v_invitation.email,
+    'member',
+    'member'
+  );
+
+  INSERT INTO public.group_members (group_id, user_id, role)
+  VALUES (v_invitation.group_id, accepting_user_id, 'member')
+  ON CONFLICT (group_id, user_id) DO UPDATE SET status = 'active', left_at = NULL;
+
+  RETURN TRUE;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.accept_group_invitation(UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.accept_group_invitation(UUID, UUID) TO authenticated;
 
 COMMIT;
