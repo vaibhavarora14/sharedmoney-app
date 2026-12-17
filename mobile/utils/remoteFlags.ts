@@ -13,7 +13,7 @@ import { readFlagOverride } from "./guestMode";
 export const REMOTE_FLAG_KEYS = [
   "guest_mode",
   "guest_cleanup",
-  // People-first redesign (approved 17 Dec 2026). Not used in UI yet.
+  // People-first redesign (approved 17 Dec 2026): People home and the floating nav shell.
   "people_home",
   "split_fast_path",
   "solo_guard",

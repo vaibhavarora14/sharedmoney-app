@@ -112,6 +112,8 @@ interface GroupsListScreenProps {
   homeLoadStartedAtMs: number;
   /** Groups query was in the empty loading state during this visit. */
   homeSawInitialLoading: boolean;
+  /** Extra header control (people_home shell puts the Profile avatar here). */
+  headerAccessory?: React.ReactNode;
 }
 
 function spokenGroupBalance(
@@ -262,6 +264,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   onNotificationsPress,
   homeLoadStartedAtMs,
   homeSawInitialLoading,
+  headerAccessory,
 }) => {
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
   const [quickSettleOpen, setQuickSettleOpen] = useState(false);
@@ -707,6 +710,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             onPress={onNotificationsPress}
           />
         ) : null}
+        {headerAccessory}
       </Appbar.Header>
 
       {listStatus ? (

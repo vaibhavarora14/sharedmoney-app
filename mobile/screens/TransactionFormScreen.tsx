@@ -209,6 +209,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [showRateEditor, setShowRateEditor] = useState(false);
   const [pickedGroupId, setPickedGroupId] = useState<string | undefined>();
   const [showGroupPicker, setShowGroupPicker] = useState(false);
+  const [groupPickError, setGroupPickError] = useState("");
   const [showOneTimeSplit, setShowOneTimeSplit] = useState(false);
   const [oneTimeSplitDraft, setOneTimeSplitDraft] = useState<SplitBillDraft | undefined>();
   const effectiveGroupId = groupId || pickedGroupId;
@@ -841,6 +842,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   const handleSave = async () => {
     if (loading) return;
+    // Global Add expense saves into the picked group; without one there is
+    // nowhere to save it, so ask for a group (or Split once) first.
+    if (isGlobalAddExpense && !pickedGroupId) {
+      setGroupPickError("Choose a group, or split once without one");
+      setShowGroupPicker(true);
+      return;
+    }
     const invalidField = validateForm();
     if (invalidField) {
       reportExpenseSaveValidationFailure({
@@ -868,6 +876,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         split_among_participant_ids: isGroupExpense ? effectiveSplitIds : undefined,
         splits: customSplitsForSave(),
         ...(isGroupExpense ? { analytics: { split_type: splitMode } } : {}),
+        ...(isGlobalAddExpense && pickedGroupId ? { group_id: pickedGroupId } : {}),
       };
       const saved = await onSave(payload);
       const savedId = saved?.id ?? transaction?.id;
@@ -1402,6 +1411,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     <IconButton icon="chevron-down" size={24} accessible={false} importantForAccessibility="no" />
                   </View>
                 </Pressable>
+                {groupPickError && !pickedGroupId ? (
+                  <Text
+                    variant="bodySmall"
+                    accessibilityLiveRegion="polite"
+                    testID="global-expense-group-error"
+                    style={{ color: theme.colors.error, marginLeft: 12 }}
+                  >
+                    {groupPickError}
+                  </Text>
+                ) : null}
                 <Button
                   mode="text"
                   compact
