@@ -2022,6 +2022,22 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   <TouchableOpacity
                     testID={`global-expense-group-${item.id}`}
                     onPress={() => {
+                      if (item.id !== pickedGroupId) {
+                        // People belong to one group: drop the previous group's
+                        // payer and split so the new group's defaults fill in.
+                        setPaidBy("");
+                        setPayerMode("single");
+                        setPaidAmong([]);
+                        setPayerSplitMode("unequal");
+                        setPayerAmounts({});
+                        setPayerShares({});
+                        setSplitAmong([]);
+                        setSplitMode("equal");
+                        setSplitAmounts({});
+                        setSplitShares({});
+                        setPaidByError("");
+                        setSplitAmongError("");
+                      }
                       setPickedGroupId(item.id);
                       didDefaultSplitRef.current = false;
                       setShowGroupPicker(false);

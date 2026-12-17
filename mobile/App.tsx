@@ -425,6 +425,12 @@ function AppContent() {
   const peopleHome = useRemoteFlag("people_home");
   const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
+  // The Split form lives on shell routes; leaving them (deep link, notification) closes it.
+  useEffect(() => {
+    if (globalExpenseOpen && !["groups", "settlements", "profile"].includes(currentRoute)) {
+      setGlobalExpenseOpen(false);
+    }
+  }, [globalExpenseOpen, currentRoute]);
   const globalExpenseResultRef = React.useRef<{
     groupId: string;
     summary: ExpenseSaveSummary | null;
@@ -2541,7 +2547,9 @@ function AppContent() {
             onCreateGroup={handleCreateGroup}
             onOpenGroup={(groupId) => {
               const group = homeGroups.find((item) => item.id === groupId);
+              // A stale list falls back to the Groups tab instead of a dead tap.
               if (group) handleGroupPress(group);
+              else selectPeopleTab("groups");
             }}
           />
         ) : peopleTab === "activity" ? (
