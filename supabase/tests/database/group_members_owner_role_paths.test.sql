@@ -407,6 +407,9 @@ INSERT INTO auth.users (id, email) VALUES
   ('a8000000-0000-4000-8000-00000000000b', 'left-owner-phone-paths@example.com');
 UPDATE public.profiles SET phone = '+919811100001'
 WHERE id = 'a8000000-0000-4000-8000-00000000000b';
+-- Confirmed sign-in number (phone numbers match an account only through it).
+UPDATE auth.users SET phone = '919811100001', phone_confirmed_at = now()
+WHERE id = 'a8000000-0000-4000-8000-00000000000b';
 INSERT INTO public.group_members (group_id, user_id, role, status, left_at) VALUES
   ('b8000000-0000-4000-8000-000000000002', 'a8000000-0000-4000-8000-00000000000b',
    'owner', 'left', now());
