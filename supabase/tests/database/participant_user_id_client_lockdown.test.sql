@@ -218,7 +218,8 @@ SELECT set_config('request.jwt.claims',
 SELECT lives_ok(
   $$SELECT public.connect_group_participant(
       'c6000000-0000-4000-8000-000000000001'::uuid,
-      'a6000000-0000-4000-8000-000000000005'::uuid, 'member')$$,
+      'a6000000-0000-4000-8000-000000000005'::uuid, 'member',
+      'target-676@example.com')$$,
   'an active member can still connect a placeholder'
 );
 RESET ROLE;

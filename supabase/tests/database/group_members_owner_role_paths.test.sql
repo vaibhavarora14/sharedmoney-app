@@ -245,7 +245,8 @@ SELECT set_config('request.jwt.claims',
 SELECT lives_ok(
   $$SELECT public.connect_group_participant(
       'c8000000-0000-4000-8000-000000000001'::uuid,
-      'a8000000-0000-4000-8000-000000000006'::uuid, 'owner')$$,
+      'a8000000-0000-4000-8000-000000000006'::uuid, 'owner',
+      'link-one-paths@example.com')$$,
   'an active member can link a person'
 );
 
@@ -323,7 +324,8 @@ SELECT set_config('request.jwt.claims',
 SELECT lives_ok(
   $$SELECT public.connect_group_participant(
       'c8000000-0000-4000-8000-000000000002'::uuid,
-      'a8000000-0000-4000-8000-000000000007'::uuid, 'owner')$$,
+      'a8000000-0000-4000-8000-000000000007'::uuid, 'owner',
+      'link-two-paths@example.com')$$,
   'an active owner can link a person as owner'
 );
 RESET ROLE;
@@ -370,26 +372,26 @@ SELECT is(
 -- 27
 SELECT is(
   (SELECT pg_get_function_identity_arguments(
-            'public.connect_group_participant(uuid, uuid, text)'::regprocedure)),
-  'p_participant_id uuid, p_user_id uuid, p_role text',
-  'connect_group_participant keeps its signature'
+            'public.connect_group_participant(uuid, uuid, text, text, text)'::regprocedure)),
+  'p_participant_id uuid, p_user_id uuid, p_role text, p_contact_email text, p_contact_phone text',
+  'connect_group_participant has the contact-checked signature'
 );
 
 -- 28
 SELECT ok(
   has_function_privilege('authenticated',
-    'public.connect_group_participant(uuid, uuid, text)', 'EXECUTE')
+    'public.connect_group_participant(uuid, uuid, text, text, text)', 'EXECUTE')
   AND has_function_privilege('service_role',
-    'public.connect_group_participant(uuid, uuid, text)', 'EXECUTE')
+    'public.connect_group_participant(uuid, uuid, text, text, text)', 'EXECUTE')
   AND NOT has_function_privilege('anon',
-    'public.connect_group_participant(uuid, uuid, text)', 'EXECUTE'),
+    'public.connect_group_participant(uuid, uuid, text, text, text)', 'EXECUTE'),
   'connect_group_participant keeps its grants'
 );
 
 -- 29
 SELECT is(
   (SELECT proconfig FROM pg_proc
-   WHERE oid = 'public.connect_group_participant(uuid, uuid, text)'::regprocedure),
+   WHERE oid = 'public.connect_group_participant(uuid, uuid, text, text, text)'::regprocedure),
   ARRAY['search_path=public, pg_temp'],
   'connect_group_participant keeps its pinned search_path'
 );

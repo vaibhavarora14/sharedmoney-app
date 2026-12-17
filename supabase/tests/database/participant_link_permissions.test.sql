@@ -205,7 +205,8 @@ SELECT is(
 SELECT lives_ok(
   $$SELECT public.connect_group_participant(
       'c1000000-0000-4000-8000-000000000001'::uuid,
-      'a1000000-0000-4000-8000-000000000004'::uuid, 'member')$$,
+      'a1000000-0000-4000-8000-000000000004'::uuid, 'member',
+      'target-b2@example.com')$$,
   'an active member can connect a participant (sync_participant_state runs as owner)'
 );
 RESET ROLE;
