@@ -193,15 +193,29 @@ function openOffer(asha, rateBook = BOOK) {
   });
   byTestId(harness.render(), "quick-settle-person-asha").props.onPress();
   const tree = harness.render();
-  return { ...harness, button: byTestId(tree, "quick-settle-these") };
+  return { ...harness, tree, button: byTestId(tree, "quick-settle-these") };
+}
+
+function findTestId(tree, testID) {
+  let found = null;
+  walk(tree, (node) => {
+    if (node.props?.testID === testID) found = node;
+  });
+  return found;
 }
 
 test("Quick settle: two currencies show the single converted amount, not a placeholder", async () => {
   const asha = person([line("goa", "Goa trip", 1000, "INR"), line("nyc", "NYC", 40, "USD")]);
-  const { button, mutations } = openOffer(asha);
+  const { tree, button, mutations } = openOffer(asha);
   const label = text(button);
   assert.equal(label, "Record ₹4,400");
   assert.ok(!label.includes("1,250"), label);
+
+  // The converted figure is explained with the Settle tab's own breakdown text.
+  const breakdown = text(byTestId(tree, "quick-settle-breakdown"));
+  assert.match(breakdown, /^from ₹1,000(\.00)? \+ \$40\.00$/);
+  assert.equal(button.props.accessibilityRole, "button");
+  assert.equal(button.props.accessibilityLabel, `Record ₹4,400, ${breakdown}`);
 
   // Tapping still records one row per line, in its own currency, at the real amount.
   await button.props.onPress();
@@ -215,25 +229,47 @@ test("Quick settle: two currencies show the single converted amount, not a place
   );
 });
 
-test("Quick settle: single currency keeps the summed 'Settle these' label", () => {
+test("Quick settle: single currency says 'Record ₹X' with no breakdown line", async () => {
   const asha = person([line("goa", "Goa trip", 1600, "INR"), line("flat", "Flat 4B", -350, "INR")]);
-  assert.equal(text(openOffer(asha).button), "Settle these ₹1,250");
+  const { tree, button, mutations } = openOffer(asha);
+  assert.equal(text(button), "Record ₹1,250");
+  assert.equal(findTestId(tree, "quick-settle-breakdown"), null);
+  assert.equal(button.props.accessibilityRole, "button");
+  assert.equal(button.props.accessibilityLabel, "Record ₹1,250");
+
+  await button.props.onPress();
+  assert.deepEqual(
+    mutations[0].map((row) => [row.group_id, row.amount, row.currency, row.direction]),
+    [["goa", 1600, "INR", "receive"], ["flat", 350, "INR", "pay"]],
+  );
 });
 
-test("Quick settle: no rate for a currency shows no amount", () => {
+test("Quick settle: no rate for a currency shows no amount and no breakdown", () => {
   const asha = person([line("goa", "Goa trip", 1000, "INR"), line("nyc", "NYC", 40, "USD")]);
-  const label = text(openOffer(asha, { usdRates: { USD: 1 }, overrides: {} }).button);
+  const { tree, button } = openOffer(asha, { usdRates: { USD: 1 }, overrides: {} });
+  const label = text(button);
   assert.equal(label, "Settle these");
   assert.ok(!/\d/.test(label), label);
+  assert.equal(findTestId(tree, "quick-settle-breakdown"), null);
+  assert.equal(button.props.accessibilityRole, "button");
+  assert.equal(button.props.accessibilityLabel, "Settle these");
 });
 
-test("Quick settle: a direct balance is left out of the button amount", () => {
+test("Quick settle: a direct balance is left out of the button amount and breakdown", async () => {
   const asha = person([
     line("goa", "Goa trip", 1000, "INR"),
     line("nyc", "NYC", 40, "USD"),
     line("direct", "Asha", 500, "INR", "direct"),
   ]);
-  assert.equal(text(openOffer(asha).button), "Record ₹4,400");
+  const { tree, button, mutations } = openOffer(asha);
+  assert.equal(text(button), "Record ₹4,400");
+  assert.match(text(byTestId(tree, "quick-settle-breakdown")), /^from ₹1,000(\.00)? \+ \$40\.00$/);
+
+  await button.props.onPress();
+  assert.deepEqual(
+    mutations[0].map((row) => [row.group_id, row.amount, row.currency]),
+    [["goa", 1000, "INR"], ["nyc", 40, "USD"]],
+  );
 });
 
 test("usePeopleSettlements adds rateBook without changing how Settle tab headlines are built", () => {

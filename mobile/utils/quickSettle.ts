@@ -208,22 +208,31 @@ export function groupDebtOffer(person: PersonSettlement): GroupDebtOffer | null 
   return { headline, lines, net, currency, canSum };
 }
 
+export const QUICK_SETTLE_OFFER_FALLBACK = "Settle these";
+
+export type QuickSettleOfferSummary = {
+  /** Button text, e.g. "Record ₹5,400" or "Pay ₹1,250". */
+  label: string;
+  /** Settle tab's "from …" breakdown for 2+ currencies; "" otherwise. */
+  breakdown: string;
+  /** Screen reader label: the amount and, for 2+ currencies, the breakdown. */
+  accessibilityLabel: string;
+};
+
 /**
- * Label for the "settle these" button. One currency keeps the summed amount.
- * Several currencies show the single converted amount the Settle tab shows,
- * from the same headline helper, but only for the lines this tap records
- * (no direct balance), so the button never promises more than it saves.
- * No rate for a currency means no amount rather than a guess.
+ * Button text for Quick settle's offer step, using the Settle tab's own
+ * headline and compact action label ("Record ₹X" when they owe you, "Pay ₹X"
+ * when you owe) for one currency and several. Only the lines this tap records
+ * are counted (no direct balance), so the button never promises more than it
+ * saves. Several currencies also return the Settle tab's breakdown text. No
+ * rate for a currency, or a total of zero, means no amount rather than a guess.
  */
-export function quickSettleOfferLabel(
+export function quickSettleOfferSummary(
   person: PersonSettlement,
   offer: GroupDebtOffer,
   preferredCurrency: string,
   rateBook: RateBook,
-): string {
-  if (offer.canSum && offer.currency) {
-    return `Settle these ${formatShareCurrency(Math.abs(offer.net), offer.currency)}`;
-  }
+): QuickSettleOfferSummary {
   const netsByCurrency: Record<string, number> = {};
   for (const line of offer.lines) {
     const code = line.currency.toUpperCase();
@@ -232,9 +241,28 @@ export function quickSettleOfferLabel(
   const recorded: PersonSettlement = { ...person, lines: offer.lines, netsByCurrency };
   const headline = personSettlementHeadline(recorded, preferredCurrency, rateBook);
   if ((headline.verb === "pay" || headline.verb === "receive") && !headline.leftover) {
-    return personSettleActionLabel(recorded, headline, { compact: true });
+    const label = personSettleActionLabel(recorded, headline, { compact: true });
+    const breakdown = headline.breakdown ? `from ${headline.breakdown}` : "";
+    return {
+      label,
+      breakdown,
+      accessibilityLabel: breakdown ? `${label}, ${breakdown}` : label,
+    };
   }
-  return "Settle these";
+  return {
+    label: QUICK_SETTLE_OFFER_FALLBACK,
+    breakdown: "",
+    accessibilityLabel: QUICK_SETTLE_OFFER_FALLBACK,
+  };
+}
+
+export function quickSettleOfferLabel(
+  person: PersonSettlement,
+  offer: GroupDebtOffer,
+  preferredCurrency: string,
+  rateBook: RateBook,
+): string {
+  return quickSettleOfferSummary(person, offer, preferredCurrency, rateBook).label;
 }
 
 export type DirectBalanceTone = "owed" | "owe" | "even" | "mixed";

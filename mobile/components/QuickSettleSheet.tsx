@@ -39,7 +39,8 @@ import {
   isGuestAccount,
   localIsoDate,
   personListLabel,
-  quickSettleOfferLabel,
+  QUICK_SETTLE_OFFER_FALLBACK,
+  quickSettleOfferSummary,
   quickSettleParties,
   quickSettlePickerPeople,
   quickSettleSharePayload,
@@ -300,6 +301,13 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
   const first = settleFirstName(displayName);
   const amount = parseShareAmountInput(amountText);
   const offer = chosen?.person ? groupDebtOffer(chosen.person) : null;
+  const offerSummary = offer && chosen?.person
+    ? quickSettleOfferSummary(chosen.person, offer, peopleQuery.preferredCurrency, peopleQuery.rateBook)
+    : {
+      label: QUICK_SETTLE_OFFER_FALLBACK,
+      breakdown: "",
+      accessibilityLabel: QUICK_SETTLE_OFFER_FALLBACK,
+    };
 
   useEffect(() => {
     if (!visible) {
@@ -766,17 +774,23 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
                     </View>
                   ))}
                 </View>
+                {offerSummary.breakdown ? (
+                  <Text style={[styles.breakdown, { color: muted }]} testID="quick-settle-breakdown">
+                    {offerSummary.breakdown}
+                  </Text>
+                ) : null}
                 {error ? <Text style={{ color: theme.colors.error, marginBottom: 8 }}>{error}</Text> : null}
                 <Pressable
                   style={[styles.filled, { backgroundColor: theme.colors.primary }]}
                   onPress={() => void settleOffer()}
                   disabled={saving || !!preview}
+                  accessibilityRole="button"
+                  accessibilityLabel={offerSummary.accessibilityLabel}
+                  accessibilityState={{ disabled: saving || !!preview }}
                   testID="quick-settle-these"
                 >
                   <Text style={{ color: theme.colors.onPrimary, fontWeight: "600" }}>
-                    {offer && chosen?.person
-                      ? quickSettleOfferLabel(chosen.person, offer, peopleQuery.preferredCurrency, peopleQuery.rateBook)
-                      : "Settle these"}
+                    {offerSummary.label}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -1043,6 +1057,7 @@ const styles = StyleSheet.create({
   offer: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 16, paddingTop: 14, marginBottom: 18 },
   offerTitle: { fontWeight: "700", fontSize: 16, marginBottom: 6 },
   offerLine: { flexDirection: "row", justifyContent: "space-between", paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth },
+  breakdown: { fontSize: 13, textAlign: "center", marginTop: -8, marginBottom: 10 },
   filled: { height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   authBtn: { flexDirection: "row", gap: 10 },
   outline: { height: 48, borderRadius: 24, borderWidth: 1, alignItems: "center", justifyContent: "center" },

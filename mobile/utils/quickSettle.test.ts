@@ -14,6 +14,7 @@ import {
   isFutureLocalDate,
   isGuestAccount,
   quickSettleOfferLabel,
+  quickSettleOfferSummary,
   quickSettleParties,
   quickSettlePickerPeople,
   quickSettleSharePayload,
@@ -303,17 +304,44 @@ Deno.test("quick settle label: two currencies show the Settle tab's converted am
   );
 });
 
-Deno.test("quick settle label: single currency is unchanged", () => {
+Deno.test("quick settle label: single currency uses the Settle tab verb, same amount, no breakdown", () => {
   const asha = labelPerson([labelLine("goa", 1600, "INR"), labelLine("flat", -350, "INR")]);
-  assertEquals(quickSettleOfferLabel(asha, groupDebtOffer(asha)!, "USD", LABEL_BOOK), "Settle these ₹1,250");
+  const summary = quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "USD", LABEL_BOOK);
+  assertEquals(summary, {
+    label: "Record ₹1,250",
+    breakdown: "",
+    accessibilityLabel: "Record ₹1,250",
+  });
+
+  const owes = labelPerson([labelLine("goa", -1600, "INR"), labelLine("flat", 350, "INR")]);
+  assertEquals(quickSettleOfferLabel(owes, groupDebtOffer(owes)!, "INR", LABEL_BOOK), "Pay ₹1,250");
+  assertEquals(
+    quickSettleOfferLabel(owes, groupDebtOffer(owes)!, "INR", LABEL_BOOK),
+    settleTabLabel(owes, LABEL_BOOK),
+  );
+});
+
+Deno.test("quick settle label: two currencies reuse the Settle tab breakdown text", () => {
+  const asha = labelPerson([
+    labelLine("goa", 1000, "INR"),
+    labelLine("flat", 1000, "INR"),
+    labelLine("nyc", 40, "USD"),
+  ]);
+  const summary = quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "INR", LABEL_BOOK);
+  const settleTab = personSettlementHeadline(asha, "INR", LABEL_BOOK);
+  assertEquals(summary.label, "Record ₹5,400");
+  assertEquals(summary.label, settleTabLabel(asha, LABEL_BOOK));
+  assertEquals(summary.breakdown, `from ${settleTab.breakdown}`);
+  assertEquals(summary.breakdown.includes("1,250"), false);
+  assertEquals(summary.accessibilityLabel, `Record ₹5,400, from ${settleTab.breakdown}`);
 });
 
 Deno.test("quick settle label: no rate means no amount", () => {
   const asha = labelPerson([labelLine("goa", 1000, "INR"), labelLine("nyc", 40, "USD")]);
   const noInr: RateBook = { usdRates: { USD: 1 }, overrides: {} };
-  const label = quickSettleOfferLabel(asha, groupDebtOffer(asha)!, "INR", noInr);
-  assertEquals(label, "Settle these");
-  assertEquals(/\d/.test(label), false);
+  const summary = quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "INR", noInr);
+  assertEquals(summary, { label: "Settle these", breakdown: "", accessibilityLabel: "Settle these" });
+  assertEquals(/\d/.test(summary.label), false);
 });
 
 Deno.test("quick settle label: converted total of zero across currencies shows no amount", () => {
@@ -327,8 +355,13 @@ Deno.test("quick settle label: a direct balance is not in the amount the button 
     labelLine("nyc", 40, "USD"),
     labelLine("direct", 500, "INR", "direct"),
   ]);
-  const label = quickSettleOfferLabel(asha, groupDebtOffer(asha)!, "INR", LABEL_BOOK);
-  assertEquals(label, "Record ₹4,400");
+  const summary = quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "INR", LABEL_BOOK);
+  assertEquals(summary.label, "Record ₹4,400");
+  // The breakdown covers only the recorded lines, not the direct ₹500.
+  assertEquals(
+    summary.breakdown,
+    `from ${personSettlementHeadline(labelPerson([labelLine("goa", 1000, "INR"), labelLine("nyc", 40, "USD")]), "INR", LABEL_BOOK).breakdown}`,
+  );
   // The Settle tab headline includes the direct ₹500; Quick settle does not record it.
   assertEquals(settleTabLabel(asha, LABEL_BOOK), "Record ₹4,900");
 });
