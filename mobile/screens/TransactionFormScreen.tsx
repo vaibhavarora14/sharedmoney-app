@@ -248,6 +248,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [showSoloAddPeople, setShowSoloAddPeople] = useState(false);
   // People added from the picker; each joins this bill once they load as participants.
   const [soloPendingAddIds, setSoloPendingAddIds] = useState<string[]>([]);
+  // iOS can't present a modal while another is closing; open the add sheet on the picker's onDismiss.
+  const soloAddAfterPickerRef = useRef(false);
   const addMember = useAddMember();
 
   // Error states
@@ -1004,9 +1006,26 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     setSoloPendingAddIds((current) => current.filter((id) => !loaded.includes(id)));
   }, [activeParticipants, soloPendingAddIds]);
 
+  // Pending adds belong to one group; drop them if the bill moves to another.
+  useEffect(() => {
+    setSoloPendingAddIds([]);
+  }, [effectiveGroupId]);
+
   const openSoloAddPerson = () => {
+    if (!effectiveGroupId) return;
+    if (showSoloPeoplePicker && Platform.OS === "ios") {
+      soloAddAfterPickerRef.current = true;
+      setShowSoloPeoplePicker(false);
+      return;
+    }
     setShowSoloPeoplePicker(false);
-    if (effectiveGroupId) setShowSoloAddPeople(true);
+    setShowSoloAddPeople(true);
+  };
+
+  const handleSoloPickerDismissed = () => {
+    if (!soloAddAfterPickerRef.current) return;
+    soloAddAfterPickerRef.current = false;
+    setShowSoloAddPeople(true);
   };
 
   // "Add who shared it": pick from the group's other people, or add someone new.
@@ -2198,6 +2217,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         transparent
         animationType="fade"
         onRequestClose={() => setShowSoloPeoplePicker(false)}
+        onDismiss={handleSoloPickerDismissed}
       >
         <TouchableOpacity
           style={styles.modalOverlay}
@@ -2216,7 +2236,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               </Text>
               <Button
                 mode="text"
-                compact
+                style={styles.soloPickerDone}
+                contentStyle={styles.soloPickerDone}
                 onPress={() => setShowSoloPeoplePicker(false)}
                 testID="solo-guard-people-done"
               >
@@ -2506,6 +2527,10 @@ const styles = StyleSheet.create({
   soloPickerTitle: {
     flex: 1,
     minWidth: 0,
+  },
+  soloPickerDone: {
+    minHeight: 48,
+    justifyContent: "center",
   },
   soloPickerName: {
     flex: 1,
