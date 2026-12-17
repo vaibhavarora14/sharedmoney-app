@@ -50,7 +50,10 @@ export type PersonHistoryLine =
     title: string;
     /** "You paid ₹3,600 · 3 ways" */
     detail: string;
-    /** "Asha's share" when you paid, "Your share" when they did. */
+    /**
+     * "Their share" when you paid, "Your share" when they did. Short and the
+     * same width for every name, so the amount keeps its right-hand column.
+     */
     shareLabel: string;
     /** Stored split amount, formatted; null when the bill has no stored split rows. */
     share: string | null;
@@ -320,7 +323,9 @@ export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine
     const share = shareValue !== null && Number.isFinite(shareValue)
       ? formatPeopleAmount(shareValue, currency)
       : null;
-    const shareLabel = youFronted ? `${theirFirst}'s share` : "Your share";
+    const shareLabel = youFronted ? "Their share" : "Your share";
+    // Screen readers get the name, since "their" has no visible referent there.
+    const spokenShareLabel = youFronted ? `${theirFirst}'s share` : "Your share";
     const title = hasText(transaction.description) ? transaction.description.trim() : "Bill";
     const detail = billDetail(transaction, payers, ways, currency, input.you, input.them, theirFirst);
     const date = parseLedgerDate(transaction.date || transaction.created_at);
@@ -336,7 +341,7 @@ export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine
         shareLabel,
         share,
         tone,
-        accessibilityLabel: [title, detail, share ? `${shareLabel} ${share}` : null]
+        accessibilityLabel: [title, detail, share ? `${spokenShareLabel} ${share}` : null]
           .filter(Boolean)
           .join(", "),
       },

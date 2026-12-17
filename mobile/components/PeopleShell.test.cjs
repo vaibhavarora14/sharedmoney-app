@@ -341,7 +341,16 @@ test('People home shows a retry line when balances fail to load', () => {
 test('People home at large text stacks rows and never clamps names or amounts', () => {
   const app = harness({ fontScale: 2, width: 320 });
   const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-  for (const label of nodes(tree).filter(n => n.type === 'Text')) {
+  // Status chips are the one exception: one line by design (Design r2 #3).
+  const isChipLabel = n => /^person-status-.*-label$/.test(String(n.props?.testID));
+  // One-word names with no . _ @ are one line with "…" (Design r2 #6), full name spoken.
+  const isOneWordName = n => /^person-name-/.test(String(n.props?.testID)) && !/[\s._@]/.test(n.props.accessibilityLabel);
+  for (const name of nodes(tree).filter(n => n.type === 'Text' && isOneWordName(n))) {
+    assert.equal(name.props.numberOfLines, 1);
+    assert.equal(name.props.ellipsizeMode, 'tail');
+    assert.equal(text(name), name.props.accessibilityLabel);
+  }
+  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n))) {
     assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
     assert.notEqual(label.props.allowFontScaling, false);
     assert.equal(flatten(label.props.style).height, undefined);
@@ -417,7 +426,7 @@ test('People tab carries the old Settle badge: count, 9+ cap and a spoken count'
   assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People');
 });
 
-test('App feeds the People badge from the People rows on every shell nav; the old bar is untouched', () => {
+test('App feeds the People badge from the People rows (Needs you) on every shell nav; the old bar is untouched', () => {
   const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
   const helper = source.slice(source.indexOf('const renderPeopleShellNav = ('), source.indexOf('const peopleShellExpenseForm'));
   assert.ok(helper.length > 0);
@@ -427,6 +436,42 @@ test('App feeds the People badge from the People rows on every shell nav; the ol
   assert.match(helper, /const peopleBadge = peopleTabBadge;/);
   assert.match(helper, /badges=\{peopleBadge > 0 \? \{ people: peopleBadge \} : undefined\}/);
   assert.match(source, /settlementsCount=\{peopleSettlements\.summary\.personCount\}/);
+});
+
+test('People badge equals the Needs you count on People home, and is hidden at 0', () => {
+  const app = harness();
+  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
+  const { peopleTabBadgeCount } = app.load('utils/peopleHome.ts');
+  const groups = ['goa', 'flat', 'trip'].map(id => ({ id, user_status: 'active' }));
+  const settlements = [
+    { lines: [settlementLine('goa', 'Goa trip', { id: 'asha', name: 'Asha' }, 'INR', 1200)] },
+    { lines: [settlementLine('flat', 'Flat 4B', { id: 'rohan', name: 'Rohan' }, 'INR', -1050)] },
+    { lines: [settlementLine('trip', 'Trip', { id: 'meera', name: 'Meera' }, 'USD', -40)] },
+    { lines: [settlementLine('trip', 'Trip', { id: 'bob', name: 'Bob' }, 'USD', 15)] },
+    { lines: [settlementLine('flat', 'Flat 4B', { id: 'kiran', name: 'Kiran' }, 'INR', 300)] },
+  ];
+  const renderNav = count => app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+    badges: count > 0 ? { people: count } : undefined,
+  });
+
+  const people = peopleBalancesByCurrency(settlements, { groups });
+  const home = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people }).props);
+  const header = text(byTestId(home, 'people-section-needs-you')).match(/Needs you · (\d+)/);
+  assert.ok(header, 'Needs you header shown');
+  const count = peopleTabBadgeCount(people);
+  assert.equal(count, Number(header[1]));
+  assert.equal(count, 2);
+  assert.equal(text(byTestId(renderNav(count), 'nav-tab-people-badge')), header[1], 'badge text matches the header');
+
+  // Only people who owe you: open rows, but nobody Needs you, so no badge.
+  const owedOnly = peopleBalancesByCurrency([settlements[0], settlements[3], settlements[4]], { groups });
+  const calm = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: owedOnly }).props);
+  assert.equal(byTestId(calm, 'people-section-needs-you'), undefined, 'no Needs you section');
+  assert.equal(peopleTabBadgeCount(owedOnly), 0);
+  const nav = renderNav(peopleTabBadgeCount(owedOnly));
+  assert.equal(byTestId(nav, 'nav-tab-people-badge'), undefined, 'no badge at 0');
+  assert.equal(byTestId(nav, 'nav-tab-people').props.accessibilityLabel, 'People');
 });
 
 test('person rows share one card per section with dividers between them', () => {
@@ -510,16 +555,25 @@ test('each People row shows its status chip with an icon and text, read with the
       assert.ok(chip, `${label} chip on the row`);
       assert.equal(text(chip), label);
       assert.equal(nodes(chip).find(n => n.type === 'Icon').props.source, icon, `${label} has an icon, not colour alone`);
-      assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, undefined, 'never cut');
+      assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, 1, 'one line, never wraps');
       const ink = nodes(chip).find(n => n.type === 'Icon').props.color;
       const style = flatten(chip.props.style);
       const behind = style.backgroundColor === 'transparent' ? rowSurface : style.backgroundColor;
       assert.ok(contrastRatio(ink, behind) >= 4.5, `${label} ink in ${dark ? 'dark' : 'light'}`);
       assert.ok(byTestId(tree, `person-row-${key}`).props.accessibilityLabel.startsWith(spoken), `${label} is read with the row`);
     }
-    // Joined is filled; people not on SharedMoney yet are outlined.
-    assert.equal(flatten(byTestId(tree, 'person-status-user:asha').props.style).backgroundColor, colors.surfaceVariant);
-    assert.equal(flatten(byTestId(tree, `person-status-participant:demo:${RAVI_PID}`).props.style).borderColor, colors.outline);
+    // Joined: ~20% primary over the card, no visible border.
+    const { compositeHex } = app.load('utils/colorContrast.ts');
+    const joined = flatten(byTestId(tree, 'person-status-user:asha').props.style);
+    assert.equal(joined.backgroundColor, compositeHex(colors.primary, 0.2, rowSurface));
+    assert.equal(joined.borderColor, joined.backgroundColor, 'no border on Joined');
+    assert.ok(contrastRatio(joined.backgroundColor, rowSurface) > 1.2, `Joined fill visible on the ${dark ? 'dark' : 'light'} card`);
+    // Name only / Invited: outlined, border at least 3:1 against the card.
+    for (const key of [`participant:demo:${RAVI_PID}`, 'email:neha@example.test']) {
+      const outlined = flatten(byTestId(tree, `person-status-${key}`).props.style);
+      assert.equal(outlined.backgroundColor, 'transparent');
+      assert.ok(contrastRatio(outlined.borderColor, rowSurface) >= 3, `${key} border 3:1 in ${dark ? 'dark' : 'light'}`);
+    }
   }
 });
 
@@ -538,6 +592,16 @@ test('at 305 and 320 px the chip sits on its own line and never shortens the nam
     assert.equal(text(chip), 'Name only');
     assert.equal(flatten(chip.props.style).height, undefined, 'grows with text instead of clipping');
     assert.equal(flatten(chip.props.style).maxWidth, '100%');
+    assert.equal(flatten(chip.props.style).flexShrink, 0, 'the chip hugs its label');
+    assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, 1, `${width}px: "Name only" on one line`);
+    // The chip line is a sibling of name + amounts, so it spans the full text column (under the amount too).
+    const line = byTestId(tree, `person-status-line-${key}`);
+    assert.ok(byTestId(line, `person-status-${key}`));
+    const main = nodes(byTestId(tree, `person-row-${key}`)).find(n => n.type === 'View'
+      && React.Children.toArray(n.props.children).some(c => c.props?.testID === `person-status-line-${key}`));
+    assert.ok(main, 'chip line sits under the name/amount row');
+    assert.ok(byTestId(main, `person-amounts-${key}`), 'same parent as the amount column');
+    assert.equal(byTestId(byTestId(main, `person-amounts-${key}`), `person-status-${key}`), undefined);
   }
 });
 
@@ -590,7 +654,7 @@ test('multi-currency balances show a Kept separate column and never add currenci
   assert.equal(text(byTestId(tree, 'person-amount-user:asha-INR')), '₹1,200');
   assert.equal(text(byTestId(tree, 'person-amount-user:asha-USD')), '$40');
   assert.equal(text(byTestId(tree, 'person-groups-user:asha')), 'Goa trip\u00A0+1');
-  assert.equal(peopleTabBadgeCount(people), 2);
+  assert.equal(peopleTabBadgeCount(people), 1, 'badge counts Needs you (Rohan), not every row');
 
   const inrOnly = peopleBalancesByCurrency([settlements[1]], { groups });
   const single = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: inrOnly }).props);

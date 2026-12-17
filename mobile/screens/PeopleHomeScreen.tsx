@@ -39,6 +39,7 @@ import {
   personDirectionLabel,
   personGroupsMoreText,
   personGroupsSummary,
+  personNameLayout,
   personRowAccessibilityLabel,
   type PeopleHomeSummary,
 } from "../utils/peopleHome";
@@ -224,6 +225,19 @@ function PersonRow({
       { dark: theme.dark },
     );
 
+  const nameLayout = personNameLayout(person.displayName);
+  // The chip line spans the whole text column (under the amounts too), so the
+  // one-line chip never has to wrap. At large text it stays under the name.
+  const statusLine = (
+    <View testID={`person-status-line-${person.key}`} style={styles.rowStatus}>
+      <PersonStatusChip
+        testID={`person-status-${person.key}`}
+        status={personStatus(person)}
+        surfaceColor={denseCardSurface(theme).backgroundColor}
+      />
+    </View>
+  );
+
   return (
     <View>
       {first ? null : (
@@ -253,16 +267,19 @@ function PersonRow({
           personKey={person.key}
           size={PERSON_AVATAR_SIZE}
         />
+        <View style={styles.rowMain}>
         <View style={[styles.rowBody, expandedText ? styles.rowBodyStacked : null]}>
-          <View style={styles.rowText}>
+          <View style={[styles.rowText, expandedText ? styles.rowTextStacked : null]}>
             {/* Names are never cut: up to two lines, or all of it at large text. */}
             <Text
               variant="titleMedium"
               testID={`person-name-${person.key}`}
-              numberOfLines={expandedText ? undefined : 2}
+              accessibilityLabel={person.displayName}
+              numberOfLines={nameLayout.singleLine ? 1 : expandedText ? undefined : 2}
+              ellipsizeMode="tail"
               style={[styles.rowName, { color: theme.colors.onSurface }]}
             >
-              {person.displayName}
+              {nameLayout.text}
             </Text>
             {/*
               Only the group name is cut; "+N" stays pinned after it (Design Q1).
@@ -298,9 +315,7 @@ function PersonRow({
                 ) : null}
               </View>
             ) : null}
-            <View style={styles.rowStatus}>
-              <PersonStatusChip testID={`person-status-${person.key}`} status={personStatus(person)} />
-            </View>
+            {expandedText ? statusLine : null}
           </View>
           <View
             testID={`person-amounts-${person.key}`}
@@ -333,6 +348,8 @@ function PersonRow({
               </React.Fragment>
             ))}
           </View>
+        </View>
+        {expandedText ? null : statusLine}
         </View>
         <Icon source="chevron-right" size={22} color={theme.colors.onSurfaceVariant} />
       </Pressable>
@@ -750,8 +767,12 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginLeft: DENSE_CARD_PADDING_H + PERSON_AVATAR_SIZE + DENSE_AVATAR_TITLE_GAP,
   },
-  rowBody: {
+  /** Name, groups and amounts, then the status line across the full width. */
+  rowMain: {
     flex: 1,
+    minWidth: 0,
+  },
+  rowBody: {
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
@@ -781,10 +802,13 @@ const styles = StyleSheet.create({
   groupsMore: {
     flexShrink: 0,
   },
+  /** Large text: the text column takes the full row width (the chip line too). */
+  rowTextStacked: {
+    alignSelf: "stretch",
+  },
   /** Status chip on its own line, so it never squeezes the name or amount. */
   rowStatus: {
     flexDirection: "row",
-    flexWrap: "wrap",
     marginTop: 2,
   },
   rowAmounts: {

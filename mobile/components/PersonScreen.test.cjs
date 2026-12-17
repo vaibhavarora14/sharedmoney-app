@@ -292,7 +292,8 @@ test('history is grouped by day with bills and payments for the selected tab', (
   assert.match(text(tree), /SAT 12 DEC/);
   const bill = byTestId(tree, 'person-history-bill:1');
   assert.equal(bill.props.accessibilityLabel, "Dinner at Thalassa, You paid ₹3,600 · 3 ways, Asha's share ₹1,200");
-  assert.match(text(bill), /Asha's share₹1,200/);
+  assert.match(text(bill), /Their share₹1,200/);
+  assert.doesNotMatch(text(bill), /Asha's share/, 'visible label never carries the name');
   const paid = byTestId(tree, 'person-history-payment:s1');
   assert.match(text(paid), /Asha paid you.*UPI · for Dinner.*Recorded by you.*received₹300/);
   byTestId(tree, 'person-history-more').props.onPress();
@@ -479,7 +480,8 @@ test('320 px and 200% text stack the actions and never clamp text', () => {
       ...props,
       history: { ...props.history, lines: history(app) },
     });
-    for (const label of byType(tree, 'Text')) {
+    // The status chip is the one exception: one line by design (Design r2 #3).
+    for (const label of byType(tree, 'Text').filter(n => n.props.testID !== 'person-status-label')) {
       assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
       assert.notEqual(label.props.allowFontScaling, false);
       assert.equal(flatten(label.props.style).height, undefined);
@@ -583,9 +585,11 @@ test('Person screen status uses the shared chip: icon plus text, readable in lig
     const icon = nodes(chip).find(n => n.type === 'Icon');
     assert.equal(icon.props.source, 'account-check-outline');
     assert.equal(chip.props.accessibilityLabel, 'Joined, On SharedMoney');
-    assert.equal(byTestId(chip, 'person-status-label').props.numberOfLines, undefined, 'never cut');
+    assert.equal(byTestId(chip, 'person-status-label').props.numberOfLines, 1, 'one line, never wraps');
+    const { compositeHex } = app.load('utils/colorContrast.ts');
     const bg = flatten(chip.props.style).backgroundColor;
-    assert.equal(bg, colors.surfaceVariant);
+    assert.equal(bg, compositeHex(colors.primary, 0.2, colors.background), 'Joined: ~20% primary over the screen');
+    assert.equal(flatten(chip.props.style).borderColor, bg, 'no border on Joined');
     assert.ok(contrastRatio(icon.props.color, bg) >= 4.5, `joined ink in ${dark ? 'dark' : 'light'}`);
     assert.ok(contrastRatio(colors.onSurfaceVariant, colors.background) >= 4.5, `outlined ink in ${dark ? 'dark' : 'light'}`);
   }
@@ -622,4 +626,113 @@ test('App.tsx reaches the Person screen only behind people_home', () => {
   }
   const full = source.getFullText();
   assert.match(full, /if \(currentRoute === "person" && peopleHome && personRoute\) \{/);
+});
+
+// --- Design round 2 -------------------------------------------------------
+
+test('"Pay <name>" only when the next screen opens UPI; otherwise "Record payment" with no tick', () => {
+  const app = harness();
+  const payOf = (person, overrides) => byTestId(app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, person, overrides).props), 'person-pay');
+  const iconOf = button => nodes(button).find(n => n.type === 'Icon').props.source;
+
+  // Ravi as the balances function returns him: name only, no UPI ID.
+  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
+  const [ravi] = peopleBalancesByCurrency(raviPeople(app), { groups: [{ id: 'demo', user_status: 'active' }] });
+  assert.equal(ravi.displayName, 'Ravi');
+  const raviPay = payOf(ravi);
+  assert.equal(text(raviPay), 'Record payment');
+  assert.equal(raviPay.props.accessibilityLabel, 'Record a payment to Ravi, ₹500');
+  assert.notEqual(iconOf(raviPay), 'check', 'no tick: the app records, it does not move money');
+  assert.equal(iconOf(raviPay), 'pencil-outline');
+  const raviTree = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ravi).props);
+  assert.doesNotMatch(text(raviTree), /Pay Ravi/);
+  assert.match(text(byTestId(raviTree, 'person-pay-hint')), /no UPI ID to pay/);
+
+  // Rohan (name only), USD, no UPI ID and not-yet-known UPI: all Record payment.
+  for (const [person, overrides] of [
+    [ROHAN, {}],
+    [personWith('user:u-sam', 'Sam', 'u-sam', [['nyc', 'NYC weekend', 'USD', -40]]), { payeeUpiId: 'sam@upi' }],
+    [ASHA, { selectedTabId: 'nyc:INR', payeeUpiId: '' }],
+    [ASHA, { selectedTabId: 'nyc:INR' }],
+  ]) {
+    const pay = payOf(person, overrides);
+    assert.equal(text(pay), 'Record payment', `${person.displayName} ${JSON.stringify(overrides)}`);
+    assert.equal(iconOf(pay), 'pencil-outline');
+  }
+  // Only a real UPI payment keeps "Pay Asha".
+  const upi = payOf(ASHA, { selectedTabId: 'nyc:INR', payeeUpiId: 'asha@upi' });
+  assert.equal(text(upi), 'Pay Asha');
+  assert.equal(upi.props.accessibilityLabel, 'Pay Asha ₹250');
+  assert.equal(iconOf(upi), 'cellphone-arrow-down');
+  // The receive side's Record payment uses the same no-tick icon.
+  const record = byTestId(app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ASHA).props), 'person-record');
+  assert.equal(iconOf(record), 'pencil-outline');
+});
+
+test('history rows say "Their share" / "Your share" and keep the amount right-aligned in one column', () => {
+  const app = harness({ width: 305 });
+  const { personHistoryLines } = app.load('utils/personScreen.ts');
+  const meera = { participantId: 'p-meera', userId: null, name: 'meera.invite' };
+  const lines = personHistoryLines({
+    transactions: [
+      { id: 7, amount: 900, description: 'Groceries', date: '2026-12-14', type: 'expense', group_id: 'goa', currency: 'INR',
+        paid_by_participant_id: 'p-you-goa', splits: [{ participant_id: 'p-you-goa', amount: 450 }, { participant_id: 'p-meera', amount: 450 }] },
+      { id: 8, amount: 600, description: 'Cab', date: '2026-12-13', type: 'expense', group_id: 'goa', currency: 'INR',
+        paid_by_participant_id: 'p-meera', splits: [{ participant_id: 'p-you-goa', amount: 300 }, { participant_id: 'p-meera', amount: 300 }] },
+    ],
+    settlements: [],
+    groupId: 'goa',
+    currency: 'INR',
+    you: { participantId: 'p-you-goa', userId: YOU },
+    them: meera,
+  });
+  const { props } = viewProps(app, ASHA);
+  const tree = app.render('screens/PersonScreen.tsx', 'PersonView', { ...props, history: { ...props.history, lines } });
+  const groceries = byTestId(tree, 'person-history-bill:7');
+  assert.match(text(groceries), /Their share₹450/);
+  assert.doesNotMatch(text(groceries), /meera\.invite's share/);
+  assert.match(groceries.props.accessibilityLabel, /meera\.invite's share ₹450$/, 'screen readers still hear whose share');
+  assert.match(text(byTestId(tree, 'person-history-bill:8')), /Your share₹300/);
+  for (const id of ['person-history-bill:7', 'person-history-bill:8']) {
+    const row = byTestId(tree, id);
+    assert.equal(flatten(row.props.style).flexDirection, 'row');
+    assert.equal(flatten(row.props.style).flexWrap, undefined, 'the amount never drops onto its own line');
+    const [, body, amount] = React.Children.toArray(row.props.children);
+    assert.equal(flatten(body.props.style).minWidth, 0, 'the body wraps, not the row');
+    assert.equal(flatten(amount.props.style).alignItems, 'flex-end');
+    for (const label of byType(amount, 'Text')) assert.equal(flatten(label.props.style).textAlign, 'right');
+  }
+});
+
+test('names without spaces break only after . _ @, else one line with "…"; full name is spoken', () => {
+  const app = harness({ width: 305 });
+  const { personNameLayout } = app.load('utils/peopleHome.ts');
+  assert.deepEqual(personNameLayout('Asha Rao'), { text: 'Asha Rao', singleLine: false });
+  assert.deepEqual(personNameLayout('meera.invite'), { text: 'meera.​invite', singleLine: false });
+  assert.deepEqual(personNameLayout('ravi_k@work'), { text: 'ravi_​k@​work', singleLine: false });
+  assert.deepEqual(personNameLayout('meera.'), { text: 'meera.', singleLine: true }, 'no break after a trailing dot');
+  assert.deepEqual(personNameLayout('Venkataraghavanmeenakshisundaram'), { text: 'Venkataraghavanmeenakshisundaram', singleLine: true });
+
+  for (const [name, lines] of [['meera.invite', undefined], ['Venkataraghavanmeenakshisundaram', 1]]) {
+    const person = personWith('user:u-x', name, 'u-x', [['goa', 'Goa trip', 'INR', 100]]);
+    const screen = byTestId(app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, person).props), 'person-name');
+    assert.equal(screen.props.accessibilityLabel, name);
+    assert.equal(screen.props.numberOfLines, lines, name);
+    assert.equal(text(screen).replace(/​/g, ''), name);
+  }
+});
+
+test('at 305 px Remind, Record payment and the pay button are full width, one per line', () => {
+  for (const width of [305, 320]) {
+    const app = harness({ width });
+    const tree = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ASHA).props);
+    const actions = nodes(byTestId(tree, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10);
+    assert.equal(flatten(actions.props.style).flexDirection, 'column');
+    assert.equal(flatten(actions.props.style).alignItems, 'stretch');
+    for (const id of ['person-remind', 'person-record']) {
+      assert.equal(flatten(byTestId(tree, id).props.style).alignSelf, 'stretch', `${width}px ${id} full width`);
+    }
+    const pay = byTestId(app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ROHAN).props), 'person-pay');
+    assert.equal(flatten(pay.props.style).alignSelf, 'stretch');
+  }
 });

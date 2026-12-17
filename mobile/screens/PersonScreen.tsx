@@ -26,7 +26,7 @@ import { getGroupLinkUrl } from "../utils/inviteLinks";
 import { emailLocalPart } from "../utils/memberDisplayName";
 import { openSettleRemind, settleRemindLabel } from "../utils/openSettleRemind";
 import { peopleBalancesByCurrency, type PersonBalances } from "../utils/peopleBalances";
-import { formatPeopleAmount } from "../utils/peopleHome";
+import { formatPeopleAmount, personNameLayout } from "../utils/peopleHome";
 import {
   membersFromSettlementLine,
   settleBalanceFromLine,
@@ -137,6 +137,9 @@ function TabCard({
   );
 }
 
+/** A pencil, not a tick: recording a payment never moves money. */
+const RECORD_PAYMENT_ICON = "pencil-outline";
+
 /**
  * A pill button whose label wraps instead of truncating (Paper's Button keeps
  * its label to one line). Used for the hero actions and Open group, where
@@ -231,28 +234,31 @@ function HeroCard({
             testID="person-remind"
             accessibilityLabel={`Remind ${first}`}
             onPress={() => onAction("remind")}
-            style={stacked ? null : styles.actionFlex}
+            style={stacked ? styles.actionFull : styles.actionFlex}
           />
           <ActionButton
             mode="contained"
-            icon="check"
+            icon={RECORD_PAYMENT_ICON}
             label="Record payment"
             testID="person-record"
             accessibilityLabel={`Record a payment from ${first}`}
             onPress={() => onAction("record")}
-            style={stacked ? null : styles.actionFlex}
+            style={stacked ? styles.actionFull : styles.actionFlex}
           />
         </View>
       ) : (
         <View style={styles.payBlock}>
+          {/* "Pay" only when the next screen opens a UPI payment; otherwise the
+              user records how they paid (name-only, non-INR, no UPI ID). */}
           <ActionButton
             mode="contained"
-            icon={payOption.upi ? "cellphone-arrow-down" : "check"}
-            label={`Pay ${first}`}
+            icon={payOption.upi ? "cellphone-arrow-down" : RECORD_PAYMENT_ICON}
+            label={payOption.upi ? `Pay ${first}` : "Record payment"}
             testID="person-pay"
-            accessibilityLabel={`Pay ${first} ${amount}`}
+            accessibilityLabel={payOption.upi ? `Pay ${first} ${amount}` : `Record a payment to ${first}, ${amount}`}
             accessibilityHint={payHint || undefined}
             onPress={() => onAction("pay")}
+            style={styles.actionFull}
           />
           <Text testID="person-pay-hint" variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
             {payHint}
@@ -312,14 +318,14 @@ function HistoryRow({ line }: { line: PersonHistoryLine }) {
         {line.kind === "bill" ? (
           line.share ? (
             <>
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{line.shareLabel}</Text>
-              <Text variant="titleSmall" style={[styles.bold, { color }]}>{line.share}</Text>
+              <Text variant="bodySmall" style={[styles.historyAmountText, { color: theme.colors.onSurfaceVariant }]}>{line.shareLabel}</Text>
+              <Text variant="titleSmall" style={[styles.bold, styles.historyAmountText, { color }]}>{line.share}</Text>
             </>
           ) : null
         ) : (
           <>
-            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>{line.amountLabel}</Text>
-            <Text variant="titleSmall" style={[styles.bold, { color }]}>{line.amount}</Text>
+            <Text variant="bodySmall" style={[styles.historyAmountText, { color: theme.colors.onSurfaceVariant }]}>{line.amountLabel}</Text>
+            <Text variant="titleSmall" style={[styles.bold, styles.historyAmountText, { color }]}>{line.amount}</Text>
           </>
         )}
       </View>
@@ -351,6 +357,7 @@ export function PersonView({
   const stacked = fontScale > 1 || width < 360;
   const [settle, setSettle] = useState<{ intent: PersonSettleIntent; tab: PersonBalanceTab } | null>(null);
   const name = person?.displayName || fallbackName;
+  const nameLayout = personNameLayout(name);
   const first = settleFirstName(name);
   const tab = tabs.find((entry) => entry.id === selectedTabId) ?? tabs[0] ?? null;
   const status = person ? personStatus(person) : null;
@@ -503,13 +510,22 @@ export function PersonView({
         <View style={[styles.identity, stacked ? styles.identityStacked : null]}>
           <PersonAvatar name={name} uri={person?.avatarUrl ?? null} personKey={person?.key ?? name} size={56} />
           <View style={styles.identityText}>
-            <Text testID="person-name" variant="headlineSmall" accessibilityRole="header" style={[styles.bold, { color: theme.colors.onSurface }]}>
-              {name}
+            <Text
+              testID="person-name"
+              variant="headlineSmall"
+              accessibilityRole="header"
+              accessibilityLabel={name}
+              numberOfLines={nameLayout.singleLine ? 1 : undefined}
+              ellipsizeMode="tail"
+              style={[styles.bold, styles.personName, { color: theme.colors.onSurface }]}
+            >
+              {nameLayout.text}
             </Text>
             {status ? (
               <PersonStatusChip
                 testID="person-status"
                 status={status}
+                surfaceColor={theme.colors.background}
                 label={`${status.chip} · ${status.detail}`}
                 accessibilityLabel={`${status.chip}, ${status.detail}`}
               />
@@ -669,6 +685,7 @@ const styles = StyleSheet.create({
   identity: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 16 },
   identityStacked: { flexDirection: "column", alignItems: "flex-start" },
   identityText: { flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" },
+  personName: { maxWidth: "100%" },
   chip: { borderRadius: 8, overflow: "hidden", paddingHorizontal: 8, paddingVertical: 3, alignSelf: "flex-start" },
   tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
   tab: { minHeight: 56, minWidth: 120, flexGrow: 1, borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8, gap: 2 },
@@ -676,7 +693,9 @@ const styles = StyleSheet.create({
   heroAmount: { fontWeight: "700", marginTop: 4 },
   // Wraps to one button per row whenever the pair does not fit side by side.
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  actionsStacked: { flexDirection: "column" },
+  // Narrow (< 360 px) or large text: one full-width button per line.
+  actionsStacked: { flexDirection: "column", alignItems: "stretch" },
+  actionFull: { alignSelf: "stretch" },
   action: { borderRadius: 24 },
   // Grow to share the row, never shrink below the label's natural width.
   actionFlex: { flexGrow: 1, flexShrink: 0, flexBasis: "auto" },
@@ -699,10 +718,12 @@ const styles = StyleSheet.create({
   day: { marginTop: 12 },
   dayLabel: { marginBottom: 6, letterSpacing: 0.5 },
   list: { gap: DENSE_CARD_GAP },
-  historyRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "flex-start", gap: 12, borderRadius: 16, padding: 12 },
+  // No wrap: the amount column stays on the right of every row; the body wraps instead.
+  historyRow: { flexDirection: "row", alignItems: "flex-start", gap: 12, borderRadius: 16, padding: 12 },
   historyIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
-  historyBody: { flex: 1, minWidth: 140, gap: 4 },
-  historyAmount: { alignItems: "flex-end", flexShrink: 0 },
+  historyBody: { flex: 1, minWidth: 0, gap: 4 },
+  historyAmount: { alignItems: "flex-end", flexShrink: 0, maxWidth: "50%" },
+  historyAmountText: { textAlign: "right" },
   openGroup: { marginTop: 20, borderRadius: 24 },
   loading: { gap: 12 },
   loadingCard: { height: 160, borderRadius: 24 },

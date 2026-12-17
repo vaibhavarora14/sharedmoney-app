@@ -28,7 +28,7 @@ export function floatingNavListClearance(navHeight: number = FLOATING_NAV_HEIGHT
 /**
  * Badge text, capped like the old bottom bar ("9+"). The badge uses the accent
  * (primary / onPrimary), not error red: red means "you owe" in this app, and
- * this badge counts people with an open balance.
+ * this badge counts the people in People home's "Needs you" section.
  */
 export function floatingNavBadgeText(count: number): string {
   return count > 9 ? "9+" : String(count);

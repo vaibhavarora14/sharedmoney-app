@@ -265,7 +265,7 @@ Deno.test("personHistoryLines shows only bills between the two of you, with stor
   assertEquals([dinner.title, dinner.detail, dinner.shareLabel, dinner.share, dinner.tone], [
     "Dinner",
     "You paid ₹3,600 · 3 ways",
-    "Asha's share",
+    "Their share",
     "₹1,200",
     "receive",
   ]);
