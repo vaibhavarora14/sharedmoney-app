@@ -104,8 +104,11 @@ Deno.serve(async (req: Request) => {
       // Direct ledgers stay out of the groups list and search unless Home asks
       // for them. Group details by id still work, so "View with Kabir" can open one.
       const includeDirect = url.searchParams.get('include_direct') === '1';
+      // One-off bill ledgers are opt-in too: only apps that keep them out of
+      // Groups and pickers ask, so People and Settle up can show their balances.
+      const includeOneoff = url.searchParams.get('include_oneoff') === '1';
       try {
-        const listed = await loadGroupsListFromTables(supabase, user.id, includeDirect);
+        const listed = await loadGroupsListFromTables(supabase, user.id, includeDirect, includeOneoff);
         return createSuccessResponse(listed, 200, 0, req); // No caching - real-time data
       } catch (error) {
         return handleError(error, 'fetching groups', req);
