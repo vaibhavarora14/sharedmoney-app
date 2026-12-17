@@ -187,6 +187,16 @@ export type GroupDebtOffer = {
   canSum: boolean;
 };
 
+/** "2 groups", "1 shared bill", "1 group and 2 shared bills": one-off bills are not groups. */
+export function groupDebtPlaces(lines: Array<Pick<GroupSettlementLine, "groupId" | "kind">>): string {
+  const groups = new Set(lines.filter((line) => line.kind !== "oneoff").map((line) => line.groupId)).size;
+  const bills = new Set(lines.filter((line) => line.kind === "oneoff").map((line) => line.groupId)).size;
+  const parts: string[] = [];
+  if (groups > 0) parts.push(`${groups} ${groups === 1 ? "group" : "groups"}`);
+  if (bills > 0) parts.push(`${bills} shared ${bills === 1 ? "bill" : "bills"}`);
+  return parts.join(" and ");
+}
+
 export function groupDebtOffer(person: PersonSettlement): GroupDebtOffer | null {
   const lines = person.lines.filter((line) => line.kind !== "direct" && line.amount >= MATERIAL);
   if (lines.length === 0) return null;
@@ -194,16 +204,15 @@ export function groupDebtOffer(person: PersonSettlement): GroupDebtOffer | null 
   const canSum = currencies.length === 1;
   const currency = canSum ? currencies[0] : null;
   const net = canSum ? lines.reduce((sum, line) => sum + line.signedAmount, 0) : 0;
-  const groups = new Set(lines.map((line) => line.groupId)).size;
-  const groupWord = groups === 1 ? "group" : "groups";
+  const where = groupDebtPlaces(lines);
   const name = person.displayName;
-  let headline = `${name} has open balances across ${groups} ${groupWord}`;
+  let headline = `${name} has open balances across ${where}`;
   if (canSum && currency && net > MATERIAL) {
-    headline = `${name} owes you ${formatShareCurrency(net, currency)} across ${groups} ${groupWord}`;
+    headline = `${name} owes you ${formatShareCurrency(net, currency)} across ${where}`;
   } else if (canSum && currency && net < -MATERIAL) {
-    headline = `You owe ${name} ${formatShareCurrency(Math.abs(net), currency)} across ${groups} ${groupWord}`;
+    headline = `You owe ${name} ${formatShareCurrency(Math.abs(net), currency)} across ${where}`;
   } else if (canSum && Math.abs(net) < MATERIAL) {
-    headline = `${name} is even across ${groups} ${groupWord}`;
+    headline = `${name} is even across ${where}`;
   }
   return { headline, lines, net, currency, canSum };
 }

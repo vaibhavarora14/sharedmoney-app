@@ -132,6 +132,20 @@ interface TransactionFormScreenProps {
    * the user leaves without saving. A save still ends in onDismiss.
    */
   onSkipFirstRun?: (via: "skip" | "back") => void;
+  /**
+   * Global Add expense only: amount, description and currency carried over
+   * from the one-off bill fast path ("Pick a group instead"). Read once.
+   */
+  initialDraft?: {
+    amount?: string;
+    description?: string;
+    currency?: string;
+    /**
+     * A failed fast-path bill's request id: sent with the new bill so a bill
+     * the server already saved is returned instead of saved twice.
+     */
+    clientRequestId?: string;
+  };
 }
 
 const AMOUNT_INPUT_ACCESSORY_ID = "transaction-amount-accessory";
@@ -170,8 +184,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   groupName,
   onOpenOneTimeSplit,
   onSkipFirstRun,
+  initialDraft,
 }) => {
   const effectiveDefaultCurrency = defaultCurrency || getDefaultCurrency();
+  const initialDraftRef = useRef(initialDraft);
   const queryClient = useQueryClient();
   const theme = useTheme();
   const { session, user } = useAuth();
@@ -370,15 +386,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   // Helper functions
   const resetFormToDefaults = useCallback(() => {
     const today = new Date();
-    setDescription("");
-    setAmount("");
+    const carried = initialDraftRef.current;
+    setDescription(carried?.description ?? "");
+    setAmount(carried?.amount ?? "");
     setDate(today.toISOString().split("T")[0]);
     setSelectedDate(today);
     setType("expense");
     setCategory("");
     setShowCategoryPicker(false);
     setUseCustomCategoryInput(false);
-    setCurrency(effectiveDefaultCurrency);
+    setCurrency(carried?.currency || effectiveDefaultCurrency);
     setPaidBy("");
     setPayerMode("single");
     setPaidAmong([]);
@@ -905,6 +922,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             }
           : {}),
         ...(isGlobalAddExpense && pickedGroupId ? { group_id: pickedGroupId } : {}),
+        ...(!transaction && initialDraftRef.current?.clientRequestId
+          ? { client_request_id: initialDraftRef.current.clientRequestId }
+          : {}),
       };
       const saved = await onSave(payload);
       const savedId = saved?.id ?? transaction?.id;

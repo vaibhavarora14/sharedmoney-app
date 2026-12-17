@@ -11,8 +11,17 @@ import {
 } from "../utils/groupsListCache";
 import { queryKeys } from "./queryKeys";
 
+/**
+ * Asks for direct and one-off ledgers too: People, the Person screen and
+ * Settle up build their balances from them, and every Groups list and group
+ * picker drops them with isHiddenLedger. Sent on every request (not only with
+ * split_fast_path on) so balances from one-off bills stay visible if the flag
+ * is turned back off. Older app versions never send include_oneoff.
+ */
+export const GROUPS_LIST_PATH = "/groups?include_direct=1&include_oneoff=1";
+
 export async function fetchGroups(): Promise<Group[]> {
-  const response = await fetchWithAuth("/groups?include_direct=1");
+  const response = await fetchWithAuth(GROUPS_LIST_PATH);
   if (!response.ok) {
     throw new Error(`Failed to fetch groups: ${response.status}`);
   }

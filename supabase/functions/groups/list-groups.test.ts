@@ -3,6 +3,7 @@ import {
   lastActivityByGroup,
   type HistoryActivityRow,
 } from "../_shared/groupLastActivity.ts";
+import { isHiddenLedger } from "../_shared/groupKind.ts";
 import {
   applyBalanceNudgeMutes,
   flattenListedGroups,
@@ -118,9 +119,14 @@ Deno.test("loadGroupsListFromTables loads memberships then groups, mutes, and ac
   assertEquals(parallel, ["activity", "group_balance_nudge_mutes", "groups"]);
 });
 
-Deno.test("listedGroupKinds always leaves one-off ledgers out", () => {
+Deno.test("listedGroupKinds leaves one-off ledgers out unless asked", () => {
+  // Old requests are unchanged.
   assertEquals(listedGroupKinds(false), ["standard"]);
   assertEquals(listedGroupKinds(true), ["standard", "direct"]);
+  assertEquals(listedGroupKinds(true, false), ["standard", "direct"]);
+  // The opt-in adds one-off ledgers.
+  assertEquals(listedGroupKinds(true, true), ["standard", "direct", "oneoff"]);
+  assertEquals(listedGroupKinds(false, true), ["standard", "oneoff"]);
 });
 
 Deno.test("loadGroupsListFromTables hides one-off ledgers, and direct ones unless asked", async () => {
@@ -178,4 +184,12 @@ Deno.test("loadGroupsListFromTables hides one-off ledgers, and direct ones unles
 
   const withDirect = await loadGroupsListFromTables(client, VIEWER, true);
   assertEquals(withDirect.map((group) => group.id).sort(), [STANDARD, DIRECT].sort());
+
+  // include_oneoff (new apps only) adds one-off ledgers with their kind, so
+  // the app can show their balances and still keep them out of Groups.
+  const withOneoff = await loadGroupsListFromTables(client, VIEWER, true, true);
+  assertEquals(withOneoff.map((group) => group.id).sort(), [STANDARD, DIRECT, ONEOFF].sort());
+  assertEquals(withOneoff.find((group) => group.id === ONEOFF)?.kind, "oneoff");
+  const groupsTab = withOneoff.filter((group) => !isHiddenLedger(group.kind as string));
+  assertEquals(groupsTab.map((group) => group.id), [STANDARD]);
 });

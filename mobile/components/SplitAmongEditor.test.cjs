@@ -119,6 +119,7 @@ function createForm(overrides = {}) {
     receiptDrafts: [], removedReceiptIds: [],
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
     queryClient: {},
+    initialDraftRef: { current: undefined },
     normalizeTransactionReceipts: () => [],
     resolveExpensePayers: (tx) => {
       if (tx.payers?.length) return tx.payers;
@@ -265,6 +266,20 @@ test("people_home Split asks for a group first, then saves into the picked group
   const inGroup = createForm({});
   await inGroup.render().handleSave();
   assert.equal("group_id" in inGroup.saved[0], false, "in-group saves keep today's payload");
+});
+
+test("Pick a group instead: a bill carried from Split sends its client_request_id; other saves do not", async () => {
+  const carried = createForm({
+    isGlobalAddExpense: true, pickedGroupId: "goa",
+    initialDraftRef: { current: { amount: "100", clientRequestId: "11111111-1111-4111-8111-111111111111" } },
+  });
+  await carried.render().handleSave();
+  assert.equal(carried.saved[0].client_request_id, "11111111-1111-4111-8111-111111111111");
+  assert.equal(carried.saved[0].group_id, "goa");
+
+  const plain = createForm({ isGlobalAddExpense: true, pickedGroupId: "goa" });
+  await plain.render().handleSave();
+  assert.equal("client_request_id" in plain.saved[0], false, "no carried bill: today's payload");
 });
 
 test("successful save hands persisted debt feedback to group details and dismisses immediately", async () => {

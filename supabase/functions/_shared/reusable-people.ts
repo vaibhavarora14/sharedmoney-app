@@ -27,6 +27,19 @@ export interface ReusablePerson {
   id: string;
   full_name: string;
   email: string | null;
+  /**
+   * Account of a person who has the app. Only present when the caller asks
+   * for it (`includeUserId`); the default response keeps its original shape.
+   */
+  user_id?: string | null;
+}
+
+/**
+ * `GET /participants?directory=true&with_accounts=1`: the Split fast path asks
+ * for account ids. Anything else keeps the original response.
+ */
+export function directoryWantsAccounts(params: URLSearchParams): boolean {
+  return params.get("with_accounts") === "1";
 }
 
 export function normalizeReusableEmail(
@@ -82,6 +95,8 @@ export function buildReusablePeopleDirectory(
   options: {
     excludeUserId?: string | null;
     excludePeople?: ReusablePersonInput[];
+    /** Add `user_id` (null for name-only people) to every entry. */
+    includeUserId?: boolean;
   } = {},
 ): ReusablePerson[] {
   const excludedKeys = new Set<string>();
@@ -128,11 +143,15 @@ export function buildReusablePeopleDirectory(
   }
 
   return Array.from(new Set(chosenByKey.values()))
-    .map((person) => ({
-      id: person.id,
-      full_name: reusableDisplayName(person),
-      email: normalizeReusableEmail(person.email),
-    }))
+    .map((person): ReusablePerson => {
+      const entry: ReusablePerson = {
+        id: person.id,
+        full_name: reusableDisplayName(person),
+        email: normalizeReusableEmail(person.email),
+      };
+      if (options.includeUserId) entry.user_id = person.user_id || null;
+      return entry;
+    })
     .sort((left, right) => {
       const nameOrder = left.full_name.localeCompare(right.full_name);
       return nameOrder !== 0

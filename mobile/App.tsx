@@ -115,6 +115,20 @@ import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen
 import { PeopleActivityScreen } from "./screens/PeopleActivityScreen";
 import { hasActivePeopleGroups, PeopleHomeScreen } from "./screens/PeopleHomeScreen";
 import { PersonScreen } from "./screens/PersonScreen";
+import {
+  type FastPathPrefill,
+  type FastPathSavedResult,
+  SplitFastPathScreen,
+} from "./screens/SplitFastPathScreen";
+import { FastPathSavedNotice } from "./components/SplitFastPath";
+import { createOrGetDirectGroup } from "./utils/directGroup";
+import { createOneoffGroup, promoteErrorMessage, promoteOneoffGroup } from "./utils/oneoffGroup";
+import {
+  clearAllFastPathDrafts,
+  type FastPathDraft,
+  openFastPathLedger,
+  saveFastPathFallback,
+} from "./utils/splitFastPathDraft";
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
@@ -438,6 +452,13 @@ function AppContent() {
   const [activityKind, setActivityKind] = useState<MyActivityKind>("all");
   const activityScrollOffsetRef = React.useRef(0);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
+  // One-off bill fast path (split_fast_path, only with people_home): Split opens
+  // Who's in → The bill instead of the expense form. Off means the form, untouched.
+  const splitFastPath = useRemoteFlag("split_fast_path");
+  const [globalExpenseMode, setGlobalExpenseMode] = useState<"form" | "fast">("form");
+  // "Pick a group instead": the fast path's bill carried into the expense form.
+  const [fastPathFallback, setFastPathFallback] = useState<FastPathPrefill | null>(null);
+  const [fastPathSaved, setFastPathSaved] = useState<FastPathSavedResult | null>(null);
   // Measured floating nav height; the shell tabs pad their lists by it + 16.
   const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
   // The Split form lives on shell routes; leaving them (deep link, notification) closes it.
@@ -450,6 +471,8 @@ function AppContent() {
     groupId: string;
     summary: ExpenseSaveSummary | null;
   } | null>(null);
+  // "Pick a group instead" found the bill already saved by the fast path.
+  const fastPathAlreadySavedRef = React.useRef<FastPathSavedResult | null>(null);
   // Groups, rates, and the notification inbox wait until Profile has painted.
   const profileHomeReleased = useDeferUntilIdle(
     Platform.OS === "web" && currentRoute === "profile",
@@ -665,6 +688,8 @@ function AppContent() {
     if (!previousUserId) return;
     signedInUserIdRef.current = null;
     void clearSavedGroupMoney(previousUserId, AsyncStorage);
+    // Unsaved Split bills hold other people's names and contacts.
+    void clearAllFastPathDrafts(AsyncStorage).catch(() => {});
   }, [queryClientInstance, session?.user?.id]);
 
   // Ask storage once per sign-in, after the cold-start URL has been saved or
@@ -1736,21 +1761,75 @@ function AppContent() {
   // people_home Split: the existing expense form in its "pick a group" mode.
   const openGlobalExpense = () => {
     globalExpenseResultRef.current = null;
+    fastPathAlreadySavedRef.current = null;
+    setFastPathFallback(null);
+    setFastPathSaved(null);
+    setGlobalExpenseMode(peopleHome && splitFastPath ? "fast" : "form");
     setGlobalExpenseOpen(true);
   };
 
   const handleSaveGlobalTransaction = async (transactionData: any) => {
     if (!transactionData.group_id) return;
-    const saved = await createTx.mutate({
+    const payload = {
       ...transactionData,
       currency: transactionData.currency || getDefaultCurrency(),
-    });
-    globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
+    };
+    if (!fastPathFallback) {
+      const saved = await createTx.mutate(payload);
+      globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
+      return saved;
+    }
+    // A failed fast-path bill: the same client_request_id, so a bill the
+    // server already saved comes back instead of being saved twice.
+    const { saved, alreadySaved } = await saveFastPathFallback(
+      payload,
+      fastPathFallback.clientRequestId,
+      { storage: AsyncStorage, createExpense: (body) => createTx.mutate(body as any) },
+    );
+    if (alreadySaved) {
+      globalExpenseResultRef.current = null;
+      fastPathAlreadySavedRef.current = fastPathFallback.ifAlreadySaved ?? null;
+      void queryClientInstance.invalidateQueries({ queryKey: queryKeys.groups });
+    } else {
+      globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
+    }
     return saved;
+  };
+
+  const openFastPathLedgerForDraft = (draft: FastPathDraft) =>
+    openFastPathLedger(draft.others, {
+      viewerUserId: currentUserId ?? "",
+      openDirect: createOrGetDirectGroup,
+      openOneoff: (people) => createOneoffGroup(supabase, people),
+      fetchParticipants,
+    });
+
+  const handleFastPathSaved = (result: FastPathSavedResult) => {
+    setGlobalExpenseOpen(false);
+    setGlobalExpenseMode("form");
+    setFastPathSaved(result);
+    void queryClientInstance.invalidateQueries({ queryKey: queryKeys.groups });
+  };
+
+  const keepFastPathAsGroup = async (groupId: string, name: string) => {
+    try {
+      await promoteOneoffGroup(supabase, groupId, name);
+    } catch (error) {
+      throw new Error(promoteErrorMessage(error));
+    }
+    void queryClientInstance.invalidateQueries({ queryKey: queryKeys.groups });
   };
 
   const closeGlobalExpense = () => {
     setGlobalExpenseOpen(false);
+    const alreadySaved = fastPathAlreadySavedRef.current;
+    fastPathAlreadySavedRef.current = null;
+    // Only the people_home Split fast path sets this.
+    if (peopleHome && alreadySaved) {
+      handleFastPathSaved(alreadySaved);
+      selectPeopleTab("people");
+      return;
+    }
     const result = globalExpenseResultRef.current;
     globalExpenseResultRef.current = null;
     if (!result) return;
@@ -1792,15 +1871,35 @@ function AppContent() {
 
   const peopleShellExpenseForm = globalExpenseOpen ? (
     <ExpenseFormOverlay backgroundColor={theme.colors.background}>
-      <TransactionFormScreen
-        onSave={handleSaveGlobalTransaction}
-        onExpenseSaved={(summary) => {
-          if (globalExpenseResultRef.current) {
-            globalExpenseResultRef.current.summary = summary;
-          }
-        }}
-        onDismiss={closeGlobalExpense}
-      />
+      {globalExpenseMode === "fast" && currentUserId ? (
+        <SplitFastPathScreen
+          viewerUserId={currentUserId}
+          defaultCurrency={getDefaultCurrency()}
+          storage={AsyncStorage}
+          openLedger={openFastPathLedgerForDraft}
+          createExpense={(payload) => createTx.mutate(payload as any)}
+          onClose={closeGlobalExpense}
+          onSaved={(result) => {
+            handleFastPathSaved(result);
+            selectPeopleTab("people");
+          }}
+          onPickGroup={(prefill) => {
+            setFastPathFallback(prefill);
+            setGlobalExpenseMode("form");
+          }}
+        />
+      ) : (
+        <TransactionFormScreen
+          onSave={handleSaveGlobalTransaction}
+          onExpenseSaved={(summary) => {
+            if (globalExpenseResultRef.current) {
+              globalExpenseResultRef.current.summary = summary;
+            }
+          }}
+          onDismiss={closeGlobalExpense}
+          initialDraft={fastPathFallback ?? undefined}
+        />
+      )}
     </ExpenseFormOverlay>
   ) : null;
 
@@ -2680,6 +2779,16 @@ function AppContent() {
           overlay: true,
         })}
         {peopleShellExpenseForm}
+        {fastPathSaved && peopleTab === "people" ? (
+          <FastPathSavedNotice
+            message={fastPathSaved.message}
+            ledgerKind={fastPathSaved.ledger.kind}
+            autoName={fastPathSaved.autoName}
+            onKeep={(name) => keepFastPathAsGroup(fastPathSaved.ledger.groupId, name)}
+            onDismiss={() => setFastPathSaved(null)}
+            bottomInset={shellListPadding}
+          />
+        ) : null}
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </View>
     );

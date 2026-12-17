@@ -13,6 +13,7 @@ import {
   canRecordSettlementLine,
   settlementCreateFromLine,
   settlementSummary,
+  settlePlacesLabel,
   type GroupSettlementContext,
 } from "./peopleSettlements.ts";
 
@@ -499,4 +500,38 @@ Deno.test("cross-group settle-all only records confirmed active memberships, inc
   const [person] = clubPersonSettlements(contexts, YOU);
   assertEquals(personSettlePlan(person).recordable.map((row) => row.group_id), ["active"]);
   assertEquals(groupBalances.length, 5);
+});
+
+Deno.test("settle wording counts one-off ledgers as shared bills, not groups", () => {
+  const oneoff = (id: string, name: string, balances: Balance[]): GroupSettlementContext => ({
+    ...group(id, name, balances),
+    kind: "oneoff",
+  });
+  const [maya] = clubPersonSettlements([
+    group("trip", "Phuket", [
+      balance(YOU, -500, { participant_id: "p-you-trip" }),
+      balance(MAYA, 500, { participant_id: "p-maya-trip", full_name: "Maya", user_id: "u-maya" }),
+    ]),
+    oneoff("bill", "Maya, Dev", [
+      balance(YOU, -100, { participant_id: "p-you-bill" }),
+      balance(MAYA, 100, { participant_id: "p-maya-bill", full_name: "Maya", user_id: "u-maya" }),
+    ]),
+  ], YOU);
+  const plan = personSettlePlan(maya);
+  assertEquals(plan.groupCount, 2);
+  assertEquals(plan.places, "1 group and 1 shared bill");
+  assertEquals(personSettleNotes(maya), "Settled with Maya across 1 group and 1 shared bill");
+  assertEquals(
+    personSettleActionLabel(maya, personSettlementHeadline(maya, "INR", book)),
+    "Pay ₹600 and close 1 group and 1 shared bill",
+  );
+  assertEquals(settlePlacesLabel([
+    { groupId: "a", kind: "oneoff" },
+    { groupId: "b", kind: "oneoff" },
+  ]), "2 shared bills");
+});
+
+Deno.test("settle wording with no one-off ledger is exactly as before", () => {
+  assertEquals(settlePlacesLabel([{ groupId: "a", kind: "standard" }, { groupId: "b" }]), "2 groups");
+  assertEquals(settlePlacesLabel([{ groupId: "a", kind: "direct" }, { groupId: "a", kind: "direct" }]), "1 groups");
 });

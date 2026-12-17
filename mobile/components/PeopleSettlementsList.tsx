@@ -155,7 +155,7 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
               <View testID="settle-person-sheet" style={styles.confirm}>
                 <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
                   {plan.groupCount > 1
-                    ? `This records a payment in each of ${plan.groupCount} groups. Cash between you is the net.`
+                    ? `This records a payment in each of ${plan.places}. Cash between you is the net.`
                     : "This records the payment in that group."}
                 </Text>
                 {preview ? (

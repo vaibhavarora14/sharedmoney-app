@@ -14,18 +14,32 @@ export class BillSplitNetworkError extends Error {
   }
 }
 
-export function useBillSplitPeople() {
+/**
+ * People you already share a group with. `withAccounts` (Split fast path only)
+ * also returns each person's account id, so a known person who has the app is
+ * added as themselves rather than as a new name.
+ */
+export function useBillSplitPeople(options: { withAccounts?: boolean } = {}) {
   const { user } = useAuth();
+  const withAccounts = options.withAccounts === true;
   return useQuery<ExistingPerson[]>({
-    queryKey: ["bill-split-known-people", user?.id],
+    queryKey: withAccounts
+      ? ["bill-split-known-people", user?.id, "with-accounts"]
+      : ["bill-split-known-people", user?.id],
     enabled: !!user?.id,
     queryFn: async () => {
-      const response = await fetchWithAuth("/participants?directory=true");
+      const response = await fetchWithAuth(billSplitPeoplePath(withAccounts));
       if (!response.ok) throw new Error("Could not load known people.");
       return response.json();
     },
     staleTime: 60_000,
   });
+}
+
+export function billSplitPeoplePath(withAccounts: boolean): string {
+  return withAccounts
+    ? "/participants?directory=true&with_accounts=1"
+    : "/participants?directory=true";
 }
 
 export async function createBillSplit(input: {

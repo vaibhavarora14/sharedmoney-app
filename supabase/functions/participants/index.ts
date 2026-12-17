@@ -24,6 +24,7 @@ import {
 } from "../_shared/connect-identity.ts";
 import {
   buildReusablePeopleDirectory,
+  directoryWantsAccounts,
   isReusableParticipantType,
   REUSABLE_PARTICIPANT_TYPES,
   resolveReuseSourceName,
@@ -185,6 +186,7 @@ async function fetchReusablePeople(
   targetGroupId: string | null,
   userId: string,
   currentUserEmail: string | null,
+  includeUserId = false,
 ): Promise<ReusablePerson[]> {
   const [membershipsResult, ownedGroupsResult] = await Promise.all([
     supabase
@@ -249,6 +251,7 @@ async function fetchReusablePeople(
   return buildReusablePeopleDirectory(candidates, {
     excludeUserId: userId,
     excludePeople: alreadyInTarget,
+    includeUserId,
   });
 }
 
@@ -1266,8 +1269,17 @@ Deno.serve(async (req: Request) => {
 
     // One-time bill creation reuses the same known-people directory without a
     // target group. The source groups remain scoped to the authenticated user.
+    // `with_accounts=1` (sent only by the Split fast path) adds each person's
+    // account id so a known person is added as themselves, not as a new name.
+    // Without it the response is unchanged for existing clients.
     if (url.searchParams.get("directory") === "true") {
-      const people = await fetchReusablePeople(supabase, null, user.id, user.email);
+      const people = await fetchReusablePeople(
+        supabase,
+        null,
+        user.id,
+        user.email,
+        directoryWantsAccounts(url.searchParams),
+      );
       return createSuccessResponse(people, 200, 0, req);
     }
 
