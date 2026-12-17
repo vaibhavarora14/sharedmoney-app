@@ -406,12 +406,12 @@ test('People tab carries the old Settle badge: count, 9+ cap and a spoken count'
   });
   let tree = render({ people: 7 });
   assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '7');
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 people to settle with');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 need settling');
   assert.equal(byTestId(tree, 'nav-tab-groups-badge'), undefined);
   tree = render({ people: 12 });
   assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '9+');
   tree = render({ people: 1 });
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 person to settle with');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 needs settling');
   tree = render(undefined);
   assert.equal(byTestId(tree, 'nav-tab-people-badge'), undefined);
   assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People');
@@ -458,7 +458,7 @@ test('names wrap to two lines; the group line is "first group +N" on one line', 
   assert.equal(name.props.numberOfLines, 2);
   const groups = byTestId(tree, 'person-groups-user:long');
   assert.equal(text(groups), 'Mixed Roomies +2');
-  assert.equal(groups.props.numberOfLines, 1);
+  assert.equal(byTestId(groups, 'person-group-name-user:long').props.numberOfLines, 1);
   assert.equal(text(byTestId(tree, 'person-groups-user:arjun')), 'Goa trip +1');
   assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
   assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Mixed Roomies, Multi Empty Audit, Weekly Dinner Club/, 'screen readers still hear every group');
@@ -796,4 +796,107 @@ test('flag off never opens the expense form without a group', () => {
   let owner = withoutGroup[0];
   while (owner && !(ts.isVariableDeclaration(owner) && owner.name.getText(source) === 'peopleShellExpenseForm')) owner = owner.parent;
   assert.ok(owner, 'that form lives in peopleShellExpenseForm, used only behind the flag');
+});
+
+// --- Design round 2 -------------------------------------------------------
+
+test('group line at 320 px: only the group name is cut, "+N" is pinned after it', () => {
+  const app = harness({ width: 320 });
+  const long = person('user:long', 'Charlie', [['INR', 3000]], [
+    { groupId: 'a', groupName: 'Our very long annual Himalayan trekking expedition group 2026' },
+    { groupId: 'b', groupName: 'Flat 4B' },
+    { groupId: 'c', groupName: 'Office lunch' },
+  ]);
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long, ...PEOPLE] }).props);
+  const line = byTestId(tree, 'person-groups-user:long');
+  assert.equal(line.type, 'View');
+  assert.equal(flatten(line.props.style).flexDirection, 'row', 'name and +N sit side by side');
+  const name = byTestId(line, 'person-group-name-user:long');
+  const more = byTestId(line, 'person-groups-more-user:long');
+  assert.equal(name.props.numberOfLines, 1, 'the group name truncates');
+  assert.equal(flatten(name.props.style).flexShrink, 1, 'the group name gives up width first');
+  assert.equal(flatten(more.props.style).flexShrink, 0, '+N never shrinks, so it is never cut');
+  assert.equal(text(more).trim(), '+2');
+  assert.deepEqual(nodes(line).filter(n => n.type === 'Text').map(n => n.props.testID), ['person-group-name-user:long', 'person-groups-more-user:long'], '+N comes after the name');
+  assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Himalayan trekking expedition group 2026, Flat 4B, Office lunch/);
+  // One group: no +N part.
+  assert.equal(byTestId(tree, 'person-groups-more-user:priya'), undefined);
+  assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
+  // Large text: nothing is clamped; the line wraps instead.
+  const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
+  const bigLine = byTestId(big, 'person-groups-user:long');
+  assert.equal(flatten(bigLine.props.style).flexWrap, 'wrap');
+  assert.equal(byTestId(bigLine, 'person-group-name-user:long').props.numberOfLines, undefined);
+});
+
+test('People badge uses the accent (not error red) with readable ink in light and dark', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'groups', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+    });
+    const badge = byTestId(tree, 'nav-tab-people-badge');
+    const background = flatten(badge.props.style).backgroundColor;
+    const ink = flatten(nodes(badge).find(n => n.type === 'Text').props.style).color;
+    assert.equal(background, colors.primary);
+    assert.equal(ink, colors.onPrimary);
+    assert.notEqual(background, colors.error, 'red means "you owe"');
+    assert.ok(contrastRatio(ink, background) >= 4.5, `${ink} on ${background} (${dark ? 'dark' : 'light'})`);
+    assert.ok(contrastRatio(background, dark ? colors.elevation.level2 : colors.surface) >= 3, 'badge stands out from the pill');
+  }
+});
+
+test('People badge counts 1-9 then 9+, and the tab says how many need settling', () => {
+  const app = harness();
+  const { floatingNavBadgeText, floatingNavTabLabel } = app.load('components/FloatingNavBar.tsx');
+  assert.deepEqual([1, 3, 9, 10, 42].map(floatingNavBadgeText), ['1', '3', '9', '9+', '9+']);
+  for (const [count, badgeText, label] of [[3, '3', 'People, 3 need settling'], [10, '9+', 'People, 10 need settling'], [1, '1', 'People, 1 needs settling']]) {
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, badges: { people: count },
+    });
+    assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), badgeText);
+    assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, label);
+    assert.equal(byTestId(tree, 'nav-tab-people-badge').props.importantForAccessibility, 'no-hide-descendants', 'count is spoken once, in the tab label');
+  }
+  assert.equal(floatingNavTabLabel('People', 0), 'People');
+});
+
+function appBranch(start, end) {
+  const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
+  const from = source.indexOf(start);
+  assert.ok(from > 0, start);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(to > from, end);
+  return source.slice(from, to);
+}
+
+test('pushed screens with a back arrow hide the floating nav and Split; tab roots keep them', () => {
+  const settle = appBranch('if (currentRoute === "settlements" && peopleHome) {', 'if (currentRoute === "settlements") {');
+  assert.match(settle, /<AllSettlementsScreen [^>]*onBack=\{goToGroups\}/, 'Settle up has its back arrow');
+  assert.doesNotMatch(settle, /renderPeopleShellNav|FloatingNavBar|openGlobalExpense|peopleShellExpenseForm/, 'no nav or Split on Settle up');
+
+  const group = appBranch('<GroupDetailsScreen', '{showAddMember && selectedGroup && (');
+  assert.match(group, /onBack=\{/);
+  assert.doesNotMatch(group, /renderPeopleShellNav/, 'no nav or Split inside a group');
+  assert.match(group, /<BottomNavBar\s+currentRoute="group-details"/, 'flag off keeps the old bar in a group');
+
+  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '// Show groups list (with bottom nav)');
+  assert.match(tabs, /\{renderPeopleShellNav\(peopleTab, \{[^}]*overlay: true,\s*\}\)\}/, 'nav is back on the tab root');
+  assert.match(tabs, /onSettleUp=\{goToSettlements\}/, 'Settle up is opened from the tab root');
+
+  const profile = appBranch('if (currentRoute === "profile" && peopleHome) {', 'if (currentRoute === "profile") {');
+  assert.doesNotMatch(profile, /onBack=/, 'Profile has no back arrow, so it keeps the nav as its way back');
+  assert.match(profile, /renderPeopleShellNav\(null\)/);
+});
+
+test('flag on: the guest sees the snackbar or the "Save your data" pill, never both', async () => {
+  const shell = await guestGroupsTree(groupsProps({ peopleShell: true, listBottomPadding: 100 }));
+  assert.ok(byTestId(shell.tree, 'guest-snackbar-shell-slot'), 'snackbar is showing');
+  assert.equal(nodes(shell.tree).filter(n => n.type === 'GuestSaveChip').length, 0, 'no pill while the snackbar shows');
+
+  const off = await guestGroupsTree(groupsProps());
+  assert.ok(nodes(off.tree).find(n => n.type === 'GuestSnackbar'));
+  assert.equal(nodes(off.tree).filter(n => n.type === 'GuestSaveChip').length, 1, 'flag off is unchanged');
 });
