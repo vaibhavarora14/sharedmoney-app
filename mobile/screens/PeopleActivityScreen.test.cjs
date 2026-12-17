@@ -186,10 +186,10 @@ test('rows: date headers, avatar badge, actor title and "Group · time", tap ope
   assert.equal(items[0].props.accessibilityRole, 'header');
   const all = { type: 'View', props: { children: items } };
 
-  assert.equal(text(byTestId(all, 'activity-title-a1')), 'Sam Lee added Bill a1 · ₹300');
+  assert.equal(text(byTestId(all, 'activity-title-a1')), 'Sam Lee added Bill a1\u00a0·\u00a0₹300');
   assert.equal(text(byTestId(all, 'activity-title-a2')), 'Bob paid you ₹25,000');
-  assert.equal(text(byTestId(all, 'activity-title-a3')), 'Sam Lee edited Bill a3 · ₹300');
-  assert.equal(text(byTestId(all, 'activity-title-a4')), 'You deleted Bill a4 · ₹300');
+  assert.equal(text(byTestId(all, 'activity-title-a3')), 'Sam Lee edited Bill a3\u00a0·\u00a0₹300');
+  assert.equal(text(byTestId(all, 'activity-title-a4')), 'You deleted Bill a4\u00a0·\u00a0₹300');
   assert.doesNotMatch(text(all), / - /, 'no " - " joined descriptions');
   assert.equal(text(byTestId(all, 'activity-subtitle-a1')), 'Goa trip · 9:05 AM');
   assert.ok(byTestId(all, 'activity-badge-a1-bill'));
@@ -357,7 +357,7 @@ test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is
   assert.notEqual(subtitle.flexWrap, 'wrap');
 });
 
-test('type badges: bills on a receipt, payments as in/out arrows with success / accent tints', () => {
+test('type badges: bills on a receipt, payments as in/out arrows with success / accent tints, others neutral', () => {
   for (const dark of [false, true]) {
     const app = harness({ dark });
     const c = app.theme.colors;
@@ -373,7 +373,11 @@ test('type badges: bills on a receipt, payments as in/out arrows with success / 
     assert.deepEqual(badge('a1', 'bill'), { fill: c.onSurfaceVariant, icon: 'receipt-text-outline', ink: c.surface });
     assert.deepEqual(badge('a2', 'payment'), { fill: c.tertiary, icon: 'arrow-bottom-left', ink: c.onTertiary });
     assert.deepEqual(badge('p-out', 'payment'), { fill: c.primary, icon: 'arrow-top-right', ink: c.onPrimary });
-    assert.equal(badge('a4', 'delete').fill, c.error);
+    assert.deepEqual(badge('a4', 'delete'), { fill: c.onSurfaceVariant, icon: 'delete-outline', ink: c.surface }, 'deletes stay neutral, never red');
+    const other = activity('p-other', { type: 'settlement_created', payment: { from: { user_id: 'u-diana', name: 'Diana' }, to: { user_id: 'u-charlie', name: 'Charlie' }, amount: 5, currency: 'USD', method: null } });
+    const otherView = list(app, app.render('PeopleActivityView', viewProps({ activities: [...ROWS, other] }).props));
+    const otherNode = byTestId({ type: 'View', props: { children: otherView.items } }, 'activity-badge-p-other-payment');
+    assert.equal(flatten(otherNode.props.style).backgroundColor, c.onSurfaceVariant, 'payments between other people stay neutral');
     assert.notEqual(badge('a1', 'bill').fill, badge('a2', 'payment').fill, 'bills and payments look different');
   }
 });

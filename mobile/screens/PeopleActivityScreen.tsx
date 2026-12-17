@@ -149,13 +149,17 @@ function RefreshFailedBanner({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** Badge fill: payments point the way money went (in = success, out / others = accent). */
+/**
+ * Badge fill: only payments that involve the viewer get colour (paid to you =
+ * tertiary, you paid = primary). Bills, edits, deletes and payments between
+ * other people stay neutral; red is kept for "you owe".
+ */
 function badgeColors(model: MyActivityRowModel, colors: MD3Theme["colors"]) {
-  if (model.badge === "delete") return { fill: colors.error, ink: colors.onError };
-  if (model.badge === "payment") {
-    return model.paymentDirection === "in"
-      ? { fill: colors.tertiary, ink: colors.onTertiary }
-      : { fill: colors.primary, ink: colors.onPrimary };
+  if (model.badge === "payment" && model.paymentDirection === "in") {
+    return { fill: colors.tertiary, ink: colors.onTertiary };
+  }
+  if (model.badge === "payment" && model.paymentDirection === "out") {
+    return { fill: colors.primary, ink: colors.onPrimary };
   }
   return { fill: colors.onSurfaceVariant, ink: colors.surface };
 }

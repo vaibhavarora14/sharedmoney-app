@@ -63,7 +63,7 @@ const bill = (description: string, amount: number, currency: string) =>
 Deno.test("row model: the actor leads the title, the viewer is always You", () => {
   const model = myActivityRowModel(item({ details: bill("Electricity bill", 900, "INR") }), "u1", now);
   assertEquals(model.actorName, "Sam Lee");
-  assertEquals(model.title, "Sam Lee added Electricity bill · ₹900");
+  assertEquals(model.title, "Sam Lee added Electricity bill\u00a0·\u00a0₹900");
   assertEquals(model.subtitle, "Goa trip · 9:05 AM");
   assertEquals(model.place, "Goa trip");
   assertEquals(model.time, "9:05 AM");
@@ -75,20 +75,20 @@ Deno.test("row model: the actor leads the title, the viewer is always You", () =
     "u1",
     now,
   );
-  assertEquals(mine.title, "You added Cab home · ₹300");
+  assertEquals(mine.title, "You added Cab home\u00a0·\u00a0₹300");
   assertEquals(mine.actorName, "You");
   assertEquals(mine.avatarName, "Me Person");
 });
 
 Deno.test("row model: edited and deleted bills use the action verb", () => {
   const edited = myActivityRowModel(item({ type: "transaction_updated", details: bill("Rent", 15000, "INR") }), "u1", now);
-  assertEquals(edited.title, "Sam Lee edited Rent · ₹15,000");
+  assertEquals(edited.title, "Sam Lee edited Rent\u00a0·\u00a0₹15,000");
   const deleted = myActivityRowModel(
     item({ type: "transaction_deleted", changed_by: { id: "u1", email: "me@example.com" }, details: bill("Groceries", 800, "INR") }),
     "u1",
     now,
   );
-  assertEquals(deleted.title, "You deleted Groceries · ₹800");
+  assertEquals(deleted.title, "You deleted Groceries\u00a0·\u00a0₹800");
   // No snapshot: still says who did what, never the old " - " description.
   assertEquals(myActivityRowModel(item(), "u1", now).title, "Sam Lee added a bill");
 });
@@ -99,17 +99,17 @@ Deno.test("row model: names never show an email address", () => {
     "u1",
     now,
   );
-  assertEquals(model.title, "bob.k added Snacks · ₹120");
+  assertEquals(model.title, "bob.k added Snacks\u00a0·\u00a0₹120");
 });
 
 Deno.test("amounts use the shared formatter: no .00 on whole amounts, en-IN grouping, decimals kept", () => {
   const title = (amount: number, currency: string) =>
     myActivityRowModel(item({ details: bill("X", amount, currency) }), "u1", now).title;
-  assertEquals(title(80, "USD"), "Sam Lee added X · $80");
-  assertEquals(title(80.5, "USD"), "Sam Lee added X · $80.50");
-  assertEquals(title(246913.56, "INR"), "Sam Lee added X · ₹2,46,913.56");
-  assertEquals(title(25000, "INR"), "Sam Lee added X · ₹25,000");
-  assertEquals(title(1500, "JPY"), "Sam Lee added X · ¥1,500");
+  assertEquals(title(80, "USD"), "Sam Lee added X\u00a0·\u00a0$80");
+  assertEquals(title(80.5, "USD"), "Sam Lee added X\u00a0·\u00a0$80.50");
+  assertEquals(title(246913.56, "INR"), "Sam Lee added X\u00a0·\u00a0₹2,46,913.56");
+  assertEquals(title(25000, "INR"), "Sam Lee added X\u00a0·\u00a0₹25,000");
+  assertEquals(title(1500, "JPY"), "Sam Lee added X\u00a0·\u00a0¥1,500");
 });
 
 function payment(fromId: string | null, fromName: string, toId: string | null, toName: string, method: string | null = null) {

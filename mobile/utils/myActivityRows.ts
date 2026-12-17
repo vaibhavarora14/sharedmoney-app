@@ -24,6 +24,9 @@ export const MY_ACTIVITY_PAYMENT_ICONS: Record<MyActivityPaymentDirection, strin
   other: "arrow-right",
 };
 
+/** " · " with non-breaking spaces, between a bill title and its amount. */
+export const TITLE_AMOUNT_JOINER = "\u00A0·\u00A0";
+
 const BADGE_WORDS: Record<MyActivityBadge, string> = {
   bill: "Bill",
   payment: "Payment",
@@ -163,7 +166,9 @@ export function myActivityTitle(activity: MyActivityItem, currentUserId: string 
   const name = transaction?.description?.trim();
   const amount = transaction ? amountText(transaction.amount, transaction.currency) : null;
   const what = `${actorName} ${verb} ${name || "a bill"}`;
-  return amount ? `${what} · ${amount}` : what;
+  // Non-breaking spaces keep "home · ₹300" together, so a narrow row never
+  // starts its second line with the dot.
+  return amount ? `${what}${TITLE_AMOUNT_JOINER}${amount}` : what;
 }
 
 export function myActivityRowModel(
@@ -188,7 +193,7 @@ export function myActivityRowModel(
   const subtitle = time ? `${place} · ${time}` : place;
   const when = time ? `${myActivityDateLabel(activity.changed_at, now)} at ${time}` : "";
   const accessibilityLabel = [
-    `${BADGE_WORDS[badge]}: ${title.replace(/ · /g, ", ")}`,
+    `${BADGE_WORDS[badge]}: ${title.replace(/[ \u00A0]·[ \u00A0]/g, ", ")}`,
     method,
     activity.group_kind === "direct" ? "Direct, between the two of you" : `Group ${groupLabel}`,
     when,
