@@ -4,7 +4,9 @@ import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
 import { parsePath } from '../_shared/path-parser.ts';
+import { acceptPhoneInviteAndLinkParticipant, phoneInviteErrorContext } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
+import { createServiceRoleClient } from '../_shared/service-client.ts';
 import { findUserIdByEmail, findUserIdByPhone } from '../_shared/user-lookup.ts';
 import { isValidUUID, validateBodySize } from '../_shared/validation.ts';
 
@@ -155,35 +157,21 @@ Deno.serve(async (req: Request) => {
             }
           } else if (pendingInvitation && identity.kind === 'phone') {
             const acceptedAt = new Date().toISOString();
-            const { error: acceptError } = await supabase
-              .from('group_invitations')
-              .update({
-                status: 'accepted',
-                accepted_at: acceptedAt,
-                accepted_by: targetUserId,
-              })
-              .eq('id', pendingInvitation.id);
+            // Checks the caller first, then accepts the invitation, then links.
+            const linkResult = await acceptPhoneInviteAndLinkParticipant(supabase, createServiceRoleClient(), {
+              invitationId: pendingInvitation.id,
+              groupId: requestData.group_id,
+              phone: identity.value,
+              userId: targetUserId as string,
+              role: 'member',
+              acceptedAt,
+            });
 
-            if (acceptError) {
-              return handleError(acceptError, 'accepting phone invitation for existing user', req);
+            if (!linkResult.ok && linkResult.reason === 'not_active_member') {
+              return createErrorResponse(403, 'You must be an active group member to create invitations', 'PERMISSION_DENIED', undefined, req);
             }
-
-            const { error: participantUpdateError } = await supabase
-              .from('participants')
-              .update({
-                user_id: targetUserId,
-                phone: null,
-                type: 'member',
-                role: 'member',
-                joined_at: acceptedAt,
-                updated_at: acceptedAt,
-              })
-              .eq('group_id', requestData.group_id)
-              .eq('phone', identity.value)
-              .eq('type', 'invited');
-
-            if (participantUpdateError) {
-              return handleError(participantUpdateError, 'connecting phone invite participant', req);
+            if (!linkResult.ok) {
+              return handleError(linkResult.error, phoneInviteErrorContext[linkResult.stage], req);
             }
           } else if (existingMember && existingMember.status === 'left') {
             const { error: reactivateError } = await supabase
