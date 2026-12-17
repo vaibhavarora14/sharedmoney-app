@@ -134,6 +134,32 @@ Deno.test("fallback: picks the profile match whose confirmed number is this numb
   assertEquals(await lookupUserIdByConfirmedPhone(d, "+919822000011"), "account-c");
 });
 
+Deno.test("fallback: a candidate whose account cannot be read is skipped", async () => {
+  const errors: unknown[] = [];
+  const d: ConfirmedPhoneLookupDeps = {
+    rpc: () => Promise.resolve({ data: null, error: missing }),
+    profileIdsByPhone: () => Promise.resolve(["account-gone", "account-c"]),
+    getSignInPhone: (userId) =>
+      userId === "account-gone"
+        ? Promise.reject(new Error("User not found"))
+        : Promise.resolve({ phone: "919822000011", phone_confirmed_at: confirmedAt }),
+    onCandidateError: (error) => {
+      errors.push(error);
+    },
+  };
+  assertEquals(await lookupUserIdByConfirmedPhone(d, "+919822000011"), "account-c");
+  assertEquals(errors.length, 1, "the skipped candidate is reported once");
+});
+
+Deno.test("fallback: returns null when every candidate fails to load", async () => {
+  const d: ConfirmedPhoneLookupDeps = {
+    rpc: () => Promise.resolve({ data: null, error: missing }),
+    profileIdsByPhone: () => Promise.resolve(["account-gone"]),
+    getSignInPhone: () => Promise.reject(new Error("User not found")),
+  };
+  assertEquals(await lookupUserIdByConfirmedPhone(d, "+919822000011"), null);
+});
+
 Deno.test("isConfirmedSignInNumber compares digits and needs a confirmation time", () => {
   assertEquals(
     isConfirmedSignInNumber({ phone: "919822000011", phone_confirmed_at: confirmedAt }, "+919822000011"),

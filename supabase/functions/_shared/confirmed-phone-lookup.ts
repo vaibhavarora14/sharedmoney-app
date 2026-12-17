@@ -35,6 +35,8 @@ export interface ConfirmedPhoneLookupDeps {
   profileIdsByPhone(phone: string, limit: number): Promise<string[]>;
   /** The account's sign-in number fields, or null if there is no account. */
   getSignInPhone(userId: string): Promise<SignInPhone | null>;
+  /** Called when getSignInPhone fails for a fallback candidate. */
+  onCandidateError?(error: unknown): void;
 }
 
 export function phoneDigits(phone: string | null | undefined): string {
@@ -75,9 +77,17 @@ export async function lookupUserIdByConfirmedPhone(
   }
 
   // Fallback while the RPC is not deployed yet.
+  // A candidate whose account cannot be read (for example a deleted
+  // account) is skipped; the other candidates are still checked.
   const candidates = await deps.profileIdsByPhone(trimmed, FALLBACK_PROFILE_LIMIT);
   for (const id of candidates) {
-    const account = await deps.getSignInPhone(id);
+    let account: SignInPhone | null;
+    try {
+      account = await deps.getSignInPhone(id);
+    } catch (error: unknown) {
+      deps.onCandidateError?.(error);
+      continue;
+    }
     if (isConfirmedSignInNumber(account, trimmed)) return id;
   }
   return null;

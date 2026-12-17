@@ -85,6 +85,11 @@ export async function findUserIdByPhone(phone: string): Promise<string | null> {
         }
         return data.user ?? null;
       },
+      onCandidateError: (error) => {
+        log.warn('Skipped a phone lookup candidate', 'user-lookup', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      },
     }, phone);
   } catch (error: unknown) {
     log.error('Failed to look up user by phone', 'user-lookup', {
