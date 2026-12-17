@@ -8,7 +8,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(55);
+SELECT plan(71);
 
 -- ---------------------------------------------------------------------------
 -- Privileges
@@ -54,7 +54,10 @@ SELECT ok(
 -- ---------------------------------------------------------------------------
 -- a3..01 creator (left)    a3..02 owner          a3..03 active member
 -- a3..04 guest (member)    a3..05 outsider
--- a3..11.. a3..18 invitees
+-- a3..11.. a3..18 invitees (profile phone +9198000000NN matches invitation NN)
+-- a3..19 guest account (anonymous) whose profile phone matches invitation 09
+-- a3..20 invitee for invitation 10, used for the block checks
+-- b3..02 another group with its own pending phone invitation d3..12
 
 INSERT INTO auth.users (id, email) VALUES
   ('a3000000-0000-4000-8000-000000000001', 'creator-673@example.com'),
@@ -69,11 +72,43 @@ INSERT INTO auth.users (id, email) VALUES
   ('a3000000-0000-4000-8000-000000000015', 'invitee5-673@example.com'),
   ('a3000000-0000-4000-8000-000000000016', 'invitee6-673@example.com'),
   ('a3000000-0000-4000-8000-000000000017', 'invitee7-673@example.com'),
-  ('a3000000-0000-4000-8000-000000000018', 'invitee8-673@example.com');
+  ('a3000000-0000-4000-8000-000000000018', 'invitee8-673@example.com'),
+  ('a3000000-0000-4000-8000-000000000019', 'guest-invitee-673@example.com'),
+  ('a3000000-0000-4000-8000-000000000020', 'invitee10-673@example.com');
+
+-- Guest accounts are created by GoTrue with a ticket; flip the flag directly.
+UPDATE auth.users SET is_anonymous = true
+WHERE id = 'a3000000-0000-4000-8000-000000000019';
+
+-- Profile phones, stored as the edge functions normalise them (E.164).
+UPDATE public.profiles pr
+SET phone = v.phone
+FROM (VALUES
+  ('a3000000-0000-4000-8000-000000000011'::uuid, '+919800000001'),
+  ('a3000000-0000-4000-8000-000000000012'::uuid, '+919800000002'),
+  ('a3000000-0000-4000-8000-000000000013'::uuid, '+919800000003'),
+  ('a3000000-0000-4000-8000-000000000014'::uuid, '+919800000004'),
+  ('a3000000-0000-4000-8000-000000000015'::uuid, '+919800000005'),
+  ('a3000000-0000-4000-8000-000000000016'::uuid, '+919800000006'),
+  ('a3000000-0000-4000-8000-000000000017'::uuid, '+919800000007'),
+  ('a3000000-0000-4000-8000-000000000018'::uuid, '+919800000008'),
+  ('a3000000-0000-4000-8000-000000000019'::uuid, '+919800000009'),
+  ('a3000000-0000-4000-8000-000000000020'::uuid, '+919800000010')
+) AS v(id, phone)
+WHERE pr.id = v.id;
+
+SELECT is(
+  (SELECT count(*)::int FROM public.profiles
+   WHERE id::text LIKE 'a3000000-0000-4000-8000-0000000000%' AND phone IS NOT NULL),
+  10,
+  'fixtures: every invitee has a profile phone'
+);
 
 INSERT INTO public.groups (id, name, created_by) VALUES
   ('b3000000-0000-4000-8000-000000000001', 'Phone invite RPC',
-   'a3000000-0000-4000-8000-000000000001');
+   'a3000000-0000-4000-8000-000000000001'),
+  ('b3000000-0000-4000-8000-000000000002', 'Phone invite RPC other group',
+   'a3000000-0000-4000-8000-000000000005');
 
 INSERT INTO public.group_members (group_id, user_id, role, status) VALUES
   ('b3000000-0000-4000-8000-000000000001', 'a3000000-0000-4000-8000-000000000001', 'owner', 'active'),
@@ -98,7 +133,10 @@ INSERT INTO public.group_invitations (id, group_id, phone, invited_by, status, t
   ('d3000000-0000-4000-8000-000000000005', 'b3000000-0000-4000-8000-000000000001', '+919800000005', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-5'),
   ('d3000000-0000-4000-8000-000000000006', 'b3000000-0000-4000-8000-000000000001', '+919800000006', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-6'),
   ('d3000000-0000-4000-8000-000000000007', 'b3000000-0000-4000-8000-000000000001', '+919800000007', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-7'),
-  ('d3000000-0000-4000-8000-000000000008', 'b3000000-0000-4000-8000-000000000001', '+919800000008', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-8');
+  ('d3000000-0000-4000-8000-000000000008', 'b3000000-0000-4000-8000-000000000001', '+919800000008', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-8'),
+  ('d3000000-0000-4000-8000-000000000009', 'b3000000-0000-4000-8000-000000000001', '+919800000009', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-9'),
+  ('d3000000-0000-4000-8000-000000000010', 'b3000000-0000-4000-8000-000000000001', '+919800000010', 'a3000000-0000-4000-8000-000000000002', 'pending', 'tok-673-10'),
+  ('d3000000-0000-4000-8000-000000000012', 'b3000000-0000-4000-8000-000000000002', '+919800000001', 'a3000000-0000-4000-8000-000000000005', 'pending', 'tok-673-12');
 
 -- Fingerprint of every row the RPC could touch in this group.
 CREATE FUNCTION pg_temp.group_state() RETURNS TEXT LANGUAGE sql AS $$
@@ -571,6 +609,153 @@ SELECT is(
 );
 
 -- ---------------------------------------------------------------------------
+-- Target checks: the account must own the invited phone, must not be a guest,
+-- and must not be blocked either way. 22023 with the exact message, no rows
+-- changed.
+-- ---------------------------------------------------------------------------
+
+DELETE FROM state_before;
+INSERT INTO state_before SELECT pg_temp.group_state();
+CREATE TEMP TABLE other_group_before AS
+SELECT md5(string_agg(gi::text, '|' ORDER BY gi.id)) AS s
+FROM public.group_invitations gi
+WHERE gi.group_id = 'b3000000-0000-4000-8000-000000000002';
+
+-- An active member passes an account whose profile phone is not the
+-- invitation phone (the outsider has no profile phone).
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a3000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.accept_phone_invite_for_existing_user(
+      'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000009',
+      'a3000000-0000-4000-8000-000000000005', 'member')$$,
+  '22023',
+  'This account cannot accept this phone invitation',
+  'an account without the invitation phone is refused'
+);
+-- An account whose profile phone is a different invited number.
+SELECT throws_ok(
+  $$SELECT public.accept_phone_invite_for_existing_user(
+      'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000009',
+      'a3000000-0000-4000-8000-000000000020', 'member')$$,
+  '22023',
+  'This account cannot accept this phone invitation',
+  'an account with another phone is refused'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(pg_temp.group_state(), (SELECT s FROM state_before),
+  'mismatched account: no rows changed');
+
+-- A guest (anonymous) account is refused even though its profile phone matches.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a3000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.accept_phone_invite_for_existing_user(
+      'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000009',
+      'a3000000-0000-4000-8000-000000000019', 'member')$$,
+  '22023',
+  'This account cannot accept this phone invitation',
+  'a guest account as the target is refused'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(pg_temp.group_state(), (SELECT s FROM state_before),
+  'guest target: no rows changed');
+
+-- The caller blocked the target.
+INSERT INTO public.user_blocks (blocker_id, blocked_user_id) VALUES
+  ('a3000000-0000-4000-8000-000000000003', 'a3000000-0000-4000-8000-000000000020');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a3000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.accept_phone_invite_for_existing_user(
+      'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000010',
+      'a3000000-0000-4000-8000-000000000020', 'member')$$,
+  '22023',
+  'This account cannot accept this phone invitation',
+  'caller blocked the target: refused'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(pg_temp.group_state(), (SELECT s FROM state_before),
+  'caller blocked the target: no rows changed');
+
+-- The target blocked the caller (the caller cannot see this row under RLS).
+DELETE FROM public.user_blocks
+WHERE blocker_id = 'a3000000-0000-4000-8000-000000000003';
+INSERT INTO public.user_blocks (blocker_id, blocked_user_id) VALUES
+  ('a3000000-0000-4000-8000-000000000020', 'a3000000-0000-4000-8000-000000000003');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a3000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.accept_phone_invite_for_existing_user(
+      'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000010',
+      'a3000000-0000-4000-8000-000000000020', 'member')$$,
+  '22023',
+  'This account cannot accept this phone invitation',
+  'target blocked the caller: refused'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(pg_temp.group_state(), (SELECT s FROM state_before),
+  'target blocked the caller: no rows changed');
+
+-- An invitation from another group, passed with this group's id.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a3000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.accept_phone_invite_for_existing_user(
+      'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000012',
+      'a3000000-0000-4000-8000-000000000011', 'member')$$,
+  'P0002',
+  'Pending phone invitation not found for this group',
+  'an invitation from another group is not found'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(pg_temp.group_state(), (SELECT s FROM state_before),
+  'other-group invitation: no rows changed in this group');
+SELECT is(
+  (SELECT md5(string_agg(gi::text, '|' ORDER BY gi.id)) FROM public.group_invitations gi
+   WHERE gi.group_id = 'b3000000-0000-4000-8000-000000000002'),
+  (SELECT s FROM other_group_before),
+  'other-group invitation: the other group''s invitation is unchanged'
+);
+
+-- With the block removed the same call succeeds (the checks do not over-refuse).
+DELETE FROM public.user_blocks
+WHERE blocker_id = 'a3000000-0000-4000-8000-000000000020';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a3000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT is(
+  public.accept_phone_invite_for_existing_user(
+    'b3000000-0000-4000-8000-000000000001', 'd3000000-0000-4000-8000-000000000010',
+    'a3000000-0000-4000-8000-000000000020', 'member') ->> 'user_id',
+  'a3000000-0000-4000-8000-000000000020',
+  'no block: the matching account is added'
+);
+RESET ROLE;
+SELECT set_config('request.jwt.claims', '', true);
+SELECT is(
+  (SELECT status || '/' || accepted_by::text FROM public.group_invitations
+   WHERE id = 'd3000000-0000-4000-8000-000000000010'),
+  'accepted/a3000000-0000-4000-8000-000000000020',
+  'no block: the invitation is accepted'
+);
+SELECT is(
+  (SELECT status FROM public.group_invitations WHERE id = 'd3000000-0000-4000-8000-000000000009'),
+  'pending',
+  'refused target checks left invitation 9 pending'
+);
+
+-- ---------------------------------------------------------------------------
 -- Client writes stay locked down (the RPC is the only path)
 -- ---------------------------------------------------------------------------
 
@@ -599,8 +784,8 @@ SELECT is(
 SELECT is(
   (SELECT count(*)::int FROM public.group_invitations
    WHERE group_id = 'b3000000-0000-4000-8000-000000000001' AND status = 'pending'),
-  2,
-  'only the refused invitations (4 and 8) are still pending'
+  3,
+  'only the refused invitations (4, 8 and 9) are still pending'
 );
 
 SELECT * FROM finish();

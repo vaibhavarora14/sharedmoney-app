@@ -17,6 +17,14 @@
 --     caller to be an active owner (the old path only let owners insert
 --     group_members, so this keeps non-owners from granting ownership).
 --   * locks the pending phone invitation of that group and marks it accepted;
+--   * target check, before any write: p_user_id must have a profile whose
+--     phone equals the invitation phone (the same exact, trimmed E.164 match
+--     the edge functions use to find the account), must not be a guest
+--     (auth.users.is_anonymous), and the caller and target must not have
+--     blocked each other in either direction (same rule as the edge helper
+--     isMutuallyBlocked; no refusal when caller = target). Every one of these
+--     gets the same neutral 22023 message, so a refusal does not reveal a
+--     block or a guest account;
 --   * links the invited placeholder participant (user_id IS NULL guard). A
 --     placeholder already linked to a different account, or an account that
 --     already has its own person in the group, is refused with 23505 before
@@ -50,7 +58,7 @@ DECLARE
   v_invitation RECORD;
   v_placeholder RECORD;
   v_member RECORD;
-  v_now TIMESTAMP := CURRENT_TIMESTAMP;
+  v_now TIMESTAMPTZ := CURRENT_TIMESTAMP;
 BEGIN
   -- 1. Caller check before anything else (no reads of invitation data).
   IF v_caller IS NULL
@@ -96,7 +104,36 @@ BEGIN
       USING ERRCODE = 'P0002';
   END IF;
 
-  -- 3. Validate the link before writing anything.
+  -- 3. The target must be the account the invitation was sent to: a
+  --    non-guest whose profile phone is the invitation phone (exact, trimmed
+  --    match, as findUserIdByPhone does), and not blocked either way.
+  IF NOT EXISTS (
+       SELECT 1
+       FROM public.profiles pr
+       WHERE pr.id = p_user_id
+         AND pr.phone IS NOT NULL
+         AND pr.phone = BTRIM(v_invitation.phone)
+     )
+     OR EXISTS (
+       SELECT 1
+       FROM auth.users u
+       WHERE u.id = p_user_id
+         AND COALESCE(u.is_anonymous, false)
+     )
+     OR (
+       v_caller <> p_user_id
+       AND EXISTS (
+         SELECT 1
+         FROM public.user_blocks ub
+         WHERE (ub.blocker_id = v_caller AND ub.blocked_user_id = p_user_id)
+            OR (ub.blocker_id = p_user_id AND ub.blocked_user_id = v_caller)
+       )
+     ) THEN
+    RAISE EXCEPTION 'This account cannot accept this phone invitation'
+      USING ERRCODE = '22023';
+  END IF;
+
+  -- 4. Validate the link before writing anything.
   SELECT p.id, p.user_id
   INTO v_placeholder
   FROM public.participants p
@@ -122,14 +159,14 @@ BEGIN
       USING ERRCODE = '23505';
   END IF;
 
-  -- 4. Accept the invitation.
+  -- 5. Accept the invitation.
   UPDATE public.group_invitations
   SET status = 'accepted',
       accepted_at = v_now,
       accepted_by = p_user_id
   WHERE id = v_invitation.id;
 
-  -- 5. Link the invited placeholder (no-op if it is gone or already ours).
+  -- 6. Link the invited placeholder (no-op if it is gone or already ours).
   UPDATE public.participants
   SET user_id = p_user_id,
       phone = NULL,
@@ -142,7 +179,7 @@ BEGIN
     AND type = 'invited'
     AND user_id IS NULL;
 
-  -- 6. Membership. An active row is kept as is; a left row is reactivated.
+  -- 7. Membership. An active row is kept as is; a left row is reactivated.
   INSERT INTO public.group_members (group_id, user_id, role, status, left_at)
   VALUES (p_group_id, p_user_id, v_role, 'active', NULL)
   ON CONFLICT (group_id, user_id)
@@ -172,6 +209,6 @@ REVOKE ALL ON FUNCTION public.accept_phone_invite_for_existing_user(UUID, UUID, 
 GRANT EXECUTE ON FUNCTION public.accept_phone_invite_for_existing_user(UUID, UUID, UUID, TEXT) TO authenticated;
 
 COMMENT ON FUNCTION public.accept_phone_invite_for_existing_user(UUID, UUID, UUID, TEXT) IS
-  'Atomically accepts a pending phone invitation for an existing account: marks it accepted, links the invited placeholder participant and ensures an active membership. Caller must be an active, non-guest member (current_user_can_link_group_participants); adding an owner needs an active owner. 42501 when refused, 23505 when the placeholder or account is already linked, P0002 when no pending phone invitation exists.';
+  'Atomically accepts a pending phone invitation for an existing account: marks it accepted, links the invited placeholder participant and ensures an active membership. Caller must be an active, non-guest member (current_user_can_link_group_participants); adding an owner needs an active owner. The target must have a profile whose phone is the invitation phone, must not be a guest, and must not be blocked by or have blocked the caller (22023 otherwise). 42501 when refused, 23505 when the placeholder or account is already linked, P0002 when no pending phone invitation exists.';
 
 COMMIT;
