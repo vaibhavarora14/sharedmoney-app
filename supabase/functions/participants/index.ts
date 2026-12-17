@@ -11,6 +11,7 @@ import { fetchUserProfiles } from "../_shared/user-profiles.ts";
 import {
   findUserIdByEmail,
   findUserIdByPhone,
+  isGuestAccount,
   isMutuallyBlocked,
 } from "../_shared/user-lookup.ts";
 import {
@@ -28,6 +29,12 @@ import {
   resolveReuseSourceName,
   type ReusablePerson,
 } from "../_shared/reusable-people.ts";
+import {
+  addExistingAccountErrorContext,
+  addExistingAccountParticipant,
+  reuseAccountAllowed,
+  canManageGroupParticipants,
+} from "../_shared/participant-permissions.ts";
 import {
   isMissingTargetMembershipError,
   planPersonRemoval,
@@ -53,6 +60,10 @@ import {
  * @route /functions/v1/participants
  * @requires Authentication
  */
+
+/** Same text connect_group_participant raises for a refused account. */
+const ACCOUNT_NOT_CONNECTABLE_MESSAGE =
+  "This account can't be connected to this participant";
 
 interface Participant {
   id: string;
@@ -111,28 +122,8 @@ async function requireCanManageParticipants(
   groupId: string,
   userId: string,
 ): Promise<boolean> {
-  const { data: membership, error: membershipError } = await supabase
-    .from("group_members")
-    .select("id, status")
-    .eq("group_id", groupId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (
-    !membershipError && membership &&
-    ((membership as { status?: string }).status ?? "active") === "active"
-  ) {
-    return true;
-  }
-
-  const { data: group, error: groupError } = await supabase
-    .from("groups")
-    .select("created_by")
-    .eq("id", groupId)
-    .maybeSingle();
-
-  return !groupError && !!group &&
-    (group as { created_by: string }).created_by === userId;
+  // Active membership only. A group creator who left is refused (#677).
+  return await canManageGroupParticipants(supabase, groupId, userId);
 }
 
 async function hasBeenGroupedIn(
@@ -483,39 +474,50 @@ Deno.serve(async (req: Request) => {
               return createSuccessResponse(existingByUser, 200, 0, req);
             }
 
-            const { data: pendingParticipant, error: pendingInsertError } =
-              await supabase
-                .from("participants")
-                .insert({
-                  group_id: groupId,
-                  type: "member",
-                  role: "member",
-                  full_name: fullName,
-                  avatar_url: source.avatar_url || sourceProfile?.avatar_url ||
-                    null,
-                  joined_at: new Date().toISOString(),
-                })
-                .select()
-                .single();
+            // Caller check first (link rule), then the account rule (no
+            // guest account, no block either way; a failed lookup refuses),
+            // both before the placeholder insert.
+            const added = await addExistingAccountParticipant(supabase, {
+              groupId,
+              accountUserId: source.user_id,
+              fullName,
+              avatarUrl: source.avatar_url || sourceProfile?.avatar_url ||
+                null,
+              joinedAt: new Date().toISOString(),
+              accountAllowed: () =>
+                reuseAccountAllowed(
+                  { isGuestAccount, isMutuallyBlocked },
+                  user.id,
+                  source.user_id as string,
+                ),
+            });
 
-            if (pendingInsertError) {
-              return handleError(
-                pendingInsertError,
-                "preparing existing account",
+            if (!added.ok && added.reason === "not_allowed") {
+              return createErrorResponse(
+                403,
+                "You must be an active group member to add an existing account",
+                "PERMISSION_DENIED",
+                undefined,
                 req,
               );
             }
-
-            const { data: canonicalParticipantId, error: connectError } =
-              await supabase.rpc("connect_group_participant", {
-                p_participant_id: (pendingParticipant as Participant).id,
-                p_user_id: source.user_id,
-                p_role: "member",
-              });
-
-            if (connectError) {
-              return handleError(connectError, "adding existing account", req);
+            if (!added.ok && added.reason === "account_refused") {
+              return createErrorResponse(
+                403,
+                ACCOUNT_NOT_CONNECTABLE_MESSAGE,
+                "PERMISSION_DENIED",
+                undefined,
+                req,
+              );
             }
+            if (!added.ok) {
+              return handleError(
+                added.error,
+                addExistingAccountErrorContext[added.stage],
+                req,
+              );
+            }
+            const canonicalParticipantId = added.participantId;
             const connectedParticipant = await fetchParticipantById(
               supabase,
               canonicalParticipantId as string,
@@ -1134,6 +1136,9 @@ Deno.serve(async (req: Request) => {
           const primaryIdentity = candidates[0];
 
           let targetUserId: string | null = null;
+          // The contact that found the account; sent to the RPC so it can
+          // check the account against the same contact.
+          let matchedIdentity: (typeof candidates)[number] | null = null;
           try {
             for (const candidate of candidates) {
               const foundUserId = candidate.kind === "email"
@@ -1148,6 +1153,7 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               targetUserId = foundUserId;
+              matchedIdentity = candidate;
               break;
             }
           } catch (error: unknown) {
@@ -1212,7 +1218,13 @@ Deno.serve(async (req: Request) => {
             await supabase.rpc("connect_group_participant", {
               p_participant_id: participant.id,
               p_user_id: targetUserId,
-              p_role: participant.role || "member",
+              p_role: "member",
+              p_contact_email: matchedIdentity?.kind === "email"
+                ? matchedIdentity.value
+                : null,
+              p_contact_phone: matchedIdentity?.kind === "phone"
+                ? matchedIdentity.value
+                : null,
             });
 
           if (connectError) {

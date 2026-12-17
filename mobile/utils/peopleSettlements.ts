@@ -3,7 +3,6 @@ import { Balance, Group, GroupBalance, GroupMember, Participant } from "../types
 import { formatCurrency, getDefaultCurrency } from "./currency";
 import { formatShareCurrency } from "./settleShareMessage";
 import {
-  formatBreakdown,
   formatUnifiedHeadline,
   simplifyUnifiedDebts,
   unifyTotals,
@@ -14,6 +13,7 @@ import {
 import { simplifyDebts, type DebtEdge } from "./debt";
 import { INVITED_MEMBER_FALLBACK, personDisplayName } from "./memberDisplayName";
 import { groupSettingsFromGroup, resolveRateBook } from "./rateBook";
+import { formatSettleBreakdown } from "./settleBreakdown";
 
 export type GroupSettlementContext = {
   groupId: string;
@@ -328,7 +328,7 @@ export function personSettlementHeadline(
         ...unified,
         leftover: leftover ? unified.leftover : [],
       }),
-    breakdown: formatBreakdown(unified.parts),
+    breakdown: formatSettleBreakdown(unified.parts, unified.amount),
     leftover,
     unified,
   };
