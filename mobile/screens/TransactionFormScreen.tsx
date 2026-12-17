@@ -1212,7 +1212,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           </Text>
         ) : (
           <Appbar.Content
-            title={transaction ? "Edit Expense" : "Add Expense"}
+            title={transaction ? "Edit expense" : "Add expense"}
             titleStyle={{ fontWeight: "600" }}
           />
         )}

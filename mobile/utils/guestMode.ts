@@ -205,7 +205,12 @@ function keepDataBody(counts: string | undefined): string {
   return `Sign in to keep ${counts.trim()} and use them on any device.`;
 }
 
+/**
+ * Counts line for "Keep your data". With no expenses yet it returns "", so the
+ * prompt uses its general wording instead of "0 expenses" (Design P2).
+ */
 export function keepDataCounts(groups: number, expenses: number): string {
+  if (expenses <= 0) return "";
   const groupLabel = groups === 1 ? "1 group" : `${groups} groups`;
   const expenseLabel = expenses === 1 ? "1 expense" : `${expenses} expenses`;
   return `${groupLabel} and ${expenseLabel}`;

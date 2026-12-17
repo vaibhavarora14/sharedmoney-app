@@ -150,7 +150,7 @@ function AddPreview({ shot }: { shot: AddShot }) {
       <View style={styles.column} testID={`multi-payer-shot-${shot}`}>
         <Appbar.Header style={{ backgroundColor: theme.colors.background }} elevated={false}>
           <IconButton icon="arrow-left" iconColor={theme.colors.onSurface} accessibilityLabel="Navigate back" />
-          <Appbar.Content title="Add Expense" titleStyle={{ fontWeight: "600" }} />
+          <Appbar.Content title="Add expense" titleStyle={{ fontWeight: "600" }} />
         </Appbar.Header>
         <ScrollView contentContainerStyle={styles.content}>
           <View style={styles.hero}>
