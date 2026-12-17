@@ -3,7 +3,7 @@ import { Clipboard, Modal, Platform, Pressable, ScrollView, StyleSheet, View, us
 import { ActivityIndicator, Icon, Text, TouchableRipple, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { createParticipantInviteLinkRPC } from "../hooks/useGroupInvitations";
-import { claimLinkCopy, claimLinkRefusal } from "../utils/inviteClaim";
+import { claimLinkCopy, claimLinkRefusal, reusableClaimLink, type CreatedClaimLink } from "../utils/inviteClaim";
 import { getInviteLinkUrl } from "../utils/inviteLinks";
 import { shareInviteLink } from "../utils/inviteShareAction";
 import {
@@ -79,6 +79,7 @@ export function SendClaimLinkSheetView({
   bottomInset,
   onShare,
   onCopy,
+  onNewLink,
   onClose,
 }: {
   visible: boolean;
@@ -89,6 +90,8 @@ export function SendClaimLinkSheetView({
   bottomInset?: number;
   onShare: () => void;
   onCopy: () => void;
+  /** Shown only once a link was made in this sheet: makes and shares a new one. */
+  onNewLink?: () => void;
   onClose: () => void;
 }) {
   const theme = useTheme();
@@ -195,6 +198,17 @@ export function SendClaimLinkSheetView({
                 disabled={busy}
                 onPress={onCopy}
               />
+              {onNewLink ? (
+                <SheetButton
+                  mode="outlined"
+                  icon="refresh"
+                  testID="send-claim-link-new"
+                  label={copy.newLinkLabel}
+                  accessibilityLabel={copy.newLinkAccessibilityLabel}
+                  disabled={busy}
+                  onPress={onNewLink}
+                />
+              ) : null}
               <SheetButton
                 mode="outlined"
                 icon="close"
@@ -229,7 +243,8 @@ export type SendClaimLinkTarget = {
 
 /**
  * Creates the person's link on the first Share or Copy (not on open, since a
- * new link replaces the old one), then reuses it while the sheet is open.
+ * new link replaces the old one), then reuses it, also when the sheet is
+ * opened again for the same person. Only "Share a new link" makes another.
  */
 export function SendClaimLinkSheet({
   target,
@@ -246,14 +261,19 @@ export function SendClaimLinkSheet({
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const link = useRef<{ participantId: string; url: string } | null>(null);
+  const link = useRef<CreatedClaimLink | null>(null);
+  // Re-render when a link is made, so "Share a new link" can show.
+  const [, setLinkMade] = useState(0);
   const copy = claimLinkCopy(target?.personName, target?.groupName);
+  const existing = target ? reusableClaimLink(link.current, target.participantId, Date.now()) : null;
 
-  const ensureLink = async (current: SendClaimLinkTarget): Promise<string> => {
-    if (link.current?.participantId === current.participantId) return link.current.url;
+  const ensureLink = async (current: SendClaimLinkTarget, fresh: boolean): Promise<string> => {
+    const reusable = fresh ? null : reusableClaimLink(link.current, current.participantId, Date.now());
+    if (reusable) return reusable.url;
     const token = await createParticipantInviteLinkRPC(current.participantId);
     const url = getInviteLinkUrl(token);
-    link.current = { participantId: current.participantId, url };
+    link.current = { participantId: current.participantId, url, createdAt: Date.now() };
+    setLinkMade((count) => count + 1);
     captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_LINK_CREATED, {
       group_id: current.groupId,
       invite_type: "named_link",
@@ -262,14 +282,14 @@ export function SendClaimLinkSheet({
     return url;
   };
 
-  const run = async (action: "share" | "copy") => {
+  const run = async (action: "share" | "copy", fresh = false) => {
     if (!target || busy) return;
     setBusy(true);
     setError(null);
     setCopied(false);
     let url: string;
     try {
-      url = await ensureLink(target);
+      url = await ensureLink(target, fresh);
     } catch (err) {
       setError(claimLinkRefusal(err).message);
       setBusy(false);
@@ -305,8 +325,8 @@ export function SendClaimLinkSheet({
     }
   };
 
+  // The link made here stays for this person; reopening shares the same one.
   const close = () => {
-    link.current = null;
     setCopied(false);
     setError(null);
     onDismiss();
@@ -321,6 +341,7 @@ export function SendClaimLinkSheet({
       error={error}
       onShare={() => void run("share")}
       onCopy={() => void run("copy")}
+      onNewLink={existing ? () => void run("share", true) : undefined}
       onClose={close}
     />
   );

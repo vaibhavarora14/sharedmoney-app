@@ -2,7 +2,9 @@ import { assert, assertEquals, assertStrictEquals } from "jsr:@std/assert@1";
 import {
   canSendClaimLink,
   canSendClaimLinkToParticipant,
+  CLAIM_LINK_REUSE_MS,
   claimLinkCopy,
+  claimLinkPersonIsFormer,
   claimLinkRefusal,
   INVITE_LINK_UNUSABLE,
   inviteClaimedMessage,
@@ -10,7 +12,9 @@ import {
   inviteClaimViewModel,
   isInviteClaimScreenNotice,
   participantAccountStatus,
+  reusableClaimLink,
 } from "./inviteClaim.ts";
+import { inviteClaimedQueryKeys, queryKeys } from "../hooks/queryKeys.ts";
 import { inviteFailure } from "./inviteHandoff.ts";
 import { createInviteClaimPrompt } from "./inviteClaimPrompt.ts";
 
@@ -180,4 +184,46 @@ Deno.test("prompt bridge: answers resolve once; yes stays busy until settled", a
   assertEquals(prompt.get(), null);
   stop();
   assertEquals(seen, ["ask", "ask", null, "ask", null, "ask", "notice", null]);
+});
+
+Deno.test("Person screen: a former member (or one not in the group list) never gets the entry point", () => {
+  const participants = [
+    { id: "p-dev", type: "member" },
+    { id: "p-ira", type: "invited" },
+    { id: "p-old", type: "former" },
+  ];
+  assertEquals(claimLinkPersonIsFormer(participants, "p-dev"), false);
+  assertEquals(claimLinkPersonIsFormer(participants, "p-ira"), false);
+  assertEquals(claimLinkPersonIsFormer(participants, "p-old"), true);
+  assertEquals(claimLinkPersonIsFormer(participants, "p-missing"), true);
+  assertEquals(claimLinkPersonIsFormer([], "p-dev"), true, "not loaded yet: hidden");
+  assertEquals(claimLinkPersonIsFormer(null, "p-dev"), true);
+  assertEquals(canSendClaimLink({
+    ...viewer, status: "name_only", hasAccount: false, isFormer: claimLinkPersonIsFormer(participants, "p-old"),
+  }), false);
+});
+
+Deno.test("send-link sheet: a link is reused for the same person while it is still valid", () => {
+  const made = { participantId: "p-dev", url: "https://example.test/join/x", createdAt: 1_000 };
+  assertStrictEquals(reusableClaimLink(made, "p-dev", 1_000), made);
+  assertStrictEquals(reusableClaimLink(made, "p-dev", 1_000 + CLAIM_LINK_REUSE_MS - 1), made);
+  assertEquals(reusableClaimLink(made, "p-dev", 1_000 + CLAIM_LINK_REUSE_MS), null, "too old: make a new one");
+  assertEquals(reusableClaimLink(made, "p-ira", 1_000), null, "another person");
+  assertEquals(reusableClaimLink(null, "p-dev", 1_000), null);
+  assertEquals(reusableClaimLink(made, "p-dev", 999), null, "clock went back");
+  assert(CLAIM_LINK_REUSE_MS < 7 * 24 * 60 * 60 * 1000, "inside the 7-day life of a link");
+  const copy = claimLinkCopy("Dev Mehta", "Goa trip");
+  assertEquals(copy.newLinkLabel, "Share a new link");
+  assert(copy.newLinkAccessibilityLabel.includes("Dev"));
+});
+
+Deno.test("after a claim only that group's lists, members, balances and People home refresh", () => {
+  assertEquals(inviteClaimedQueryKeys("goa").map((key) => JSON.stringify(key)), [
+    queryKeys.groups,
+    queryKeys.group("goa"),
+    queryKeys.participants("goa"),
+    queryKeys.balances("goa"),
+    queryKeys.groupStats("goa"),
+    ["balances", "all"],
+  ].map((key) => JSON.stringify(key)));
 });

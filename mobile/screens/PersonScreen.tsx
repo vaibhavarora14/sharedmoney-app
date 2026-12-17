@@ -15,13 +15,14 @@ import { PersonStatusChip } from "../components/PersonStatusChip";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
+import { useParticipants } from "../hooks/useParticipants";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { useCreateSettlement, useSettlements } from "../hooks/useSettlements";
 import { useTransactions } from "../hooks/useTransactions";
 import { useUserProfiles } from "../hooks/useUserProfiles";
 import { useRemoteFlag } from "../hooks/useRemoteFlag";
 import { isGuestUser } from "../utils/guestMode";
-import { canSendClaimLink, claimLinkCopy } from "../utils/inviteClaim";
+import { canSendClaimLink, claimLinkCopy, claimLinkPersonIsFormer } from "../utils/inviteClaim";
 import { hasActiveSettlementMembership } from "../utils/settlementMembership";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import { getDefaultCurrency } from "../utils/currency";
@@ -627,12 +628,16 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   const inviteClaim = useRemoteFlag("invite_claim");
   const [linkTarget, setLinkTarget] = useState<SendClaimLinkTarget | null>(null);
   const sendLinkParticipantId = tab?.line.other.participant_id ?? "";
+  // Only fetched with invite_claim on: a former member never gets the entry point.
+  const sendLinkGroupId = inviteClaim && tab && sendLinkParticipantId ? tab.groupId : null;
+  const sendLinkParticipants = useParticipants(sendLinkGroupId, { enabled: sendLinkGroupId !== null });
   const sendLinkTarget: SendClaimLinkTarget | null = tab && person && sendLinkParticipantId && canSendClaimLink({
     enabled: inviteClaim,
     viewerIsGuest: isGuestUser(user),
     viewerIsActiveMember: (groups ?? []).some((group) => group.id === tab.groupId && hasActiveSettlementMembership(group)),
     status: personAccountStatus(person),
     hasAccount: accountUserId(tab.line.other) !== null,
+    isFormer: claimLinkPersonIsFormer(sendLinkParticipants.data, sendLinkParticipantId),
     groupKind: tab.kind ?? null,
   })
     ? {

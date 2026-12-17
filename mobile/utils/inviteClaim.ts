@@ -72,6 +72,18 @@ export function canSendClaimLinkToParticipant(
   });
 }
 
+/**
+ * Person screen: whether the person is a former member of the group (or not
+ * in its loaded participant list yet). Either way, no "Send <name> a link".
+ */
+export function claimLinkPersonIsFormer(
+  participants: ReadonlyArray<{ id: string; type: string }> | null | undefined,
+  participantId: string,
+): boolean {
+  const participant = (participants ?? []).find((entry) => entry.id === participantId);
+  return !participant || participant.type === "former";
+}
+
 function firstName(name: string | null | undefined): string | null {
   const trimmed = (name ?? "").trim();
   if (!trimmed) return null;
@@ -91,6 +103,8 @@ export function claimLinkCopy(personName: string | null | undefined, groupName: 
     privacyNote: `Nothing in ${group} shows until ${first} confirms it's them.`,
     validity: "The link works once and lasts 7 days. A new link replaces the old one.",
     shareLabel: "Share link",
+    newLinkLabel: "Share a new link",
+    newLinkAccessibilityLabel: `Share a new link with ${first}. The earlier link stops working.`,
     shareAccessibilityLabel: `Share a link with ${first}`,
     copyLabel: "Copy link",
     copyAccessibilityLabel: `Copy the link for ${first}`,
@@ -98,6 +112,26 @@ export function claimLinkCopy(personName: string | null | undefined, groupName: 
     closeLabel: "Done",
     closeAccessibilityLabel: "Close",
   };
+}
+
+/** A named link lasts 7 days; the sheet stops reusing one a little before that. */
+export const CLAIM_LINK_REUSE_MS = 7 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
+
+export type CreatedClaimLink = { participantId: string; url: string; createdAt: number };
+
+/**
+ * The link the send-a-link sheet already made for this person, if it can
+ * still be shared again. Reopening the sheet reuses it; only "Share a new
+ * link" makes another one (which replaces it).
+ */
+export function reusableClaimLink(
+  link: CreatedClaimLink | null | undefined,
+  participantId: string,
+  now: number,
+): CreatedClaimLink | null {
+  if (!link || link.participantId !== participantId) return null;
+  const age = now - link.createdAt;
+  return age >= 0 && age < CLAIM_LINK_REUSE_MS ? link : null;
 }
 
 /** Refusals from create_participant_invite_link, as fixed copy. */
@@ -187,7 +221,7 @@ export function inviteClaimViewModel(preview: Pick<
 /**
  * What the app does with a refusal while the flag is on:
  * - `link_unusable`: the one generic screen (invalid, used, cancelled and
- *   expired look identical, so a link can't be used to probe);
+ *   expired all look the same on purpose);
  * - `not_claimable`: fixed copy, same screen;
  * - `open_group`: already a member, open the group;
  * - `already_in_group`: has a place in the group already (fixed copy);

@@ -23,3 +23,19 @@ export const queryKeys = {
   notification: (userId: string | null, notificationId: string) =>
     ["notifications", "detail", userId, notificationId] as const,
 };
+
+/**
+ * What changes after an invite claims a name: the group list, that group's
+ * details and members, its participants and balances, and the all-groups
+ * balances People home reads.
+ */
+export function inviteClaimedQueryKeys(groupId: string): ReadonlyArray<readonly unknown[]> {
+  return [
+    queryKeys.groups,
+    queryKeys.group(groupId),
+    queryKeys.participants(groupId),
+    queryKeys.balances(groupId),
+    queryKeys.groupStats(groupId),
+    ["balances", "all"],
+  ];
+}

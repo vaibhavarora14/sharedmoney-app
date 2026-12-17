@@ -5,7 +5,9 @@ import {
   fetchRemoteFlag,
   REMOTE_FLAG_ENV,
   REMOTE_FLAG_KEYS,
+  REMOTE_FLAG_WAIT_MS,
   remoteFlagOverride,
+  remoteFlagState,
   resolveRemoteFlag,
   type RemoteFlagDeps,
   type RemoteFlagKey,
@@ -154,4 +156,18 @@ Deno.test("guest flags unchanged: same keys, env names, default off, and same re
   assertEquals(await fetchRemoteFlag("guest_mode", deps), true);
   assertEquals(await fetchRemoteFlag("guest_cleanup", deps), false);
   assertEquals(await fetchRemoteFlag("guest_mode", depsReturning(flagsOn("guest_mode"), { env: {} }).deps), false);
+});
+
+Deno.test("flag state: unknown until the remote answers, the wait runs out, or an override is set", () => {
+  const unknown = remoteFlagState({ envOverride: null, remoteEnabled: null, waitedOut: false });
+  assertEquals(unknown, { enabled: false, resolved: false });
+  assertEquals(remoteFlagState({ envOverride: null, remoteEnabled: true, waitedOut: false }), { enabled: true, resolved: true });
+  assertEquals(remoteFlagState({ envOverride: null, remoteEnabled: false, waitedOut: false }), { enabled: false, resolved: true });
+  // No answer in time: known, and off (today's behaviour).
+  assertEquals(remoteFlagState({ envOverride: null, remoteEnabled: null, waitedOut: true }), { enabled: false, resolved: true });
+  // Env override: known at once, no waiting.
+  assertEquals(remoteFlagState({ envOverride: true, remoteEnabled: null, waitedOut: false }), { enabled: true, resolved: true });
+  assertEquals(remoteFlagState({ envOverride: false, remoteEnabled: true, waitedOut: false }), { enabled: false, resolved: true });
+  // A few seconds at most.
+  assertEquals(REMOTE_FLAG_WAIT_MS > 0 && REMOTE_FLAG_WAIT_MS <= 5000, true);
 });

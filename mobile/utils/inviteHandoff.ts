@@ -70,6 +70,11 @@ type Consumer = {
    * otherwise the invite is redeemed exactly as before.
    */
   claimEnabled?: boolean;
+  /**
+   * True while the invite_claim setting is still loading. A saved invite then
+   * stays saved and untouched; call consume again once it has loaded.
+   */
+  claimSettingPending?: boolean;
   getClaimPreview?(token: string): Promise<InviteClaimPreview | null>;
   askClaim?(preview: InviteClaimPreview): Promise<InviteClaimAnswer>;
   claim?(token: string): Promise<InviteClaimResult>;
@@ -162,6 +167,8 @@ export function createInviteHandoff(storage: Storage) {
             input.requestSignIn();
             return;
           }
+          // Wait for the feature setting before opening a join link.
+          if (input.claimSettingPending === true) return;
           try {
             const outcome = await resolveInvite(input, token);
             if (!outcome || !input.isCurrent()) return;

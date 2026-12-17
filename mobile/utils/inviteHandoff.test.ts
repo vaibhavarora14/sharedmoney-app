@@ -367,3 +367,56 @@ Deno.test("claim: sign-out while asking keeps the invite and does not claim", as
   assertEquals(input.opened, []);
   assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN);
 });
+
+// --- invite_claim setting still loading -----------------------------------
+
+Deno.test("setting pending: a saved invite is not redeemed or claimed until the setting loads", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  const calls: string[] = [];
+  const pending = consumer({
+    claimSettingPending: true,
+    redeem: async () => { calls.push("redeem"); return { status: "joined" as const, group_id: "group-1" }; },
+  });
+  await handoff.consume(pending);
+  assertEquals(calls, [], "never redeemed while the setting is unknown");
+  assertEquals(pending.opened, []);
+  assertEquals(pending.failures, []);
+  assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN, "the invite stays saved");
+
+  // Loaded and on: the "Is that you?" step runs first, then the claim.
+  const on = claimConsumer("yes", { claimSettingPending: false });
+  await handoff.consume(on);
+  assertEquals(on.calls, ["preview", "ask", "claim"]);
+  assertEquals(on.opened, ["group-1"]);
+  assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
+});
+
+Deno.test("setting pending, then loaded off (or waited out): redeems exactly as today", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  await handoff.consume(consumer({ claimSettingPending: true }));
+  assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN);
+  const off = consumer({ claimSettingPending: false });
+  await handoff.consume(off);
+  assertEquals(off.joined, ["joined"]);
+  assertEquals(off.opened, ["group-1"]);
+  assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
+});
+
+Deno.test("setting pending: guests still get the sign-in prompt and the invite stays saved", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  let prompted = false;
+  await handoff.consume(consumer({ isGuest: true, claimSettingPending: true, requestSignIn: () => { prompted = true; } }));
+  assertEquals(prompted, true);
+  assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN);
+});
+
+Deno.test("setting pending with no saved invite: nothing to wait for", async () => {
+  const { handoff } = setup();
+  const input = consumer({ claimSettingPending: true });
+  await handoff.consume(input);
+  assertEquals(input.opened, []);
+  assertEquals(input.failures, []);
+});

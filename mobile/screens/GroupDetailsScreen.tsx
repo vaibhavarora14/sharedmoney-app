@@ -1903,6 +1903,21 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const canManageMembers = isActiveMember;
   const canManageInvites = isActiveMember && group.kind !== "direct";
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
+  // invite_claim: one stable object, so the members list rows aren't rebuilt every render.
+  const memberSendLink = useMemo(() => (inviteClaim
+    ? {
+      viewerIsGuest: guest,
+      viewerIsActiveMember: canManageMembers,
+      groupKind: group.kind ?? null,
+      groupName: group.name,
+      onSend: (participant: Participant) => setClaimLinkTarget({
+        participantId: participant.id,
+        personName: personDisplayName(participant, "them"),
+        groupId: group.id,
+        groupName: group.name,
+      }),
+    }
+    : undefined), [inviteClaim, guest, canManageMembers, group.kind, group.name, group.id]);
   // Empty-copy / FAB still use account members; settle chrome counts participants
   // (people without accounts + pending invites) so Sheeba-style groups show balances.
   const activeMemberCount = countActiveMembers(group.members);
@@ -2824,20 +2839,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               onConnect={handleConnectParticipant}
               onEditContact={handleEditContactParticipant}
               onBlock={openParticipantBlock}
-              sendLink={inviteClaim
-                ? {
-                  viewerIsGuest: guest,
-                  viewerIsActiveMember: canManageMembers,
-                  groupKind: group.kind ?? null,
-                  groupName: group.name,
-                  onSend: (participant) => setClaimLinkTarget({
-                    participantId: participant.id,
-                    personName: personDisplayName(participant, "them"),
-                    groupId: group.id,
-                    groupName: group.name,
-                  }),
-                }
-                : undefined}
+              sendLink={memberSendLink}
             />
             {participants.length > 0 &&
               invitations.length > 0 && <View style={{ height: 16 }} />}

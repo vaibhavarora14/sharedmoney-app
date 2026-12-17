@@ -41,7 +41,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     }),
     Menu: Object.assign(function Menu(props) { return React.createElement('Menu', props); }, { Item: 'Menu.Item' }),
   });
-  const calls = { rpc: [], share: [], clipboard: [], analytics: [] };
+  const calls = { rpc: [], share: [], clipboard: [], analytics: [], participants: [] };
   const overrides = {
     '../hooks/useGroups': { useGroups: () => ({ data: [] }) },
     '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people: [], isLoading: false, refetch: async () => {} }) },
@@ -49,6 +49,12 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     '../hooks/useTransactions': { useTransactions: () => ({}) },
     '../hooks/useUserProfiles': { useUserProfiles: () => ({}) },
     '../hooks/useRemoteFlag': { useRemoteFlag: () => false },
+    '../hooks/useParticipants': {
+      useParticipants: (groupId, options) => {
+        calls.participants.push([groupId, options?.enabled]);
+        return { data: options?.enabled ? [{ id: DEV_PID, type: 'member' }] : [] };
+      },
+    },
     '../hooks/useGroupInvitations': {
       createParticipantInviteLinkRPC: async id => { calls.rpc.push(id); return 'a'.repeat(64); },
     },
@@ -324,6 +330,7 @@ test('send-link sheet: a refusal shows fixed copy and no link is shared', async 
   } });
   const props = { target: TARGET, userId: 'u-mira', source: 'members_list', onDismiss() {} };
   let tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  assert.equal(byTestId(tree, 'send-claim-link-new'), undefined, 'no "new link" before any link exists');
   byTestId(tree, 'send-claim-link-share').props.onPress();
   await tick();
   tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
@@ -375,10 +382,11 @@ function devPeople(app, extras = {}) {
   }], YOU);
 }
 
-function personScreen({ flag = true, user = { id: YOU }, extras = {}, groupStatus = 'active' } = {}) {
+function personScreen({ flag = true, user = { id: YOU }, extras = {}, groupStatus = 'active', participants = null } = {}) {
   let people = [];
   const app = harness({
     hooks: {
+      ...(participants ? { '../hooks/useParticipants': { useParticipants: (_groupId, options) => ({ data: options?.enabled ? participants : [] }) } } : {}),
       '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' && flag },
       '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: groupStatus }] }) },
       '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
@@ -418,6 +426,17 @@ test('Person screen: no entry point with the flag off, for guests, joined people
   assert.equal(byTestId(personScreen({ user: { id: YOU, is_anonymous: true } }).tree, 'person-send-link'), undefined);
   assert.equal(byTestId(personScreen({ extras: { user_id: 'u-dev' } }).tree, 'person-send-link'), undefined, 'joined');
   assert.equal(byTestId(personScreen({ groupStatus: 'left' }).tree, 'person-send-link'), undefined);
+  // Flag off: the participant list is never fetched for this.
+  assert.deepEqual(off.app.calls.participants, [[null, false]]);
+});
+
+test('Person screen: never "Send <name> a link" for a former member', () => {
+  const former = personScreen({ participants: [{ id: DEV_PID, type: 'former' }] });
+  assert.equal(byTestId(former.tree, 'person-send-link'), undefined, 'former member');
+  const missing = personScreen({ participants: [{ id: 'someone-else', type: 'member' }] });
+  assert.equal(byTestId(missing.tree, 'person-send-link'), undefined, 'not in the group list');
+  const current = personScreen({ participants: [{ id: DEV_PID, type: 'member' }] });
+  assert.ok(byTestId(current.tree, 'person-send-link'), 'current member still sees it');
 });
 
 // --- Entry point: members list --------------------------------------------
@@ -488,7 +507,7 @@ function guardedByInviteClaim(node, source) {
 test('App.tsx: the claim step and every claim-only screen sit behind invite_claim', () => {
   const source = appSource();
   const full = source.getFullText();
-  assert.match(full, /const inviteClaim = useRemoteFlag\("invite_claim"\);/);
+  assert.match(full, /const inviteClaimSetting = useRemoteFlagState\("invite_claim"\);\s*const inviteClaim = inviteClaimSetting\.enabled;/);
   const uses = [];
   (function visit(node) {
     if (ts.isPropertyAssignment(node) && ['claimEnabled', 'getClaimPreview', 'askClaim', 'claim', 'onClaimed'].includes(node.name.getText(source))) uses.push(node);
@@ -508,4 +527,162 @@ test('App.tsx: the claim step and every claim-only screen sit behind invite_clai
   assert.match(full, /<InviteClaimHost \/>/);
   // Today's failure banner is still the default path.
   assert.match(full, /\} else \{\s*setBanner\(\{ type: "error", message: failure\.message \}\);/);
+});
+
+// --- Review follow-ups -----------------------------------------------------
+
+test('send-link sheet: reopening for the same person reuses the link; only "Share a new link" makes another', async () => {
+  const app = harness();
+  const props = { target: TARGET, userId: 'u-mira', source: 'person_screen', onDismiss() {} };
+  let tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  byTestId(tree, 'send-claim-link-share').props.onPress();
+  await tick();
+  assert.deepEqual(app.calls.rpc, ['p-dev']);
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  const newLink = byTestId(tree, 'send-claim-link-new');
+  assert.ok(newLink, '"Share a new link" shows once a link exists');
+  assert.equal(text(newLink), 'Share a new link');
+  assert.ok(flatten(newLink.props.style).minHeight >= 48);
+  assert.match(newLink.props.accessibilityLabel, /earlier link stops working/);
+  // Close, then open again for the same person: same link, no new one.
+  byTestId(tree, 'send-claim-link-close').props.onPress();
+  app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', { ...props, target: null });
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  byTestId(tree, 'send-claim-link-share').props.onPress();
+  await tick();
+  assert.deepEqual(app.calls.rpc, ['p-dev'], 'reopening never replaces the link already sent');
+  assert.equal(app.calls.share.length, 2);
+  assert.equal(app.calls.share[0][0], app.calls.share[1][0]);
+  // Asked for explicitly: a new link.
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  byTestId(tree, 'send-claim-link-new').props.onPress();
+  await tick();
+  assert.deepEqual(app.calls.rpc, ['p-dev', 'p-dev']);
+  // Another person: never reuses Dev's link.
+  const ira = { ...TARGET, participantId: 'p-ira', personName: 'Ira' };
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', { ...props, target: ira });
+  assert.equal(byTestId(tree, 'send-claim-link-new'), undefined);
+  byTestId(tree, 'send-claim-link-copy').props.onPress();
+  await tick();
+  assert.deepEqual(app.calls.rpc, ['p-dev', 'p-dev', 'p-ira']);
+});
+
+function flagHook({ env = {}, evaluate }) {
+  // Minimal React stand-in: effects run once on the first render; state is kept.
+  const state = [];
+  let index = 0;
+  let effectsRan = false;
+  const pendingEffects = [];
+  const react = {
+    useState: initial => {
+      const i = index++;
+      if (!(i in state)) state[i] = initial;
+      return [state[i], value => { state[i] = typeof value === 'function' ? value(state[i]) : value; }];
+    },
+    useEffect: fn => { if (!effectsRan) pendingEffects.push(fn); },
+  };
+  const saved = {};
+  for (const key of ['EXPO_PUBLIC_INVITE_CLAIM', 'EXPO_PUBLIC_POSTHOG_KEY']) {
+    saved[key] = process.env[key];
+    if (key in env) process.env[key] = env[key]; else delete process.env[key];
+  }
+  const cache = new Map();
+  function load(filename) {
+    if (cache.has(filename)) return cache.get(filename);
+    const module = { exports: {} };
+    cache.set(filename, module.exports);
+    const code = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true,
+    }}).outputText;
+    new Function('require', 'module', 'exports', 'process', code)(id => {
+      if (id === 'react') return react;
+      if (id === '../utils/remoteFlagClient') return { evaluateRemoteFlag: evaluate };
+      if (id.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        return load(`${resolved}.ts`);
+      }
+      return require(id);
+    }, module, module.exports, process);
+    cache.set(filename, module.exports);
+    return module.exports;
+  }
+  const { useRemoteFlagState } = load(path.join(__dirname, '../hooks/useRemoteFlag.ts'));
+  const { REMOTE_FLAG_WAIT_MS } = load(path.join(__dirname, '../utils/remoteFlags.ts'));
+  const restore = () => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  };
+  return {
+    render() {
+      index = 0;
+      const value = useRemoteFlagState('invite_claim');
+      if (!effectsRan) { effectsRan = true; for (const fn of pendingEffects.splice(0)) fn(); }
+      return value;
+    },
+    restore,
+    waitMs: REMOTE_FLAG_WAIT_MS,
+  };
+}
+
+test('invite_claim setting: an env override is known at once, with no request', () => {
+  let asked = 0;
+  const on = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'true' }, evaluate: async () => { asked++; return false; } });
+  try {
+    assert.deepEqual(on.render(), { enabled: true, resolved: true });
+    assert.equal(asked, 0);
+  } finally { on.restore(); }
+  const off = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'false' }, evaluate: async () => { asked++; return true; } });
+  try {
+    assert.deepEqual(off.render(), { enabled: false, resolved: true });
+    assert.equal(asked, 0);
+  } finally { off.restore(); }
+});
+
+test('invite_claim setting: unknown until PostHog answers, then known (on or off, or failed)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const [answer, expected] of [[true, true], [false, false], ['throw', false]]) {
+    let settle;
+    const hook = flagHook({ evaluate: () => new Promise((resolve, reject) => {
+      settle = () => (answer === 'throw' ? reject(new Error('offline')) : resolve(answer));
+    }) });
+    try {
+      assert.deepEqual(hook.render(), { enabled: false, resolved: false }, 'unknown while loading');
+      settle();
+      await tick();
+      assert.deepEqual(hook.render(), { enabled: expected, resolved: true });
+    } finally { hook.restore(); }
+  }
+});
+
+test('invite_claim setting: no answer within the wait counts as off, so a join link never hangs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hook = flagHook({ evaluate: () => new Promise(() => {}) });
+  const REMOTE_FLAG_WAIT_MS = hook.waitMs;
+  try {
+    assert.ok(REMOTE_FLAG_WAIT_MS > 0 && REMOTE_FLAG_WAIT_MS <= 5000, 'a few seconds at most');
+    assert.deepEqual(hook.render(), { enabled: false, resolved: false });
+    t.mock.timers.tick(REMOTE_FLAG_WAIT_MS - 1);
+    assert.deepEqual(hook.render(), { enabled: false, resolved: false });
+    t.mock.timers.tick(1);
+    assert.deepEqual(hook.render(), { enabled: false, resolved: true });
+  } finally { hook.restore(); }
+});
+
+test('App.tsx: a saved join link waits for the invite_claim setting; a claim refreshes only what changed', () => {
+  const full = appSource().getFullText();
+  assert.match(full, /const inviteClaimSettingPending = !inviteClaimSetting\.resolved;/);
+  assert.match(full, /void inviteHandoff\.consume\(\{\s*\.\.\.claimStep,[\s\S]{0,200}claimSettingPending: inviteClaimSettingPending,/);
+  // The effect runs again once the setting is known.
+  assert.match(full, /inviteClaim,\s*inviteClaimSettingPending\]\);/);
+  // No blanket refresh after a claim.
+  assert.doesNotMatch(full, /invalidateQueries\(\)/);
+  assert.match(full, /for \(const queryKey of inviteClaimedQueryKeys\(groupId\)\) \{\s*void queryClientInstance\.invalidateQueries\(\{ queryKey \}\);/);
+});
+
+test('GroupDetailsScreen: the members list gets one memoized send-a-link object', () => {
+  const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
+  assert.match(full, /const memberSendLink = useMemo\(\(\) => \(inviteClaim\s*\? \{/);
+  assert.match(full, /: undefined\), \[inviteClaim, guest, canManageMembers, group\.kind, group\.name, group\.id\]\);/);
+  assert.match(full, /sendLink=\{memberSendLink\}/);
 });

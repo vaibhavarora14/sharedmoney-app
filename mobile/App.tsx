@@ -63,7 +63,7 @@ import {
   useThemePreference,
 } from "./contexts/ThemePreferenceContext";
 import { UpgradeProvider, useUpgrade } from "./contexts/UpgradeContext";
-import { queryKeys } from "./hooks/queryKeys";
+import { inviteClaimedQueryKeys, queryKeys } from "./hooks/queryKeys";
 import {
   clearNotificationLocalState,
   refreshNotificationReads,
@@ -120,7 +120,7 @@ import { PersonScreen } from "./screens/PersonScreen";
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
-import { useRemoteFlag } from "./hooks/useRemoteFlag";
+import { useRemoteFlag, useRemoteFlagState } from "./hooks/useRemoteFlag";
 import { SplitBillScreen } from "./screens/SplitBillScreen";
 import {
   GroupsPhase1PreviewScreen,
@@ -442,7 +442,10 @@ function AppContent() {
   // People-first shell (people_home flag). Off means today's navigation, untouched.
   const peopleHome = useRemoteFlag("people_home");
   // Invite claims a name (slice 9). Off means today's invite redeem, untouched.
-  const inviteClaim = useRemoteFlag("invite_claim");
+  // A join link waits for this setting to load (a few seconds at most).
+  const inviteClaimSetting = useRemoteFlagState("invite_claim");
+  const inviteClaim = inviteClaimSetting.enabled;
+  const inviteClaimSettingPending = !inviteClaimSetting.resolved;
   // Names from the last "Is that you?" step, for the confirmation banner only.
   const inviteClaimNamesRef = React.useRef<{ person: string | null; group: string } | null>(null);
   // A claim that needs a real account already asked the guest to sign in.
@@ -1130,8 +1133,10 @@ function AppContent() {
           closeFirstRun();
           groupsListRefetchRef.current?.();
           setGroupRefreshTrigger((prev) => prev + 1);
-          // Status chip, members list and People home all read from the cache.
-          void queryClientInstance.invalidateQueries();
+          // Status chip, members list and People home all read from these.
+          for (const queryKey of inviteClaimedQueryKeys(groupId)) {
+            void queryClientInstance.invalidateQueries({ queryKey });
+          }
           const names = inviteClaimNamesRef.current;
           setBanner({ type: "success", message: inviteClaimedMessage(names?.person, names?.group) });
           captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIMED, { group_id: groupId });
@@ -1143,6 +1148,9 @@ function AppContent() {
       : {};
     void inviteHandoff.consume({
       ...claimStep,
+      // Wait for the feature setting before opening a join link. Nothing
+      // waits when no invite is saved.
+      claimSettingPending: inviteClaimSettingPending,
       ready: true,
       isGuest: user?.is_anonymous === true,
       isCurrent,
@@ -1205,7 +1213,8 @@ function AppContent() {
       if (inviteClaim) inviteClaimPrompt.settle();
     });
   }, [session?.user?.id, user?.is_anonymous, hasAcceptedCurrentTerms,
-    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun, inviteClaim]);
+    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun, inviteClaim,
+    inviteClaimSettingPending]);
 
   // A new account or signing out never inherits an open "Is that you?" step.
   useEffect(() => () => {
