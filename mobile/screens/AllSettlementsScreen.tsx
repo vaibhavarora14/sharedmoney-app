@@ -47,6 +47,8 @@ import { emailLocalPart } from "../utils/memberDisplayName";
 interface AllSettlementsScreenProps {
   onOpenGroup?: (group: Group) => void;
   preview?: boolean;
+  /** Shows a back arrow (people_home shell, where Settle is not a tab). */
+  onBack?: () => void;
 }
 
 const YOU = "you";
@@ -141,6 +143,7 @@ function previewPeople(): PersonSettlementView[] {
 export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
   onOpenGroup,
   preview = false,
+  onBack,
 }) => {
   const theme = useTheme();
   const { user, signOut } = useAuth();
@@ -205,6 +208,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
+        {onBack ? <Appbar.BackAction onPress={onBack} accessibilityLabel="Back" /> : null}
         <Appbar.Content title="Settle" titleStyle={{ fontWeight: "bold" }} />
       </Appbar.Header>
 

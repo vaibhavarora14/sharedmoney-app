@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Appbar,
   Button,
+  Icon,
   Text,
   useTheme,
 } from "react-native-paper";
@@ -19,6 +20,7 @@ import {
 import { hasActiveSettlementMembership, shouldReportSettlementError } from "../utils/settlementMembership";
 import { DenseAvatarSlot } from "../components/AvatarStack";
 import { DenseListCard } from "../components/DenseListCard";
+import { FLOATING_NAV_LIST_GAP } from "../components/FloatingNavBar";
 import { GroupBalanceBadge } from "../components/GroupBalanceBadge";
 import { GroupDenseCard } from "../components/GroupDenseCard";
 import { SettledFoldRow } from "../components/SettledFoldRow";
@@ -112,6 +114,31 @@ interface GroupsListScreenProps {
   homeLoadStartedAtMs: number;
   /** Groups query was in the empty loading state during this visit. */
   homeSawInitialLoading: boolean;
+  /** Extra header control (people_home shell puts the Profile avatar here). */
+  headerAccessory?: React.ReactNode;
+  /**
+   * people_home shell (13-groups): no balance header or Settle up here (the
+   * People card owns both), a "New group" card and a "Former groups" section.
+   */
+  peopleShell?: boolean;
+  /** Space under the list; the shell's floating nav needs nav height + 16. */
+  listBottomPadding?: number;
+  /**
+   * people_home shell: the People tab's Settle up entry. Shell rows that used
+   * to open QuickSettle here go there instead, so People stays the one entry.
+   */
+  onSettleUp?: () => void;
+}
+
+/** 13-groups subtitle under the Groups title in the people_home shell. */
+export const PEOPLE_SHELL_GROUPS_SUBTITLE =
+  "Trips, flats and teams. Each group keeps its own balances and currency.";
+
+/** Second line of the Former groups row: left groups never feed Settle up. */
+export function formerGroupsSubline(count: number): string {
+  return count === 1
+    ? "You left this group. Not in Settle up."
+    : "You left these groups. Not in Settle up.";
 }
 
 function spokenGroupBalance(
@@ -262,6 +289,10 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   onNotificationsPress,
   homeLoadStartedAtMs,
   homeSawInitialLoading,
+  headerAccessory,
+  peopleShell = false,
+  listBottomPadding = 32,
+  onSettleUp,
 }) => {
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
   const [quickSettleOpen, setQuickSettleOpen] = useState(false);
@@ -700,13 +731,14 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
           title="Groups"
           titleStyle={{ fontWeight: "bold" }}
         />
-        {isGuest ? <GuestSaveChip onPress={openGuestSave} /> : null}
+        {isGuest && !(peopleShell && guestDeviceSnack) ? <GuestSaveChip onPress={openGuestSave} /> : null}
         {notificationsEnabled && !isGuest ? (
           <NotificationBell
             unreadCount={notifications.data?.unread_count ?? 0}
             onPress={onNotificationsPress}
           />
         ) : null}
+        {headerAccessory}
       </Appbar.Header>
 
       {listStatus ? (
@@ -787,6 +819,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               >
                 Create a group
               </Button>
+              {peopleShell ? null : (
               <Button
                 mode="contained-tonal"
                 buttonColor={theme.colors.primaryContainer}
@@ -798,6 +831,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               >
                 Settle up with someone
               </Button>
+              )}
               <Text
                 onPress={() => openSplitBill()}
                 testID="home-empty-one-time-split"
@@ -810,6 +844,16 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             </View>
           ) : (
             <>
+              {peopleShell ? (
+                <Text
+                  variant="bodyLarge"
+                  testID="groups-shell-subtitle"
+                  style={[styles.shellSubtitle, { color: theme.colors.onSurfaceVariant }]}
+                >
+                  {PEOPLE_SHELL_GROUPS_SUBTITLE}
+                </Text>
+              ) : (
+              <>
               <HomePositionView position={position} />
               <Button
                 mode="contained-tonal"
@@ -829,6 +873,8 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               >
                 Settle up
               </Button>
+              </>
+              )}
 
               <View style={styles.denseList}>
                 {openGroups.map((group) => renderDenseGroupCard(group))}
@@ -860,6 +906,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       testID={row.kind === "grouped" ? "direct-grouped-row" : `direct-row-${row.groupIds[0]}`}
                       onPress={() => {
                         if (group) handleGroupPress(group);
+                        else if (peopleShell && onSettleUp) onSettleUp();
                         else openQuickSettle("home_header");
                       }}
                       accessibilityLabel={`${row.title}${row.subtitle ? `, ${row.subtitle}` : ""}, ${words}`}
@@ -924,6 +971,90 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                 </TouchableOpacity>
               ) : null}
 
+              {peopleShell ? (
+                <>
+                  <DenseListCard
+                    testID="groups-new-group-card"
+                    accessibilityLabel="New group. Add people first, then bills"
+                    onPress={() => setShowCreateGroup(true)}
+                    style={styles.shellCard}
+                  >
+                    <View style={[styles.shellIcon, { backgroundColor: theme.colors.primaryContainer }]}>
+                      <Icon source="plus" size={24} color={theme.colors.onPrimaryContainer} />
+                    </View>
+                    <View style={styles.groupInfo}>
+                      <Text variant="titleMedium" style={[styles.groupName, { color: theme.colors.primary }]}>
+                        New group
+                      </Text>
+                      <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                        Add people first, then bills
+                      </Text>
+                    </View>
+                  </DenseListCard>
+
+                  {formerGroups.length > 0 ? (
+                    <View testID="former-groups-section">
+                      <Text
+                        variant="titleSmall"
+                        accessibilityRole="header"
+                        style={[styles.shellSectionTitle, { color: theme.colors.onSurfaceVariant }]}
+                      >
+                        {`Former groups · ${formerGroups.length}`}
+                      </Text>
+                      <DenseListCard
+                        testID="former-groups-row"
+                        accessibilityLabel={`Former groups: ${formerGroups.map((group) => group.name).join(", ")}. ${formerGroupsSubline(formerGroups.length)}`}
+                        accessibilityHint={formerGroupsExpanded ? "Hides former groups" : "Shows former groups"}
+                        accessibilityState={{ expanded: formerGroupsExpanded }}
+                        onPress={() => setFormerGroupsExpanded(!formerGroupsExpanded)}
+                        style={styles.shellFormerCard}
+                      >
+                        <View style={[styles.shellIcon, { backgroundColor: theme.colors.surfaceVariant }]}>
+                          <Icon source="clock-outline" size={22} color={theme.colors.onSurfaceVariant} />
+                        </View>
+                        <View style={styles.groupInfo}>
+                          <Text
+                            variant="titleMedium"
+                            numberOfLines={expandedText ? undefined : 2}
+                            style={[styles.groupName, { color: theme.colors.onSurface }]}
+                          >
+                            {formerGroups.map((group) => group.name).join(", ")}
+                          </Text>
+                          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                            {formerGroupsSubline(formerGroups.length)}
+                          </Text>
+                        </View>
+                        <Icon
+                          source={formerGroupsExpanded ? "chevron-up" : "chevron-right"}
+                          size={22}
+                          color={theme.colors.onSurfaceVariant}
+                        />
+                      </DenseListCard>
+                    </View>
+                  ) : null}
+                  {formerGroupsExpanded
+                    ? formerGroups.map((group) => renderGroupItem(group, { nested: true }))
+                    : null}
+
+                  {archivedGroups.length > 0 ? (
+                    <View style={styles.footerLine} testID="groups-footer-line">
+                      <Text
+                        onPress={() => setArchivedGroupsExpanded(!archivedGroupsExpanded)}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: archivedGroupsExpanded }}
+                        testID="archived-groups-accordion"
+                        style={[styles.footerText, styles.shellFooterHit, { color: theme.colors.onSurfaceVariant }]}
+                      >
+                        {`Archived ${archivedGroups.length}`}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {archivedGroupsExpanded
+                    ? archivedGroups.map((group) => renderGroupItem(group, { nested: true }))
+                    : null}
+                </>
+              ) : (
+              <>
               <View style={styles.footerLine} testID="groups-footer-line">
                 <View style={styles.footerLinks}>
                   {archivedGroups.length > 0 ? (
@@ -969,6 +1100,8 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               {formerGroupsExpanded
                 ? formerGroups.map((group) => renderGroupItem(group, { nested: true }))
                 : null}
+              </>
+              )}
 
               {notificationsEnabled && shouldShowNotificationPrimer({
                 platform: Platform.OS,
@@ -1023,15 +1156,31 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
           )}
 
           {/* Bottom padding so Archived / Former never sit under chrome. */}
-          <View testID="home-list-clearance" style={{ height: 32 }} />
+          <View testID="home-list-clearance" style={{ height: listBottomPadding }} />
         </ScrollView>
       )}
       {guestDeviceSnack ? (
-        <GuestSnackbar
-          message="Saved on this phone only"
-          actionLabel="Sign in"
-          onAction={openGuestSave}
-        />
+        peopleShell ? (
+          // The shell's nav floats over this screen: lift the one-time warning
+          // above it (measured nav height) so it and "Sign in" stay visible.
+          <View
+            testID="guest-snackbar-shell-slot"
+            pointerEvents="box-none"
+            style={{ marginBottom: listBottomPadding - FLOATING_NAV_LIST_GAP }}
+          >
+            <GuestSnackbar
+              message="Saved on this phone only"
+              actionLabel="Sign in"
+              onAction={openGuestSave}
+            />
+          </View>
+        ) : (
+          <GuestSnackbar
+            message="Saved on this phone only"
+            actionLabel="Sign in"
+            onAction={openGuestSave}
+          />
+        )
       ) : null}
 
       {showSplitBill ? (
@@ -1218,6 +1367,12 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontWeight: "500",
   },
+  // people_home shell: 20 pt line + 12 + 12 = a 44 pt tap target.
+  shellFooterHit: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingVertical: 12,
+  },
   primerRow: {
     minHeight: 44,
     flexDirection: "row",
@@ -1308,6 +1463,27 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     marginTop: 12,
     maxWidth: "100%",
+  },
+  // people_home shell (13-groups).
+  shellSubtitle: {
+    marginBottom: 16,
+  },
+  shellCard: {
+    marginTop: 12,
+  },
+  shellFormerCard: {
+    marginBottom: 8,
+  },
+  shellSectionTitle: {
+    marginTop: 24,
+    marginBottom: 8,
+  },
+  shellIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
   },
   // Expanded Archived / Former rows stay open hairlines, not cards.
   nestedGroupRow: {
