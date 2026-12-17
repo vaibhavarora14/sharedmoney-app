@@ -398,13 +398,9 @@ BEGIN
            )
          )
          OR (
+           -- Confirmed sign-in number only (not the profile phone).
            v_phone IS NOT NULL
-           AND EXISTS (
-             SELECT 1
-             FROM public.profiles pr
-             WHERE pr.id = v_user_id
-               AND pr.phone = v_phone
-           )
+           AND public.user_has_confirmed_phone(v_user_id, v_phone)
          )
          OR EXISTS (
            SELECT 1
