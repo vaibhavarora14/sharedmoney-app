@@ -469,6 +469,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
             created ?? variables,
             variables.analytics?.split_type,
             readExpenseRuntime(),
+            variables.analytics?.intentional_solo,
           )
         : {};
       captureIdentifiedAnalyticsEvent(user?.id, ANALYTICS_EVENTS.EXPENSE_CREATED, {
