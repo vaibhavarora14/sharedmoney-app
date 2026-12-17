@@ -12,11 +12,17 @@ import {
 import { Appbar, Button, Icon, Text, TouchableRipple, useTheme } from "react-native-paper";
 import { PersonAvatar } from "../components/PersonAvatar";
 import { PersonStatusChip } from "../components/PersonStatusChip";
+import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
+import { useParticipants } from "../hooks/useParticipants";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { useSettlements } from "../hooks/useSettlements";
 import { useTransactions } from "../hooks/useTransactions";
+import { useRemoteFlag } from "../hooks/useRemoteFlag";
+import { isGuestUser } from "../utils/guestMode";
+import { canSendClaimLink, claimLinkCopy, claimLinkPersonIsFormer } from "../utils/inviteClaim";
+import { hasActiveSettlementMembership } from "../utils/settlementMembership";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { showErrorAlert } from "../utils/errorHandling";
@@ -38,7 +44,7 @@ import {
   type PersonBalanceTab,
   type PersonHistoryLine,
 } from "../utils/personScreen";
-import { accountUserId, personStatus } from "../utils/personStatus";
+import { accountUserId, personAccountStatus, personStatus } from "../utils/personStatus";
 import { settleFirstName } from "../utils/settleShareMessage";
 import {
   PeopleSettleForm,
@@ -83,6 +89,16 @@ export type PersonViewProps = {
   onOpenGroup: (groupId: string) => void;
   onRecordSettlement: (data: SettlementSaveInput) => Promise<void>;
   onRemind: (line: GroupSettlementLine) => void;
+  /**
+   * "Send <name> a link" (invite_claim flag): only for a Name only or Invited
+   * person without an account. Absent = hidden (flag off, guests, others).
+   */
+  sendLink?: {
+    label: string;
+    accessibilityLabel: string;
+    hint: string;
+    onPress: () => void;
+  } | null;
 };
 
 function amountTone(direction: "pay" | "receive"): number {
@@ -342,6 +358,7 @@ export function PersonView({
   onOpenGroup,
   onRecordSettlement,
   onRemind,
+  sendLink,
 }: PersonViewProps) {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -415,6 +432,18 @@ export function PersonView({
           stacked={stacked}
           onAction={(intent) => setSettle({ intent, tab })}
         />
+        {sendLink ? (
+          <ActionButton
+            mode="outlined"
+            icon="link-variant"
+            label={sendLink.label}
+            testID="person-send-link"
+            accessibilityLabel={sendLink.accessibilityLabel}
+            accessibilityHint={sendLink.hint}
+            onPress={sendLink.onPress}
+            style={styles.sendLink}
+          />
+        ) : null}
         <Text
           variant="titleSmall"
           accessibilityRole="header"
@@ -564,6 +593,30 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   const [selectedTabId, setSelectedTabId] = useState<string | null>(null);
   const tab = tabs.find((entry) => entry.id === selectedTabId) ?? tabs[0] ?? null;
 
+  const inviteClaim = useRemoteFlag("invite_claim");
+  const [linkTarget, setLinkTarget] = useState<SendClaimLinkTarget | null>(null);
+  const sendLinkParticipantId = tab?.line.other.participant_id ?? "";
+  // Only fetched with invite_claim on: a former member never gets the entry point.
+  const sendLinkGroupId = inviteClaim && tab && sendLinkParticipantId ? tab.groupId : null;
+  const sendLinkParticipants = useParticipants(sendLinkGroupId, { enabled: sendLinkGroupId !== null });
+  const sendLinkTarget: SendClaimLinkTarget | null = tab && person && sendLinkParticipantId && canSendClaimLink({
+    enabled: inviteClaim,
+    viewerIsGuest: isGuestUser(user),
+    viewerIsActiveMember: (groups ?? []).some((group) => group.id === tab.groupId && hasActiveSettlementMembership(group)),
+    status: personAccountStatus(person),
+    hasAccount: accountUserId(tab.line.other) !== null,
+    isFormer: claimLinkPersonIsFormer(sendLinkParticipants.data, sendLinkParticipantId),
+    groupKind: tab.kind ?? null,
+  })
+    ? {
+      participantId: sendLinkParticipantId,
+      personName: person.displayName,
+      groupId: tab.groupId,
+      groupName: personTabTitle(tab),
+    }
+    : null;
+  const sendLinkCopy = sendLinkTarget ? claimLinkCopy(sendLinkTarget.personName, sendLinkTarget.groupName) : null;
+
   const transactions = useTransactions(tab?.groupId ?? null, { enabled: Boolean(tab) });
   const groupSettlements = useSettlements(tab?.groupId ?? null, { enabled: Boolean(tab) });
 
@@ -596,6 +649,7 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   }, [onBack]);
 
   return (
+    <>
     <PersonView
       person={person}
       fallbackName={lastName.current || "Someone"}
@@ -632,7 +686,24 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
           showErrorAlert(error, signOut, "Could not share settle message");
         });
       }}
+      sendLink={sendLinkTarget && sendLinkCopy
+        ? {
+          label: sendLinkCopy.entryLabel,
+          accessibilityLabel: sendLinkCopy.entryAccessibilityLabel,
+          hint: sendLinkCopy.entryHint,
+          onPress: () => setLinkTarget(sendLinkTarget),
+        }
+        : null}
     />
+    {inviteClaim ? (
+      <SendClaimLinkSheet
+        target={linkTarget}
+        userId={user?.id}
+        source="person_screen"
+        onDismiss={() => setLinkTarget(null)}
+      />
+    ) : null}
+    </>
   );
 }
 
@@ -689,6 +760,7 @@ const styles = StyleSheet.create({
   historyAmount: { alignItems: "flex-end", flexShrink: 0, maxWidth: "50%" },
   historyAmountText: { textAlign: "right" },
   openGroup: { marginTop: 20, borderRadius: 24 },
+  sendLink: { marginTop: 12, alignSelf: "stretch" },
   loading: { gap: 12 },
   loadingCard: { height: 160, borderRadius: 24 },
   settled: { paddingVertical: 48, gap: 8 },

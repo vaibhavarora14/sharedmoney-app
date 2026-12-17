@@ -46,6 +46,8 @@ import { SettleUpPlan } from "../components/SettleUpPlan";
 import { GroupDefaultSplitSheet } from "../components/GroupDefaultSplitSheet";
 import { RecurringDueBanners, RecurringTemplatesSheet } from "../components/RecurringTemplatesSheet";
 import { BalanceShareLinkSheet } from "../components/BalanceShareLinkSheet";
+import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
+import { useRemoteFlag } from "../hooks/useRemoteFlag";
 import { GroupExportSheet } from "../components/GroupExportSheet";
 import { SettlementCurrencySheet } from "../components/SettlementCurrencySheet";
 import { InvitationsList } from "../components/InvitationsList";
@@ -436,6 +438,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
   const { session, signOut, user } = useAuth();
   const guest = isGuestUser(user);
+  const inviteClaim = useRemoteFlag("invite_claim");
+  const [claimLinkTarget, setClaimLinkTarget] = useState<SendClaimLinkTarget | null>(null);
   const queryClient = useQueryClient();
   const seededGroupRef = React.useRef<string | null>(null);
   if (session?.user?.id && seededGroupRef.current !== initialGroup.id) {
@@ -1907,6 +1911,21 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const canManageMembers = isActiveMember;
   const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
+  // invite_claim: one stable object, so the members list rows aren't rebuilt every render.
+  const memberSendLink = useMemo(() => (inviteClaim
+    ? {
+      viewerIsGuest: guest,
+      viewerIsActiveMember: canManageMembers,
+      groupKind: group.kind ?? null,
+      groupName: group.name,
+      onSend: (participant: Participant) => setClaimLinkTarget({
+        participantId: participant.id,
+        personName: personDisplayName(participant, "them"),
+        groupId: group.id,
+        groupName: group.name,
+      }),
+    }
+    : undefined), [inviteClaim, guest, canManageMembers, group.kind, group.name, group.id]);
   // Empty-copy / FAB still use account members; settle chrome counts participants
   // (people without accounts + pending invites) so Sheeba-style groups show balances.
   const activeMemberCount = countActiveMembers(group.members);
@@ -2828,6 +2847,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               onConnect={handleConnectParticipant}
               onEditContact={handleEditContactParticipant}
               onBlock={openParticipantBlock}
+              sendLink={memberSendLink}
             />
             {participants.length > 0 &&
               invitations.length > 0 && <View style={{ height: 16 }} />}
@@ -2844,6 +2864,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               )}
               cancellingInvitationId={cancellingInvitationId}
               onCancel={handleCancelInvitation}
+              participants={inviteClaim ? participants : undefined}
             />
             {canManageMembers && (
               <Button
@@ -3126,6 +3147,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     item={row.item}
                     members={group.members || []}
                     participants={participants}
+                    showOwnFace={inviteClaim}
                     highlightedTransactionId={visibleHighlightedTransactionId}
                     onHighlightedInteraction={clearVisibleTransactionHighlight}
                     onOpenExpense={(transaction) => setDetailItem({ kind: "expense", transaction })}
@@ -3478,6 +3500,15 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           void handleSaveDefaultSplit(mode, weights);
         }}
       />
+
+      {inviteClaim ? (
+        <SendClaimLinkSheet
+          target={claimLinkTarget}
+          userId={user?.id}
+          source="members_list"
+          onDismiss={() => setClaimLinkTarget(null)}
+        />
+      ) : null}
 
       <BalanceShareLinkSheet
         visible={showBalanceShareLinks}

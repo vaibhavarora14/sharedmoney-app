@@ -145,6 +145,30 @@ function personFromLookup(
   return fallbackDensePerson(fallbackKey, fallbackName);
 }
 
+/**
+ * The viewer's own face comes from their account, not from the name a
+ * participant row was added under: after "invite claims a name" the row
+ * keeps its placeholder name ("Ravi") but means "you".
+ */
+function withViewerAccount(
+  person: DensePerson,
+  viewerUserId: string | null | undefined,
+  members: LedgerNameSource[] | undefined,
+  participants?: LedgerNameSource[],
+): DensePerson {
+  if (!viewerUserId) return person;
+  // Split rows may carry no user id; the group's participant row has it.
+  const userId = person.userId
+    || (participants ?? []).find((entry) => entry.id === person.key || entry.participant_id === person.key)?.user_id
+    || null;
+  if (userId !== viewerUserId) return person;
+  const account = (members ?? []).find((member) => member.user_id === viewerUserId);
+  if (!account) return person;
+  const name = personName(account);
+  if (!name) return person;
+  return { ...person, name, avatarUrl: account.avatar_url || person.avatarUrl, userId };
+}
+
 function sameDensePerson(left: DensePerson, right: DensePerson): boolean {
   if (left.key && right.key && left.key === right.key) return true;
   if (left.userId && right.userId && left.userId === right.userId) return true;
@@ -169,7 +193,13 @@ export function densePeopleForExpense(input: {
   }> | null;
   participants?: LedgerNameSource[];
   members?: LedgerNameSource[];
+  /**
+   * Opt-in (invite_claim): the signed-in user, whose face then uses their
+   * account name and photo, even on a row added under another name.
+   */
+  ownFaceUserId?: string | null;
 }): DensePerson[] {
+  const viewerFace = (person: DensePerson) => withViewerAccount(person, input.ownFaceUserId, input.members, input.participants);
   const sources = [...(input.participants ?? []), ...(input.members ?? [])];
   const fromSplits = densePeopleFromBalances(input.splits ?? []);
   const payerSources: LedgerNameSource[] = [
@@ -198,14 +228,14 @@ export function densePeopleForExpense(input: {
   );
   // First face is the first payer. Two or more payers stay payer-only so the
   // +N chip matches the "Asha + 1 paid" subline.
-  if (fromPayers.length >= 2) return fromPayers;
+  if (fromPayers.length >= 2) return fromPayers.map(viewerFace);
   const payer = fromPayers[0] ?? personFromLookup(
     lookupPerson(input.paidByParticipantId, input.paidByUserId, payerSources),
     input.paidByParticipantId || input.paidByUserId || "payer",
     input.payerName,
   );
   const rest = fromSplits.filter((person) => !sameDensePerson(person, payer));
-  return [payer, ...rest];
+  return [payer, ...rest].map(viewerFace);
 }
 
 export function densePeopleForPayment(input: {

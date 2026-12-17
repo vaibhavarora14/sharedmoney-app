@@ -64,6 +64,28 @@ export function resolveRemoteFlag(input: { envOverride: boolean | null; remoteEn
   return input.remoteEnabled === true;
 }
 
+/** How long a flag that gates a step may wait for PostHog before it counts as off. */
+export const REMOTE_FLAG_WAIT_MS = 4000;
+
+/** A flag plus whether its answer is known yet. */
+export type RemoteFlagState = { enabled: boolean; resolved: boolean };
+
+/**
+ * Known once the env override is set, the remote answer arrived (on or off,
+ * including any failure), or the wait ran out. Until the remote answer
+ * arrives the flag is off, as with `resolveRemoteFlag`.
+ */
+export function remoteFlagState(input: {
+  envOverride: boolean | null;
+  remoteEnabled: boolean | null;
+  waitedOut: boolean;
+}): RemoteFlagState {
+  return {
+    enabled: resolveRemoteFlag({ envOverride: input.envOverride, remoteEnabled: input.remoteEnabled === true }),
+    resolved: input.envOverride !== null || input.remoteEnabled !== null || input.waitedOut,
+  };
+}
+
 export type RemoteFlagDeps = {
   env?: Env;
   fetchImpl: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{

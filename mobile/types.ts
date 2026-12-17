@@ -151,6 +151,8 @@ export interface GroupInvitation {
   max_uses?: number | null;
   /** Link invites: how many users have joined through the link */
   uses_count?: number | null;
+  /** A link made for one named person (invite_claim); null otherwise */
+  target_participant_id?: string | null;
 }
 
 export type RecurringCadence = "weekly" | "monthly" | "yearly";
