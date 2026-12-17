@@ -232,7 +232,7 @@ test('offline (31) and save failed (33) keep the bill and offer Try again and Pi
   assert.ok(byTestId(offline, 'fast-path-offline'));
   assert.match(text(offline), /You're offline/);
   // Offline copy is unchanged.
-  assert.match(text(offline), /This bill is saved on this phone\. Tap Try again when you're back online\./);
+  assert.match(text(offline), /This bill is kept on this phone\. Tap Try again when you're back online\./);
   const failed = h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'failed' });
   assert.match(text(failed), /Couldn't save Dinner/);
   // One message for a timeout or a server error.

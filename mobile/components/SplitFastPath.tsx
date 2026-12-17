@@ -26,7 +26,7 @@ export const KEPT_COPY = { title: "Not saved yet", row: "Kept on this phone", st
 
 /** Offline is not an error (neutral info banner); a timeout or server error is one message. */
 export const SAVE_PROBLEM_COPY = {
-  offline: "This bill is saved on this phone. Tap Try again when you're back online.",
+  offline: "This bill is kept on this phone. Tap Try again when you're back online.",
   failed: "SharedMoney couldn't save it just now. It's kept on this phone, so nothing is lost.",
 } as const;
 
