@@ -1,41 +1,9 @@
-import { useEffect, useState } from "react";
-import { guestCleanupVisible, guestEntryVisible } from "../utils/guestMode";
-import {
-  evaluateRemoteGuestFlag,
-  guestCleanupOverride,
-  guestModeOverride,
-} from "../utils/guestFlag";
+import { useRemoteFlag } from "./useRemoteFlag";
 
+/** Guest entry and cleanup flags (both default off). */
 export function useGuestFlags(): { entryEnabled: boolean; cleanupEnabled: boolean } {
-  const modeOverride = guestModeOverride();
-  const cleanupOverride = guestCleanupOverride();
-  const [modeRemote, setModeRemote] = useState(false);
-  const [cleanupRemote, setCleanupRemote] = useState(false);
-
-  useEffect(() => {
-    if (modeOverride !== null) return;
-    let cancelled = false;
-    void evaluateRemoteGuestFlag("guest_mode").then((enabled) => {
-      if (!cancelled) setModeRemote(enabled);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [modeOverride]);
-
-  useEffect(() => {
-    if (cleanupOverride !== null) return;
-    let cancelled = false;
-    void evaluateRemoteGuestFlag("guest_cleanup").then((enabled) => {
-      if (!cancelled) setCleanupRemote(enabled);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [cleanupOverride]);
-
   return {
-    entryEnabled: guestEntryVisible({ envOverride: modeOverride, remoteEnabled: modeRemote }),
-    cleanupEnabled: guestCleanupVisible({ envOverride: cleanupOverride, remoteEnabled: cleanupRemote }),
+    entryEnabled: useRemoteFlag("guest_mode"),
+    cleanupEnabled: useRemoteFlag("guest_cleanup"),
   };
 }

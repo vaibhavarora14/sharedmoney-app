@@ -1,0 +1,157 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import { guestCleanupVisible, guestEntryVisible } from "./guestMode.ts";
+import {
+  DEFAULT_FLAG_HOST,
+  fetchRemoteFlag,
+  REMOTE_FLAG_ENV,
+  REMOTE_FLAG_KEYS,
+  remoteFlagOverride,
+  resolveRemoteFlag,
+  type RemoteFlagDeps,
+  type RemoteFlagKey,
+} from "./remoteFlags.ts";
+
+const REDESIGN_KEYS: RemoteFlagKey[] = ["people_home", "split_fast_path", "solo_guard", "invite_claim"];
+const WITH_TOKEN = { EXPO_PUBLIC_POSTHOG_KEY: "phc_test" };
+
+type Call = { url: string; body: Record<string, unknown> };
+
+function depsReturning(payload: unknown, opts: { ok?: boolean; env?: Record<string, string | undefined> } = {}) {
+  const calls: Call[] = [];
+  const deps: RemoteFlagDeps = {
+    env: opts.env ?? WITH_TOKEN,
+    distinctId: () => Promise.resolve("device-1"),
+    fetchImpl: (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return Promise.resolve({ ok: opts.ok ?? true, json: () => Promise.resolve(payload) });
+    },
+  };
+  return { deps, calls };
+}
+
+function flagsOn(...keys: string[]) {
+  return { flags: Object.fromEntries(keys.map((k) => [k, { enabled: true }])) };
+}
+
+Deno.test("registry has the guest keys and the four redesign keys, each with an EXPO_PUBLIC_ override", () => {
+  assertEquals([...REMOTE_FLAG_KEYS], ["guest_mode", "guest_cleanup", ...REDESIGN_KEYS]);
+  assertEquals(REMOTE_FLAG_ENV, {
+    guest_mode: "EXPO_PUBLIC_GUEST_MODE",
+    guest_cleanup: "EXPO_PUBLIC_GUEST_CLEANUP",
+    people_home: "EXPO_PUBLIC_PEOPLE_HOME",
+    split_fast_path: "EXPO_PUBLIC_SPLIT_FAST_PATH",
+    solo_guard: "EXPO_PUBLIC_SOLO_GUARD",
+    invite_claim: "EXPO_PUBLIC_INVITE_CLAIM",
+  });
+});
+
+Deno.test("override precedence: env override beats remote, remote beats default off", () => {
+  assertEquals(resolveRemoteFlag({ envOverride: true, remoteEnabled: false }), true);
+  assertEquals(resolveRemoteFlag({ envOverride: false, remoteEnabled: true }), false);
+  assertEquals(resolveRemoteFlag({ envOverride: null, remoteEnabled: true }), true);
+  assertEquals(resolveRemoteFlag({ envOverride: null, remoteEnabled: false }), false);
+});
+
+Deno.test("env override parses true/1 and false/0 per key; anything else is no override", () => {
+  for (const key of REMOTE_FLAG_KEYS) {
+    const name = REMOTE_FLAG_ENV[key];
+    assertEquals(remoteFlagOverride(key, {}), null);
+    assertEquals(remoteFlagOverride(key, { [name]: "true" }), true);
+    assertEquals(remoteFlagOverride(key, { [name]: " 1 " }), true);
+    assertEquals(remoteFlagOverride(key, { [name]: "FALSE" }), false);
+    assertEquals(remoteFlagOverride(key, { [name]: "0" }), false);
+    assertEquals(remoteFlagOverride(key, { [name]: "yes" }), null);
+    assertEquals(remoteFlagOverride(key, { [name]: "" }), null);
+  }
+  // One key's override does not leak into another.
+  assertEquals(remoteFlagOverride("people_home", { EXPO_PUBLIC_SOLO_GUARD: "true" }), null);
+});
+
+Deno.test("redesign flags are off by default with no env at all", async () => {
+  for (const key of REDESIGN_KEYS) {
+    assertEquals(resolveRemoteFlag({ envOverride: remoteFlagOverride(key, {}), remoteEnabled: false }), false);
+    const { deps, calls } = depsReturning(flagsOn(key), { env: {} });
+    assertEquals(await fetchRemoteFlag(key, deps), false);
+    assertEquals(calls.length, 0, "no PostHog key means no request");
+  }
+});
+
+Deno.test("remote true turns a flag on; only that key", async () => {
+  const { deps, calls } = depsReturning(flagsOn("people_home"));
+  assertEquals(await fetchRemoteFlag("people_home", deps), true);
+  assertEquals(await fetchRemoteFlag("split_fast_path", deps), false);
+  assertEquals(calls[0].url, `${DEFAULT_FLAG_HOST}/flags?v=2`);
+  assertEquals(calls[0].body, { api_key: "phc_test", distinct_id: "device-1", person_properties: {} });
+});
+
+Deno.test("missing flag key in the PostHog response means off", async () => {
+  for (const payload of [{ flags: {} }, {}, { flags: { people_home: {} } }, null]) {
+    const { deps } = depsReturning(payload);
+    assertEquals(await fetchRemoteFlag("people_home", deps), false);
+  }
+});
+
+Deno.test("non-boolean-true enabled values mean off", async () => {
+  for (const enabled of ["true", 1, "on", null]) {
+    const { deps } = depsReturning({ flags: { solo_guard: { enabled } } });
+    assertEquals(await fetchRemoteFlag("solo_guard", deps), false);
+  }
+});
+
+Deno.test("network failure means off", async () => {
+  const deps: RemoteFlagDeps = {
+    env: WITH_TOKEN,
+    distinctId: () => Promise.resolve("device-1"),
+    fetchImpl: () => Promise.reject(new TypeError("Network request failed")),
+  };
+  for (const key of REMOTE_FLAG_KEYS) assertEquals(await fetchRemoteFlag(key, deps), false);
+});
+
+Deno.test("HTTP error, evaluation errors, bad JSON and storage failure all mean off", async () => {
+  assertEquals(await fetchRemoteFlag("invite_claim", depsReturning(flagsOn("invite_claim"), { ok: false }).deps), false);
+  assertEquals(
+    await fetchRemoteFlag(
+      "invite_claim",
+      depsReturning({ ...flagsOn("invite_claim"), errorsWhileComputingFlags: true }).deps,
+    ),
+    false,
+  );
+  const badJson: RemoteFlagDeps = {
+    env: WITH_TOKEN,
+    distinctId: () => Promise.resolve("device-1"),
+    fetchImpl: () => Promise.resolve({ ok: true, json: () => Promise.reject(new SyntaxError("bad json")) }),
+  };
+  assertEquals(await fetchRemoteFlag("invite_claim", badJson), false);
+  const badStorage: RemoteFlagDeps = {
+    ...depsReturning(flagsOn("invite_claim")).deps,
+    distinctId: () => Promise.reject(new Error("storage unavailable")),
+  };
+  assertEquals(await fetchRemoteFlag("invite_claim", badStorage), false);
+});
+
+Deno.test("custom host is used with trailing slash trimmed; blank host falls back", async () => {
+  const custom = depsReturning(flagsOn("guest_mode"), {
+    env: { ...WITH_TOKEN, EXPO_PUBLIC_POSTHOG_HOST: " https://eu.i.posthog.com/ " },
+  });
+  await fetchRemoteFlag("guest_mode", custom.deps);
+  assertEquals(custom.calls[0].url, "https://eu.i.posthog.com/flags?v=2");
+  const blank = depsReturning(flagsOn("guest_mode"), { env: { ...WITH_TOKEN, EXPO_PUBLIC_POSTHOG_HOST: "  " } });
+  await fetchRemoteFlag("guest_mode", blank.deps);
+  assertEquals(blank.calls[0].url, `${DEFAULT_FLAG_HOST}/flags?v=2`);
+});
+
+Deno.test("guest flags unchanged: same keys, env names, default off, and same resolution as guestMode", async () => {
+  assertEquals(REMOTE_FLAG_ENV.guest_mode, "EXPO_PUBLIC_GUEST_MODE");
+  assertEquals(REMOTE_FLAG_ENV.guest_cleanup, "EXPO_PUBLIC_GUEST_CLEANUP");
+  for (const envOverride of [true, false, null]) {
+    for (const remoteEnabled of [true, false]) {
+      const input = { envOverride, remoteEnabled };
+      assertEquals(resolveRemoteFlag(input), guestEntryVisible(input));
+      assertEquals(resolveRemoteFlag(input), guestCleanupVisible(input));
+    }
+  }
+  const { deps } = depsReturning(flagsOn("guest_mode"));
+  assertEquals(await fetchRemoteFlag("guest_mode", deps), true);
+  assertEquals(await fetchRemoteFlag("guest_cleanup", deps), false);
+  assertEquals(await fetchRemoteFlag("guest_mode", depsReturning(flagsOn("guest_mode"), { env: {} }).deps), false);
+});
