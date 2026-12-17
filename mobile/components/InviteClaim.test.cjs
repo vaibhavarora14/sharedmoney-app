@@ -1,0 +1,511 @@
+const assert = require('node:assert/strict');
+const { readFileSync, existsSync, statSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const ts = require('typescript');
+const React = require('react');
+
+// Invite claims a name (redesign slice 9 UI, invite_claim flag): the
+// "Is that you?" join step, the one generic link screen, the "Send <name> a
+// link" entry point (Person screen and members list) and its sheet, and the
+// flag-off contract in App.tsx. Same harness as PersonScreen.test.cjs.
+
+const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
+function nodes(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...React.Children.toArray(tree.props?.children).flatMap(nodes)];
+}
+function text(tree) {
+  if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+  return React.Children.toArray(tree?.props?.children).map(text).join('');
+}
+const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
+const byType = (tree, type) => nodes(tree).filter(n => n.type === type);
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) {
+  let stateIndex = 0;
+  const state = [];
+
+  const paper = Object.fromEntries(
+    ['ActivityIndicator', 'Button', 'Icon', 'IconButton', 'Portal', 'Surface', 'Text', 'TouchableRipple'].map(key => [key, key]),
+  );
+  Object.assign(paper, {
+    MD3LightTheme: { dark: false, colors: {} },
+    MD3DarkTheme: { dark: true, colors: {} },
+    configureFonts: () => ({}),
+    Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content', BackAction: 'Appbar.BackAction' },
+    Avatar: { Text: 'Avatar.Text' },
+    Dialog: Object.assign(function Dialog(props) { return React.createElement('Dialog', props); }, {
+      Title: 'Dialog.Title', Content: 'Dialog.Content', Actions: 'Dialog.Actions',
+    }),
+    Menu: Object.assign(function Menu(props) { return React.createElement('Menu', props); }, { Item: 'Menu.Item' }),
+  });
+  const calls = { rpc: [], share: [], clipboard: [], analytics: [] };
+  const overrides = {
+    '../hooks/useGroups': { useGroups: () => ({ data: [] }) },
+    '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people: [], isLoading: false, refetch: async () => {} }) },
+    '../hooks/useSettlements': { useSettlements: () => ({}), useCreateSettlement: () => ({}) },
+    '../hooks/useTransactions': { useTransactions: () => ({}) },
+    '../hooks/useUserProfiles': { useUserProfiles: () => ({}) },
+    '../hooks/useRemoteFlag': { useRemoteFlag: () => false },
+    '../hooks/useGroupInvitations': {
+      createParticipantInviteLinkRPC: async id => { calls.rpc.push(id); return 'a'.repeat(64); },
+    },
+    '../contexts/AuthContext': { useAuth: () => ({}) },
+    '../components/DenseListCard': { DenseListCard: 'DenseListCard' },
+    '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    '../components/SendClaimLinkSheet': { SendClaimLinkSheet: 'SendClaimLinkSheet' },
+    './PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },
+    './SettlementFormScreen': { SettlementFormScreen: 'SettlementFormScreen' },
+    '../utils/errorHandling': { showErrorAlert: () => {} },
+    '../utils/inviteLinks': {
+      getGroupLinkUrl: id => `https://example.test/g/${id}`,
+      getInviteLinkUrl: token => `https://example.test/join/${token}`,
+    },
+    '../utils/inviteShareAction': {
+      shareInviteLink: async (url, groupName) => { calls.share.push([url, groupName]); return 'shared'; },
+    },
+    '../utils/posthogAnalytics': {
+      captureIdentifiedAnalyticsEvent: (userId, event, props) => calls.analytics.push([event, props]),
+    },
+    '../utils/openSettleRemind': {
+      openSettleRemind: async () => {},
+      settleRemindLabel: (_channel, first) => (first ? `Remind ${first}` : 'Remind'),
+    },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
+    './themeTokens': { darkThemeTokens: { primary: '#8FB0FF', onPrimary: '#0B1F57', background: '#0F1720', surface: '#141D27', surfaceElevated: '#1D2935' } },
+    ...hooks,
+  };
+  const cache = new Map();
+  function load(filename) {
+    if (cache.has(filename)) return cache.get(filename);
+    const module = { exports: {} };
+    cache.set(filename, module.exports);
+    const code = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
+    }}).outputText;
+    new Function('require', 'module', 'exports', code)(id => {
+      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: initial => {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = { current: initial };
+        return state[index];
+      }, useState: initial => {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
+      }};
+      if (id === 'react-native') return {
+        View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal',
+        Clipboard: { setString: value => calls.clipboard.push(value) },
+        BackHandler: { addEventListener: () => ({ remove: () => {} }) },
+        Platform: { OS: 'android', select: o => o.default },
+        useWindowDimensions: () => ({ width, height: 800, fontScale }),
+        StyleSheet: { create: x => x, flatten, hairlineWidth: 1, absoluteFill: {} },
+      };
+      if (id === 'react-native-paper') return paper;
+      if (id in overrides) return overrides[id];
+      if (id.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find(candidate => existsSync(candidate) && statSync(candidate).isFile());
+        return load(hit || `${resolved}.ts`);
+      }
+      return require(id);
+    }, module, module.exports);
+    cache.set(filename, module.exports);
+    return module.exports;
+  }
+  const themeModule = load(path.join(__dirname, '..', 'theme.ts'));
+  const theme = dark ? themeModule.darkTheme : themeModule.lightTheme;
+  paper.useTheme = () => theme;
+
+  function expand(element) {
+    if (Array.isArray(element)) return element.map(expand);
+    if (!element || typeof element !== 'object' || !element.props) return element;
+    if (typeof element.type === 'function') return expand(element.type(element.props));
+    const children = element.props.children;
+    if (children === undefined) return element;
+    const next = Array.isArray(children) ? children.map(expand) : expand(children);
+    return { ...element, props: { ...element.props, children: next } };
+  }
+  return {
+    theme,
+    calls,
+    load: file => load(path.join(__dirname, '..', file)),
+    render(file, name, props = {}) {
+      stateIndex = 0;
+      return expand(React.createElement(load(path.join(__dirname, '..', file))[name], props));
+    },
+  };
+}
+
+const PREVIEW = {
+  group_name: 'Goa trip',
+  inviter_first_name: 'Mira',
+  person_name: 'Dev',
+  member_count: 3,
+  claimable: true,
+  // Extra fields a response must never surface.
+  amount: 4321,
+  email: 'dev@example.test',
+  phone: '+919876543210',
+};
+
+function claimModel(app, preview = PREVIEW) {
+  return app.load('utils/inviteClaim.ts').inviteClaimViewModel(preview);
+}
+
+// --- Join step ------------------------------------------------------------
+
+test('join step shows only group, inviter first name, the placeholder name and member count', () => {
+  const app = harness();
+  const pressed = [];
+  const tree = app.render('components/InviteClaimScreen.tsx', 'InviteClaimView', {
+    model: claimModel(app),
+    onYes: () => pressed.push('yes'),
+    onNotMe: () => pressed.push('not_me'),
+    onLater: () => pressed.push('later'),
+  });
+  assert.equal(text(byTestId(tree, 'invite-claim-title')), 'Mira invited you to Goa trip');
+  assert.equal(text(byTestId(tree, 'invite-claim-subtitle')), '3 people so far.');
+  assert.equal(text(byTestId(tree, 'invite-claim-question')), 'Mira added someone called Dev. Is that you?');
+  assert.equal(text(byTestId(tree, 'invite-claim-placeholder')), 'D?');
+  assert.match(text(byTestId(tree, 'invite-claim-footnote')), /only first names/);
+  const all = text(tree);
+  for (const extra of ['4321', '4,321', 'example.test', '+91', '₹', '$']) {
+    assert.ok(!all.includes(extra), `join step must not show ${extra}`);
+  }
+  const buttons = ['invite-claim-yes', 'invite-claim-not-me', 'invite-claim-later'].map(id => byTestId(tree, id));
+  assert.deepEqual(buttons.map(b => text(b)), ["Yes, that's me", 'Not me', 'Later']);
+  for (const button of buttons) {
+    assert.equal(button.props.accessibilityRole, 'button');
+    assert.ok(button.props.accessibilityLabel, `${button.props.testID} needs a label`);
+    button.props.onPress();
+  }
+  assert.deepEqual(pressed, ['yes', 'not_me', 'later']);
+});
+
+test('join step while claiming: buttons are disabled and Yes shows progress', () => {
+  const app = harness();
+  const tree = app.render('components/InviteClaimScreen.tsx', 'InviteClaimView', {
+    model: claimModel(app), busy: true, onYes() {}, onNotMe() {}, onLater() {},
+  });
+  for (const id of ['invite-claim-yes', 'invite-claim-not-me', 'invite-claim-later']) {
+    assert.equal(byTestId(tree, id).props.disabled, true, id);
+  }
+  assert.equal(byType(byTestId(tree, 'invite-claim-yes'), 'ActivityIndicator').length, 1);
+  assert.equal(byTestId(tree, 'invite-claim-yes').props.accessibilityState.busy, true);
+});
+
+test('expired, used, cancelled and unknown links render the same generic screen', () => {
+  const app = harness();
+  const { inviteClaimRefusal } = app.load('utils/inviteClaim.ts');
+  const renders = ['expired', 'used', 'cancelled', 'invalid'].map(code => {
+    let done = 0;
+    const tree = app.render('components/InviteClaimScreen.tsx', 'InviteLinkNoticeView', {
+      notice: inviteClaimRefusal(code),
+      onDone: () => { done += 1; },
+    });
+    byTestId(tree, 'invite-link-notice-done').props.onPress();
+    assert.equal(done, 1);
+    return JSON.stringify(tree);
+  });
+  assert.equal(new Set(renders).size, 1, 'one identical screen for every unusable link');
+  const tree = app.render('components/InviteClaimScreen.tsx', 'InviteLinkNoticeView', {
+    notice: inviteClaimRefusal('expired'), onDone() {},
+  });
+  assert.equal(text(byTestId(tree, 'invite-link-notice-title')), "This link can't be used anymore.");
+  assert.equal(text(byTestId(tree, 'invite-link-notice-message')), 'Ask for a new one.');
+  assert.equal(byTestId(tree, 'invite-link-notice-done').props.accessibilityLabel, 'Go to your groups');
+});
+
+test('the host shows the step from the prompt bridge and answers through it', async () => {
+  // Each harness has its own module cache, so the host and bridge pair up per harness.
+  const idle = harness();
+  assert.equal(idle.render('components/InviteClaimScreen.tsx', 'InviteClaimHost'), null, 'nothing until asked');
+
+  const asked = harness();
+  const { inviteClaimPrompt } = asked.load('utils/inviteClaimPrompt.ts');
+  const answer = inviteClaimPrompt.ask(claimModel(asked));
+  const tree = asked.render('components/InviteClaimScreen.tsx', 'InviteClaimHost');
+  assert.equal(tree.type, 'Modal');
+  assert.ok(byTestId(tree, 'invite-claim-screen'));
+  byTestId(tree, 'invite-claim-not-me').props.onPress();
+  assert.equal(await answer, 'not_me');
+  assert.equal(inviteClaimPrompt.get(), null);
+
+  const later = harness();
+  const laterPrompt = later.load('utils/inviteClaimPrompt.ts').inviteClaimPrompt;
+  const laterAnswer = laterPrompt.ask(claimModel(later));
+  later.render('components/InviteClaimScreen.tsx', 'InviteClaimHost').props.onRequestClose();
+  assert.equal(await laterAnswer, 'later', 'back button keeps the token');
+
+  const notice = harness();
+  const noticePrompt = notice.load('utils/inviteClaimPrompt.ts').inviteClaimPrompt;
+  noticePrompt.notice(notice.load('utils/inviteClaim.ts').INVITE_LINK_UNUSABLE);
+  const noticeTree = notice.render('components/InviteClaimScreen.tsx', 'InviteClaimHost');
+  assert.ok(byTestId(noticeTree, 'invite-link-notice'));
+  byTestId(noticeTree, 'invite-link-notice-done').props.onPress();
+  assert.equal(noticePrompt.get(), null);
+});
+
+test('320 px, 200% text and dark mode: the join step wraps, stacks and uses theme tokens', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const options of [{ width: 320 }, { fontScale: 2 }, { width: 320, fontScale: 2, dark: true }, { dark: true }]) {
+    const app = harness(options);
+    const colors = app.theme.colors;
+    for (const [name, props] of [
+      ['InviteClaimView', { model: claimModel(app), onYes() {}, onNotMe() {}, onLater() {} }],
+      ['InviteLinkNoticeView', { notice: app.load('utils/inviteClaim.ts').INVITE_LINK_UNUSABLE, onDone() {} }],
+    ]) {
+      const tree = app.render('components/InviteClaimScreen.tsx', name, props);
+      const root = nodes(tree).find(n => n.type === 'View' && flatten(n.props.style).backgroundColor);
+      assert.equal(flatten(root.props.style).backgroundColor, colors.background, `${name} background`);
+      for (const label of byType(tree, 'Text')) {
+        assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
+        assert.notEqual(label.props.allowFontScaling, false);
+      }
+      for (const button of nodes(tree).filter(n => n.props?.accessibilityRole === 'button')) {
+        const style = flatten(button.props.style);
+        assert.ok(style.minHeight >= 48, `${button.props.testID} is a 48dp target`);
+        assert.equal(style.alignSelf, 'stretch', `${button.props.testID} is full width`);
+        assert.ok(button.props.accessibilityLabel);
+      }
+      const scroll = byType(tree, 'ScrollView')[0];
+      const gutter = flatten(scroll.props.contentContainerStyle).paddingHorizontal;
+      assert.equal(gutter, (options.width ?? 393) < 360 ? 16 : 24);
+    }
+    assert.ok(contrastRatio(colors.onPrimary, colors.primary) >= 4.5, 'Yes label is readable');
+    assert.ok(contrastRatio(colors.onSurfaceVariant, colors.background) >= 4.5, 'body text is readable');
+  }
+});
+
+// --- Send-a-link sheet ----------------------------------------------------
+
+const TARGET = { participantId: 'p-dev', personName: 'Dev Mehta', groupId: 'goa', groupName: 'Goa trip' };
+
+test('send-link sheet: copy, labels, and one link reused for Share and Copy', async () => {
+  const app = harness();
+  const props = { target: TARGET, userId: 'u-mira', source: 'person_screen', onDismiss() {} };
+  let tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  assert.equal(tree.props.visible, true);
+  assert.equal(text(byTestId(tree, 'send-claim-link-title')), 'Send Dev a link');
+  assert.match(text(byTestId(tree, 'send-claim-link-body')), /Dev isn't on SharedMoney yet/);
+  assert.match(text(byTestId(tree, 'send-claim-link-privacy')), /works once and lasts 7 days/);
+  assert.equal(app.calls.rpc.length, 0, 'opening the sheet never replaces an older link');
+  for (const id of ['send-claim-link-share', 'send-claim-link-copy', 'send-claim-link-close', 'send-claim-link-scrim']) {
+    assert.ok(byTestId(tree, id).props.accessibilityLabel, `${id} needs a label`);
+  }
+  byTestId(tree, 'send-claim-link-share').props.onPress();
+  await tick();
+  assert.deepEqual(app.calls.rpc, ['p-dev']);
+  const url = `https://example.test/join/${'a'.repeat(64)}`;
+  assert.deepEqual(app.calls.share, [[url, 'Goa trip']]);
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  byTestId(tree, 'send-claim-link-copy').props.onPress();
+  await tick();
+  assert.deepEqual(app.calls.rpc, ['p-dev'], 'Share and Copy reuse one link');
+  assert.deepEqual(app.calls.clipboard, [url]);
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  assert.equal(text(byTestId(tree, 'send-claim-link-copied')), 'Link copied');
+  // Analytics: enums and the group id only, never names, tokens or links.
+  const events = app.calls.analytics.map(([event]) => event);
+  assert.deepEqual(events, ['invite_link_created', 'invite_link_shared', 'invite_link_shared']);
+  for (const [, properties] of app.calls.analytics) {
+    assert.equal(properties.invite_type, 'named_link');
+    assert.ok(!JSON.stringify(properties).match(/Dev|aaaa|example\.test/));
+  }
+});
+
+test('send-link sheet: a refusal shows fixed copy and no link is shared', async () => {
+  const app = harness({ hooks: {
+    '../hooks/useGroupInvitations': { createParticipantInviteLinkRPC: async () => { throw Object.assign(new Error('not_claimable'), { code: 'P0001' }); } },
+  } });
+  const props = { target: TARGET, userId: 'u-mira', source: 'members_list', onDismiss() {} };
+  let tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  byTestId(tree, 'send-claim-link-share').props.onPress();
+  await tick();
+  tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
+  assert.equal(text(byTestId(tree, 'send-claim-link-error')), "This person can't get a link anymore. They may have joined already.");
+  assert.deepEqual(app.calls.share, []);
+  assert.deepEqual(app.calls.analytics, []);
+  const closed = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', { ...props, target: null });
+  assert.equal(closed.props.visible, false);
+});
+
+test('send-link sheet at 320 px, 200% text and dark mode: stacked full-width buttons, theme surface', () => {
+  for (const options of [{ width: 320 }, { fontScale: 2 }, { width: 320, dark: true }]) {
+    const app = harness(options);
+    const tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', {
+      target: TARGET, userId: 'u', source: 'person_screen', onDismiss() {},
+    });
+    const sheet = byTestId(tree, 'send-claim-link-sheet');
+    const style = flatten(sheet.props.style);
+    assert.equal(style.backgroundColor, app.theme.dark ? app.theme.colors.elevation.level2 : app.theme.colors.surface);
+    if (options.width === 320) assert.equal(style.paddingHorizontal, 16);
+    for (const label of byType(tree, 'Text')) assert.equal(label.props.numberOfLines, undefined);
+    for (const id of ['send-claim-link-share', 'send-claim-link-copy', 'send-claim-link-close']) {
+      const button = flatten(byTestId(tree, id).props.style);
+      assert.ok(button.minHeight >= 48);
+      assert.equal(button.alignSelf, 'stretch');
+    }
+  }
+});
+
+// --- Entry point: Person screen -------------------------------------------
+
+const YOU = 'u-you';
+const DEV_PID = 'e3333333-3333-3333-3333-333333333333';
+
+function devPeople(app, extras = {}) {
+  const { clubPersonSettlements } = app.load('utils/peopleSettlements.ts');
+  const { createPreviewRateBook } = app.load('utils/previewRates.ts');
+  return clubPersonSettlements([{
+    groupId: 'goa',
+    groupName: 'Goa trip',
+    balances: [
+      { user_id: YOU, participant_id: 'p-you-goa', full_name: 'You', amount: -500, currency: 'INR' },
+      { user_id: DEV_PID, participant_id: DEV_PID, full_name: 'Dev', avatar_url: null, amount: 500, currency: 'INR', ...extras },
+    ],
+    unifyEnabled: false,
+    settlementCurrency: 'INR',
+    rateBook: createPreviewRateBook(),
+    defaultCurrency: 'INR',
+  }], YOU);
+}
+
+function personScreen({ flag = true, user = { id: YOU }, extras = {}, groupStatus = 'active' } = {}) {
+  let people = [];
+  const app = harness({
+    hooks: {
+      '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' && flag },
+      '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: groupStatus }] }) },
+      '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
+      '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
+      '../hooks/useSettlements': { useSettlements: () => ({ data: { settlements: [] } }), useCreateSettlement: () => ({}) },
+      '../contexts/AuthContext': { useAuth: () => ({ user }) },
+      '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people, isLoading: false, refetch: async () => {} }) },
+    },
+  });
+  people = devPeople(app, extras);
+  const props = { personKey: people[0].key, fallbackName: 'Dev', onBack() {}, onOpenGroup() {} };
+  return { app, props, tree: app.render('screens/PersonScreen.tsx', 'PersonScreen', props) };
+}
+
+test('Person screen: "Send Dev a link" for Name only and Invited people with the flag on', () => {
+  for (const extras of [{}, { email: 'dev@example.test' }]) {
+    const { app, props, tree } = personScreen({ extras });
+    const entry = byTestId(tree, 'person-send-link');
+    assert.ok(entry, `visible for ${JSON.stringify(extras)}`);
+    assert.equal(text(entry), 'Send Dev a link');
+    assert.equal(entry.props.accessibilityLabel, 'Send Dev a link to join Goa trip');
+    assert.ok(entry.props.accessibilityHint);
+    assert.ok(flatten(entry.props.style).minHeight >= 48);
+    let sheet = byType(tree, 'SendClaimLinkSheet')[0];
+    assert.equal(sheet.props.target, null, 'sheet closed until tapped');
+    entry.props.onPress();
+    sheet = byType(app.render('screens/PersonScreen.tsx', 'PersonScreen', props), 'SendClaimLinkSheet')[0];
+    assert.deepEqual(sheet.props.target, { participantId: DEV_PID, personName: 'Dev', groupId: 'goa', groupName: 'Goa trip' });
+    assert.equal(sheet.props.source, 'person_screen');
+  }
+});
+
+test('Person screen: no entry point with the flag off, for guests, joined people or a left group', () => {
+  const off = personScreen({ flag: false });
+  assert.equal(byTestId(off.tree, 'person-send-link'), undefined);
+  assert.equal(byType(off.tree, 'SendClaimLinkSheet').length, 0, 'flag off renders nothing new');
+  assert.equal(byTestId(personScreen({ user: { id: YOU, is_anonymous: true } }).tree, 'person-send-link'), undefined);
+  assert.equal(byTestId(personScreen({ extras: { user_id: 'u-dev' } }).tree, 'person-send-link'), undefined, 'joined');
+  assert.equal(byTestId(personScreen({ groupStatus: 'left' }).tree, 'person-send-link'), undefined);
+});
+
+// --- Entry point: members list --------------------------------------------
+
+const MEMBERS = [
+  { id: 'p-you', user_id: YOU, full_name: 'You', type: 'member', email: null },
+  { id: 'p-dev', user_id: null, full_name: 'Dev Mehta', type: 'member', email: null },
+  { id: 'p-ira', user_id: null, full_name: 'Ira', type: 'member', email: 'ira@example.test' },
+  { id: 'p-asha', user_id: 'u-asha', full_name: 'Asha', type: 'member', email: 'asha@example.test' },
+  { id: 'p-old', user_id: null, full_name: 'Old', type: 'former', email: null },
+];
+
+function membersList({ sendLink, canManageMembers = true } = {}) {
+  const app = harness();
+  return app.render('components/MembersList.tsx', 'MembersList', {
+    people: MEMBERS,
+    currentUserId: YOU,
+    canManageMembers,
+    removingMemberId: null,
+    onRemove() {},
+    onInvite() {},
+    onConnect() {},
+    onEditContact() {},
+    sendLink,
+  });
+}
+
+test('members list: "Send <name> a link" only for Name only / Invited people, only with the flag on', () => {
+  const sent = [];
+  const sendLink = {
+    viewerIsGuest: false, viewerIsActiveMember: true, groupKind: 'standard', groupName: 'Goa trip',
+    onSend: person => sent.push(person.id),
+  };
+  const tree = membersList({ sendLink });
+  const items = byType(tree, 'Menu.Item').filter(n => /a link$/.test(n.props.title));
+  assert.deepEqual(items.map(n => n.props.testID), ['member-send-link-p-dev', 'member-send-link-p-ira']);
+  assert.deepEqual(items.map(n => n.props.title), ['Send Dev a link', 'Send Ira a link']);
+  assert.equal(items[0].props.accessibilityLabel, 'Send Dev a link to join Goa trip');
+  items[0].props.onPress();
+  assert.deepEqual(sent, ['p-dev']);
+
+  // Flag off: GroupDetailsScreen passes no sendLink and the menu is today's.
+  const off = membersList();
+  assert.equal(byType(off, 'Menu.Item').some(n => /a link$/.test(n.props.title)), false);
+  // Guests, non-members and 1:1 ledgers never see it.
+  for (const viewer of [{ viewerIsGuest: true }, { viewerIsActiveMember: false }, { groupKind: 'direct' }]) {
+    const hidden = membersList({ sendLink: { ...sendLink, ...viewer } });
+    assert.equal(byType(hidden, 'Menu.Item').some(n => /a link$/.test(n.props.title)), false, JSON.stringify(viewer));
+  }
+});
+
+// --- App.tsx: flag off = today's invite handoff ---------------------------
+
+function appSource() {
+  const file = path.join(__dirname, '../App.tsx');
+  return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+}
+
+function guardedByInviteClaim(node, source) {
+  for (let current = node; current.parent; current = current.parent) {
+    const parent = current.parent;
+    if (ts.isIfStatement(parent) && parent.thenStatement === current && /\binviteClaim\b/.test(parent.expression.getText(source))) return true;
+    if (ts.isConditionalExpression(parent) && parent.whenTrue === current && /^inviteClaim\b/.test(parent.condition.getText(source))) return true;
+  }
+  return false;
+}
+
+test('App.tsx: the claim step and every claim-only screen sit behind invite_claim', () => {
+  const source = appSource();
+  const full = source.getFullText();
+  assert.match(full, /const inviteClaim = useRemoteFlag\("invite_claim"\);/);
+  const uses = [];
+  (function visit(node) {
+    if (ts.isPropertyAssignment(node) && ['claimEnabled', 'getClaimPreview', 'askClaim', 'claim', 'onClaimed'].includes(node.name.getText(source))) uses.push(node);
+    if (ts.isCallExpression(node) && /^inviteClaimPrompt\./.test(node.expression.getText(source))) uses.push(node);
+    ts.forEachChild(node, visit);
+  })(source);
+  assert.equal(uses.filter(n => ts.isPropertyAssignment(n)).length, 5);
+  assert.ok(uses.length >= 10);
+  for (const node of uses) {
+    const inCleanup = /inviteClaimPrompt\.close\(\)/.test(node.getText(source)) && /useEffect\(\(\) => \(\) => \{\s*inviteClaimPrompt\.close\(\);/.test(full);
+    if (inCleanup && ts.isCallExpression(node) && node.expression.getText(source) === 'inviteClaimPrompt.close') continue;
+    assert.ok(guardedByInviteClaim(node, source), `${node.getText(source).slice(0, 60)} must sit behind inviteClaim`);
+  }
+  // Flag off: no claim functions reach the handoff, so it redeems exactly as before.
+  assert.match(full, /const claimStep = inviteClaim\s*\? \{/);
+  assert.match(full, /: \{\};\s*void inviteHandoff\.consume\(\{\s*\.\.\.claimStep,/);
+  assert.match(full, /<InviteClaimHost \/>/);
+  // Today's failure banner is still the default path.
+  assert.match(full, /\} else \{\s*setBanner\(\{ type: "error", message: failure\.message \}\);/);
+});

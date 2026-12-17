@@ -11,6 +11,10 @@ import {
 import { Participant } from "../types";
 import { formatDate } from "../utils/date";
 import {
+  canSendClaimLinkToParticipant,
+  claimLinkCopy,
+} from "../utils/inviteClaim";
+import {
   DENSE_AVATAR_SIZE,
   DENSE_AVATAR_TITLE_GAP,
   DENSE_CARD_PADDING_H,
@@ -41,6 +45,17 @@ interface MembersListProps {
   onConnect?: (participant: Participant) => void;
   onEditContact?: (participant: Participant) => void;
   onBlock?: (participant: Participant) => void;
+  /**
+   * "Send <name> a link" (invite_claim flag). Passed only while the flag is on;
+   * the row item shows for Name only / Invited people without an account.
+   */
+  sendLink?: {
+    viewerIsGuest: boolean;
+    viewerIsActiveMember: boolean;
+    groupKind?: string | null;
+    groupName: string;
+    onSend: (participant: Participant) => void;
+  };
 }
 
 export const MembersList: React.FC<MembersListProps> = ({
@@ -54,6 +69,7 @@ export const MembersList: React.FC<MembersListProps> = ({
   onConnect,
   onEditContact,
   onBlock,
+  sendLink,
 }) => {
   const theme = useTheme();
   const surface = denseCardSurface(theme);
@@ -85,7 +101,13 @@ export const MembersList: React.FC<MembersListProps> = ({
         currentUserId,
         canBlock: !!onBlock,
       });
-      const hasMenuActions = memberRowShowsMenu(person, {
+      const canSendLink = !!sendLink && !isCurrentUser && canSendClaimLinkToParticipant(person, {
+        enabled: true,
+        viewerIsGuest: sendLink.viewerIsGuest,
+        viewerIsActiveMember: sendLink.viewerIsActiveMember,
+        groupKind: sendLink.groupKind,
+      });
+      const hasMenuActions = canSendLink || memberRowShowsMenu(person, {
         canManageMembers,
         currentUserId,
         canBlock: !!onBlock,
@@ -105,6 +127,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         canConnect: actions.canConnect,
         canEditContact: actions.canEditContact,
         canBlock: actions.canBlock,
+        canSendLink,
         detail: contactDetail ||
           (dateLabel ? `Joined ${formatDate(dateLabel)}` : ""),
       };
@@ -116,6 +139,7 @@ export const MembersList: React.FC<MembersListProps> = ({
     removingMemberId,
     workingParticipantId,
     onBlock,
+    sendLink,
   ]);
 
   const reserveRemove = rows.some((row) => row.canRemove || row.isRemoving);
@@ -156,6 +180,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           canConnect,
           canEditContact,
           canBlock,
+          canSendLink,
           detail,
         } = row;
 
@@ -249,6 +274,18 @@ export const MembersList: React.FC<MembersListProps> = ({
                           />
                         }
                       >
+                        {canSendLink && sendLink ? (
+                          <Menu.Item
+                            testID={`member-send-link-${person.id}`}
+                            title={claimLinkCopy(personName, sendLink.groupName).entryLabel}
+                            accessibilityLabel={claimLinkCopy(personName, sendLink.groupName).entryAccessibilityLabel}
+                            leadingIcon="link-variant"
+                            onPress={() => {
+                              setMenuParticipantId(null);
+                              sendLink.onSend(person);
+                            }}
+                          />
+                        ) : null}
                         {canInvite ? (
                           <Menu.Item
                             title="Invite to SharedMoney"

@@ -97,6 +97,15 @@ export const ANALYTICS_EVENTS = {
   INVITE_LINK_OPENED: "invite_link_opened",
   INVITE_AUTO_JOINED: "invite_auto_joined",
   INVITE_JOIN_FAILED: "invite_join_failed",
+  /**
+   * Invite claims a name (invite_claim flag). No names, amounts or contacts:
+   * `group_id` on claimed only. A named link sent reuses invite_link_created /
+   * invite_link_shared with invite_type `named_link`.
+   */
+  INVITE_CLAIM_SHOWN: "invite_claim_shown",
+  INVITE_CLAIMED: "invite_claimed",
+  INVITE_CLAIM_NOT_ME: "invite_claim_not_me",
+  INVITE_CLAIM_LATER: "invite_claim_later",
   AUTH_SUCCEEDED: "auth_succeeded",
   /** Auth screen mount, and again when step or sign-in/sign-up mode changes. */
   AUTH_SCREEN_VIEWED: "auth_screen_viewed",

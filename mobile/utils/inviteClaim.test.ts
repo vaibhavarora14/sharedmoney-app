@@ -1,0 +1,183 @@
+import { assert, assertEquals, assertStrictEquals } from "jsr:@std/assert@1";
+import {
+  canSendClaimLink,
+  canSendClaimLinkToParticipant,
+  claimLinkCopy,
+  claimLinkRefusal,
+  INVITE_LINK_UNUSABLE,
+  inviteClaimedMessage,
+  inviteClaimRefusal,
+  inviteClaimViewModel,
+  isInviteClaimScreenNotice,
+  participantAccountStatus,
+} from "./inviteClaim.ts";
+import { inviteFailure } from "./inviteHandoff.ts";
+import { createInviteClaimPrompt } from "./inviteClaimPrompt.ts";
+
+const viewer = { enabled: true, viewerIsGuest: false, viewerIsActiveMember: true };
+
+Deno.test("entry point: only Name only and Invited people without an account", () => {
+  assertEquals(canSendClaimLink({ ...viewer, status: "name_only", hasAccount: false }), true);
+  assertEquals(canSendClaimLink({ ...viewer, status: "invited", hasAccount: false }), true);
+  assertEquals(canSendClaimLink({ ...viewer, status: "joined", hasAccount: true }), false);
+  assertEquals(canSendClaimLink({ ...viewer, status: "joined", hasAccount: false }), false);
+  assertEquals(canSendClaimLink({ ...viewer, status: null, hasAccount: false }), false);
+  // An account always hides it, whatever the status says.
+  assertEquals(canSendClaimLink({ ...viewer, status: "name_only", hasAccount: true }), false);
+  assertEquals(canSendClaimLink({ ...viewer, status: "invited", hasAccount: true }), false);
+});
+
+Deno.test("entry point: hidden with the flag off, for guests, non-members, former people and 1:1s", () => {
+  const base = { status: "name_only" as const, hasAccount: false };
+  assertEquals(canSendClaimLink({ ...viewer, ...base, enabled: false }), false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, viewerIsGuest: true }), false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, viewerIsActiveMember: false }), false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, isFormer: true }), false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, groupKind: "direct" }), false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, groupKind: "standard" }), true);
+});
+
+Deno.test("members list rows use the shared status helper", () => {
+  assertEquals(participantAccountStatus({ user_id: null, email: null }), "name_only");
+  assertEquals(participantAccountStatus({ user_id: null, email: "dev@example.test" }), "invited");
+  assertEquals(participantAccountStatus({ user_id: "u-1", email: null }), "joined");
+  assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "member" }, viewer), true);
+  assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: "d@example.test", type: "member" }, viewer), true);
+  assertEquals(canSendClaimLinkToParticipant({ user_id: "u-1", email: null, type: "member" }, viewer), false);
+  assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "former" }, viewer), false);
+  assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "member" }, { ...viewer, enabled: false }), false);
+  assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "member" }, { ...viewer, viewerIsGuest: true }), false);
+});
+
+Deno.test("send-link copy uses the first name and the group", () => {
+  const copy = claimLinkCopy("Dev Mehta", "Goa trip");
+  assertEquals(copy.entryLabel, "Send Dev a link");
+  assertEquals(copy.entryAccessibilityLabel, "Send Dev a link to join Goa trip");
+  assertEquals(copy.title, "Send Dev a link");
+  assertEquals(copy.shareLabel, "Share link");
+  assertEquals(copy.copyLabel, "Copy link");
+  assertEquals(claimLinkCopy("", "").entryLabel, "Send them a link");
+});
+
+Deno.test("send-link refusals map to fixed copy, never the server message", () => {
+  assertEquals(claimLinkRefusal(new Error("not_allowed")).reason, "not_allowed");
+  assertEquals(claimLinkRefusal({ message: "not_authenticated" }).reason, "not_allowed");
+  assertEquals(claimLinkRefusal(new Error("not_claimable")).reason, "not_claimable");
+  assertEquals(claimLinkRefusal(new Error("invite_claim_disabled")).reason, "invite_claim_disabled");
+  const other = claimLinkRefusal(new Error("some unexpected server detail"));
+  assertEquals(other.reason, "unavailable");
+  assert(!other.message.includes("server detail"));
+  const messages = new Set(
+    ["not_allowed", "not_claimable", "invite_claim_disabled", "x"].map((code) => claimLinkRefusal(code).message),
+  );
+  assertEquals(messages.size, 4, "each refusal has its own copy");
+});
+
+Deno.test("claim refusals: invalid, used, cancelled and expired are one identical screen", () => {
+  const screens = ["invalid", "used", "cancelled", "expired"].map((code) => inviteClaimRefusal(new Error(code)));
+  for (const screen of screens) assertStrictEquals(screen, INVITE_LINK_UNUSABLE);
+  assertEquals(INVITE_LINK_UNUSABLE.title, "This link can't be used anymore.");
+  assertEquals(INVITE_LINK_UNUSABLE.message, "Ask for a new one.");
+  // The handoff's failure reasons land on the same screen.
+  for (const code of ["invalid", "used", "expired"]) {
+    assertStrictEquals(inviteClaimRefusal(inviteFailure(code).reason), INVITE_LINK_UNUSABLE);
+  }
+});
+
+Deno.test("claim refusals: the other codes have their own fixed copy", () => {
+  assertEquals(inviteClaimRefusal("not_claimable").kind, "not_claimable");
+  assertEquals(inviteClaimRefusal("already_member").kind, "already_in_group");
+  assertEquals(inviteClaimRefusal("GUEST_SIGNIN_REQUIRED").kind, "sign_in");
+  const retry = inviteClaimRefusal(new Error("connection reset by peer"));
+  assertEquals(retry.kind, "retry");
+  assert(!`${retry.title} ${retry.message}`.includes("peer"));
+  assertEquals(isInviteClaimScreenNotice(INVITE_LINK_UNUSABLE), true);
+  assertEquals(isInviteClaimScreenNotice(inviteClaimRefusal("not_claimable")), true);
+  assertEquals(isInviteClaimScreenNotice(inviteClaimRefusal("already_member")), false);
+  assertEquals(isInviteClaimScreenNotice(retry), false);
+});
+
+Deno.test("join step view model reads only the four allowed fields", () => {
+  const preview = {
+    group_name: "Goa trip",
+    inviter_first_name: "Mira",
+    person_name: "Dev",
+    member_count: 3,
+    claimable: true,
+    // Never shown, even if a future response carried them.
+    amount: 1234.5,
+    email: "dev@example.test",
+    phone: "+919999999999",
+    inviter_email: "mira@example.test",
+    group_id: "g-1",
+  };
+  const model = inviteClaimViewModel(preview);
+  assertEquals(model.title, "Mira invited you to Goa trip");
+  assertEquals(model.subtitle, "3 people so far.");
+  assertEquals(model.question, "Mira added someone called Dev. Is that you?");
+  assertEquals(model.placeholder, "D?");
+  assertEquals(model.yesLabel, "Yes, that's me");
+  assertEquals(model.notMeLabel, "Not me");
+  assertEquals(model.laterLabel, "Later");
+  const all = JSON.stringify(model);
+  for (const extra of ["1234", "1,234", "example.test", "+91", "g-1"]) {
+    assert(!all.includes(extra), `view model must not contain ${extra}`);
+  }
+  // Same output with only the allowed fields.
+  assertEquals(
+    inviteClaimViewModel({ group_name: "Goa trip", inviter_first_name: "Mira", person_name: "Dev", member_count: 3 }),
+    model,
+  );
+});
+
+Deno.test("join step view model: first names only and safe fallbacks", () => {
+  const model = inviteClaimViewModel({ group_name: "Flat", inviter_first_name: "Mira Shah", person_name: null, member_count: 1 });
+  assertEquals(model.title, "Mira invited you to Flat");
+  assertEquals(model.subtitle, "1 person so far.");
+  assertEquals(model.question, "Mira added someone to Flat. Is that you?");
+  assertEquals(model.placeholder, "?");
+  const empty = inviteClaimViewModel({ group_name: "", inviter_first_name: null, person_name: "  ", member_count: Number.NaN });
+  assertEquals(empty.title, "Someone invited you to a group");
+  assertEquals(empty.subtitle, "No one has joined yet.");
+  for (const label of [model.yesAccessibilityLabel, model.notMeAccessibilityLabel, model.laterAccessibilityLabel]) {
+    assert(label.length > 0);
+  }
+});
+
+Deno.test("claimed confirmation names the group and person only", () => {
+  assertEquals(inviteClaimedMessage("Dev", "Goa trip"), "You're in Goa trip. Dev's bills are now yours.");
+  assertEquals(inviteClaimedMessage(null, "Goa trip"), "You're in Goa trip.");
+  assertEquals(inviteClaimedMessage(null, null), "You're in the group.");
+});
+
+Deno.test("prompt bridge: answers resolve once; yes stays busy until settled", async () => {
+  const prompt = createInviteClaimPrompt();
+  const seen: unknown[] = [];
+  const stop = prompt.subscribe((state) => seen.push(state?.kind ?? null));
+  const model = inviteClaimViewModel({ group_name: "Goa trip", inviter_first_name: "Mira", person_name: "Dev", member_count: 3 });
+
+  const first = prompt.ask(model);
+  assertEquals(prompt.get()?.kind, "ask");
+  assertEquals(prompt.answer("yes"), true);
+  assertEquals(prompt.answer("not_me"), false, "a second tap does nothing");
+  assertEquals(await first, "yes");
+  const state = prompt.get();
+  assert(state?.kind === "ask" && state.busy);
+  prompt.settle();
+  assertEquals(prompt.get(), null);
+
+  const second = prompt.ask(model);
+  prompt.settle();
+  assertEquals(prompt.get()?.kind, "ask", "an unanswered step is never closed by settle");
+  prompt.close();
+  assertEquals(await second, "later", "closing counts as Later and keeps the invite");
+
+  const third = prompt.ask(model);
+  prompt.notice(INVITE_LINK_UNUSABLE);
+  assertEquals(await third, "later");
+  assertEquals(prompt.get()?.kind, "notice");
+  prompt.close();
+  assertEquals(prompt.get(), null);
+  stop();
+  assertEquals(seen, ["ask", "ask", null, "ask", null, "ask", "notice", null]);
+});

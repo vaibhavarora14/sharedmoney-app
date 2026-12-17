@@ -83,7 +83,9 @@ import {
   seedGroupsListQuery,
 } from "./utils/groupsListCache";
 import {
+  claimInviteParticipantRPC,
   fetchInvitationsForEmail,
+  getInviteClaimPreviewRPC,
   redeemGroupInviteLinkRPC,
 } from "./hooks/useGroupInvitations";
 import { supabase } from "./supabase";
@@ -170,6 +172,7 @@ import { ProfileBootSkeleton, ProfileSetupScreen } from "./screens/ProfileSetupS
 import { SplitwiseImportScreen } from "./screens/SplitwiseImportScreen";
 import { GuestSessionHost } from "./components/guest/GuestSessionHost";
 import { InvitePromptHost } from "./components/InvitePromptHost";
+import { InviteClaimHost } from "./components/InviteClaimScreen";
 import { TermsAcceptanceScreen } from "./screens/TermsAcceptanceScreen";
 import { GuestNameScreen } from "./screens/GuestNameScreen";
 import { GuestModePreviewScreen } from "./screens/GuestModePreviewScreen";
@@ -205,6 +208,13 @@ import {
   webHistoryPathForRoute,
 } from "./utils/profileLink";
 import { createInviteHandoff, PENDING_INVITE_TOKEN_KEY } from "./utils/inviteHandoff";
+import {
+  inviteClaimedMessage,
+  inviteClaimRefusal,
+  inviteClaimViewModel,
+  INVITE_LINK_UNUSABLE,
+} from "./utils/inviteClaim";
+import { inviteClaimPrompt } from "./utils/inviteClaimPrompt";
 import { log, logError } from "./utils/logger";
 import { isBenignConnectivityError } from "./utils/networkErrors";
 import { needsTermsAcceptance } from "./utils/onboardingFlow";
@@ -431,6 +441,12 @@ function AppContent() {
   const [currentRoute, setCurrentRoute] = useState<string>(initialRouteRef.current);
   // People-first shell (people_home flag). Off means today's navigation, untouched.
   const peopleHome = useRemoteFlag("people_home");
+  // Invite claims a name (slice 9). Off means today's invite redeem, untouched.
+  const inviteClaim = useRemoteFlag("invite_claim");
+  // Names from the last "Is that you?" step, for the confirmation banner only.
+  const inviteClaimNamesRef = React.useRef<{ person: string | null; group: string } | null>(null);
+  // A claim that needs a real account already asked the guest to sign in.
+  const inviteClaimSignInRef = React.useRef(false);
   const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
   // Person screen (slice 5): the person a People row opened, by selector key.
   const [personRoute, setPersonRoute] = useState<{ key: string; name: string } | null>(null);
@@ -1082,7 +1098,51 @@ function AppContent() {
     // identity change/unmount invalidates the result, not a duplicate URL event.
     const isCurrent = () => inviteMountedRef.current && inviteAuthRef.current?.id === userId
       && inviteAuthRef.current?.is_anonymous === user?.is_anonymous;
+    // invite_claim on: the "Is that you?" step for a link made for one person.
+    // Off: none of these are passed and the invite is redeemed as before.
+    const claimStep = inviteClaim
+      ? {
+        claimEnabled: true,
+        getClaimPreview: getInviteClaimPreviewRPC,
+        askClaim: async (preview: Parameters<typeof inviteClaimViewModel>[0]) => {
+          inviteClaimNamesRef.current = { person: preview.person_name, group: preview.group_name };
+          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_SHOWN, {});
+          const answer = await inviteClaimPrompt.ask(inviteClaimViewModel(preview));
+          if (isCurrent()) {
+            if (answer === "not_me") captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_NOT_ME, {});
+            if (answer === "later") captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_LATER, {});
+          }
+          return answer;
+        },
+        claim: async (token: string) => {
+          try {
+            return await claimInviteParticipantRPC(token);
+          } catch (error) {
+            if (inviteClaimRefusal(error).kind === "sign_in") {
+              inviteClaimSignInRef.current = true;
+              requestGuestSignIn(guestSignInCopy("join"));
+            }
+            throw error;
+          }
+        },
+        onClaimed: (groupId: string) => {
+          inviteClaimPrompt.settle();
+          closeFirstRun();
+          groupsListRefetchRef.current?.();
+          setGroupRefreshTrigger((prev) => prev + 1);
+          // Status chip, members list and People home all read from the cache.
+          void queryClientInstance.invalidateQueries();
+          const names = inviteClaimNamesRef.current;
+          setBanner({ type: "success", message: inviteClaimedMessage(names?.person, names?.group) });
+          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIMED, { group_id: groupId });
+          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.GROUP_JOINED,
+            buildGroupJoinedProperties({ groupId, joinMethod: "invite_link" }));
+          clearJoinPathFromWebUrl();
+        },
+      }
+      : {};
     void inviteHandoff.consume({
+      ...claimStep,
       ready: true,
       isGuest: user?.is_anonymous === true,
       isCurrent,
@@ -1093,6 +1153,7 @@ function AppContent() {
         if (!opened) throw new Error("Group unavailable");
       },
       onJoined: (status, groupId) => {
+        if (inviteClaim) inviteClaimPrompt.settle();
         closeFirstRun();
         groupsListRefetchRef.current?.();
         setGroupRefreshTrigger((prev) => prev + 1);
@@ -1106,11 +1167,31 @@ function AppContent() {
         clearJoinPathFromWebUrl();
       },
       onFailure: (failure) => {
+        if (inviteClaim) {
+          inviteClaimPrompt.settle();
+          if (inviteClaimSignInRef.current) {
+            // The sign-in prompt is already up; the invite stays saved.
+            inviteClaimSignInRef.current = false;
+            captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
+              reason: failure.reason,
+            });
+            return;
+          }
+        }
         closeFirstRun();
         setSelectedGroup(null);
         setStatsContext(null);
         setCurrentRoute("groups");
-        setBanner({ type: "error", message: failure.message });
+        if (inviteClaim && (failure.reason === "expired" || failure.reason === "invalid")) {
+          // One generic screen: expired, used, cancelled and unknown links look the same.
+          inviteClaimPrompt.notice(INVITE_LINK_UNUSABLE);
+        } else if (inviteClaim && failure.reason === "not_claimable") {
+          inviteClaimPrompt.notice(inviteClaimRefusal("not_claimable"));
+        } else if (inviteClaim && failure.reason === "already_member") {
+          setBanner({ type: "error", message: inviteClaimRefusal("already_member").title });
+        } else {
+          setBanner({ type: "error", message: failure.message });
+        }
         captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
           reason: failure.reason,
         });
@@ -1120,9 +1201,16 @@ function AppContent() {
       if (!isCurrent()) return;
       // Storage failures contain no safe analytics payload. Keep the URL/intent.
       setBanner({ type: "error", message: "Couldn't save your invite. Open the invite link again to retry." });
+    }).finally(() => {
+      if (inviteClaim) inviteClaimPrompt.settle();
     });
   }, [session?.user?.id, user?.is_anonymous, hasAcceptedCurrentTerms,
-    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
+    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun, inviteClaim]);
+
+  // A new account or signing out never inherits an open "Is that you?" step.
+  useEffect(() => () => {
+    inviteClaimPrompt.close();
+  }, [session?.user?.id]);
 
   // Email invites are accepted server-side in handle_new_user() with no client
   // callback. After auth, attribute recent accepted email invitations once.
@@ -2844,6 +2932,7 @@ function ThemedAppShell() {
               <SentryScreenLoadProbe />
               <GuestSessionHost />
               <InvitePromptHost />
+              <InviteClaimHost />
               <AppFrame />
             </AuthProvider>
           </UpgradeProvider>
