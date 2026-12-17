@@ -8,7 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { Appbar, Button, Icon, Text, useTheme } from "react-native-paper";
+import { Appbar, Button, Icon, Text, useTheme, type MD3Theme } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
 import { useAuth } from "../contexts/AuthContext";
@@ -22,12 +22,11 @@ import {
   DENSE_ROW_MIN_HEIGHT,
   denseCardSurface,
 } from "../utils/denseListTokens";
-import { isGuestUser } from "../utils/guestMode";
 import {
-  MY_ACTIVITY_BADGE_ICONS,
   buildMyActivityEntries,
   myActivityRowModel,
   type MyActivityEntry,
+  type MyActivityRowModel,
 } from "../utils/myActivityRows";
 
 export const MY_ACTIVITY_CHIPS: ReadonlyArray<{ kind: MyActivityKind; label: string }> = [
@@ -123,25 +122,22 @@ function KindChips({
   );
 }
 
+/** Neutral, one line: red means "you owe" in this app, so a failed refresh is not red. */
 function RefreshFailedBanner({ onRetry }: { onRetry: () => void }) {
   const theme = useTheme();
   return (
     <View
       testID="activity-refresh-error"
       accessibilityLiveRegion="polite"
-      style={[styles.banner, { backgroundColor: theme.colors.secondaryContainer }]}
+      style={[styles.banner, { backgroundColor: theme.colors.surfaceVariant }]}
     >
-      <Icon source="refresh" size={22} color={theme.colors.onSecondaryContainer} />
-      <View style={styles.bannerText}>
-        <Text variant="titleSmall" style={{ color: theme.colors.onSecondaryContainer }}>
-          Couldn’t refresh
-        </Text>
-        <Text variant="bodyMedium" style={{ color: theme.colors.onSecondaryContainer }}>
-          Showing the activity already loaded.
-        </Text>
-      </View>
+      <Icon source="cloud-alert-outline" size={20} color={theme.colors.onSurfaceVariant} />
+      <Text variant="bodyMedium" style={[styles.bannerText, { color: theme.colors.onSurfaceVariant }]}>
+        Couldn’t refresh
+      </Text>
       <Button
-        mode="outlined"
+        mode="text"
+        compact
         testID="activity-refresh-retry"
         accessibilityLabel="Try loading activity again"
         onPress={onRetry}
@@ -151,6 +147,17 @@ function RefreshFailedBanner({ onRetry }: { onRetry: () => void }) {
       </Button>
     </View>
   );
+}
+
+/** Badge fill: payments point the way money went (in = success, out / others = accent). */
+function badgeColors(model: MyActivityRowModel, colors: MD3Theme["colors"]) {
+  if (model.badge === "delete") return { fill: colors.error, ink: colors.onError };
+  if (model.badge === "payment") {
+    return model.paymentDirection === "in"
+      ? { fill: colors.tertiary, ink: colors.onTertiary }
+      : { fill: colors.primary, ink: colors.onPrimary };
+  }
+  return { fill: colors.onSurfaceVariant, ink: colors.surface };
 }
 
 export function MyActivityRow({
@@ -173,6 +180,7 @@ export function MyActivityRow({
   const theme = useTheme();
   const surface = denseCardSurface(theme);
   const model = myActivityRowModel(activity, currentUserId, now);
+  const badge = badgeColors(model, theme.colors);
   return (
     <View
       style={[
@@ -205,19 +213,9 @@ export function MyActivityRow({
           />
           <View
             testID={`activity-badge-${activity.id}-${model.badge}`}
-            style={[
-              styles.badge,
-              {
-                backgroundColor: model.badge === "delete" ? theme.colors.error : theme.colors.onSurfaceVariant,
-                borderColor: surface.backgroundColor,
-              },
-            ]}
+            style={[styles.badge, { backgroundColor: badge.fill, borderColor: surface.backgroundColor }]}
           >
-            <Icon
-              source={MY_ACTIVITY_BADGE_ICONS[model.badge]}
-              size={11}
-              color={model.badge === "delete" ? theme.colors.onError : theme.colors.surface}
-            />
+            <Icon source={model.badgeIcon} size={11} color={badge.ink} />
           </View>
         </View>
         <View style={styles.rowText}>
@@ -229,14 +227,30 @@ export function MyActivityRow({
           >
             {model.title}
           </Text>
-          <Text
-            variant="bodyMedium"
+          {/* "UPI · Goa trip" shrinks with an ellipsis; the time never does. Large text wraps instead. */}
+          <View
             testID={`activity-subtitle-${activity.id}`}
-            numberOfLines={expandedText ? undefined : 1}
-            style={{ color: theme.colors.onSurfaceVariant }}
+            style={[styles.subtitle, expandedText ? styles.subtitleWrap : null]}
           >
-            {model.subtitle}
-          </Text>
+            <Text
+              variant="bodyMedium"
+              testID={`activity-subtitle-place-${activity.id}`}
+              numberOfLines={expandedText ? undefined : 1}
+              ellipsizeMode="tail"
+              style={[styles.subtitlePlace, { color: theme.colors.onSurfaceVariant }]}
+            >
+              {model.place}
+            </Text>
+            {model.time ? (
+              <Text
+                variant="bodyMedium"
+                testID={`activity-subtitle-time-${activity.id}`}
+                style={[styles.subtitleTime, { color: theme.colors.onSurfaceVariant }]}
+              >
+                {` · ${model.time}`}
+              </Text>
+            ) : null}
+          </View>
         </View>
       </Pressable>
     </View>
@@ -375,7 +389,7 @@ export function PeopleActivityView({
     );
   };
 
-  let emptyBody: React.ReactNode = null;
+  let emptyBody: React.ReactElement | null = null;
   if (!hasRows) {
     if (loading) {
       emptyBody = (
@@ -440,7 +454,7 @@ export function PeopleActivityView({
           <Text variant="bodyMedium" style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
             {copy.body}
           </Text>
-          {kind === "all" && onSplitPress ? (
+          {kind !== "payments" && onSplitPress ? (
             <Button
               mode="contained"
               icon="plus"
@@ -458,6 +472,9 @@ export function PeopleActivityView({
     }
   }
 
+  // A feed with nothing at all has nothing to filter: hide the chips there.
+  const fullyEmpty = kind === "all" && !hasRows && !loading && !loadFailed;
+
   return (
     <View testID="people-activity" style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
@@ -472,11 +489,12 @@ export function PeopleActivityView({
         renderItem={renderItem}
         ListHeaderComponent={
           <View>
-            <KindChips kind={kind} onKindChange={onKindChange} />
+            {fullyEmpty ? null : <KindChips kind={kind} onKindChange={onKindChange} />}
             {refreshFailed && hasRows ? <RefreshFailedBanner onRetry={onRetry} /> : null}
           </View>
         }
-        ListEmptyComponent={emptyBody ? <>{emptyBody}</> : undefined}
+        // FlatList clones this with onLayout/style, so it must be a View, not a fragment.
+        ListEmptyComponent={emptyBody ?? undefined}
         ListFooterComponent={
           <ListFooter
             hasRows={hasRows}
@@ -529,8 +547,8 @@ export function PeopleActivityScreen({
   // Mounted only while the Activity tab is shown, so this never fetches off-tab.
   const feed = useMyActivity(kind, { enabled: true });
   const hasRows = feed.activities.length > 0;
-  // A guest session that cannot read the feed sees the empty state, not an error loop.
-  const guest = isGuestUser(user);
+  // Guests too: an error shows the error state (one Try again, no retry loop);
+  // only a real empty response shows the empty state.
   const firstLoadFailed = !hasRows && !!feed.error && !feed.isLoading;
   return (
     <PeopleActivityView
@@ -540,7 +558,7 @@ export function PeopleActivityScreen({
       activities={feed.activities}
       currentUserId={user?.id}
       loading={feed.isLoading}
-      loadFailed={firstLoadFailed && !guest}
+      loadFailed={firstLoadFailed}
       refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
       refreshing={pulled && feed.isRefetching}
       loadingMore={feed.isFetchingNextPage}
@@ -592,15 +610,16 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",
-    gap: 12,
-    borderRadius: 20,
-    padding: 16,
-    marginTop: 8,
+    gap: 8,
+    borderRadius: 16,
+    paddingLeft: 14,
+    paddingRight: 4,
+    paddingVertical: 2,
+    marginTop: 4,
   },
   bannerText: {
     flexGrow: 1,
     flexShrink: 1,
-    minWidth: 150,
   },
   buttonContent: {
     minHeight: TOUCH_TARGET + 4,
@@ -654,6 +673,21 @@ const styles = StyleSheet.create({
   },
   rowTitle: {
     fontWeight: "600",
+  },
+  subtitle: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    minWidth: 0,
+  },
+  subtitleWrap: {
+    flexWrap: "wrap",
+  },
+  subtitlePlace: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  subtitleTime: {
+    flexShrink: 0,
   },
   footerRow: {
     flexDirection: "row",
