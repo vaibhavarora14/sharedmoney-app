@@ -193,3 +193,177 @@ Deno.test("a late duplicate referrer lookup cannot resurrect a completed install
   await slow;
   assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
 });
+
+// Optional "Is this you?" claim step for links made for one named person.
+const PREVIEW = {
+  group_name: "Flat", inviter_first_name: "Olivia", person_name: "Dev", member_count: 3, claimable: true,
+};
+function claimConsumer(answer: "yes" | "not_me" | "later", overrides = {}) {
+  const calls: string[] = [];
+  const claimed: string[] = [];
+  const base = consumer({
+    redeem: async (_token: string) => { calls.push("redeem"); return { status: "joined" as const, group_id: "group-1" }; },
+  });
+  return Object.assign(base, {
+    calls, claimed,
+    claimEnabled: true,
+    getClaimPreview: async (_token: string) => { calls.push("preview"); return PREVIEW; },
+    askClaim: async () => { calls.push("ask"); return answer; },
+    claim: async (_token: string) => { calls.push("claim"); return { status: "claimed" as const, group_id: "group-1" }; },
+    onClaimed: (groupId: string) => { claimed.push(groupId); },
+  }, overrides);
+}
+
+Deno.test("claim: yes claims the person and opens the group without redeeming", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("yes");
+  await handoff.consume(input);
+  assertEquals(input.calls, ["preview", "ask", "claim"]);
+  assertEquals(input.claimed, ["group-1"]);
+  assertEquals(input.joined, []);
+  assertEquals(input.opened, ["group-1"]);
+  assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
+});
+
+Deno.test("claim: yes without onClaimed reports joined", async () => {
+  const { handoff } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("yes", { onClaimed: undefined });
+  await handoff.consume(input);
+  assertEquals(input.joined, ["joined"]);
+  assertEquals(input.opened, ["group-1"]);
+});
+
+Deno.test("claim: not me redeems as today and joins as a new person", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("not_me");
+  await handoff.consume(input);
+  assertEquals(input.calls, ["preview", "ask", "redeem"]);
+  assertEquals(input.joined, ["joined"]);
+  assertEquals(input.claimed, []);
+  assertEquals(input.opened, ["group-1"]);
+  assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
+});
+
+Deno.test("claim: later keeps the invite and does nothing else", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("later");
+  await handoff.consume(input);
+  assertEquals(input.calls, ["preview", "ask"]);
+  assertEquals(input.opened, []);
+  assertEquals(input.failures, []);
+  assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN);
+});
+
+Deno.test("claim: off, missing or incomplete claim step redeems exactly as before", async () => {
+  for (const overrides of [
+    { claimEnabled: false },
+    { claimEnabled: undefined },
+    { claim: undefined },
+    { askClaim: undefined },
+    { getClaimPreview: undefined },
+  ]) {
+    const { handoff, data } = setup();
+    await handoff.save(TOKEN);
+    const input = claimConsumer("yes", overrides);
+    await handoff.consume(input);
+    assertEquals(input.calls, ["redeem"]);
+    assertEquals(input.joined, ["joined"]);
+    assertEquals(input.opened, ["group-1"]);
+    assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
+  }
+});
+
+Deno.test("claim: no preview row or an unclaimable preview redeems without asking", async () => {
+  for (const preview of [null, { ...PREVIEW, claimable: false }]) {
+    const { handoff } = setup();
+    await handoff.save(TOKEN);
+    const input = claimConsumer("yes", {
+      getClaimPreview: async () => { input.calls.push("preview"); return preview; },
+    });
+    await handoff.consume(input);
+    assertEquals(input.calls, ["preview", "redeem"]);
+    assertEquals(input.opened, ["group-1"]);
+  }
+});
+
+Deno.test("claim: a preview lookup failure keeps the invite for retry and never redeems", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("yes", {
+    getClaimPreview: async () => { throw new Error(`Network ${TOKEN}`); },
+  });
+  await handoff.consume(input);
+  assertEquals(input.calls, []);
+  assertEquals(input.failures, [inviteFailure(new Error("offline"))]);
+  assertEquals(JSON.stringify(input.failures).includes(TOKEN), false);
+  assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN);
+});
+
+Deno.test("claim: returned already_member opens the group like today", async () => {
+  const { handoff } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("yes", {
+    claim: async () => ({ status: "already_member" as const, group_id: "group-1" }),
+  });
+  await handoff.consume(input);
+  assertEquals(input.joined, ["already_member"]);
+  assertEquals(input.opened, ["group-1"]);
+});
+
+Deno.test("claim: returned expired shows the expired copy and drops the invite", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  const input = claimConsumer("yes", { claim: async () => ({ status: "expired" as const }) });
+  await handoff.consume(input);
+  assertEquals(input.failures, [inviteFailure("expired")]);
+  assertEquals(input.opened, []);
+  assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), false);
+});
+
+Deno.test("claim: each refusal maps to fixed copy and only network errors keep the invite", async () => {
+  const cases: [string, string, boolean][] = [
+    ["invalid", "invalid", true],
+    ["used", "invalid", true],
+    ["not_claimable", "not_claimable", true],
+    ["already_member", "already_member", true],
+    ["GUEST_SIGNIN_REQUIRED", "unavailable", false],
+    ["not_authenticated", "unavailable", false],
+    [`Failed to fetch ${TOKEN}`, "unavailable", false],
+  ];
+  for (const [code, reason, terminal] of cases) {
+    const { handoff, data } = setup();
+    await handoff.save(TOKEN);
+    const input = claimConsumer("yes", {
+      claim: async () => { throw { message: code, code: "P0001" }; },
+    });
+    await handoff.consume(input);
+    const failure = input.failures[0] as { reason: string; terminal: boolean; message: string };
+    assertEquals(failure.reason, reason, code);
+    assertEquals(failure.terminal, terminal, code);
+    assertEquals(failure.message.includes(code), false, code);
+    assertEquals(input.opened, []);
+    assertEquals(data.has(PENDING_INVITE_TOKEN_KEY), !terminal, code);
+  }
+  assertEquals(inviteFailure({ message: "not_claimable" }).message,
+    "This invite can't be used to join as this person anymore. Ask whoever invited you to send a new one.");
+  assertEquals(inviteFailure({ message: "already_member" }).message,
+    "You already have a place in this group, so you can't join as someone else. Ask the group owner if something looks wrong.");
+  // Exact codes only: longer messages that merely contain a code stay generic.
+  assertEquals(inviteFailure({ message: "user is not_claimable here" }).reason, "unavailable");
+});
+
+Deno.test("claim: sign-out while asking keeps the invite and does not claim", async () => {
+  const { handoff, data } = setup();
+  await handoff.save(TOKEN);
+  let current = true;
+  const input = claimConsumer("yes", { isCurrent: () => current });
+  input.askClaim = async () => { input.calls.push("ask"); current = false; return "yes"; };
+  await handoff.consume(input);
+  assertEquals(input.calls, ["preview", "ask"]);
+  assertEquals(input.opened, []);
+  assertEquals(data.get(PENDING_INVITE_TOKEN_KEY), TOKEN);
+});
