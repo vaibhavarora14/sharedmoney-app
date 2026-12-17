@@ -1,6 +1,6 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
-import { Button, Text, useTheme } from "react-native-paper";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Icon, Text, useTheme } from "react-native-paper";
 import { Balance, Group } from "../types";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import {
@@ -11,10 +11,12 @@ import {
   DENSE_AVATAR_SIZE,
   DENSE_AVATAR_TITLE_GAP,
   DENSE_CARD_PADDING_H,
+  DENSE_CARD_PADDING_V,
   DENSE_SUBLINE_LINE_HEIGHT,
   DENSE_TITLE_LINE_HEIGHT,
   DENSE_TITLE_SUBLINE_GAP,
   DENSE_TX_STACK_MAX,
+  denseStackReservedWidth,
 } from "../utils/denseListTokens";
 import {
   groupListDenseAmountText,
@@ -44,6 +46,14 @@ interface GroupDenseCardProps {
 
 export const GROUP_NO_BILLS_SUBLINE = "No bills yet";
 export const GROUP_ADD_FIRST_BILL_LABEL = "Add the first bill";
+/** Material/iOS minimum touch target for the "Add the first bill" action. */
+export const GROUP_ADD_FIRST_BILL_MIN_HEIGHT = 48;
+/** x of the group name inside the card: padding + reserved avatar column + gap. */
+export const GROUP_NAME_COLUMN_X =
+  DENSE_CARD_PADDING_H + denseStackReservedWidth(DENSE_AVATAR_SIZE) + DENSE_AVATAR_TITLE_GAP;
+const ADD_FIRST_BILL_ICON_SIZE = 18;
+/** The "plus" glyph's ink starts 5/24 into its box; pull it back onto the name column. */
+const ADD_FIRST_BILL_ICON_INSET = Math.round((ADD_FIRST_BILL_ICON_SIZE * 5) / 24);
 
 export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   group,
@@ -89,18 +99,26 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             style={expandedText ? styles.expandedCard : undefined}
             footer={onAddFirstBill ? (
               <View style={styles.footer}>
-                <Button
-                  mode="text"
-                  icon="plus"
-                  compact
+                <Pressable
                   onPress={onAddFirstBill}
                   testID={`add-first-bill-${group.id}`}
+                  accessibilityRole="button"
                   accessibilityLabel={`${GROUP_ADD_FIRST_BILL_LABEL} to ${group.name}`}
-                  contentStyle={styles.footerButtonContent}
-                  labelStyle={styles.footerButtonLabel}
+                  style={({ pressed }) => [
+                    styles.footerAction,
+                    pressed && { opacity: 0.6 },
+                  ]}
                 >
-                  {GROUP_ADD_FIRST_BILL_LABEL}
-                </Button>
+                  <View style={styles.footerIcon}>
+                    <Icon source="plus" size={ADD_FIRST_BILL_ICON_SIZE} color={theme.colors.primary} />
+                  </View>
+                  <Text
+                    variant="labelLarge"
+                    style={[styles.footerLabel, { color: theme.colors.primary }]}
+                  >
+                    {GROUP_ADD_FIRST_BILL_LABEL}
+                  </Text>
+                </Pressable>
               </View>
             ) : undefined}
           >
@@ -206,18 +224,27 @@ const styles = StyleSheet.create({
     alignItems: "flex-end",
     justifyContent: "center",
   },
-  // Lines the button text up with the group name, above the card's bottom edge.
+  // One text column: the "+" starts at the group name's left edge. The 48 pt
+  // target's extra height overlaps the row's bottom padding, so the visible
+  // text sits where a plain text link would.
   footer: {
     flexDirection: "row",
-    paddingLeft: DENSE_CARD_PADDING_H + DENSE_AVATAR_SIZE + DENSE_AVATAR_TITLE_GAP - 12,
+    paddingLeft: GROUP_NAME_COLUMN_X,
     paddingRight: DENSE_CARD_PADDING_H,
-    paddingBottom: 4,
-    marginTop: -8,
+    marginTop: -DENSE_CARD_PADDING_V,
   },
-  footerButtonContent: {
-    minHeight: 44,
+  footerAction: {
+    minHeight: GROUP_ADD_FIRST_BILL_MIN_HEIGHT,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+    gap: 4,
   },
-  footerButtonLabel: {
+  footerIcon: {
+    marginLeft: -ADD_FIRST_BILL_ICON_INSET,
+  },
+  footerLabel: {
     fontWeight: "700",
   },
   expandedCard: {

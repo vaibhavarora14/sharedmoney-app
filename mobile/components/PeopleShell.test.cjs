@@ -1043,7 +1043,7 @@ function denseCardHarness(display, options = {}) {
   });
 }
 
-test('empty group row: "No bills yet", no amount, and a 44 pt "Add the first bill" button outside the row tap', () => {
+test('empty group row: "No bills yet", no amount, and a 48 pt "Add the first bill" button on the name column, outside the row tap', () => {
   for (const [width, dark] of [[320, false], [393, true]]) {
     const app = denseCardHarness({ kind: 'even' }, { width, dark });
     let added = 0;
@@ -1057,12 +1057,23 @@ test('empty group row: "No bills yet", no amount, and a 44 pt "Add the first bil
     assert.doesNotMatch(text(card), /Settled/);
     assert.match(card.props.accessibilityLabel, /^Fresh flat, No bills yet/);
     const footer = card.props.footer;
-    const button = nodes(footer).find(n => n.type === 'Button');
+    const button = byTestId(footer, 'add-first-bill-fresh');
+    assert.equal(button.type, 'Pressable');
     assert.equal(text(button), 'Add the first bill');
-    assert.equal(button.props.testID, 'add-first-bill-fresh');
+    assert.equal(button.props.accessibilityRole, 'button');
     assert.equal(button.props.accessibilityLabel, 'Add the first bill to Fresh flat');
-    assert.ok(flatten(button.props.contentStyle).minHeight >= 44);
-    assert.equal(nodes(card.props.children).filter(n => n.type === 'Button').length, 0, 'the button is not nested in the row tap target');
+    const target = flatten(button.props.style({ pressed: false }));
+    assert.ok(target.minHeight >= 48, '48 dp / 44 pt touch target');
+    assert.equal(target.alignItems, 'center', 'the label is centred in the target');
+    // One text column: footer inset == card padding + reserved avatar column + gap == the name's x.
+    const footerStyle = flatten(footer.props.style);
+    assert.equal(footerStyle.paddingLeft, 16 + (36 + 26) + 12);
+    const label = nodes(button).find(n => n.type === 'Text');
+    assert.equal(flatten(label.props.style).fontSize, undefined, 'the text is not enlarged');
+    const icon = nodes(button).find(n => n.type === 'Icon');
+    assert.equal(icon.props.source, 'plus');
+    assert.equal(flatten(nodes(button).find(n => n.type === 'View' && nodes(n).some(c => c.type === 'Icon'))?.props.style).marginLeft, -4, 'the + glyph ink starts on the name column');
+    assert.equal(nodes(card.props.children).filter(n => n.props?.testID === 'add-first-bill-fresh').length, 0, 'the button is not nested in the row tap target');
     button.props.onPress();
     card.props.onPress();
     assert.deepEqual([added, opened], [1, 1]);
