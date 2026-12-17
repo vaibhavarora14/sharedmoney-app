@@ -213,7 +213,7 @@ test("Quick settle: two currencies show the single converted amount, not a place
 
   // The converted figure is explained with the Settle tab's own breakdown text.
   const breakdown = text(byTestId(tree, "quick-settle-breakdown"));
-  assert.match(breakdown, /^from ₹1,000(\.00)? \+ \$40\.00$/);
+  assert.equal(breakdown, "from ₹1,000 + $40");
   assert.equal(button.props.accessibilityRole, "button");
   assert.equal(button.props.accessibilityLabel, `Record ₹4,400, ${breakdown}`);
 
@@ -263,13 +263,37 @@ test("Quick settle: a direct balance is left out of the button amount and breakd
   ]);
   const { tree, button, mutations } = openOffer(asha);
   assert.equal(text(button), "Record ₹4,400");
-  assert.match(text(byTestId(tree, "quick-settle-breakdown")), /^from ₹1,000(\.00)? \+ \$40\.00$/);
+  assert.equal(text(byTestId(tree, "quick-settle-breakdown")), "from ₹1,000 + $40");
 
   await button.props.onPress();
   assert.deepEqual(
     mutations[0].map((row) => [row.group_id, row.amount, row.currency]),
     [["goa", 1000, "INR"], ["nyc", 40, "USD"]],
   );
+});
+
+test("Quick settle: opposite directions show a minus in the breakdown, rows and amount unchanged", async () => {
+  // Asha owes you ₹5,000; you owe Asha $40 (₹3,400). Net: Asha owes you ₹1,600.
+  const asha = person([line("goa", "Goa trip", 5000, "INR"), line("nyc", "NYC", -40, "USD")]);
+  const { tree, button, mutations } = openOffer(asha);
+  assert.equal(text(button), "Record ₹1,600");
+  const breakdown = text(byTestId(tree, "quick-settle-breakdown"));
+  assert.equal(breakdown, "from ₹5,000 − $40");
+  assert.ok(!breakdown.includes("+"), breakdown);
+  assert.equal(button.props.accessibilityLabel, `Record ₹1,600, ${breakdown}`);
+
+  await button.props.onPress();
+  assert.deepEqual(
+    mutations[0].map((row) => [row.group_id, row.amount, row.currency, row.direction]),
+    [["goa", 5000, "INR", "receive"], ["nyc", 40, "USD", "pay"]],
+  );
+});
+
+test("Quick settle: breakdown matches the row format (no .00 on whole amounts, decimals kept)", () => {
+  const asha = person([line("goa", "Goa trip", 1000, "INR"), line("nyc", "NYC", 40.5, "USD")]);
+  const { tree, button } = openOffer(asha);
+  assert.equal(text(byTestId(tree, "quick-settle-breakdown")), "from ₹1,000 + $40.50");
+  assert.equal(button.props.accessibilityLabel, `${text(button)}, from ₹1,000 + $40.50`);
 });
 
 test("usePeopleSettlements adds rateBook without changing how Settle tab headlines are built", () => {

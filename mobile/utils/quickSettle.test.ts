@@ -378,3 +378,68 @@ Deno.test("quick settle label: recorded rows are unchanged and inputs are not mu
     [["goa", 1000, "INR", "receive"], ["nyc", 40, "USD", "receive"]],
   );
 });
+
+// 1 USD = 85 INR, 1 USD = 0.5 EUR (so €1 = ₹170).
+const MIXED_BOOK: RateBook = { usdRates: { USD: 1, INR: 85, EUR: 0.5 }, overrides: {} };
+
+Deno.test("settle breakdown: same direction joins with + and drops .00 on whole amounts", () => {
+  const asha = labelPerson([labelLine("goa", 2000, "INR"), labelLine("nyc", 40, "USD")]);
+  const settleTab = personSettlementHeadline(asha, "INR", MIXED_BOOK);
+  assertEquals(settleTab.headline, "₹5,400");
+  assertEquals(settleTab.breakdown, "₹2,000 + $40");
+  const summary = quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "INR", MIXED_BOOK);
+  assertEquals(summary.breakdown, "from ₹2,000 + $40");
+  assertEquals(summary.accessibilityLabel, "Record ₹5,400, from ₹2,000 + $40");
+});
+
+Deno.test("settle breakdown: opposite directions use a minus; amount and rows unchanged", () => {
+  // Asha owes you ₹5,000; you owe Asha $40 (₹3,400).
+  const asha = labelPerson([labelLine("goa", 5000, "INR"), labelLine("nyc", -40, "USD")]);
+  const settleTab = personSettlementHeadline(asha, "INR", MIXED_BOOK);
+  assertEquals(settleTab.verb, "receive");
+  assertEquals(settleTab.headline, "₹1,600");
+  assertEquals(settleTab.unified?.amount, 1600);
+  assertEquals(settleTab.breakdown, "₹5,000 − $40");
+  const summary = quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "INR", MIXED_BOOK);
+  assertEquals(summary, {
+    label: "Record ₹1,600",
+    breakdown: "from ₹5,000 − $40",
+    accessibilityLabel: "Record ₹1,600, from ₹5,000 − $40",
+  });
+  const plan = personSettlePlan(asha, "Settled with Asha");
+  assertEquals(
+    plan.recordable.map((row) => [row.group_id, row.amount, row.currency, row.direction]),
+    [["goa", 5000, "INR", "receive"], ["nyc", 40, "USD", "pay"]],
+  );
+
+  // You owe overall: the part in the headline direction leads.
+  const owes = labelPerson([labelLine("goa", 1000, "INR"), labelLine("nyc", -40, "USD")]);
+  const owesTab = personSettlementHeadline(owes, "INR", MIXED_BOOK);
+  assertEquals(owesTab.verb, "pay");
+  assertEquals(owesTab.headline, "₹2,400");
+  assertEquals(owesTab.breakdown, "$40 − ₹1,000");
+  assertEquals(
+    quickSettleOfferSummary(owes, groupDebtOffer(owes)!, "INR", MIXED_BOOK).breakdown,
+    "from $40 − ₹1,000",
+  );
+});
+
+Deno.test("settle breakdown: three currencies in mixed directions", () => {
+  const asha = labelPerson([
+    labelLine("goa", 2000, "INR"),
+    labelLine("nyc", -10, "USD"),
+    labelLine("paris", 10, "EUR"),
+  ]);
+  const settleTab = personSettlementHeadline(asha, "INR", MIXED_BOOK);
+  assertEquals(settleTab.headline, "₹2,850");
+  assertEquals(settleTab.breakdown, "₹2,000 + €10 − $10");
+  assertEquals(
+    quickSettleOfferSummary(asha, groupDebtOffer(asha)!, "INR", MIXED_BOOK).breakdown,
+    "from ₹2,000 + €10 − $10",
+  );
+});
+
+Deno.test("settle breakdown: real decimals are kept", () => {
+  const asha = labelPerson([labelLine("goa", 2000, "INR"), labelLine("nyc", 40.5, "USD")]);
+  assertEquals(personSettlementHeadline(asha, "INR", MIXED_BOOK).breakdown, "₹2,000 + $40.50");
+});
