@@ -1,3 +1,4 @@
+import { activityPersonName } from "../_shared/activityDescriptions.ts";
 import { ACTIVITY_FEED_CONFIG } from "../_shared/constants.ts";
 import { isValidUUID } from "../_shared/validation.ts";
 import {
@@ -23,9 +24,29 @@ export interface MyActivityCursor {
   id: string;
 }
 
+/** One side of a payment, named the way the group feed names people. */
+export interface MyActivityPaymentParty {
+  user_id: string | null;
+  name: string;
+}
+
+/**
+ * Structured parts of a payment row, so the client can say "Bob paid you"
+ * without parsing the description. `method` is the payment note as typed.
+ */
+export interface MyActivityPayment {
+  from: MyActivityPaymentParty;
+  to: MyActivityPaymentParty;
+  amount: number;
+  currency: string;
+  method: string | null;
+}
+
 export interface MyActivityItem extends ActivityItem {
   group_name: string | null;
   group_kind: string | null;
+  /** Set on payment rows only. */
+  payment: MyActivityPayment | null;
 }
 
 export interface MyActivityEnvelope {
@@ -171,6 +192,74 @@ export function isMissingRpcError(error: unknown): boolean {
   return code === "PGRST202" || code === "42883";
 }
 
+type SettlementParts = {
+  amount?: number | string | null;
+  currency?: string | null;
+  notes?: string | null;
+  from_participant_id?: string | null;
+  to_participant_id?: string | null;
+  from_user_id?: string | null;
+  to_user_id?: string | null;
+};
+
+function paymentParty(
+  participantId: string | null | undefined,
+  userId: string | null | undefined,
+  groupId: string,
+  participantMap: Map<string, Participant>,
+  emailMap: Map<string, string>,
+): MyActivityPaymentParty {
+  let participant = participantId ? participantMap.get(participantId) : undefined;
+  if (!participant && userId) {
+    // Legacy rows carry only user ids: match within the row's own group.
+    for (const candidate of participantMap.values()) {
+      if (candidate.user_id === userId && candidate.group_id === groupId) {
+        participant = candidate;
+        break;
+      }
+    }
+  }
+  if (participant) {
+    return { user_id: participant.user_id ?? null, name: activityPersonName(participant) };
+  }
+  if (userId) {
+    return { user_id: userId, name: activityPersonName({ email: emailMap.get(userId) ?? null }) };
+  }
+  return { user_id: null, name: activityPersonName(null) };
+}
+
+/** Payment parts for a settlement row; null for bills or when the snapshot is missing. */
+export function myActivityPayment(
+  activity: ActivityItem,
+  participantMap: Map<string, Participant>,
+  emailMap: Map<string, string>,
+): MyActivityPayment | null {
+  if (!activity.type.startsWith("settlement")) return null;
+  const settlement = activity.details?.settlement as SettlementParts | undefined;
+  if (!settlement) return null;
+  const amount = Number(settlement.amount ?? 0);
+  const method = typeof settlement.notes === "string" ? settlement.notes.trim() : "";
+  return {
+    from: paymentParty(
+      settlement.from_participant_id,
+      settlement.from_user_id,
+      activity.group_id,
+      participantMap,
+      emailMap,
+    ),
+    to: paymentParty(
+      settlement.to_participant_id,
+      settlement.to_user_id,
+      activity.group_id,
+      participantMap,
+      emailMap,
+    ),
+    amount: Number.isFinite(amount) ? amount : 0,
+    currency: (settlement.currency ?? "").trim().toUpperCase() || "USD",
+    method: method || null,
+  };
+}
+
 export function assembleMyActivityFeed(input: {
   history: TransactionHistory[];
   groupNames: GroupNameRow[];
@@ -188,10 +277,12 @@ export function assembleMyActivityFeed(input: {
   }
   const activities = input.history.map((row): MyActivityItem => {
     const group = groups.get(row.group_id);
+    const activity = transformHistoryToActivity(row, emailMap, profileMap, participantMap);
     return {
-      ...transformHistoryToActivity(row, emailMap, profileMap, participantMap),
+      ...activity,
       group_name: group?.name ?? null,
       group_kind: group?.kind ?? null,
+      payment: myActivityPayment(activity, participantMap, emailMap),
     };
   });
   const last = input.history[input.history.length - 1];

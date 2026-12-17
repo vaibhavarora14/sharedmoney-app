@@ -191,3 +191,86 @@ Deno.test("query parsing: defaults, clamp, kinds and cursors", () => {
     assertEquals(decodeMyActivityCursor(cursor), null, cursor);
   }
 });
+
+const BOB = "33333333-3333-3333-3333-333333333333";
+const P_VIEWER = "e1e1e1e1-0000-4000-8000-000000000001";
+const P_BOB = "e1e1e1e1-0000-4000-8000-000000000002";
+const H3 = "d1d1d1d1-0000-4000-8000-000000000003";
+
+function payment(notes: string | null, settlement: Record<string, unknown> = {}): TransactionHistory {
+  const snapshot = {
+    id: "f1f1f1f1-0000-4000-8000-000000000001",
+    group_id: TRIP,
+    from_user_id: BOB,
+    to_user_id: VIEWER,
+    from_participant_id: P_BOB,
+    to_participant_id: P_VIEWER,
+    amount: 25000,
+    currency: "inr",
+    notes,
+    created_by: BOB,
+    created_at: "2026-12-16T11:46:00",
+    ...settlement,
+  };
+  return {
+    id: H3,
+    transaction_id: null,
+    settlement_id: snapshot.id as string,
+    activity_type: "settlement",
+    group_id: TRIP,
+    action: "created",
+    changed_by: BOB,
+    changed_at: "2026-12-16T11:46:00",
+    changes: { action: "created" },
+    snapshot: { settlement: snapshot as never },
+  };
+}
+
+const PAYMENT_PEOPLE = {
+  groupNames: [{ id: TRIP, name: "Goa trip", kind: "standard" }],
+  emails: [{ id: BOB, email: "bob.k@example.com" }],
+  profiles: [{ id: VIEWER, full_name: "Alice", avatar_url: null }],
+  participants: [
+    { id: P_VIEWER, group_id: TRIP, user_id: VIEWER, type: "member" as const },
+    { id: P_BOB, group_id: TRIP, user_id: BOB, type: "member" as const, full_name: "Bob" },
+  ],
+  currentUserId: VIEWER,
+  currentUserEmail: null,
+  hasMore: false,
+};
+
+Deno.test("payment rows carry structured from / to / amount / method (no description parsing)", () => {
+  const body = assembleMyActivityFeed({
+    ...PAYMENT_PEOPLE,
+    history: [payment("  Paid via UPI "), bill(H1, TRIP, "2026-12-16T09:30:00", "Dinner")],
+  });
+  assertEquals(body.activities[0].payment, {
+    from: { user_id: BOB, name: "Bob" },
+    to: { user_id: VIEWER, name: "Alice" },
+    amount: 25000,
+    currency: "INR",
+    method: "Paid via UPI",
+  });
+  // The shared description is unchanged; bills carry no payment parts.
+  assertEquals(body.activities[0].description, "Bob paid Alice ₹25,000 -   Paid via UPI ");
+  assertEquals(body.activities[1].payment, null);
+});
+
+Deno.test("payment parts: no note is a null method; legacy user-id rows resolve in their own group", () => {
+  const body = assembleMyActivityFeed({
+    ...PAYMENT_PEOPLE,
+    history: [payment(null, { from_participant_id: undefined, to_participant_id: undefined })],
+  });
+  const parts = body.activities[0].payment;
+  assertEquals(parts?.method, null);
+  assertEquals(parts?.from, { user_id: BOB, name: "Bob" });
+  assertEquals(parts?.to, { user_id: VIEWER, name: "Alice" });
+  // A user with no participant row in this group falls back to the email's local part, never the address.
+  const other = assembleMyActivityFeed({
+    ...PAYMENT_PEOPLE,
+    participants: [],
+    history: [payment(null, { from_participant_id: undefined, to_participant_id: undefined })],
+  });
+  assertEquals(other.activities[0].payment?.from, { user_id: BOB, name: "bob.k" });
+  assert(!JSON.stringify(other.activities[0].payment).includes("@"));
+});
