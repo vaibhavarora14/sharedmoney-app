@@ -731,7 +731,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
           title="Groups"
           titleStyle={{ fontWeight: "bold" }}
         />
-        {isGuest ? <GuestSaveChip onPress={openGuestSave} /> : null}
+        {isGuest && !(peopleShell && guestDeviceSnack) ? <GuestSaveChip onPress={openGuestSave} /> : null}
         {notificationsEnabled && !isGuest ? (
           <NotificationBell
             unreadCount={notifications.data?.unread_count ?? 0}

@@ -249,15 +249,31 @@ function PersonRow({
             >
               {person.displayName}
             </Text>
+            {/* Only the group name is cut; "+N" stays pinned after it (Design Q1). */}
             {groupsLine ? (
-              <Text
-                variant="bodyMedium"
+              <View
                 testID={`person-groups-${person.key}`}
-                numberOfLines={expandedText ? undefined : 1}
-                style={{ color: theme.colors.onSurfaceVariant }}
+                style={[styles.groupsLine, expandedText ? styles.groupsLineWrap : null]}
               >
-                {groupsLine}
-              </Text>
+                <Text
+                  variant="bodyMedium"
+                  testID={`person-group-name-${person.key}`}
+                  numberOfLines={expandedText ? undefined : 1}
+                  style={[styles.groupName, { color: theme.colors.onSurfaceVariant }]}
+                >
+                  {person.groups[0].groupName}
+                </Text>
+                {person.groups.length > 1 ? (
+                  <Text
+                    variant="bodyMedium"
+                    testID={`person-groups-more-${person.key}`}
+                    numberOfLines={expandedText ? undefined : 1}
+                    style={[styles.groupsMore, { color: theme.colors.onSurfaceVariant }]}
+                  >
+                    {` +${person.groups.length - 1}`}
+                  </Text>
+                ) : null}
+              </View>
             ) : null}
           </View>
           <View
@@ -709,6 +725,21 @@ const styles = StyleSheet.create({
   },
   rowName: {
     fontWeight: "600",
+  },
+  groupsLine: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    minWidth: 0,
+  },
+  groupsLineWrap: {
+    flexWrap: "wrap",
+  },
+  groupName: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  groupsMore: {
+    flexShrink: 0,
   },
   rowAmounts: {
     alignItems: "flex-end",

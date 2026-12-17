@@ -25,9 +25,19 @@ export function floatingNavListClearance(navHeight: number = FLOATING_NAV_HEIGHT
   return Math.max(navHeight, FLOATING_NAV_HEIGHT) + FLOATING_NAV_LIST_GAP;
 }
 
-/** Badge text, capped like the old bottom bar ("9+"). */
+/**
+ * Badge text, capped like the old bottom bar ("9+"). The badge uses the accent
+ * (primary / onPrimary), not error red: red means "you owe" in this app, and
+ * this badge counts people with an open balance.
+ */
 export function floatingNavBadgeText(count: number): string {
   return count > 9 ? "9+" : String(count);
+}
+
+/** Tab name with its badge for screen readers, e.g. "People, 3 need settling". */
+export function floatingNavTabLabel(label: string, count: number): string {
+  if (count <= 0) return label;
+  return `${label}, ${count} ${count === 1 ? "needs" : "need"} settling`;
 }
 
 /** Narrow phones (320 px) and large text drop the Split label; the button keeps its name for screen readers. */
@@ -107,7 +117,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                 key={tab.key}
                 testID={`nav-tab-${tab.key}`}
                 accessibilityRole="tab"
-                accessibilityLabel={badge > 0 ? `${tab.label}, ${badge} ${badge === 1 ? "person" : "people"} to settle with` : tab.label}
+                accessibilityLabel={floatingNavTabLabel(tab.label, badge)}
                 accessibilityState={{ selected: active, disabled }}
                 disabled={disabled}
                 onPress={() => onTabPress(tab.key)}
@@ -121,11 +131,11 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                   {badge > 0 ? (
                     <View
                       testID={`nav-tab-${tab.key}-badge`}
-                      style={[styles.badge, { backgroundColor: theme.colors.error }]}
+                      style={[styles.badge, { backgroundColor: theme.colors.primary }]}
                       accessibilityElementsHidden
                       importantForAccessibility="no-hide-descendants"
                     >
-                      <Text style={[styles.badgeText, { color: theme.colors.onError }]}>
+                      <Text style={[styles.badgeText, { color: theme.colors.onPrimary }]}>
                         {floatingNavBadgeText(badge)}
                       </Text>
                     </View>

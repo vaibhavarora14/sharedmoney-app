@@ -2257,9 +2257,8 @@ function AppContent() {
   if (currentRoute === "settlements" && peopleHome) {
     return (
       <View style={styles.container}>
+        {/* Pushed screen with a back arrow: no floating nav or Split (Design Q3). */}
         <AllSettlementsScreen onOpenGroup={handleGroupPress} onBack={goToGroups} />
-        {renderPeopleShellNav("people")}
-        {peopleShellExpenseForm}
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </View>
     );
@@ -2441,8 +2440,8 @@ function AppContent() {
               onHighlightedTransactionShown={handleTransactionHighlightShown}
             />
             {peopleHome ? (
-              // The group has its own Add expense button, so no Split here.
-              renderPeopleShellNav(peopleTab, { split: false })
+              // Pushed screen with a back arrow: no floating nav or Split (Design Q3).
+              null
             ) : (
               <BottomNavBar
                 currentRoute="group-details"
