@@ -154,3 +154,35 @@ export function partitionActiveGroupsBySettlement<T extends { id: string }>(
   }
   return { openGroups, settledGroups };
 }
+
+/**
+ * people_home shell (Design Q5): a group with no bills is new, not settled.
+ * `last_activity === null` means the list payload found no ledger history for
+ * the group; `undefined` means it was not loaded, so the group keeps the usual
+ * rule. A no-history group that shows a balance keeps its balance row (stale
+ * cache), so only settled or not-yet-loaded groups count as "No bills yet".
+ * Order follows `activeGroups`.
+ */
+export function shellGroupsWithoutBills<
+  T extends { id: string; last_activity?: unknown },
+>(
+  activeGroups: T[],
+  partition: { openGroups: T[]; settledGroups: T[] },
+  balancesReady: boolean,
+): { openGroups: T[]; settledGroups: T[]; noBillGroupIds: Set<string> } {
+  const settledIds = new Set(partition.settledGroups.map((group) => group.id));
+  const noBillGroupIds = new Set<string>();
+  for (const group of activeGroups) {
+    if (group.last_activity !== null) continue;
+    if (!balancesReady || settledIds.has(group.id)) noBillGroupIds.add(group.id);
+  }
+  return {
+    openGroups: activeGroups.filter(
+      (group) => !settledIds.has(group.id) || noBillGroupIds.has(group.id),
+    ),
+    settledGroups: partition.settledGroups.filter(
+      (group) => !noBillGroupIds.has(group.id),
+    ),
+    noBillGroupIds,
+  };
+}

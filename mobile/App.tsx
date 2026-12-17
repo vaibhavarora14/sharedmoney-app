@@ -11,7 +11,7 @@ import { getInstallReferrerAsync } from "expo-application";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import {
   AppState,
@@ -31,6 +31,13 @@ import {
 } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BottomNavBar } from "./components/BottomNavBar";
+import {
+  FLOATING_NAV_HEIGHT,
+  FloatingNavBar,
+  floatingNavListClearance,
+  type PeopleShellTab,
+} from "./components/FloatingNavBar";
+import { ProfileAvatarButton } from "./components/ProfileAvatarButton";
 import { CrashErrorFallback } from "./components/CrashErrorFallback";
 import {
   resolveDevPreview,
@@ -105,6 +112,13 @@ import { CreateGroupScreen } from "./screens/CreateGroupScreen";
 import { GroupDetailsScreen } from "./screens/GroupDetailsScreen";
 import { GroupStatsMode, GroupStatsScreen } from "./screens/GroupStatsScreen";
 import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen";
+import { PeopleActivityScreen } from "./screens/PeopleActivityScreen";
+import { hasActivePeopleGroups, PeopleHomeScreen } from "./screens/PeopleHomeScreen";
+import { PersonScreen } from "./screens/PersonScreen";
+import { peopleBalancesByCurrency } from "./utils/peopleBalances";
+import { peopleTabBadgeCount } from "./utils/peopleHome";
+import { NotificationBell } from "./components/NotificationBell";
+import { useRemoteFlag } from "./hooks/useRemoteFlag";
 import { SplitBillScreen } from "./screens/SplitBillScreen";
 import {
   GroupsPhase1PreviewScreen,
@@ -415,6 +429,24 @@ function AppContent() {
   } = useProfile();
   const initialRouteRef = React.useRef(readInitialRoute());
   const [currentRoute, setCurrentRoute] = useState<string>(initialRouteRef.current);
+  // People-first shell (people_home flag). Off means today's navigation, untouched.
+  const peopleHome = useRemoteFlag("people_home");
+  const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
+  // Person screen (slice 5): the person a People row opened, by selector key.
+  const [personRoute, setPersonRoute] = useState<{ key: string; name: string } | null>(null);
+  const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
+  // Measured floating nav height; the shell tabs pad their lists by it + 16.
+  const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
+  // The Split form lives on shell routes; leaving them (deep link, notification) closes it.
+  useEffect(() => {
+    if (globalExpenseOpen && !["groups", "settlements", "profile"].includes(currentRoute)) {
+      setGlobalExpenseOpen(false);
+    }
+  }, [globalExpenseOpen, currentRoute]);
+  const globalExpenseResultRef = React.useRef<{
+    groupId: string;
+    summary: ExpenseSaveSummary | null;
+  } | null>(null);
   // Groups, rates, and the notification inbox wait until Profile has painted.
   const profileHomeReleased = useDeferUntilIdle(
     Platform.OS === "web" && currentRoute === "profile",
@@ -491,6 +523,14 @@ function AppContent() {
   const peopleSettlements = usePeopleSettlements({
     enabled: homeBalancesEnabled || currentRoute === "settlements",
   });
+  // The shell's People tab badge: the same "Needs you" count People home shows,
+  // over the same rows (peopleTabBadgeCount reads peopleHomeSections).
+  const peopleTabBadge = useMemo(
+    () => (peopleHome
+      ? peopleTabBadgeCount(peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups }))
+      : 0),
+    [peopleHome, peopleSettlements.people, homeGroups],
+  );
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [pendingSettleGroupId, setPendingSettleGroupId] = useState<string | null>(null);
   const [groupInitialListMode, setGroupInitialListMode] = useState<"transactions" | "activity">("transactions");
@@ -1606,6 +1646,18 @@ function AppContent() {
     // Group details will be fetched via useGroupDetails hook
   };
 
+  // people_home Groups tab (Design Q5): "Add the first bill" opens the group's
+  // own add-expense form; back or save returns to the group.
+  const openFirstBillForGroup = (group: Group) => {
+    handleGroupPress(group);
+    setEditingTransaction(null);
+    setTransactionReturnRoute("group-details");
+    setTransactionFormDefaultCurrency(
+      getGroupFormDefaultCurrency(queryClientInstance, group.id),
+    );
+    setCurrentRoute("transaction-form");
+  };
+
   const goToGroups = () => {
     setSelectedGroup(null);
     setStatsContext(null);
@@ -1670,6 +1722,77 @@ function AppContent() {
 
     return saved;
   };
+
+  // people_home Split: the existing expense form in its "pick a group" mode.
+  const openGlobalExpense = () => {
+    globalExpenseResultRef.current = null;
+    setGlobalExpenseOpen(true);
+  };
+
+  const handleSaveGlobalTransaction = async (transactionData: any) => {
+    if (!transactionData.group_id) return;
+    const saved = await createTx.mutate({
+      ...transactionData,
+      currency: transactionData.currency || getDefaultCurrency(),
+    });
+    globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
+    return saved;
+  };
+
+  const closeGlobalExpense = () => {
+    setGlobalExpenseOpen(false);
+    const result = globalExpenseResultRef.current;
+    globalExpenseResultRef.current = null;
+    if (!result) return;
+    // Save returns to the group with the short "who owes whom" message.
+    const group = homeGroups.find((item) => item.id === result.groupId);
+    if (!group) return;
+    handleGroupPress(group);
+    if (result.summary) {
+      setExpenseSavedFeedback({ groupId: group.id, summary: result.summary });
+    }
+  };
+
+  const selectPeopleTab = (tab: PeopleShellTab) => {
+    setPeopleTab(tab);
+    goToGroups();
+  };
+
+  const peopleShellHeaderRight = (
+    <ProfileAvatarButton onPress={() => setCurrentRoute("profile")} />
+  );
+
+  const renderPeopleShellNav = (
+    activeTab: PeopleShellTab | null,
+    options: { split?: boolean; disabled?: boolean; overlay?: boolean } = {},
+  ) => {
+    const peopleBadge = peopleTabBadge;
+    return (
+      <FloatingNavBar
+        activeTab={activeTab}
+        onTabPress={selectPeopleTab}
+        onSplitPress={options.split === false ? undefined : openGlobalExpense}
+        disabled={options.disabled}
+        overlay={options.overlay}
+        onHeightChange={options.overlay ? setPeopleNavHeight : undefined}
+        badges={peopleBadge > 0 ? { people: peopleBadge } : undefined}
+      />
+    );
+  };
+
+  const peopleShellExpenseForm = globalExpenseOpen ? (
+    <ExpenseFormOverlay backgroundColor={theme.colors.background}>
+      <TransactionFormScreen
+        onSave={handleSaveGlobalTransaction}
+        onExpenseSaved={(summary) => {
+          if (globalExpenseResultRef.current) {
+            globalExpenseResultRef.current.summary = summary;
+          }
+        }}
+        onDismiss={closeGlobalExpense}
+      />
+    </ExpenseFormOverlay>
+  ) : null;
 
   const handleDeleteTransaction = async () => {
     if (!editingTransaction || !selectedGroup) return;
@@ -2146,6 +2269,37 @@ function AppContent() {
     );
   }
 
+  if (currentRoute === "settlements" && peopleHome) {
+    return (
+      <View style={styles.container}>
+        {/* Pushed screen with a back arrow: no floating nav or Split (Design Q3). */}
+        <AllSettlementsScreen onOpenGroup={handleGroupPress} onBack={goToGroups} />
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </View>
+    );
+  }
+
+  if (currentRoute === "person" && peopleHome && personRoute) {
+    const openPersonGroup = (groupId: string) => {
+      const group = homeGroups.find((item) => item.id === groupId);
+      // A stale list falls back to the Groups tab instead of a dead tap.
+      if (group) handleGroupPress(group);
+      else selectPeopleTab("groups");
+    };
+    return (
+      <View style={styles.container}>
+        <PersonScreen
+          key={personRoute.key}
+          personKey={personRoute.key}
+          fallbackName={personRoute.name}
+          onBack={goToGroups}
+          onOpenGroup={openPersonGroup}
+        />
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </View>
+    );
+  }
+
   if (currentRoute === "settlements") {
     return (
       <>
@@ -2160,6 +2314,24 @@ function AppContent() {
         />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
+    );
+  }
+
+  if (currentRoute === "profile" && peopleHome) {
+    return (
+      <View style={styles.container}>
+        <ProfileSetupScreen
+          onComplete={() => {
+            refetchProfile();
+            setCurrentRoute("groups");
+            setGroupRefreshTrigger((prev) => prev + 1);
+          }}
+          onOpenCurrencyPreview={() => setCurrentRoute("currency-merge-preview")}
+        />
+        {renderPeopleShellNav(null)}
+        {peopleShellExpenseForm}
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </View>
     );
   }
 
@@ -2303,14 +2475,19 @@ function AppContent() {
               highlightedTransactionId={highlightedTransactionId}
               onHighlightedTransactionShown={handleTransactionHighlightShown}
             />
-            <BottomNavBar
-              currentRoute="group-details"
-              onGroupsPress={goToGroups}
-              onSettlementsPress={goToSettlements}
-              onLogoutPress={signOut}
-              onProfilePress={() => setCurrentRoute("profile")}
-              settlementsCount={peopleSettlements.summary.personCount}
-            />
+            {peopleHome ? (
+              // Pushed screen with a back arrow: no floating nav or Split (Design Q3).
+              null
+            ) : (
+              <BottomNavBar
+                currentRoute="group-details"
+                onGroupsPress={goToGroups}
+                onSettlementsPress={goToSettlements}
+                onLogoutPress={signOut}
+                onProfilePress={() => setCurrentRoute("profile")}
+                settlementsCount={peopleSettlements.summary.personCount}
+              />
+            )}
             {showAddMember && selectedGroup && (
               <AddMemberScreen
                 visible={showAddMember}
@@ -2388,16 +2565,93 @@ function AppContent() {
       <>
         <GroupsHomeSkeleton />
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <BottomNavBar
-            currentRoute="groups"
-            onGroupsPress={() => {}}
-            onSettlementsPress={() => {}}
-            onProfilePress={() => {}}
-            onLogoutPress={() => {}}
-          />
+          {peopleHome ? (
+            renderPeopleShellNav(peopleTab, { split: false, disabled: true })
+          ) : (
+            <BottomNavBar
+              currentRoute="groups"
+              onGroupsPress={() => {}}
+              onSettlementsPress={() => {}}
+              onProfilePress={() => {}}
+              onLogoutPress={() => {}}
+            />
+          )}
         </View>
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
+    );
+  }
+
+  if (peopleHome) {
+    const notificationsInHeader = notificationFeatureEnabled && !isGuestUser(user);
+    // The nav floats over these tabs; each list pads by nav height + 16.
+    const shellListPadding = floatingNavListClearance(peopleNavHeight);
+    const peopleHeaderRight = (
+      <>
+        {notificationsInHeader ? (
+          <NotificationBell
+            unreadCount={notificationInbox.data?.unread_count ?? 0}
+            onPress={openNotifications}
+          />
+        ) : null}
+        {peopleShellHeaderRight}
+      </>
+    );
+    return (
+      <View style={styles.container}>
+        {peopleTab === "people" ? (
+          <PeopleHomeScreen
+            headerRight={peopleHeaderRight}
+            listBottomPadding={shellListPadding}
+            onSettleUp={goToSettlements}
+            onSplitPress={openGlobalExpense}
+            onCreateGroup={handleCreateGroup}
+            onOpenGroup={(groupId) => {
+              const group = homeGroups.find((item) => item.id === groupId);
+              // A stale list falls back to the Groups tab instead of a dead tap.
+              if (group) handleGroupPress(group);
+              else selectPeopleTab("groups");
+            }}
+            onOpenPerson={(person) => {
+              setPersonRoute({ key: person.key, name: person.displayName });
+              setCurrentRoute("person");
+            }}
+          />
+        ) : peopleTab === "activity" ? (
+          <PeopleActivityScreen
+            headerRight={peopleHeaderRight}
+            listBottomPadding={shellListPadding}
+            onOpenGroups={() => selectPeopleTab("groups")}
+            onOpenNotifications={notificationsInHeader ? openNotifications : undefined}
+          />
+        ) : (
+          <GroupsListScreen
+            onGroupPress={handleGroupPress}
+            onCreateGroup={handleCreateGroup}
+            onRefetchReady={(refetch: () => Promise<void>) => {
+              groupsListRefetchRef.current = refetch;
+            }}
+            refetchTrigger={groupRefreshTrigger}
+            onNotificationsPress={openNotifications}
+            homeLoadStartedAtMs={homeLoadClockRef.current.startedAtMs}
+            homeSawInitialLoading={sawHomeInitialLoadingRef.current}
+            headerAccessory={peopleShellHeaderRight}
+            peopleShell
+            listBottomPadding={shellListPadding}
+            onSettleUp={goToSettlements}
+            onAddFirstBill={openFirstBillForGroup}
+          />
+        )}
+        <InAppBanner notice={banner} onDismiss={dismissBanner} />
+        {desktopNotificationPanel}
+        {/* The empty People screen has its own Split button (02-people-empty). */}
+        {renderPeopleShellNav(peopleTab, {
+          split: !(peopleTab === "people" && homeGroupsSuccess && !hasActivePeopleGroups(homeGroups)),
+          overlay: true,
+        })}
+        {peopleShellExpenseForm}
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </View>
     );
   }
 

@@ -405,7 +405,7 @@ function ProfileOneTimePreview() {
 function AddExpenseGlobalPreview() {
   const theme = useTheme();
   return (
-    <PreviewShell title="Add Expense">
+    <PreviewShell title="Add expense">
       <View style={{ padding: 16 }} testID="preview-add-expense-global">
         <Text
           variant="displayMedium"

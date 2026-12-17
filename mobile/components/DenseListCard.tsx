@@ -24,7 +24,14 @@ interface DenseListCardProps {
   accessibilityLabel?: string;
   accessibilityRole?: "button";
   accessibilityHint?: string;
+  /** e.g. `{ expanded }` for a row that shows or hides a section. */
+  accessibilityState?: { expanded?: boolean };
   style?: StyleProp<ViewStyle>;
+  /**
+   * Inside the card but outside the row's touch target, so a second action
+   * (e.g. "Add the first bill") is its own button for taps and screen readers.
+   */
+  footer?: React.ReactNode;
 }
 
 export const DenseListCard: React.FC<DenseListCardProps> = ({
@@ -35,7 +42,9 @@ export const DenseListCard: React.FC<DenseListCardProps> = ({
   accessibilityLabel,
   accessibilityRole,
   accessibilityHint,
+  accessibilityState,
   style,
+  footer,
 }) => {
   const theme = useTheme();
   const surface = denseCardSurface(theme);
@@ -60,6 +69,7 @@ export const DenseListCard: React.FC<DenseListCardProps> = ({
           accessibilityRole={accessibilityRole ?? "button"}
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={accessibilityHint}
+          accessibilityState={accessibilityState}
           style={({ pressed }) => [
             pressed && !disabled && { backgroundColor: theme.colors.surfaceVariant },
           ]}
@@ -74,6 +84,7 @@ export const DenseListCard: React.FC<DenseListCardProps> = ({
           {body}
         </View>
       )}
+      {footer}
     </Surface>
   );
 };

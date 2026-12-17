@@ -161,7 +161,7 @@ function ExpensePreview({ shot }: { shot: DefaultSplitShot }) {
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.background }]} edges={["top", "left", "right"]}>
       <Appbar.Header style={{ backgroundColor: theme.colors.background }} elevated={false}>
         <IconButton icon="arrow-left" iconColor={theme.colors.onSurface} accessibilityLabel="Navigate back" />
-        <Appbar.Content title={editing ? "Edit Expense" : "Add Expense"} titleStyle={{ fontWeight: "600" }} />
+        <Appbar.Content title={editing ? "Edit expense" : "Add expense"} titleStyle={{ fontWeight: "600" }} />
         {editing ? (
           <Appbar.Action icon="delete-outline" iconColor={theme.colors.error} accessibilityLabel="Delete expense" />
         ) : null}

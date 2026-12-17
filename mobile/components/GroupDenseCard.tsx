@@ -1,6 +1,6 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
-import { Text, useTheme } from "react-native-paper";
+import { Pressable, StyleSheet, View } from "react-native";
+import { Icon, Text, useTheme } from "react-native-paper";
 import { Balance, Group } from "../types";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import {
@@ -9,10 +9,14 @@ import {
 } from "../utils/denseListPeople";
 import {
   DENSE_AVATAR_SIZE,
+  DENSE_AVATAR_TITLE_GAP,
+  DENSE_CARD_PADDING_H,
+  DENSE_CARD_PADDING_V,
   DENSE_SUBLINE_LINE_HEIGHT,
   DENSE_TITLE_LINE_HEIGHT,
   DENSE_TITLE_SUBLINE_GAP,
   DENSE_TX_STACK_MAX,
+  denseStackReservedWidth,
 } from "../utils/denseListTokens";
 import {
   groupListDenseAmountText,
@@ -33,7 +37,23 @@ interface GroupDenseCardProps {
   expandedText?: boolean;
   onPress: () => void;
   accessibilityExtra?: string;
+  /**
+   * people_home shell (Design Q5): the group has no bills yet. The row reads
+   * "No bills yet" and shows an "Add the first bill" button under it.
+   */
+  onAddFirstBill?: () => void;
 }
+
+export const GROUP_NO_BILLS_SUBLINE = "No bills yet";
+export const GROUP_ADD_FIRST_BILL_LABEL = "Add the first bill";
+/** Material/iOS minimum touch target for the "Add the first bill" action. */
+export const GROUP_ADD_FIRST_BILL_MIN_HEIGHT = 48;
+/** x of the group name inside the card: padding + reserved avatar column + gap. */
+export const GROUP_NAME_COLUMN_X =
+  DENSE_CARD_PADDING_H + denseStackReservedWidth(DENSE_AVATAR_SIZE) + DENSE_AVATAR_TITLE_GAP;
+const ADD_FIRST_BILL_ICON_SIZE = 18;
+/** The "plus" glyph's ink starts 5/24 into its box; pull it back onto the name column. */
+const ADD_FIRST_BILL_ICON_INSET = Math.round((ADD_FIRST_BILL_ICON_SIZE * 5) / 24);
 
 export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   group,
@@ -45,6 +65,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   expandedText = false,
   onPress,
   accessibilityExtra = "",
+  onAddFirstBill,
 }) => {
   const theme = useTheme();
   const people = densePeopleForHomeGroup(balances, {
@@ -64,8 +85,9 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
       loading={loading}
     >
       {(display) => {
-        const subline = groupListDenseSubline(display);
-        const amountText = groupListDenseAmountText(display);
+        const noBills = Boolean(onAddFirstBill);
+        const subline = noBills ? GROUP_NO_BILLS_SUBLINE : groupListDenseSubline(display);
+        const amountText = noBills ? "" : groupListDenseAmountText(display);
         const amountColor = display.kind === "amount"
           ? balanceAmountColor(display.signedAmount, theme.colors, { dark: theme.dark })
           : theme.colors.onSurfaceVariant;
@@ -75,6 +97,30 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             onPress={onPress}
             accessibilityLabel={`${group.name}${subline ? `, ${subline}` : ""}${amountText ? `, ${amountText}` : ""}${isNew ? ", new group" : ""}${hasUnreadActivity ? `, ${unreadActivityCount} unread ${unreadActivityCount === 1 ? "notification" : "notifications"}` : ""}${accessibilityExtra}`}
             style={expandedText ? styles.expandedCard : undefined}
+            footer={onAddFirstBill ? (
+              <View style={styles.footer}>
+                <Pressable
+                  onPress={onAddFirstBill}
+                  testID={`add-first-bill-${group.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${GROUP_ADD_FIRST_BILL_LABEL} to ${group.name}`}
+                  style={({ pressed }) => [
+                    styles.footerAction,
+                    pressed && { opacity: 0.6 },
+                  ]}
+                >
+                  <View style={styles.footerIcon}>
+                    <Icon source="plus" size={ADD_FIRST_BILL_ICON_SIZE} color={theme.colors.primary} />
+                  </View>
+                  <Text
+                    variant="labelLarge"
+                    style={[styles.footerLabel, { color: theme.colors.primary }]}
+                  >
+                    {GROUP_ADD_FIRST_BILL_LABEL}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : undefined}
           >
             <DenseAvatarSlot size={DENSE_AVATAR_SIZE}>
               <AvatarStack
@@ -127,7 +173,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
               ) : null}
             </View>
             <View style={styles.amountSlot}>
-              {display.kind === "loading" ? (
+              {display.kind === "loading" && !noBills ? (
                 <Skeleton width={72} height={16} borderRadius={4} />
               ) : amountText ? (
                 <Text
@@ -177,6 +223,29 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     alignItems: "flex-end",
     justifyContent: "center",
+  },
+  // One text column: the "+" starts at the group name's left edge. The 48 pt
+  // target's extra height overlaps the row's bottom padding, so the visible
+  // text sits where a plain text link would.
+  footer: {
+    flexDirection: "row",
+    paddingLeft: GROUP_NAME_COLUMN_X,
+    paddingRight: DENSE_CARD_PADDING_H,
+    marginTop: -DENSE_CARD_PADDING_V,
+  },
+  footerAction: {
+    minHeight: GROUP_ADD_FIRST_BILL_MIN_HEIGHT,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    alignSelf: "flex-start",
+    gap: 4,
+  },
+  footerIcon: {
+    marginLeft: -ADD_FIRST_BILL_ICON_INSET,
+  },
+  footerLabel: {
+    fontWeight: "700",
   },
   expandedCard: {
     alignSelf: "stretch",
