@@ -12,6 +12,7 @@ import {
 } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { PersonStatusChip } from "../components/PersonStatusChip";
 import { useGroups } from "../hooks/useGroups";
 import { CreateGroupScreen } from "./CreateGroupScreen";
 import type { Group } from "../types";
@@ -38,9 +39,11 @@ import {
   personDirectionLabel,
   personGroupsMoreText,
   personGroupsSummary,
+  personNameLayout,
   personRowAccessibilityLabel,
   type PeopleHomeSummary,
 } from "../utils/peopleHome";
+import { personStatus } from "../utils/personStatus";
 import { hasActiveSettlementMembership } from "../utils/settlementMembership";
 
 /**
@@ -75,6 +78,8 @@ export type PeopleHomeViewProps = {
   onOpenGroup: (groupId: string) => void;
   /** Space under the last row so it scrolls clear of the floating nav (nav height + 16). */
   listBottomPadding?: number;
+  /** When set (people_home Person screen, slice 5), a row opens the person instead of a group. */
+  onOpenPerson?: (person: PersonBalances) => void;
 };
 
 /** Avatar size on a person row; the divider starts after it. */
@@ -195,12 +200,14 @@ function PersonRow({
   person,
   expandedText,
   first,
+  opensPerson,
   onPress,
 }: {
   person: PersonBalances;
   expandedText: boolean;
   /** The first row in its card has no divider above it. */
   first: boolean;
+  opensPerson: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
@@ -218,6 +225,19 @@ function PersonRow({
       { dark: theme.dark },
     );
 
+  const nameLayout = personNameLayout(person.displayName);
+  // The chip line spans the whole text column (under the amounts too), so the
+  // one-line chip never has to wrap. At large text it stays under the name.
+  const statusLine = (
+    <View testID={`person-status-line-${person.key}`} style={styles.rowStatus}>
+      <PersonStatusChip
+        testID={`person-status-${person.key}`}
+        status={personStatus(person)}
+        surfaceColor={denseCardSurface(theme).backgroundColor}
+      />
+    </View>
+  );
+
   return (
     <View>
       {first ? null : (
@@ -230,7 +250,11 @@ function PersonRow({
         testID={`person-row-${person.key}`}
         accessibilityRole="button"
         accessibilityLabel={personRowAccessibilityLabel(person)}
-        accessibilityHint={person.groups.length > 1 ? "Choose a group to open" : "Opens the group"}
+        accessibilityHint={
+          opensPerson
+            ? "Opens their balances and history"
+            : person.groups.length > 1 ? "Choose a group to open" : "Opens the group"
+        }
         onPress={onPress}
         style={({ pressed }) => [
           styles.row,
@@ -243,16 +267,19 @@ function PersonRow({
           personKey={person.key}
           size={PERSON_AVATAR_SIZE}
         />
+        <View style={styles.rowMain}>
         <View style={[styles.rowBody, expandedText ? styles.rowBodyStacked : null]}>
-          <View style={styles.rowText}>
+          <View style={[styles.rowText, expandedText ? styles.rowTextStacked : null]}>
             {/* Names are never cut: up to two lines, or all of it at large text. */}
             <Text
               variant="titleMedium"
               testID={`person-name-${person.key}`}
-              numberOfLines={expandedText ? undefined : 2}
+              accessibilityLabel={person.displayName}
+              numberOfLines={nameLayout.singleLine ? 1 : expandedText ? undefined : 2}
+              ellipsizeMode="tail"
               style={[styles.rowName, { color: theme.colors.onSurface }]}
             >
-              {person.displayName}
+              {nameLayout.text}
             </Text>
             {/*
               Only the group name is cut; "+N" stays pinned after it (Design Q1).
@@ -288,6 +315,7 @@ function PersonRow({
                 ) : null}
               </View>
             ) : null}
+            {expandedText ? statusLine : null}
           </View>
           <View
             testID={`person-amounts-${person.key}`}
@@ -320,6 +348,8 @@ function PersonRow({
               </React.Fragment>
             ))}
           </View>
+        </View>
+        {expandedText ? null : statusLine}
         </View>
         <Icon source="chevron-right" size={22} color={theme.colors.onSurfaceVariant} />
       </Pressable>
@@ -418,6 +448,7 @@ export function PeopleHomeView({
   onCreateGroup,
   onOpenGroup,
   listBottomPadding = floatingNavListClearance(),
+  onOpenPerson,
 }: PeopleHomeViewProps) {
   const theme = useTheme();
   const rowsSurface = denseCardSurface(theme);
@@ -431,7 +462,11 @@ export function PeopleHomeView({
   const sections = useMemo(() => peopleHomeSections(people), [people]);
 
   const openPerson = (person: PersonBalances) => {
-    // The Person screen is slice 5. Until then a person opens their group.
+    if (onOpenPerson) {
+      onOpenPerson(person);
+      return;
+    }
+    // Without the Person screen a person opens their group.
     if (person.groups.length === 1) {
       onOpenGroup(person.groups[0].groupId);
       return;
@@ -462,6 +497,7 @@ export function PeopleHomeView({
               person={person}
               expandedText={expandedText}
               first={index === 0}
+              opensPerson={Boolean(onOpenPerson)}
               onPress={() => openPerson(person)}
             />
           ))}
@@ -731,8 +767,12 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginLeft: DENSE_CARD_PADDING_H + PERSON_AVATAR_SIZE + DENSE_AVATAR_TITLE_GAP,
   },
-  rowBody: {
+  /** Name, groups and amounts, then the status line across the full width. */
+  rowMain: {
     flex: 1,
+    minWidth: 0,
+  },
+  rowBody: {
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
@@ -761,6 +801,15 @@ const styles = StyleSheet.create({
   },
   groupsMore: {
     flexShrink: 0,
+  },
+  /** Large text: the text column takes the full row width (the chip line too). */
+  rowTextStacked: {
+    alignSelf: "stretch",
+  },
+  /** Status chip on its own line, so it never squeezes the name or amount. */
+  rowStatus: {
+    flexDirection: "row",
+    marginTop: 2,
   },
   rowAmounts: {
     alignItems: "flex-end",

@@ -114,6 +114,7 @@ import { GroupStatsMode, GroupStatsScreen } from "./screens/GroupStatsScreen";
 import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen";
 import { PeopleActivityScreen } from "./screens/PeopleActivityScreen";
 import { hasActivePeopleGroups, PeopleHomeScreen } from "./screens/PeopleHomeScreen";
+import { PersonScreen } from "./screens/PersonScreen";
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
@@ -431,6 +432,8 @@ function AppContent() {
   // People-first shell (people_home flag). Off means today's navigation, untouched.
   const peopleHome = useRemoteFlag("people_home");
   const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
+  // Person screen (slice 5): the person a People row opened, by selector key.
+  const [personRoute, setPersonRoute] = useState<{ key: string; name: string } | null>(null);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
   // Measured floating nav height; the shell tabs pad their lists by it + 16.
   const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
@@ -520,8 +523,8 @@ function AppContent() {
   const peopleSettlements = usePeopleSettlements({
     enabled: homeBalancesEnabled || currentRoute === "settlements",
   });
-  // The old Settle tab badge (people with an open settle-up line in an active
-  // group) moves to the shell's People tab, counted over the same rows People shows.
+  // The shell's People tab badge: the same "Needs you" count People home shows,
+  // over the same rows (peopleTabBadgeCount reads peopleHomeSections).
   const peopleTabBadge = useMemo(
     () => (peopleHome
       ? peopleTabBadgeCount(peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups }))
@@ -2276,6 +2279,27 @@ function AppContent() {
     );
   }
 
+  if (currentRoute === "person" && peopleHome && personRoute) {
+    const openPersonGroup = (groupId: string) => {
+      const group = homeGroups.find((item) => item.id === groupId);
+      // A stale list falls back to the Groups tab instead of a dead tap.
+      if (group) handleGroupPress(group);
+      else selectPeopleTab("groups");
+    };
+    return (
+      <View style={styles.container}>
+        <PersonScreen
+          key={personRoute.key}
+          personKey={personRoute.key}
+          fallbackName={personRoute.name}
+          onBack={goToGroups}
+          onOpenGroup={openPersonGroup}
+        />
+        <StatusBar style={theme.dark ? "light" : "dark"} />
+      </View>
+    );
+  }
+
   if (currentRoute === "settlements") {
     return (
       <>
@@ -2587,6 +2611,10 @@ function AppContent() {
               // A stale list falls back to the Groups tab instead of a dead tap.
               if (group) handleGroupPress(group);
               else selectPeopleTab("groups");
+            }}
+            onOpenPerson={(person) => {
+              setPersonRoute({ key: person.key, name: person.displayName });
+              setCurrentRoute("person");
             }}
           />
         ) : peopleTab === "activity" ? (

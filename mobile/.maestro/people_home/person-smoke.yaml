@@ -1,0 +1,75 @@
+appId: com.vaibhavarora.sharemoney
+---
+# Smoke: Person screen (people_home flag, redesign slice 5).
+# Prerequisites:
+#   - An app build with the flag forced on: EXPO_PUBLIC_PEOPLE_HOME=true
+#   - Local Supabase seeded (alice@test.com / testpassword123 has groups with balances)
+#   - App already launched, as in the other flows in this folder
+# Kept in a subfolder so `npm run test:e2e` (top-level flows, flag-off builds) skips it.
+# It never records a payment: the settle form is dismissed before "Yes, record it".
+# Run: maestro test .maestro/people_home/person-smoke.yaml
+
+- waitForAnimationToEnd
+
+# Sign in if needed
+- runFlow:
+    when:
+      visible: "Continue with email"
+    commands:
+      - tapOn: "Continue with email"
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Sign In"
+    commands:
+      - tapOn: "Email"
+      - inputText: "alice@test.com"
+      - tapOn: "Password"
+      - inputText: "testpassword123"
+      - hideKeyboard
+      - tapOn: "Sign In"
+      - waitForAnimationToEnd
+
+- extendedWaitUntil:
+    visible:
+      id: "people-home"
+    timeout: 20000
+- extendedWaitUntil:
+    visible:
+      id: "people-balance-card"
+    timeout: 20000
+
+# The first person row opens their Person screen (not a group)
+- tapOn:
+    id: "person-row-.*"
+    index: 0
+- waitForAnimationToEnd
+- assertVisible:
+    id: "person-screen"
+- assertVisible:
+    id: "person-name"
+- assertVisible:
+    id: "person-hero"
+- assertVisible:
+    id: "person-open-group"
+
+# The hero action (Record payment when they owe you, Pay when you owe) opens the settle form
+- tapOn:
+    id: "person-(record|pay)"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "settlement-form-modal"
+- assertVisible:
+    id: "settlement-amount-input"
+- tapOn:
+    id: "settlement-form-close"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "person-screen"
+
+# Back returns to People home
+- tapOn:
+    id: "person-back"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "people-home"

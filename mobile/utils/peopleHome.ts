@@ -7,6 +7,7 @@
  * currencies are never converted, compared or added together.
  */
 import type { CurrencyBalance, PersonBalances } from "./peopleBalances";
+import { personStatus } from "./personStatus";
 import { formatShareCurrency } from "./settleShareMessage";
 
 /** Below this a figure counts as settled (same threshold as the selector). */
@@ -169,13 +170,29 @@ export function personGroupsMoreText(person: PersonBalances): string {
 }
 
 /**
- * The People tab badge. The old Settle tab badge counted every person with an
- * open settle-up line in an active group (`settlementSummary(...).personCount`,
- * both directions). Each People row is exactly such a person, so the badge is
- * the number of rows. Former groups never reach this list.
+ * The People tab badge equals the "Needs you · N" header on People home: both
+ * read `peopleHomeSections(...).needsYou`, so the badge always matches what
+ * the user finds when they open the tab. 0 means no badge.
  */
 export function peopleTabBadgeCount(people: PersonBalances[]): number {
-  return people.length;
+  return peopleHomeSections(people).needsYou.length;
+}
+
+const ZERO_WIDTH_SPACE = "\u200B";
+
+/**
+ * How to lay out a name with no spaces (e.g. "meera.invite"). Text engines
+ * would otherwise break mid-word ("meera.invit / e"). A break opportunity is
+ * added after ".", "_" or "@" only; a name with none of those (or spaces)
+ * stays on one line and ends with "…". Callers keep the full name in the
+ * accessible label, since the visible text may be cut or carry break marks.
+ */
+export function personNameLayout(name: string): { text: string; singleLine: boolean } {
+  if (/\s/.test(name.trim())) return { text: name, singleLine: false };
+  if (/[._@]./.test(name)) {
+    return { text: name.replace(/([._@])(?=.)/g, `$1${ZERO_WIDTH_SPACE}`), singleLine: false };
+  }
+  return { text: name, singleLine: true };
 }
 
 /** Screen-reader sentence for a person row. */
@@ -186,5 +203,6 @@ export function personRowAccessibilityLabel(person: PersonBalances): string {
       : `${directionWords(entry.direction)} ${formatPeopleAmount(entry.amount, entry.currency)}`)
     .join(", ");
   const groups = personGroupsLine(person);
-  return [person.displayName, groups, amounts].filter(Boolean).join(", ");
+  // The status chip is read as part of the row, right after the name.
+  return [person.displayName, personStatus(person).chip, groups, amounts].filter(Boolean).join(", ");
 }

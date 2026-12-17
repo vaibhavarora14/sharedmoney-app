@@ -90,11 +90,11 @@ Deno.test("row text keeps one line per currency with shared or per-line words", 
   assertEquals(personGroupsLine(same), "Goa trip, NYC weekend");
   assertEquals(
     personRowAccessibilityLabel(same),
-    "Arjun, Goa trip, NYC weekend, owes you ₹1,50,000, owes you $40",
+    "Arjun, Name only, Goa trip, NYC weekend, owes you ₹1,50,000, owes you $40",
   );
   const mixed = person("Meera", [["INR", -431.2], ["USD", 5]]);
   assertEquals(personDirectionLabel(mixed), null);
-  assertEquals(personRowAccessibilityLabel(mixed), "Meera, you owe ₹431.20, owes you $5");
+  assertEquals(personRowAccessibilityLabel(mixed), "Meera, Name only, you owe ₹431.20, owes you $5");
 });
 
 Deno.test("row subtitle is the first group plus a count, never a cut list", () => {
@@ -114,13 +114,15 @@ Deno.test("+N after the group name leads with a no-break space so the gap always
   assertEquals(personGroupsMoreText(person("Nobody", [["INR", 1]])), "");
 });
 
-Deno.test("People tab badge counts every person with an open balance, like the old Settle badge", () => {
+Deno.test("People tab badge equals the Needs you count, and is 0 when nobody needs you", () => {
   const people = [
     person("pay", [["INR", -1]]),
     person("get", [["INR", 2]]),
     person("usd", [["USD", 40]]),
     person("crossed", [["INR", 0]], ["Flat", "Trip"]),
   ];
-  assertEquals(peopleTabBadgeCount(people), 4);
+  assertEquals(peopleTabBadgeCount(people), peopleHomeSections(people).needsYou.length);
+  assertEquals(peopleTabBadgeCount(people), 1);
+  assertEquals(peopleTabBadgeCount(people.filter((p) => p.displayName !== "pay")), 0);
   assertEquals(peopleTabBadgeCount([]), 0);
 });
