@@ -1,4 +1,3 @@
-import { isHiddenLedger } from "../../shared/groupKind";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -243,6 +242,7 @@ import { TransactionDetailScreen } from "./TransactionDetailScreen";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { hydrateGroupOpenCache, rememberGroupOpen, seedGroupOpenQueries } from "../utils/groupOpenCache";
 import { emailLocalPart } from "../utils/memberDisplayName";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 type GroupDetailsListRow =
   | { kind: "section"; key: string; label: string }

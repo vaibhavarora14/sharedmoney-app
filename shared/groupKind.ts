@@ -17,7 +17,7 @@ export const HIDDEN_LEDGER_KINDS: readonly GroupKind[] = ["direct", "oneoff"];
 
 /** True for ledgers that are not shown as groups (`direct` and `oneoff`). */
 export function isHiddenLedger(kind: string | null | undefined): boolean {
-  return kind === "direct" || kind === "oneoff";
+  return HIDDEN_LEDGER_KINDS.includes(kind as GroupKind);
 }
 
 /** A known kind as is; a missing or unknown kind is a standard group. */

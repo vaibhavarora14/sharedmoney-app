@@ -1,4 +1,3 @@
-import { isHiddenLedger } from "../../shared/groupKind";
 import React, { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -86,6 +85,7 @@ import {
   writeWebProfileHero,
 } from "../utils/webProfileShell";
 import { SplitBillScreen } from "./SplitBillScreen";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface ProfileSetupScreenProps {
   onComplete: () => void;

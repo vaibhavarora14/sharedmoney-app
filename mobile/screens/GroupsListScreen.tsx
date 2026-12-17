@@ -1,4 +1,3 @@
-import { isHiddenLedger } from "../../shared/groupKind";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useMemo, useState } from "react";
@@ -98,6 +97,7 @@ import {
 import { CreateGroupScreen } from "./CreateGroupScreen";
 import { SettlementFormScreen } from "./SettlementFormScreen";
 import { SplitBillScreen } from "./SplitBillScreen";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface GroupsListScreenProps {
   onGroupPress: (group: Group) => void;

@@ -1,4 +1,3 @@
-import { isHiddenLedger } from "../../shared/groupKind";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -110,6 +109,7 @@ import {
   type SplitBillDraft,
 } from "./SplitBillScreen";
 import { resolveParticipantNameString } from "../utils/memberDisplayName";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface TransactionFormScreenProps {
   transaction?: Transaction | null;
