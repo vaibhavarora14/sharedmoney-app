@@ -273,11 +273,16 @@ SELECT throws_ok(
   'Only people in this ledger can keep it as a group',
   'a former member cannot promote a ledger'
 );
-SELECT throws_ok(
-  $$SELECT public.create_oneoff_group('[{"user_id": "11111111-1111-4111-8111-111111111111"}, {"user_id": "22222222-2222-4222-8222-222222222222"}]'::jsonb)$$,
-  '42501',
-  'You are no longer in the ledger with these people',
-  'a former member cannot reuse a ledger'
+SELECT ok(
+  (
+    SELECT (r ->> 'created')::boolean AND (r ->> 'group_id') <> current_setting('test.g3')
+    FROM (
+      SELECT public.create_oneoff_group(
+        '[{"user_id": "11111111-1111-4111-8111-111111111111"}, {"user_id": "22222222-2222-4222-8222-222222222222"}]'::jsonb
+      ) AS r
+    ) AS created
+  ),
+  'a former member does not reuse the ledger they left: a fresh one opens'
 );
 RESET ROLE;
 

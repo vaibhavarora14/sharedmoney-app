@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS public.oneoff_group_keys (
   roster TEXT[] NOT NULL,
   roster_key TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  released_at TIMESTAMPTZ,
   CONSTRAINT oneoff_group_keys_roster_size CHECK (cardinality(roster) BETWEEN 3 AND 21),
   CONSTRAINT oneoff_group_keys_key_shape CHECK (
     roster_key ~ '^[0-9a-f]{64}$'
@@ -66,14 +67,14 @@ CREATE TABLE IF NOT EXISTS public.oneoff_group_keys (
 
 CREATE UNIQUE INDEX IF NOT EXISTS oneoff_group_keys_accounts_uidx
   ON public.oneoff_group_keys (roster_key)
-  WHERE owner_user_id IS NULL;
+  WHERE owner_user_id IS NULL AND released_at IS NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS oneoff_group_keys_owner_uidx
   ON public.oneoff_group_keys (owner_user_id, roster_key)
-  WHERE owner_user_id IS NOT NULL;
+  WHERE owner_user_id IS NOT NULL AND released_at IS NULL;
 
 COMMENT ON TABLE public.oneoff_group_keys IS
-  'One row per hidden one-off ledger (groups.kind = oneoff). roster is the sorted, de-duplicated list of identity tokens for everyone on the bill, the creator included: an account is ''u:<user id>''; a person without an account is ''n:<name>'' plus ''|e:<email>'' and/or ''|p:<phone>'' when given (name lower-cased, trimmed, inner spaces collapsed; email lower-cased; phone in +E.164). roster_key is the hex sha256 of the tokens joined by newlines. When every person has an account, owner_user_id is NULL and the key is shared: the same set of accounts opens one ledger whoever starts the bill. When anyone is name-only or invited, owner_user_id is the creator and the key is unique per owner: a name-only "Dev" is never matched with another owner''s "Dev". A roster_key of ''guest:<group id>'' is a released key kept after a guest merge collision; it never matches a new bill. promote_oneoff_group deletes the row, so a later bill with the same people opens a fresh hidden ledger. Only SECURITY DEFINER functions read or write this table.';
+  'One row per hidden one-off ledger (groups.kind = oneoff). roster is the sorted, de-duplicated list of identity tokens for everyone on the bill, the creator included: an account is ''u:<user id>''; a person without an account is ''n:<name>'' plus ''|e:<email>'' and/or ''|p:<phone>'' when given (name lower-cased, trimmed, inner spaces collapsed; email lower-cased; phone in +E.164). roster_key is the hex sha256 of the tokens joined by newlines. When every person has an account, owner_user_id is NULL and the key is shared: the same set of accounts opens one ledger whoever starts the bill. When anyone is name-only or invited, owner_user_id is the creator and the key is unique per owner: a name-only "Dev" is never matched with another owner''s "Dev". A ledger is reused for a new bill only while its people still match the roster: every account on it is still an active member, every person without an account still has a participant row that is not former, and nobody else has been added. Otherwise the key is released (released_at is set; released keys are left out of the unique indexes and never match a new bill) and a fresh ledger is opened; the old ledger and its money stay as they are. A roster_key of ''guest:<group id>'' is a key released after a guest merge collision. promote_oneoff_group deletes the row, so a later bill with the same people opens a fresh hidden ledger. Only SECURITY DEFINER functions read or write this table.';
 
 ALTER TABLE public.oneoff_group_keys ENABLE ROW LEVEL SECURITY;
 
@@ -96,6 +97,50 @@ REVOKE ALL ON FUNCTION public.oneoff_roster_key(TEXT[]) FROM PUBLIC, anon, authe
 
 COMMENT ON FUNCTION public.oneoff_roster_key(TEXT[]) IS
   'Hex sha256 of a sorted one-off roster (tokens joined by newlines). Internal helper for oneoff_group_keys.';
+
+-- True while the ledger's people still match p_roster (tokens as in
+-- oneoff_group_keys): the active members are exactly the 'u:' accounts and
+-- the non-former participants without an account are exactly the 'n:' people.
+CREATE OR REPLACE FUNCTION public.oneoff_group_matches_roster(p_group_id UUID, p_roster TEXT[])
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT
+    (
+      SELECT array_agg(substr(r, 3) ORDER BY substr(r, 3) COLLATE "C")
+      FROM unnest(p_roster) AS r
+      WHERE r LIKE 'u:%'
+    ) IS NOT DISTINCT FROM (
+      SELECT array_agg(gm.user_id::text ORDER BY gm.user_id::text COLLATE "C")
+      FROM public.group_members gm
+      WHERE gm.group_id = p_group_id
+        AND gm.status = 'active'
+    )
+    AND (
+      SELECT array_agg(r ORDER BY r COLLATE "C")
+      FROM unnest(p_roster) AS r
+      WHERE r LIKE 'n:%'
+    ) IS NOT DISTINCT FROM (
+      SELECT array_agg(t.token ORDER BY t.token COLLATE "C")
+      FROM (
+        SELECT 'n:' || lower(regexp_replace(btrim(COALESCE(p.full_name, '')), '\s+', ' ', 'g'))
+          || COALESCE('|e:' || NULLIF(lower(btrim(p.email)), ''), '')
+          || COALESCE('|p:' || NULLIF(btrim(p.phone), ''), '') AS token
+        FROM public.participants p
+        WHERE p.group_id = p_group_id
+          AND p.user_id IS NULL
+          AND p.type IS DISTINCT FROM 'former'
+      ) t
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.oneoff_group_matches_roster(UUID, TEXT[]) FROM PUBLIC, anon, authenticated;
+
+COMMENT ON FUNCTION public.oneoff_group_matches_roster(UUID, TEXT[]) IS
+  'Internal: true while a one-off ledger''s active members and non-former participants without an account are exactly the people on its roster. create_oneoff_group reuses a ledger only while this holds.';
 
 -- ---------------------------------------------------------------------------
 -- 4. Every new one-off ledger has a key
@@ -180,10 +225,12 @@ COMMENT ON FUNCTION public.prevent_group_kind_change() IS
 --     a person without an account (name required, 80 characters or fewer).
 -- Returns {"group_id": uuid, "created": boolean}.
 --
--- An existing ledger for the same roster is returned only while the caller is
--- still an active member of it. A caller who left or was removed gets 42501
--- 'You are no longer in the ledger with these people' instead; the existing
--- ledger and its key are left as they are for the people still in it.
+-- An existing ledger for the same roster is returned only while its people
+-- still match the roster (oneoff_group_matches_roster): every account is still
+-- an active member (the caller included), every person without an account
+-- still has a participant row that is not former, and nobody else was added.
+-- If not, its key is released (released_at) and a fresh ledger is opened; the
+-- old ledger keeps its money and members as they are.
 CREATE OR REPLACE FUNCTION public.create_oneoff_group(p_people JSONB)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -307,24 +354,21 @@ BEGIN
   FROM public.oneoff_group_keys k
   JOIN public.groups g ON g.id = k.group_id
   WHERE k.roster_key = v_key
-    AND k.owner_user_id IS NOT DISTINCT FROM v_scope;
+    AND k.owner_user_id IS NOT DISTINCT FROM v_scope
+    AND k.released_at IS NULL;
 
   IF v_group_id IS NOT NULL AND v_kind = 'oneoff' THEN
-    IF NOT EXISTS (
-      SELECT 1
-      FROM public.group_members gm
-      WHERE gm.group_id = v_group_id
-        AND gm.user_id = v_owner
-        AND gm.status = 'active'
-    ) THEN
-      RAISE EXCEPTION 'You are no longer in the ledger with these people'
-        USING ERRCODE = '42501';
+    IF public.oneoff_group_matches_roster(v_group_id, v_roster) THEN
+      RETURN jsonb_build_object('group_id', v_group_id, 'created', false);
     END IF;
 
-    RETURN jsonb_build_object('group_id', v_group_id, 'created', false);
-  END IF;
-
-  IF v_group_id IS NOT NULL THEN
+    -- The people changed since this ledger was opened (someone left, was
+    -- removed or was added). Release its key and open a fresh ledger.
+    UPDATE public.oneoff_group_keys
+    SET released_at = NOW()
+    WHERE group_id = v_group_id;
+    v_group_id := NULL;
+  ELSIF v_group_id IS NOT NULL THEN
     -- A key left on a group that is no longer one-off (changed by a trusted
     -- session) is released, as promote_oneoff_group would have done.
     DELETE FROM public.oneoff_group_keys WHERE group_id = v_group_id;
@@ -460,7 +504,7 @@ REVOKE ALL ON FUNCTION public.create_oneoff_group(JSONB) FROM PUBLIC, anon, auth
 GRANT EXECUTE ON FUNCTION public.create_oneoff_group(JSONB) TO authenticated;
 
 COMMENT ON FUNCTION public.create_oneoff_group(JSONB) IS
-  'Opens the hidden one-off ledger (groups.kind = oneoff) for the caller and 2 to 20 other people, creating it if needed. Requires the oneoff_groups server flag. Accounts are added as active members after the same account checks as create_or_get_direct_group; people without accounts are added as participants. Returns {group_id, created}. See oneoff_group_keys for the roster key.';
+  'Opens the hidden one-off ledger (groups.kind = oneoff) for the caller and 2 to 20 other people, creating it if needed. Requires the oneoff_groups server flag. An existing ledger is reused only while its people still match the roster (every account an active member, every person without an account still a non-former participant, nobody added); otherwise its key is released and a fresh ledger is opened. Accounts are added as active members after the same account checks as create_or_get_direct_group; people without accounts are added as participants. Returns {group_id, created}. See oneoff_group_keys for the roster key.';
 
 -- ---------------------------------------------------------------------------
 -- 7. promote_oneoff_group ("Keep them as a group")
@@ -675,7 +719,8 @@ GRANT EXECUTE ON FUNCTION public.preview_guest_merge(uuid, text) TO authenticate
 -- becomes the permanent account and the key is recomputed; a key scoped to
 -- the guest moves to the permanent account. If that collides with a key the
 -- permanent account already has (or the roster would lose a person), the
--- guest ledger keeps a released 'guest:<group id>' key so it is never reused.
+-- guest ledger keeps a released 'guest:<group id>' key (released_at set) so it
+-- is never reused. Keys already released only move to the permanent owner.
 CREATE OR REPLACE FUNCTION public.reassign_guest_direct_keys(
   p_guest uuid,
   p_permanent uuid,
@@ -715,16 +760,24 @@ BEGIN
       v_owner := CASE WHEN v_okey.owner_user_id = p_guest THEN p_permanent ELSE v_okey.owner_user_id END;
       v_new_key := public.oneoff_roster_key(v_roster);
 
-      IF v_okey.roster_key LIKE 'guest:%'
+      IF v_okey.released_at IS NOT NULL THEN
+        -- Already released: it never matches a new bill. Only the owner moves.
+        UPDATE public.oneoff_group_keys
+        SET owner_user_id = v_owner
+        WHERE group_id = v_okey.group_id;
+      ELSIF v_okey.roster_key LIKE 'guest:%'
          OR cardinality(v_roster) <> cardinality(v_okey.roster)
          OR EXISTS (
            SELECT 1 FROM public.oneoff_group_keys other
            WHERE other.roster_key = v_new_key
              AND other.owner_user_id IS NOT DISTINCT FROM v_owner
+             AND other.released_at IS NULL
              AND other.group_id <> v_okey.group_id
          ) THEN
         UPDATE public.oneoff_group_keys
-        SET owner_user_id = v_owner, roster_key = 'guest:' || v_okey.group_id::text
+        SET owner_user_id = v_owner,
+            roster_key = 'guest:' || v_okey.group_id::text,
+            released_at = COALESCE(v_okey.released_at, NOW())
         WHERE group_id = v_okey.group_id;
       ELSE
         UPDATE public.oneoff_group_keys
