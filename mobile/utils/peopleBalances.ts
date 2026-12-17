@@ -13,6 +13,7 @@
  * - Amounts stay per currency. Nothing here converts or adds two currencies
  *   together (no `unifyTotals`).
  */
+import { type GroupKind, normalizeGroupKind } from "../../shared/groupKind";
 import type { Group } from "../types";
 import { getDefaultCurrency } from "./currency";
 import { INVITED_MEMBER_FALLBACK, personDisplayName } from "./memberDisplayName";
@@ -34,7 +35,7 @@ export type CurrencyBalance = {
 export type PersonGroupBalance = {
   groupId: string;
   groupName: string;
-  kind: "standard" | "direct";
+  kind: GroupKind;
   /** Per-currency figures for this group, sorted by currency code. */
   currencies: CurrencyBalance[];
   /** The underlying settle-plan lines, unchanged. */
@@ -168,7 +169,7 @@ function buildGroups(lines: GroupSettlementLine[]): PersonGroupBalance[] {
     .map((groupLines) => ({
       groupId: groupLines[0].groupId,
       groupName: groupLines[0].groupName,
-      kind: groupLines[0].kind === "direct" ? "direct" as const : "standard" as const,
+      kind: normalizeGroupKind(groupLines[0].kind),
       currencies: sumByCurrency(groupLines),
       lines: groupLines,
     }))

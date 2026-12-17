@@ -242,6 +242,7 @@ import { TransactionDetailScreen } from "./TransactionDetailScreen";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { hydrateGroupOpenCache, rememberGroupOpen, seedGroupOpenQueries } from "../utils/groupOpenCache";
 import { emailLocalPart } from "../utils/memberDisplayName";
+import { isHiddenLedger } from "../../shared/groupKind";
 import { groupDetailsTitle } from "../utils/groupDetailsTitle";
 
 type GroupDetailsListRow =
@@ -1904,7 +1905,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     ) ?? false;
 
   const canManageMembers = isActiveMember;
-  const canManageInvites = isActiveMember && group.kind !== "direct";
+  const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
   // Empty-copy / FAB still use account members; settle chrome counts participants
   // (people without accounts + pending invites) so Sheeba-style groups show balances.
@@ -2641,7 +2642,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   leadingIcon="percent"
                   testID="group-menu-rates"
                 />
-                {isOwner && group.kind !== "direct" && (
+                {isOwner && !isHiddenLedger(group.kind) && (
                   <Menu.Item
                     onPress={() => {
                       handleCloseMenu();
@@ -2652,7 +2653,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     testID="group-menu-edit-details"
                   />
                 )}
-                {group.kind !== "direct" ? (
+                {!isHiddenLedger(group.kind) ? (
                 <Menu.Item
                   onPress={() => {
                     handleCloseMenu();
@@ -2664,7 +2665,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   testID="group-menu-default-split"
                 />
                 ) : null}
-                {isActiveMember && group.kind !== "direct" ? (
+                {isActiveMember && !isHiddenLedger(group.kind) ? (
                 <Menu.Item
                   onPress={() => {
                     handleCloseMenu();
@@ -2677,7 +2678,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   testID="group-menu-balance-nudges"
                 />
                 ) : null}
-                {isActiveMember && group.kind !== "direct" ? (
+                {isActiveMember && !isHiddenLedger(group.kind) ? (
                 <Menu.Item
                   onPress={() => {
                     handleCloseMenu();

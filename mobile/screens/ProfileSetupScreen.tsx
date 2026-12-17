@@ -85,6 +85,7 @@ import {
   writeWebProfileHero,
 } from "../utils/webProfileShell";
 import { SplitBillScreen } from "./SplitBillScreen";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface ProfileSetupScreenProps {
   onComplete: () => void;
@@ -141,7 +142,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   });
   const updateBalanceNudges = useUpdateGroupBalanceNudges();
   const muteableGroups = (groupsQuery.data || []).filter((group) =>
-    group.kind !== "direct" && group.user_status !== "left"
+    !isHiddenLedger(group.kind) && group.user_status !== "left"
   );
 
   useEffect(() => {

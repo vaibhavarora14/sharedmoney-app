@@ -329,3 +329,24 @@ Deno.test("peopleBalancesByCurrency lists people you owe first, then by name", (
   ]);
   assertEquals(people.map((person) => person.displayName), ["Bea", "Amy", "Zed"]);
 });
+
+Deno.test("peopleBalancesByCurrency keeps each group's kind, including one-off ledgers", () => {
+  const people = select([
+    context("ledger", "Asha, Dev +1", [
+      you("ledger", -200),
+      balance(200, { user_id: "u-asha", participant_id: "p-asha-ledger", full_name: "Asha" }),
+    ], { kind: "oneoff" }),
+    context("pair", "Direct", [
+      you("pair", -100),
+      balance(100, { user_id: "u-asha", participant_id: "p-asha-pair", full_name: "Asha" }),
+    ], { kind: "direct" }),
+    context("flat", "Flat", [
+      you("flat", 50),
+      balance(-50, { user_id: "u-asha", participant_id: "p-asha-flat", full_name: "Asha" }),
+    ]),
+  ]);
+
+  assertEquals(people.length, 1);
+  const kinds = Object.fromEntries(people[0].groups.map((group) => [group.groupId, group.kind]));
+  assertEquals(kinds, { ledger: "oneoff", pair: "direct", flat: "standard" });
+});
