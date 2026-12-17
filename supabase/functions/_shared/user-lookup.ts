@@ -1,6 +1,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from './env.ts';
 import { log } from './logger.ts';
+import { lookupUserIdByConfirmedPhone } from './confirmed-phone-lookup.ts';
 
 /**
  * Looks up an existing auth user's id by email (exact, case-insensitive match).
@@ -41,6 +42,15 @@ export async function findUserIdByEmail(email: string): Promise<string | null> {
   return (data as string | null) ?? null;
 }
 
+/**
+ * Looks up an existing account by phone number, matching only its confirmed
+ * sign-in number (auth.users.phone with phone_confirmed_at set). A number
+ * saved only on the profile does not find the account. See
+ * confirmed-phone-lookup.ts.
+ *
+ * @returns the user id if an account has this confirmed number, otherwise null.
+ * @throws if the service role key is missing or the lookup fails.
+ */
 export async function findUserIdByPhone(phone: string): Promise<string | null> {
   if (!SUPABASE_SERVICE_ROLE_KEY) {
     throw new Error('SUPABASE_SERVICE_ROLE_KEY is not configured');
@@ -54,20 +64,34 @@ export async function findUserIdByPhone(phone: string): Promise<string | null> {
     },
   });
 
-  const { data, error } = await adminClient
-    .from('profiles')
-    .select('id')
-    .eq('phone', phone.trim())
-    .maybeSingle();
-
-  if (error) {
+  try {
+    return await lookupUserIdByConfirmedPhone({
+      rpc: (fn, args) => adminClient.rpc(fn, args),
+      profileIdsByPhone: async (value, limit) => {
+        const { data, error } = await adminClient
+          .from('profiles')
+          .select('id')
+          .eq('phone', value)
+          .limit(limit);
+        if (error) {
+          throw new Error(`Failed to look up user by phone: ${error.message}`);
+        }
+        return ((data ?? []) as { id: string }[]).map((row) => row.id);
+      },
+      getSignInPhone: async (userId) => {
+        const { data, error } = await adminClient.auth.admin.getUserById(userId);
+        if (error) {
+          throw new Error(`Failed to look up user by phone: ${error.message}`);
+        }
+        return data.user ?? null;
+      },
+    }, phone);
+  } catch (error: unknown) {
     log.error('Failed to look up user by phone', 'user-lookup', {
-      error: error.message,
+      error: error instanceof Error ? error.message : String(error),
     });
-    throw new Error(`Failed to look up user by phone: ${error.message}`);
+    throw error;
   }
-
-  return (data as { id: string } | null)?.id ?? null;
 }
 
 /**

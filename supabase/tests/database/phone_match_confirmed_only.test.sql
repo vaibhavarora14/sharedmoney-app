@@ -33,7 +33,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(50);
+SELECT plan(51);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
@@ -348,13 +348,18 @@ SELECT lives_ok(
 
 RESET ROLE;
 
+-- Connecting may merge the person into a new canonical row, so check by account.
 SELECT is(
-  (SELECT string_agg(user_id::text, ',' ORDER BY id) FROM public.participants
-   WHERE id IN ('d5000000-0000-4000-8000-000000000031',
-                'd5000000-0000-4000-8000-000000000032',
-                'd5000000-0000-4000-8000-000000000033')),
-  'e5000000-0000-4000-8000-000000000031,e5000000-0000-4000-8000-000000000032,e5000000-0000-4000-8000-000000000033',
-  'connect: the three allowed connects are linked'
+  (SELECT count(DISTINCT p.user_id)::int
+   FROM public.participants p
+   JOIN public.group_members gm
+     ON gm.group_id = p.group_id AND gm.user_id = p.user_id AND gm.status = 'active'
+   WHERE p.group_id = 'f5000000-0000-4000-8000-000000000003'
+     AND p.user_id IN ('e5000000-0000-4000-8000-000000000031',
+                       'e5000000-0000-4000-8000-000000000032',
+                       'e5000000-0000-4000-8000-000000000033')),
+  3,
+  'connect: the three allowed connects are linked and active members'
 );
 
 -- ---------------------------------------------------------------------------
@@ -442,6 +447,16 @@ SELECT ok(
       AND a.grantee = 0
   ),
   'lookup: PUBLIC has no EXECUTE'
+);
+SELECT ok(
+  to_regprocedure('public.user_has_confirmed_phone(uuid, text)') IS NOT NULL
+  AND NOT has_function_privilege('anon',
+    to_regprocedure('public.user_has_confirmed_phone(uuid, text)'), 'EXECUTE')
+  AND NOT has_function_privilege('authenticated',
+    to_regprocedure('public.user_has_confirmed_phone(uuid, text)'), 'EXECUTE')
+  AND NOT has_function_privilege('service_role',
+    to_regprocedure('public.user_has_confirmed_phone(uuid, text)'), 'EXECUTE'),
+  'helper: no client role can execute user_has_confirmed_phone'
 );
 
 SELECT is(pg_temp.lookup('+919822000011'), 'e5000000-0000-4000-8000-000000000011',
