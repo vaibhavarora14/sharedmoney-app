@@ -390,6 +390,9 @@ test('Pay opens the settle form for the selected group and currency, never anoth
   assert.equal(form.props.toParticipantId, 'p-user:u-asha-nyc');
   assert.equal(form.props.balance.user_id, 'u-asha', 'the form looks up the payee UPI ID itself');
   assert.equal(form.props.remindLabel, undefined, 'no Remind when you owe');
+  // Slice 10: the shared hand-off gives the form the Person screen's no-UPI-ID wording,
+  // shown by the form only if the lookup answers "none".
+  assert.equal(form.props.noPayeeUpiIdNote, "Asha hasn't added a UPI ID. Record cash or another way.");
 });
 
 test('name-only and non-INR payees get no UPI promise; the form gets no account to pay', () => {

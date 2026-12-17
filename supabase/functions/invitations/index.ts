@@ -3,6 +3,7 @@ import { guestSignInRequiredResponse } from '../_shared/guest.ts';
 import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-group-member.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
+import { acceptInvitationRefusal } from '../_shared/invitation-accept.ts';
 import { buildInvitationInsert, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
 import { parsePath } from '../_shared/path-parser.ts';
 import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
@@ -342,6 +343,10 @@ Deno.serve(async (req: Request) => {
       });
 
       if (rpcError) {
+        const refusal = acceptInvitationRefusal(rpcError);
+        if (refusal) {
+          return createErrorResponse(refusal.status, refusal.message, refusal.code, undefined, req);
+        }
         return handleError(rpcError, 'accepting invitation', req);
       }
 

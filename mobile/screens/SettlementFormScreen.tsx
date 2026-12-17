@@ -127,6 +127,13 @@ interface SettlementFormScreenProps {
   /** Group display name for UPI `tn` note (`SharedMoney · {group}`). */
   groupName?: string;
   /**
+   * People flow only (people_home flag): plain copy shown when you pay in INR
+   * and this form's own lookup finds the payee has an account but no UPI ID,
+   * e.g. "Rohan hasn't added a UPI ID. Record cash or another way."
+   * Omitted everywhere else, so nothing changes with the flag off.
+   */
+  noPayeeUpiIdNote?: string;
+  /**
    * @deprecated Presence chrome lives on the group settle row only — the modal
    * header is a single sentence with no suffix. Kept optional for call-site compat.
    */
@@ -224,6 +231,7 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
   onRemindPress,
   onRemindShareAnotherWay,
   groupName,
+  noPayeeUpiIdNote,
   previewPayeeUpiId,
   previewUpiPhase,
   previewShowUpiAppPicker,
@@ -391,6 +399,15 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
     isInrSettle &&
     !!payeeUpiId &&
     effectiveUpiPhase !== "confirm";
+  // Only once the lookup has answered "none": never while loading or failed.
+  const showNoPayeeUpiIdNote =
+    !!noPayeeUpiIdNote &&
+    !isEditing &&
+    isPaying &&
+    shouldFetchPayeeUpi &&
+    !payeeProfilesQuery.isLoading &&
+    !payeeProfilesQuery.error &&
+    !payeeUpiId;
   const showingConfirm =
     !isEditing && isPaying && isInrSettle && effectiveUpiPhase === "confirm";
 
@@ -1109,6 +1126,19 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                 testID="settle-outside-app-help"
               >
                 {SETTLE_OUTSIDE_APP_HELP}
+              </Text>
+            ) : null}
+            {showNoPayeeUpiIdNote ? (
+              <Text
+                variant="bodyMedium"
+                style={{
+                  color: theme.colors.onSurfaceVariant,
+                  marginBottom: 16,
+                  paddingHorizontal: 4,
+                }}
+                testID="settlement-no-upi-id-note"
+              >
+                {noPayeeUpiIdNote}
               </Text>
             ) : null}
 

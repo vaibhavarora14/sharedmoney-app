@@ -53,6 +53,13 @@ INSERT INTO public.profiles (id, phone) VALUES
   ('a9000000-0000-4000-8000-000000000006', '+919800000002')
 ON CONFLICT (id) DO UPDATE SET phone = EXCLUDED.phone;
 
+-- The same numbers as confirmed sign-in numbers (phone numbers match an
+-- account only through auth.users.phone with phone_confirmed_at set).
+UPDATE auth.users SET phone = '919800000001', phone_confirmed_at = now()
+WHERE id = 'a9000000-0000-4000-8000-000000000004';
+UPDATE auth.users SET phone = '919800000002', phone_confirmed_at = now()
+WHERE id = 'a9000000-0000-4000-8000-000000000006';
+
 INSERT INTO public.user_blocks (blocker_id, blocked_user_id) VALUES
   ('a9000000-0000-4000-8000-000000000002', 'a9000000-0000-4000-8000-000000000009'),
   ('a9000000-0000-4000-8000-00000000000a', 'a9000000-0000-4000-8000-000000000002'),

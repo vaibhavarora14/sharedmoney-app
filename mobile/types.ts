@@ -298,3 +298,35 @@ export interface ActivityFeedResponse {
   total: number;
   has_more: boolean;
 }
+
+/** Activity across every group the user is active in (GET /activity without group_id). */
+export type MyActivityKind = 'all' | 'bills' | 'payments';
+
+/** One side of a payment on the cross-group feed, named as the group feed names people. */
+export interface MyActivityPaymentParty {
+  user_id: string | null;
+  name: string;
+}
+
+/** Structured payment parts (payment rows only); `method` is the payment note as typed. */
+export interface MyActivityPayment {
+  from: MyActivityPaymentParty;
+  to: MyActivityPaymentParty;
+  amount: number;
+  currency: string;
+  method: string | null;
+}
+
+export interface MyActivityItem extends ActivityItem {
+  group_name: string | null;
+  group_kind: string | null;
+  /** Payment rows only; older servers may leave it out. */
+  payment?: MyActivityPayment | null;
+}
+
+export interface MyActivityPage {
+  activities: MyActivityItem[];
+  has_more: boolean;
+  /** Opaque keyset cursor for the next page; null on the last page. */
+  next_cursor: string | null;
+}

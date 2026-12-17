@@ -194,6 +194,18 @@ export function personPayOption(
   return { upi: true };
 }
 
+/**
+ * The account whose profile may hold a UPI ID for this tab, or null when no
+ * lookup should happen: only an INR payee with an account can be paid by UPI.
+ * Name-only and invited payees have no profile, so nothing is looked up.
+ */
+export function payeeAccountForUpi(
+  tab: Pick<PersonBalanceTab, "direction" | "currency" | "line"> | null | undefined,
+): string | null {
+  if (!tab || tab.direction !== "pay" || tab.currency.toUpperCase() !== "INR") return null;
+  return accountUserId(tab.line.other);
+}
+
 /** Text under Pay. SharedMoney records only; the UPI app moves the money. */
 export function personPayHint(
   option: PersonPayOption,

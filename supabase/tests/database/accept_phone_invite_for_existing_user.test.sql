@@ -97,6 +97,16 @@ FROM (VALUES
 ) AS v(id, phone)
 WHERE pr.id = v.id;
 
+-- The same numbers as confirmed sign-in numbers (auth.users.phone, stored
+-- without '+', with phone_confirmed_at set): a phone number matches an
+-- account only through its confirmed sign-in number.
+UPDATE auth.users u
+SET phone = LTRIM(pr.phone, '+'), phone_confirmed_at = now()
+FROM public.profiles pr
+WHERE pr.id = u.id
+  AND u.id::text LIKE 'a3000000-0000-4000-8000-0000000000%'
+  AND pr.phone IS NOT NULL;
+
 SELECT is(
   (SELECT count(*)::int FROM public.profiles
    WHERE id::text LIKE 'a3000000-0000-4000-8000-0000000000%' AND phone IS NOT NULL),
