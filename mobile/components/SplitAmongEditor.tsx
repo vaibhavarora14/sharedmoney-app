@@ -71,6 +71,11 @@ interface SplitAmongEditorProps {
   quietSummary?: boolean;
   /** Short invite guidance shown when only one person is in the group. */
   soloHint?: string;
+  /**
+   * Notice shown under the people chips, in place of `soloHint`
+   * (the solo-bill guard's "Only you are on this bill").
+   */
+  notice?: React.ReactNode;
   onSwitchToSingle?: () => void;
 }
 
@@ -142,6 +147,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
   hideRowRemove = false,
   quietSummary = false,
   soloHint,
+  notice,
   onSwitchToSingle,
 }) => {
   const theme = useTheme();
@@ -336,7 +342,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
         })}
       </View>
 
-      {isSolo && soloHint ? (
+      {notice ? notice : isSolo && soloHint ? (
         <Text
           variant="bodySmall"
           style={[styles.soloHint, { color: theme.colors.onSurfaceVariant }]}

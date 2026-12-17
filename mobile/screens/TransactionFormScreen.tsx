@@ -20,7 +20,6 @@ import {
     useWindowDimensions,
 } from "react-native";
 import {
-    ActivityIndicator,
     Appbar,
     Button,
     Card,
@@ -100,7 +99,9 @@ import {
 import { useGroupDetails, useGroups } from "../hooks/useGroups";
 import { useAddMember } from "../hooks/useGroupMutations";
 import { useRemoteFlag } from "../hooks/useRemoteFlag";
-import { isSoloGuardActive, SOLO_GUARD_COPY } from "../utils/soloGuard";
+import { isSoloGuardActive, mergeLoadedSoloAdds, SOLO_GUARD_COPY } from "../utils/soloGuard";
+import { SoloGuardNotice } from "../components/SoloGuardNotice";
+import { ExpenseSaveActions } from "../components/ExpenseSaveActions";
 import { AddMemberScreen } from "./AddMemberScreen";
 import {
   SplitBillScreen,
@@ -998,12 +999,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   // Someone added from the picker joins this bill once they load as a participant.
   useEffect(() => {
     if (soloPendingAddIds.length === 0) return;
-    const loaded = soloPendingAddIds.filter((id) => activeParticipants.some((person) => person.id === id));
-    if (loaded.length === 0) return;
+    const activeIds = activeParticipants.map((person) => person.id);
+    const { changed, pendingIds } = mergeLoadedSoloAdds([], soloPendingAddIds, activeIds);
+    if (!changed) return;
+    // Return state: they show selected in Split among, so the guard and notice go away.
     didDefaultSplitRef.current = true;
-    setSplitAmong((current) => [...new Set([...current, ...loaded])]);
+    setSplitAmong((current) => mergeLoadedSoloAdds(current, soloPendingAddIds, activeIds).splitParticipantIds);
     setSplitAmongError("");
-    setSoloPendingAddIds((current) => current.filter((id) => !loaded.includes(id)));
+    setSoloPendingAddIds(pendingIds);
   }, [activeParticipants, soloPendingAddIds]);
 
   // Pending adds belong to one group; drop them if the bill moves to another.
@@ -1688,6 +1691,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                       ? FIRST_RUN_COPY.soloSplitHint
                       : undefined
                   }
+                  notice={soloGuardActive ? <SoloGuardNotice /> : undefined}
                   onToggleMember={handleToggleSplitMember}
                   onToggleAll={handleToggleAllMembers}
                   onModeChange={handleSplitModeChange}
@@ -1698,32 +1702,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               </Card.Content>
             </Card>
           )}
-
-          {soloGuardActive ? (
-            <Surface
-              style={[styles.soloGuardNotice, { backgroundColor: theme.colors.primaryContainer }]}
-              elevation={0}
-              testID="solo-guard-notice"
-              accessibilityRole="summary"
-            >
-              <IconButton
-                icon="account-multiple-outline"
-                size={24}
-                iconColor={theme.colors.primary}
-                style={styles.soloGuardIcon}
-                accessible={false}
-                importantForAccessibility="no"
-              />
-              <View style={styles.soloGuardCopy}>
-                <Text variant="titleSmall" style={{ color: theme.colors.onPrimaryContainer, fontWeight: "700" }}>
-                  {SOLO_GUARD_COPY.title}
-                </Text>
-                <Text variant="bodyMedium" style={{ color: theme.colors.onPrimaryContainer }}>
-                  {SOLO_GUARD_COPY.body}
-                </Text>
-              </View>
-            </Surface>
-          ) : null}
 
         </ScrollView>
 
@@ -1742,56 +1720,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             setBottomBarHeight((prev) => (prev === nextHeight ? prev : nextHeight));
           }}
         >
-          {soloGuardActive ? (
-            <>
-              <Button
-                testID="solo-guard-add-people-button"
-                mode="contained"
-                icon={fontScale >= 1.5 ? undefined : "account-plus-outline"}
-                onPress={handleAddWhoShared}
-                disabled={loading}
-                style={styles.saveButton}
-                contentStyle={styles.saveButtonContent}
-              >
-                {SOLO_GUARD_COPY.addPeople}
-              </Button>
-              <Pressable
-                testID="solo-guard-just-mine-button"
-                onPress={() => void handleSave(true)}
-                disabled={isSaveDisabled}
-                accessibilityRole="button"
-                accessibilityLabel={SOLO_GUARD_COPY.justMine}
-                accessibilityState={{ disabled: isSaveDisabled, busy: loading }}
-                style={({ pressed }) => [
-                  styles.soloGuardJustMine,
-                  { opacity: isSaveDisabled ? 0.38 : pressed ? 0.6 : 1 },
-                ]}
-              >
-                {loading ? (
-                  <ActivityIndicator size="small" color={theme.colors.primary} />
-                ) : (
-                  <Text
-                    variant="labelLarge"
-                    style={[styles.soloGuardJustMineLabel, { color: theme.colors.primary }]}
-                  >
-                    {SOLO_GUARD_COPY.justMine}
-                  </Text>
-                )}
-              </Pressable>
-            </>
-          ) : (
-            <Button
-              testID="save-expense-button"
-              mode="contained"
-              onPress={() => void handleSave(saveIntentionalSolo)}
-              disabled={isSaveDisabled}
-              loading={loading}
-              style={styles.saveButton}
-              contentStyle={styles.saveButtonContent}
-            >
-              {transaction ? "Update" : "Save expense"}
-            </Button>
-          )}
+          <ExpenseSaveActions
+            soloGuardActive={soloGuardActive}
+            isEditing={!!transaction}
+            loading={loading}
+            isSaveDisabled={isSaveDisabled}
+            largeText={fontScale >= 1.5}
+            onSave={(intentionalSolo) => void handleSave(intentionalSolo)}
+            saveIntentionalSolo={saveIntentionalSolo}
+            onAddWhoShared={handleAddWhoShared}
+          />
         </Surface>
       </View>
 
@@ -2314,6 +2252,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           groupName={targetGroupName || undefined}
           onAddMember={handleSoloAddMember}
           onDismiss={() => setShowSoloAddPeople(false)}
+          soloGuardEntry
         />
       ) : null}
     </SafeAreaView>
@@ -2492,38 +2431,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
-  saveButton: {
-    borderRadius: 24,
-  },
-  saveButtonContent: {
-    paddingVertical: 8,
-  },
-  soloGuardNotice: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    borderRadius: 16,
-    paddingVertical: 12,
-    paddingRight: 16,
-    paddingLeft: 4,
-    marginBottom: 16,
-  },
-  soloGuardIcon: {
-    margin: 0,
-  },
-  soloGuardCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
-    paddingTop: 10,
-  },
-  soloGuardJustMine: {
-    minHeight: 48,
-    marginTop: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   soloPickerTitle: {
     flex: 1,
     minWidth: 0,
@@ -2535,10 +2442,6 @@ const styles = StyleSheet.create({
   soloPickerName: {
     flex: 1,
     minWidth: 0,
-  },
-  soloGuardJustMineLabel: {
-    textAlign: "center",
-    fontWeight: "600",
   },
 
   // Modals

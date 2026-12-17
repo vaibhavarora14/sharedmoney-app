@@ -1,5 +1,11 @@
 import { assertEquals } from "jsr:@std/assert@1";
-import { isSoloGuardActive, type SoloGuardInput } from "./soloGuard.ts";
+import {
+  isSoloGuardActive,
+  mergeLoadedSoloAdds,
+  type SoloGuardInput,
+  soloNoticeColors,
+  tintSurface,
+} from "./soloGuard.ts";
 
 const ME = "participant-me";
 const ASHA = "participant-asha";
@@ -55,4 +61,31 @@ Deno.test("nobody on the split keeps today's validation instead of the guard", (
 Deno.test("unknown current participant means no guard", () => {
   assertEquals(isSoloGuardActive({ ...soloNewBill, currentParticipantId: undefined }), false);
   assertEquals(isSoloGuardActive({ ...soloNewBill, currentParticipantId: null }), false);
+});
+
+Deno.test("an added person joins the split once they load, and the guard turns off", () => {
+  const next = mergeLoadedSoloAdds([ME], [ASHA], [ME, ASHA]);
+  assertEquals(next, { splitParticipantIds: [ME, ASHA], pendingIds: [], changed: true });
+  assertEquals(isSoloGuardActive({ ...soloNewBill, splitParticipantIds: next.splitParticipantIds }), false);
+});
+
+Deno.test("an added person who has not loaded yet stays pending", () => {
+  assertEquals(mergeLoadedSoloAdds([ME], [ASHA], [ME]), {
+    splitParticipantIds: [ME],
+    pendingIds: [ASHA],
+    changed: false,
+  });
+});
+
+Deno.test("dark notice is a low accent tint on the surface, not the saturated container", () => {
+  assertEquals(tintSurface("#4C8DFF", "#17202A", 0.18), "#213450");
+  const colors = {
+    primary: "#4C8DFF",
+    primaryContainer: "#183D98",
+    onPrimaryContainer: "#E8EEFF",
+    surface: "#17202A",
+    onSurface: "#E6ECF3",
+  };
+  assertEquals(soloNoticeColors(colors, true), { background: "#213450", text: "#E6ECF3", icon: "#4C8DFF" });
+  assertEquals(soloNoticeColors(colors, false), { background: "#183D98", text: "#E8EEFF", icon: "#4C8DFF" });
 });
