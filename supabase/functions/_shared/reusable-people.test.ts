@@ -1,5 +1,6 @@
 import {
   buildReusablePeopleDirectory,
+  directoryWantsAccounts,
   isReusableParticipantType,
   resolveReuseSourceName,
 } from "./reusable-people.ts";
@@ -233,4 +234,44 @@ Deno.test("reuse name prefers a real name and still rejects nameless, emailless 
   assertEquals(resolveReuseSourceName("", "meera@example.com"), "meera");
   assertEquals(resolveReuseSourceName("", null), "");
   assertEquals(resolveReuseSourceName(null, undefined), "");
+});
+
+Deno.test("adds user_id only when asked, null for name-only people", () => {
+  const input = [
+    { id: "p-bob", user_id: "u-bob", full_name: "Bob", email: "bob@example.com" },
+    { id: "p-bob-old", full_name: "Bob", email: "bob@example.com" },
+    { id: "p-ravi", full_name: "Ravi", email: null },
+  ];
+
+  const plain = buildReusablePeopleDirectory(input);
+  assertEquals(plain, [
+    { id: "p-bob", full_name: "Bob", email: "bob@example.com" },
+    { id: "p-ravi", full_name: "Ravi", email: null },
+  ]);
+  assertEquals(
+    JSON.stringify(buildReusablePeopleDirectory(input, { includeUserId: false })),
+    JSON.stringify(plain),
+  );
+
+  assertEquals(buildReusablePeopleDirectory(input, { includeUserId: true }), [
+    { id: "p-bob", full_name: "Bob", email: "bob@example.com", user_id: "u-bob" },
+    { id: "p-ravi", full_name: "Ravi", email: null, user_id: null },
+  ]);
+});
+
+Deno.test("with user_id, the caller is still left out", () => {
+  const result = buildReusablePeopleDirectory([
+    { id: "p-me", user_id: "u-me", full_name: "Me", email: "me@example.com" },
+    { id: "p-asha", user_id: "u-asha", full_name: "Asha", email: "asha@example.com" },
+  ], { excludeUserId: "u-me", includeUserId: true });
+  assertEquals(result, [
+    { id: "p-asha", full_name: "Asha", email: "asha@example.com", user_id: "u-asha" },
+  ]);
+});
+
+Deno.test("only with_accounts=1 asks the directory for account ids", () => {
+  assertEquals(directoryWantsAccounts(new URLSearchParams("directory=true")), false);
+  assertEquals(directoryWantsAccounts(new URLSearchParams("directory=true&with_accounts=0")), false);
+  assertEquals(directoryWantsAccounts(new URLSearchParams("directory=true&with_accounts=true")), false);
+  assertEquals(directoryWantsAccounts(new URLSearchParams("directory=true&with_accounts=1")), true);
 });

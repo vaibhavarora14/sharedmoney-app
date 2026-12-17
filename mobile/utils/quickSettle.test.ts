@@ -11,6 +11,7 @@ import {
   buildDirectHomeRows,
   directPeopleForHome,
   groupDebtOffer,
+  groupDebtPlaces,
   isFutureLocalDate,
   isGuestAccount,
   quickSettleOfferLabel,
@@ -442,4 +443,35 @@ Deno.test("settle breakdown: three currencies in mixed directions", () => {
 Deno.test("settle breakdown: real decimals are kept", () => {
   const asha = labelPerson([labelLine("goa", 2000, "INR"), labelLine("nyc", 40.5, "USD")]);
   assertEquals(personSettlementHeadline(asha, "INR", MIXED_BOOK).breakdown, "₹2,000 + $40.50");
+});
+
+Deno.test("one-off bills are not called groups in the group debt headline (wording only)", () => {
+  const line = (groupId: string, kind: "standard" | "oneoff", signedAmount: number) => ({
+    groupId,
+    groupName: groupId,
+    kind,
+    amount: Math.abs(signedAmount),
+    currency: "INR",
+    direction: signedAmount > 0 ? "receive" as const : "pay" as const,
+    signedAmount,
+    you: { user_id: "me", amount: signedAmount, currency: "INR" },
+    other: { user_id: "asha", amount: -signedAmount, currency: "INR" },
+    originalParts: [],
+  });
+  const mixed = person({
+    key: "asha",
+    displayName: "Asha",
+    lines: [line("goa", "standard", 600), line("dinner", "oneoff", 300)],
+  });
+  const offer = groupDebtOffer(mixed);
+  assertEquals(offer?.headline, "Asha owes you ₹900 across 1 group and 1 shared bill");
+  assertEquals(offer?.net, 900);
+  assertEquals(offer?.lines.length, 2);
+  const billsOnly = person({
+    key: "asha",
+    displayName: "Asha",
+    lines: [line("dinner", "oneoff", 300), line("cab", "oneoff", -100)],
+  });
+  assertEquals(groupDebtOffer(billsOnly)?.headline, "Asha owes you ₹200 across 2 shared bills");
+  assertEquals(groupDebtPlaces([{ groupId: "a", kind: "standard" }, { groupId: "b", kind: "standard" }]), "2 groups");
 });

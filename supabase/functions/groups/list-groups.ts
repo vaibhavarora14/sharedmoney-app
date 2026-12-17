@@ -13,13 +13,17 @@ export const GROUPS_LIST_COLUMNS =
   'id, name, description, created_by, created_at, updated_at, kind, settlement_currency, unify_balances, default_split_mode, default_split_weights, balance_nudge_cadence';
 
 /**
- * Kinds the groups list returns. Hidden ledgers are left out: direct (1:1)
- * ledgers unless the caller asks for them (Home builds its person rows from
- * them), and one-off ledgers always, because app versions that ask for direct
- * ledgers treat any other kind as a named group.
+ * Kinds the groups list returns. Hidden ledgers are left out unless the caller
+ * asks for them: direct (1:1) ledgers with include_direct (Home builds its
+ * person rows from them), and one-off ledgers only with include_oneoff, because
+ * app versions that ask for direct ledgers treat any other kind as a named
+ * group. Only apps that hide one-off ledgers from Groups send include_oneoff.
  */
-export function listedGroupKinds(includeDirect: boolean): GroupKind[] {
-  return includeDirect ? ['standard', 'direct'] : ['standard'];
+export function listedGroupKinds(includeDirect: boolean, includeOneoff = false): GroupKind[] {
+  const kinds: GroupKind[] = ['standard'];
+  if (includeDirect) kinds.push('direct');
+  if (includeOneoff) kinds.push('oneoff');
+  return kinds;
 }
 
 export interface GroupMembershipRow {
@@ -141,6 +145,7 @@ export async function loadGroupsListFromTables(
   supabase: any,
   userId: string,
   includeDirect: boolean,
+  includeOneoff = false,
 ): Promise<Array<Record<string, unknown>>> {
   const { data: membershipRows, error: membershipError } = await supabase
     .from('group_members')
@@ -160,7 +165,7 @@ export async function loadGroupsListFromTables(
     .from('groups')
     .select(GROUPS_LIST_COLUMNS)
     .in('id', groupIds)
-    .in('kind', listedGroupKinds(includeDirect))
+    .in('kind', listedGroupKinds(includeDirect, includeOneoff))
     .order('created_at', { ascending: false });
 
   const mutesQuery = supabase

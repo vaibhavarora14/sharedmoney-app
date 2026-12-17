@@ -12,6 +12,7 @@ import {
   personPayOption,
   personRemindMessage,
   personTabHeadline,
+  personTabTitle,
   type PersonBalanceTab,
 } from "./personScreen.ts";
 import { accountUserId, personAccountStatus } from "./personStatus.ts";
@@ -166,6 +167,18 @@ Deno.test("personTabHeadline names the group except for 1:1 ledgers", () => {
   assertEquals(personTabHeadline({ direction: "receive", groupName: "Goa trip", kind: "standard" }, "Asha Rao"),
     "Asha owes you in Goa trip");
   assertEquals(personTabHeadline({ direction: "pay", groupName: "Asha", kind: "direct" }, "Asha Rao"), "You owe Asha");
+});
+
+Deno.test("a one-off ledger reads as a shared bill, not a named group", () => {
+  assertEquals(personTabHeadline({ direction: "receive", groupName: "Asha, Dev", kind: "oneoff" }, "Asha Rao"),
+    "Asha owes you on a shared bill");
+  assertEquals(personTabHeadline({ direction: "pay", groupName: "Asha, Dev", kind: "oneoff" }, "Asha Rao"),
+    "You owe Asha on a shared bill");
+  assertEquals(personTabTitle({ groupName: "Asha, Dev +1", kind: "oneoff" }), "Bill with Asha, Dev +1");
+  assertEquals(personTabTitle({ groupName: " ", kind: "oneoff" }), "Shared bill");
+  // Unchanged for named groups and 1:1 ledgers.
+  assertEquals(personTabTitle({ groupName: "Goa trip", kind: "standard" }), "Goa trip");
+  assertEquals(personTabTitle({ groupName: "Asha", kind: "direct" }), "Just you two");
 });
 
 const ME = { participantId: "p-you", userId: YOU };
