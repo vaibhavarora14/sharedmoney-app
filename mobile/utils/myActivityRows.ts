@@ -1,15 +1,27 @@
 import { differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
-import type { MyActivityItem } from "../types";
+import type { MyActivityItem, MyActivityPayment, MyActivityPaymentParty } from "../types";
 import { getUserDisplayName } from "./activityDescriptions";
+import { INVITED_MEMBER_FALLBACK } from "./memberDisplayName";
+import { formatShareCurrency } from "./settleShareMessage";
 
 /** Badge on the actor avatar: what kind of change the row is. */
 export type MyActivityBadge = "bill" | "payment" | "edit" | "delete";
 
+/** Which way a payment went for the viewer: in (to you), out (from you) or between others. */
+export type MyActivityPaymentDirection = "in" | "out" | "other";
+
 export const MY_ACTIVITY_BADGE_ICONS: Record<MyActivityBadge, string> = {
   bill: "receipt-text-outline",
-  payment: "handshake-outline",
+  payment: "arrow-right",
   edit: "pencil-outline",
   delete: "delete-outline",
+};
+
+/** Payment badges point the way the money went, as in the mock. */
+export const MY_ACTIVITY_PAYMENT_ICONS: Record<MyActivityPaymentDirection, string> = {
+  in: "arrow-bottom-left",
+  out: "arrow-top-right",
+  other: "arrow-right",
 };
 
 const BADGE_WORDS: Record<MyActivityBadge, string> = {
@@ -72,12 +84,87 @@ export type MyActivityRowModel = {
   actorKey: string;
   badge: MyActivityBadge;
   badgeWord: string;
+  /** Payment rows only: which way the money went for the viewer. */
+  paymentDirection: MyActivityPaymentDirection | null;
+  badgeIcon: string;
+  /** "You added Cab home · ₹300", "Bob paid you ₹25,000". */
   title: string;
+  /** Payment method (the payment note as typed), when there is one. */
+  method: string | null;
   groupLabel: string;
+  /** "UPI · Goa trip": the part that shrinks with an ellipsis. */
+  place: string;
   time: string;
+  /** Full subtitle for plain-text use: "UPI · Goa trip · 5:16 PM". */
   subtitle: string;
   accessibilityLabel: string;
 };
+
+type Verb = "added" | "edited" | "deleted";
+
+function verbFor(activity: Pick<MyActivityItem, "type">): Verb {
+  if (activity.type.endsWith("_deleted")) return "deleted";
+  if (activity.type.endsWith("_updated")) return "edited";
+  return "added";
+}
+
+function amountText(amount: unknown, currency: unknown): string | null {
+  const value = typeof amount === "string" ? Number.parseFloat(amount) : amount;
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const code = typeof currency === "string" && currency.trim() ? currency.trim().toUpperCase() : null;
+  if (!code) return null;
+  return formatShareCurrency(Math.abs(value), code);
+}
+
+function partyName(
+  party: MyActivityPaymentParty,
+  currentUserId: string | undefined,
+  sentenceStart: boolean,
+): string {
+  if (currentUserId && party.user_id === currentUserId) return sentenceStart ? "You" : "you";
+  return party.name?.trim() || INVITED_MEMBER_FALLBACK;
+}
+
+export function myActivityPaymentDirection(
+  payment: MyActivityPayment,
+  currentUserId: string | undefined,
+): MyActivityPaymentDirection {
+  if (currentUserId && payment.to.user_id === currentUserId) return "in";
+  if (currentUserId && payment.from.user_id === currentUserId) return "out";
+  return "other";
+}
+
+/** "Bob paid you ₹25,000" / "You paid Bob ₹25,000" / "Diana paid Charlie ₹9,375". */
+export function myActivityPaymentPhrase(
+  payment: MyActivityPayment,
+  currentUserId: string | undefined,
+  sentenceStart = true,
+): string {
+  const from = partyName(payment.from, currentUserId, sentenceStart);
+  const to = partyName(payment.to, currentUserId, false);
+  const amount = amountText(payment.amount, payment.currency);
+  return amount ? `${from} paid ${to} ${amount}` : `${from} paid ${to}`;
+}
+
+/** Row title: the actor first ("You" for the viewer), then what they did. */
+export function myActivityTitle(activity: MyActivityItem, currentUserId: string | undefined): string {
+  const actor = activity.changed_by ?? { id: "", email: "" };
+  const actorName = getUserDisplayName(actor.id, actor.email ?? "", currentUserId, actor.full_name);
+  const verb = verbFor(activity);
+  if (activity.type.startsWith("settlement")) {
+    const payment = activity.payment;
+    if (!payment) {
+      return verb === "added" ? `${actorName} recorded a payment` : `${actorName} ${verb} a payment`;
+    }
+    if (verb === "added") return myActivityPaymentPhrase(payment, currentUserId);
+    return `${actorName} ${verb} a payment: ${myActivityPaymentPhrase(payment, currentUserId, false)}`;
+  }
+  const transaction = activity.details?.transaction;
+  const name = transaction?.description?.trim();
+  const amount = transaction ? amountText(transaction.amount, transaction.currency) : null;
+  const what = `${actorName} ${verb} ${name || "a bill"}`;
+  return amount ? `${what} · ${amount}` : what;
+}
 
 export function myActivityRowModel(
   activity: MyActivityItem,
@@ -88,13 +175,21 @@ export function myActivityRowModel(
   const actorName = getUserDisplayName(actor.id, actor.email ?? "", currentUserId, actor.full_name);
   const avatarName = getUserDisplayName(actor.id, actor.email ?? "", undefined, actor.full_name);
   const badge = myActivityBadge(activity);
+  const payment = activity.type.startsWith("settlement") ? activity.payment ?? null : null;
+  const paymentDirection = payment ? myActivityPaymentDirection(payment, currentUserId) : null;
+  const badgeIcon = badge === "payment" && paymentDirection
+    ? MY_ACTIVITY_PAYMENT_ICONS[paymentDirection]
+    : MY_ACTIVITY_BADGE_ICONS[badge];
   const groupLabel = myActivityGroupLabel(activity);
   const time = myActivityTime(activity.changed_at);
-  const title = activity.description?.trim() || BADGE_WORDS[badge];
-  const subtitle = time ? `${groupLabel} · ${time}` : groupLabel;
+  const title = myActivityTitle(activity, currentUserId);
+  const method = payment?.method?.trim() || null;
+  const place = method ? `${method} · ${groupLabel}` : groupLabel;
+  const subtitle = time ? `${place} · ${time}` : place;
   const when = time ? `${myActivityDateLabel(activity.changed_at, now)} at ${time}` : "";
   const accessibilityLabel = [
-    `${actorName}. ${BADGE_WORDS[badge]}: ${title}`,
+    `${BADGE_WORDS[badge]}: ${title.replace(/ · /g, ", ")}`,
+    method,
     activity.group_kind === "direct" ? "Direct, between the two of you" : `Group ${groupLabel}`,
     when,
   ]
@@ -109,8 +204,12 @@ export function myActivityRowModel(
     actorKey: actor.id || actor.email || activity.id,
     badge,
     badgeWord: BADGE_WORDS[badge],
+    paymentDirection,
+    badgeIcon,
     title,
+    method,
     groupLabel,
+    place,
     time,
     subtitle,
     accessibilityLabel,

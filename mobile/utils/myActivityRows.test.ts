@@ -57,18 +57,115 @@ Deno.test("direct groups show Direct, never the ledger name", () => {
   assertEquals(model.accessibilityLabel.includes("hidden ledger"), false);
 });
 
-Deno.test("row model: title, subtitle and a full accessibility label", () => {
-  const model = myActivityRowModel(item(), "u1", now);
+const bill = (description: string, amount: number, currency: string) =>
+  ({ action: "created", transaction: { description, amount, currency } }) as unknown as MyActivityItem["details"];
+
+Deno.test("row model: the actor leads the title, the viewer is always You", () => {
+  const model = myActivityRowModel(item({ details: bill("Electricity bill", 900, "INR") }), "u1", now);
   assertEquals(model.actorName, "Sam Lee");
-  assertEquals(model.title, "Added Dinner");
+  assertEquals(model.title, "Sam Lee added Electricity bill · ₹900");
   assertEquals(model.subtitle, "Goa trip · 9:05 AM");
-  assertStringIncludes(model.accessibilityLabel, "Sam Lee");
-  assertStringIncludes(model.accessibilityLabel, "Bill: Added Dinner");
+  assertEquals(model.place, "Goa trip");
+  assertEquals(model.time, "9:05 AM");
+  assertStringIncludes(model.accessibilityLabel, "Bill: Sam Lee added Electricity bill, ₹900");
   assertStringIncludes(model.accessibilityLabel, "Group Goa trip");
   assertStringIncludes(model.accessibilityLabel, "Today at 9:05 AM");
-  const mine = myActivityRowModel(item({ changed_by: { id: "u1", email: "me@example.com", full_name: "Me Person" } }), "u1", now);
+  const mine = myActivityRowModel(
+    item({ changed_by: { id: "u1", email: "me@example.com", full_name: "Me Person" }, details: bill("Cab home", 300, "INR") }),
+    "u1",
+    now,
+  );
+  assertEquals(mine.title, "You added Cab home · ₹300");
   assertEquals(mine.actorName, "You");
   assertEquals(mine.avatarName, "Me Person");
+});
+
+Deno.test("row model: edited and deleted bills use the action verb", () => {
+  const edited = myActivityRowModel(item({ type: "transaction_updated", details: bill("Rent", 15000, "INR") }), "u1", now);
+  assertEquals(edited.title, "Sam Lee edited Rent · ₹15,000");
+  const deleted = myActivityRowModel(
+    item({ type: "transaction_deleted", changed_by: { id: "u1", email: "me@example.com" }, details: bill("Groceries", 800, "INR") }),
+    "u1",
+    now,
+  );
+  assertEquals(deleted.title, "You deleted Groceries · ₹800");
+  // No snapshot: still says who did what, never the old " - " description.
+  assertEquals(myActivityRowModel(item(), "u1", now).title, "Sam Lee added a bill");
+});
+
+Deno.test("row model: names never show an email address", () => {
+  const model = myActivityRowModel(
+    item({ changed_by: { id: "u3", email: "bob.k@example.com", full_name: null }, details: bill("Snacks", 120, "INR") }),
+    "u1",
+    now,
+  );
+  assertEquals(model.title, "bob.k added Snacks · ₹120");
+});
+
+Deno.test("amounts use the shared formatter: no .00 on whole amounts, en-IN grouping, decimals kept", () => {
+  const title = (amount: number, currency: string) =>
+    myActivityRowModel(item({ details: bill("X", amount, currency) }), "u1", now).title;
+  assertEquals(title(80, "USD"), "Sam Lee added X · $80");
+  assertEquals(title(80.5, "USD"), "Sam Lee added X · $80.50");
+  assertEquals(title(246913.56, "INR"), "Sam Lee added X · ₹2,46,913.56");
+  assertEquals(title(25000, "INR"), "Sam Lee added X · ₹25,000");
+  assertEquals(title(1500, "JPY"), "Sam Lee added X · ¥1,500");
+});
+
+function payment(fromId: string | null, fromName: string, toId: string | null, toName: string, method: string | null = null) {
+  return {
+    from: { user_id: fromId, name: fromName },
+    to: { user_id: toId, name: toName },
+    amount: 25000,
+    currency: "INR",
+    method,
+  };
+}
+
+Deno.test("payments: the viewer is you / You in every position", () => {
+  const row = (p: ReturnType<typeof payment>) =>
+    myActivityRowModel(item({ type: "settlement_created", payment: p, description: "Bob paid Alice ₹25,000 - Paid via UPI" }), "u1", now);
+  const toMe = row(payment("u2", "Bob", "u1", "Alice"));
+  assertEquals(toMe.title, "Bob paid you ₹25,000");
+  assertEquals(toMe.paymentDirection, "in");
+  assertEquals(toMe.badgeIcon, "arrow-bottom-left");
+  const fromMe = row(payment("u1", "Alice", "u2", "Bob"));
+  assertEquals(fromMe.title, "You paid Bob ₹25,000");
+  assertEquals(fromMe.paymentDirection, "out");
+  assertEquals(fromMe.badgeIcon, "arrow-top-right");
+  const others = row({ ...payment("u4", "Diana", "u5", "Charlie"), amount: 9375 });
+  assertEquals(others.title, "Diana paid Charlie ₹9,375");
+  assertEquals(others.paymentDirection, "other");
+  assertEquals(others.badgeIcon, "arrow-right");
+  for (const model of [toMe, fromMe, others]) {
+    assertEquals(model.title.includes("Paid via"), false);
+    assertEquals(model.title.includes(" - "), false);
+  }
+});
+
+Deno.test("payments: the method leads the subtitle; edits and deletes name the actor", () => {
+  const model = myActivityRowModel(
+    item({ type: "settlement_created", payment: payment("u2", "Bob", "u1", "Alice", "UPI"), group_name: "Summer Vacation 2024" }),
+    "u1",
+    now,
+  );
+  assertEquals(model.method, "UPI");
+  assertEquals(model.place, "UPI · Summer Vacation 2024");
+  assertEquals(model.subtitle, "UPI · Summer Vacation 2024 · 9:05 AM");
+  assertStringIncludes(model.accessibilityLabel, "Payment: Bob paid you ₹25,000. UPI. Group Summer Vacation 2024");
+  // Free-text notes are shown as typed.
+  const note = myActivityRowModel(item({ type: "settlement_created", payment: payment("u2", "Bob", "u1", "Alice", "Paid via UPI") }), "u1", now);
+  assertEquals(note.subtitle, "Paid via UPI · Goa trip · 9:05 AM");
+  const edited = myActivityRowModel(
+    item({ type: "settlement_updated", changed_by: { id: "u1", email: "me@example.com" }, payment: payment("u2", "Bob", "u1", "Alice") }),
+    "u1",
+    now,
+  );
+  assertEquals(edited.title, "You edited a payment: Bob paid you ₹25,000");
+  const deleted = myActivityRowModel(item({ type: "settlement_deleted", payment: payment("u1", "Alice", "u2", "Bob") }), "u1", now);
+  assertEquals(deleted.title, "Sam Lee deleted a payment: you paid Bob ₹25,000");
+  // An older server without payment parts still names the actor.
+  assertEquals(myActivityRowModel(item({ type: "settlement_created" }), "u1", now).title, "Sam Lee recorded a payment");
 });
 
 Deno.test("entries add a header per day, keep order and drop duplicate ids across pages", () => {
