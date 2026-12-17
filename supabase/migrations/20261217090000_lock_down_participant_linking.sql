@@ -19,13 +19,11 @@
 --    unchanged. It also refuses to re-point a participant that is already
 --    linked to a different account. The linking and merge logic itself is
 --    unchanged. search_path is now pinned.
--- 2. A BEFORE INSERT OR UPDATE OF user_id trigger rejects any change to
---    participants.user_id made directly by the `authenticated` or `anon`
---    roles. SECURITY DEFINER functions (connect, sync_participant_state,
---    merge_participant_into_canonical, merge_guest_into_user,
---    reassign_guest_direct_keys, remove_group_member, accept_group_invitation,
---    handle_new_user, create_or_get_direct_group, ...) run as their owner, so
---    they still pass, as do service_role and auth-admin writes.
+-- 2. (Deferred.) A trigger that blocks direct client changes to
+--    participants.user_id is NOT in this migration. Main's phone-invite path
+--    still writes user_id with the user's client, and the pipeline applies
+--    migrations before deploying functions, so the trigger ships in a
+--    follow-up migration once the new edge functions are live.
 -- 3. The participants UPDATE policy now requires an active member (or the
 --    group creator), matching requireCanManageParticipants in the edge
 --    function and the existing group_members UPDATE policy.
@@ -169,45 +167,6 @@ GRANT EXECUTE ON FUNCTION public.connect_group_participant(UUID, UUID, TEXT) TO 
 
 COMMENT ON FUNCTION public.connect_group_participant(UUID, UUID, TEXT) IS
   'Connects an existing group participant to an auth user while preserving transaction, split, and settlement history. User callers must be active, non-guest members of the group.';
-
--- ---------------------------------------------------------------------------
--- 2. Block client-side changes to participants.user_id
--- ---------------------------------------------------------------------------
-
--- SECURITY INVOKER on purpose: current_user must be the role that issued the
--- write. Inside a SECURITY DEFINER function it is the function owner.
-CREATE OR REPLACE FUNCTION public.prevent_client_participant_user_id_change()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = ''
-AS $$
-BEGIN
-  IF current_user NOT IN ('authenticated', 'anon') THEN
-    RETURN NEW;
-  END IF;
-
-  IF TG_OP = 'INSERT' AND NEW.user_id IS NOT NULL THEN
-    RAISE EXCEPTION 'Permission denied: participants.user_id can only be set by the server'
-      USING ERRCODE = '42501';
-  END IF;
-
-  IF TG_OP = 'UPDATE' AND NEW.user_id IS DISTINCT FROM OLD.user_id THEN
-    RAISE EXCEPTION 'Permission denied: participants.user_id can only be changed by the server'
-      USING ERRCODE = '42501';
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION public.prevent_client_participant_user_id_change() FROM PUBLIC, anon, authenticated;
-
-DROP TRIGGER IF EXISTS prevent_client_participant_user_id_change ON public.participants;
-CREATE TRIGGER prevent_client_participant_user_id_change
-  BEFORE INSERT OR UPDATE OF user_id ON public.participants
-  FOR EACH ROW
-  EXECUTE FUNCTION public.prevent_client_participant_user_id_change();
 
 -- ---------------------------------------------------------------------------
 -- 3. Participants UPDATE policy: active members (or the group creator) only
