@@ -56,6 +56,11 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
     '../components/DenseListCard': { DenseListCard: 'DenseListCard' },
     '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
     './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },
+    // Slice 10: the card's Pay hands off through PeopleSettleForm.
+    './SettlementFormScreen': { SettlementFormScreen: 'SettlementFormScreen' },
+    '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false, error: null }) },
+    '../hooks/useSettlements': { useCreateSettlement: () => ({ mutate: async () => {} }) },
+    '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me', email: 'me@example.com' } }) },
     './themeTokens': { darkThemeTokens: { primary: '#8FB0FF', onPrimary: '#0B1F57', background: '#0F1720', surface: '#141D27', surfaceElevated: '#1D2935' } },
     ...extraOverrides,
   };
@@ -1245,4 +1250,189 @@ test('App: "Add the first bill" opens the group\'s own add-expense form, shell o
   assert.match(tabs, /onAddFirstBill=\{openFirstBillForGroup\}/);
   const flagOff = appBranch('// Show groups list (with bottom nav)', '<BottomNavBar');
   assert.doesNotMatch(flagOff, /onAddFirstBill/);
+});
+
+// --- Slice 10: "Pay {first}" on the balance card ---------------------------
+
+const PAY_YOU = 'u-you';
+
+// Clubbed settle lines as usePeopleSettlements returns them (before per-currency grouping).
+function clubbed(app, contexts) {
+  const { clubPersonSettlements } = app.load('utils/peopleSettlements.ts');
+  const { createPreviewRateBook } = app.load('utils/previewRates.ts');
+  const rateBook = createPreviewRateBook();
+  return clubPersonSettlements(contexts.map(([groupId, groupName, balances]) => ({
+    groupId, groupName, balances, unifyEnabled: false, settlementCurrency: 'INR', rateBook, defaultCurrency: 'INR',
+  })), PAY_YOU);
+}
+const payYou = (groupId, amount, currency = 'INR') => ({ user_id: PAY_YOU, participant_id: `p-you-${groupId}`, full_name: 'You', amount, currency });
+const payRohan = (groupId, amount, currency = 'INR') => ({ user_id: 'u-rohan', participant_id: `p-rohan-${groupId}`, full_name: 'Rohan Mehta', amount, currency });
+const payAsha = (groupId, amount, currency = 'INR') => ({ user_id: 'u-asha', participant_id: `p-asha-${groupId}`, full_name: 'Asha Rao', amount, currency });
+const ROHAN_ONLY = [['goa', 'Goa trip', [payYou('goa', -1050), payRohan('goa', 1050)]]];
+const activeGroups = (...ids) => ids.map(id => ({ id, name: id, user_status: 'active' }));
+
+// The People home container with its real hooks wired to fixtures.
+function payHome({ contexts = ROHAN_ONLY, groups = activeGroups('goa'), profiles = { 'u-rohan': 'rohan@okbank' }, profilesState = {}, harnessOptions = {} } = {}) {
+  const lookups = [];
+  const saved = [];
+  let people = [];
+  const app = harness({
+    ...harnessOptions,
+    extraOverrides: {
+      '../hooks/useGroups': { useGroups: () => ({ data: groups }) },
+      '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people, preferredCurrency: 'INR', isLoading: false, refetch: async () => {} }) },
+      '../hooks/useUserProfiles': {
+        useUserProfiles: ids => {
+          lookups.push(ids);
+          const data = new Map(ids.filter(id => id in profiles).map(id => [id, { id, upi_id: profiles[id] }]));
+          return { data, isLoading: false, error: null, ...profilesState };
+        },
+      },
+      '../hooks/useSettlements': { useCreateSettlement: () => ({ mutate: async data => { saved.push(data); } }) },
+      '../contexts/AuthContext': { useAuth: () => ({ user: { id: PAY_YOU } }) },
+      ...(harnessOptions.extraOverrides ?? {}),
+    },
+  });
+  people = clubbed(app, contexts);
+  const props = { onCreateGroup: async () => {}, onSettleUp: () => {}, onSplitPress: () => {}, onOpenGroup: () => {}, onOpenPerson: () => {} };
+  return { app, lookups, saved, render: () => app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeScreen', props) };
+}
+const settleForms = tree => nodes(tree).filter(n => n.type === 'SettlementFormScreen');
+
+test('card Pay: one INR payee with a UPI ID shows "Pay Rohan ₹1,050" and opens the existing settle form for that group, INR and amount', async () => {
+  const home = payHome();
+  let tree = home.render();
+  assert.deepEqual(home.lookups.at(-1), ['u-rohan'], 'only the one payee is looked up');
+  const card = byTestId(tree, 'people-balance-card');
+  const pay = byTestId(card, 'people-card-pay');
+  assert.ok(pay, 'Pay is on the balance card');
+  assert.equal(text(pay), 'Pay Rohan ₹1,050');
+  assert.equal(pay.props.accessibilityRole, 'button');
+  assert.equal(pay.props.accessibilityLabel, 'Pay Rohan ₹1,050 with a UPI app');
+  assert.equal(pay.props.accessibilityHint, 'Pay ₹1,050 to Rohan with your UPI app on the next screen. When you come back, we ask if it went through.');
+  assert.ok(byTestId(card, 'people-settle-up'), 'Settle up stays');
+  assert.equal(settleForms(tree).length, 0, 'no form until Pay is tapped');
+
+  pay.props.onPress();
+  tree = home.render();
+  const [form] = settleForms(tree);
+  assert.ok(form, 'Pay opens the existing SettlementFormScreen');
+  assert.equal(form.props.visible, true);
+  assert.equal(form.props.groupId, 'goa');
+  assert.equal(form.props.groupName, 'Goa trip');
+  assert.equal(form.props.initialCurrency, 'INR');
+  assert.equal(form.props.defaultCurrency, 'INR');
+  assert.equal(form.props.initialAmount, 1050);
+  assert.equal(form.props.fromParticipantId, 'p-you-goa', 'you pay');
+  assert.equal(form.props.toParticipantId, 'p-rohan-goa');
+  assert.equal(form.props.balance.user_id, 'u-rohan', 'the form looks the UPI ID up again itself');
+  assert.equal(form.props.balance.amount, -1050);
+  assert.equal(form.props.currentUserId, PAY_YOU);
+  assert.equal(form.props.remindLabel, undefined, 'no Remind when you owe');
+  assert.equal(home.saved.length, 0, 'opening the form records nothing');
+
+  // Saving goes through the existing create call, then the form closes.
+  await form.props.onSave({ group_id: 'goa', from_participant_id: 'p-you-goa', to_participant_id: 'p-rohan-goa', amount: 1050, currency: 'INR' });
+  assert.deepEqual(home.saved.map(s => [s.group_id, s.amount, s.currency]), [['goa', 1050, 'INR']]);
+  assert.equal(settleForms(home.render()).length, 0, 'form closes after saving');
+});
+
+test('card Pay hides when the payee or the debt cannot take a UPI payment; Settle up still works', () => {
+  const ravi = 'e2222222-2222-2222-2222-222222222222';
+  const cases = {
+    'two INR payees': { contexts: [['goa', 'Goa trip', [payYou('goa', -1550), payRohan('goa', 1050), payAsha('goa', 500)]]], profiles: { 'u-rohan': 'rohan@okbank', 'u-asha': 'asha@okbank' } },
+    'USD only': { contexts: [['goa', 'Goa trip', [payYou('goa', -40, 'USD'), payRohan('goa', 40, 'USD')]]] },
+    'INR owed to you, USD you owe': { contexts: [['goa', 'Goa trip', [payYou('goa', 1200), payYou('goa', -40, 'USD'), payRohan('goa', -1200), payRohan('goa', 40, 'USD')]]] },
+    'INR and USD you owe': { contexts: [['goa', 'Goa trip', [payYou('goa', -250), payYou('goa', -40, 'USD'), payRohan('goa', 250), payRohan('goa', 40, 'USD')]]] },
+    'name only': { contexts: [['goa', 'Goa trip', [payYou('goa', -500), { user_id: ravi, participant_id: ravi, full_name: 'Ravi', amount: 500, currency: 'INR' }]]], profiles: { [ravi]: 'ravi@upi' } },
+    invited: { contexts: [['goa', 'Goa trip', [payYou('goa', -500), { user_id: ravi, participant_id: ravi, full_name: 'Ravi', email: 'ravi@example.test', amount: 500, currency: 'INR' }]]], profiles: { [ravi]: 'ravi@upi' } },
+    'no UPI ID': { profiles: {} },
+    'blank UPI ID': { profiles: { 'u-rohan': '   ' } },
+    'UPI ID loading': { profilesState: { isLoading: true } },
+    'UPI ID failed': { profilesState: { error: new Error('offline') } },
+    'debt only in a left group': { groups: [{ id: 'goa', name: 'goa', user_status: 'left' }] },
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    const home = payHome(options);
+    const settles = [];
+    const tree = home.render();
+    assert.equal(byTestId(tree, 'people-card-pay'), undefined, `${name}: no Pay`);
+    assert.doesNotMatch(text(tree), /UPI/, `${name}: no UPI promise`);
+    if (['USD only', 'INR owed to you, USD you owe', 'name only', 'invited', 'debt only in a left group'].includes(name)) {
+      assert.deepEqual(home.lookups.at(-1), [], `${name}: no UPI ID lookup`);
+    }
+    const settle = byTestId(tree, 'people-settle-up');
+    if (settle) {
+      // The view's Settle up is the container prop, untouched by slice 10.
+      const view = harness().render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ onSettleUp: () => settles.push(name) }).props);
+      byTestId(view, 'people-settle-up').props.onPress();
+      assert.deepEqual(settles, [name]);
+    }
+  }
+});
+
+test('card Pay needs the signed-in user and a save handler; without them the view shows no Pay', () => {
+  const app = harness();
+  const { peopleCardPay, peopleCardPayCandidate } = app.load('utils/peopleCardPay.ts');
+  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
+  const people = peopleBalancesByCurrency(clubbed(app, ROHAN_ONLY), { groups: activeGroups('goa') });
+  const cardPay = peopleCardPay(peopleCardPayCandidate(people, { groups: activeGroups('goa') }), 'rohan@okbank');
+  assert.ok(cardPay);
+  // A fresh harness per render: hook state is positional.
+  const view = props => harness().render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people, ...props }).props);
+  assert.ok(byTestId(view({ cardPay, currentUserId: PAY_YOU, onRecordSettlement: async () => {} }), 'people-card-pay'));
+  assert.equal(byTestId(view({ cardPay, onRecordSettlement: async () => {} }), 'people-card-pay'), undefined);
+  assert.equal(byTestId(view({ cardPay, currentUserId: PAY_YOU }), 'people-card-pay'), undefined);
+  assert.equal(byTestId(view({ currentUserId: PAY_YOU, onRecordSettlement: async () => {} }), 'people-card-pay'), undefined);
+});
+
+test('card Pay at 320 px, 200% text and in dark mode: full-width row, 48dp, wraps, readable', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const harnessOptions of [{ width: 320 }, { fontScale: 2 }, { width: 320, fontScale: 2 }, { dark: true }, { dark: true, width: 320, fontScale: 2 }]) {
+    const home = payHome({ harnessOptions, contexts: [['goa', 'Goa trip', [payYou('goa', -105000.5), { ...payRohan('goa', 105000.5), full_name: 'Venkataraghavan Subramaniam' }]]] });
+    const tree = home.render();
+    const { BALANCE_CARD_COLORS } = home.app.load('screens/PeopleHomeScreen.tsx');
+    const card = byTestId(tree, 'people-balance-card');
+    const pay = byTestId(card, 'people-card-pay');
+    assert.ok(pay, JSON.stringify(harnessOptions));
+    assert.equal(pay.props.accessibilityLabel, 'Pay Venkataraghavan ₹1,05,000.50 with a UPI app');
+    const style = flatten(pay.props.style);
+    assert.equal(style.alignSelf, 'stretch', 'its own full-width row below the figures');
+    assert.ok(style.minHeight >= 48);
+    assert.equal(style.height, undefined);
+    assert.equal(style.width, undefined);
+    // It is a direct child of the card, after the figures, never beside Settle up.
+    const cardChildren = React.Children.toArray(card.props.children);
+    assert.equal(cardChildren.at(-1).props.testID, 'people-card-pay');
+    assert.ok(!nodes(cardChildren.at(-1)).some(n => n.props?.testID === 'people-settle-up'));
+    const label = nodes(pay).find(n => n.type === 'Text');
+    assert.equal(text(label), 'Pay Venkataraghavan ₹1,05,000.50');
+    assert.equal(label.props.numberOfLines, undefined, 'wraps, never truncates');
+    assert.notEqual(label.props.allowFontScaling, false);
+    assert.equal(flatten(label.props.style).flexShrink, 1);
+    const background = flatten(card.props.style).backgroundColor;
+    assert.equal(flatten(label.props.style).color, BALANCE_CARD_COLORS.payInk);
+    assert.ok(contrastRatio(BALANCE_CARD_COLORS.payInk, background) >= 4.5, `label on ${background}`);
+    assert.ok(contrastRatio(style.borderColor, background) >= 3, `outline ${style.borderColor} on ${background}`);
+    const icon = nodes(pay).find(n => n.type === 'Icon');
+    assert.equal(icon.props.color, BALANCE_CARD_COLORS.payInk);
+  }
+});
+
+test('the shared settle hand-off is used by the People card and the Person screen, and App.tsx never sees it', () => {
+  const read = file => readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const home = read('screens/PeopleHomeScreen.tsx');
+  const person = read('screens/PersonScreen.tsx');
+  for (const source of [home, person]) {
+    assert.match(source, /from "\.\/PeopleSettleForm"/);
+    assert.match(source, /<PeopleSettleForm/);
+    assert.match(source, /usePayeeUpiId\(/);
+    assert.match(source, /usePeopleRecordSettlement\(\)/);
+    assert.doesNotMatch(source, /<SettlementFormScreen/, 'no second copy of the hand-off');
+    assert.doesNotMatch(source, /useCreateSettlement/);
+  }
+  const app = read('App.tsx');
+  assert.doesNotMatch(app, /PeopleSettleForm|noPayeeUpiIdNote|peopleCardPay/, 'flag-off paths never get the People-only note or card Pay');
+  // PeopleHomeScreen itself is only rendered behind people_home (covered above); no new App wiring.
+  assert.equal((app.match(/<PeopleHomeScreen\b/g) ?? []).length, 1);
 });
