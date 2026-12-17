@@ -29,8 +29,9 @@ function SheetButton({
   busy,
   onPress,
 }: {
-  mode: "contained" | "outlined";
-  icon: string;
+  /** Text = quiet secondary action (no border, no icon). */
+  mode: "contained" | "outlined" | "text";
+  icon?: string;
   label: string;
   accessibilityLabel: string;
   testID: string;
@@ -52,12 +53,18 @@ function SheetButton({
         styles.button,
         mode === "contained"
           ? { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary }
-          : { borderColor: theme.colors.outline },
+          : mode === "outlined"
+            ? { borderColor: theme.colors.outline }
+            : styles.textButton,
         disabled && !busy ? styles.disabled : null,
       ]}
     >
       <View style={styles.buttonInner}>
-        {busy ? <ActivityIndicator size="small" color={ink} /> : <Icon source={icon} size={18} color={ink} />}
+        {busy ? (
+          <ActivityIndicator size="small" color={ink} />
+        ) : icon && mode !== "text" ? (
+          <Icon source={icon} size={18} color={ink} />
+        ) : null}
         <Text variant="labelLarge" style={[styles.buttonLabel, { color: ink }]}>
           {label}
         </Text>
@@ -200,8 +207,7 @@ export function SendClaimLinkSheetView({
               />
               {onNewLink ? (
                 <SheetButton
-                  mode="outlined"
-                  icon="refresh"
+                  mode="text"
                   testID="send-claim-link-new"
                   label={copy.newLinkLabel}
                   accessibilityLabel={copy.newLinkAccessibilityLabel}
@@ -210,8 +216,7 @@ export function SendClaimLinkSheetView({
                 />
               ) : null}
               <SheetButton
-                mode="outlined"
-                icon="close"
+                mode="text"
                 testID="send-claim-link-close"
                 label={copy.closeLabel}
                 accessibilityLabel={copy.closeAccessibilityLabel}
@@ -244,7 +249,7 @@ export type SendClaimLinkTarget = {
 /**
  * Creates the person's link on the first Share or Copy (not on open, since a
  * new link replaces the old one), then reuses it, also when the sheet is
- * opened again for the same person. Only "Share a new link" makes another.
+ * opened again for the same person. Only "Make a new link" makes another.
  */
 export function SendClaimLinkSheet({
   target,
@@ -262,7 +267,7 @@ export function SendClaimLinkSheet({
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const link = useRef<CreatedClaimLink | null>(null);
-  // Re-render when a link is made, so "Share a new link" can show.
+  // Re-render when a link is made, so "Make a new link" can show.
   const [, setLinkMade] = useState(0);
   const copy = claimLinkCopy(target?.personName, target?.groupName);
   const existing = target ? reusableClaimLink(link.current, target.participantId, Date.now()) : null;
@@ -380,6 +385,7 @@ const styles = StyleSheet.create({
     alignSelf: "stretch",
     overflow: "hidden",
   },
+  textButton: { borderColor: "transparent" },
   disabled: { opacity: 0.6 },
   buttonInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   buttonLabel: { flexShrink: 1, textAlign: "center", fontWeight: "600" },

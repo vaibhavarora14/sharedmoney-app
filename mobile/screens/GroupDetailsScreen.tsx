@@ -2863,6 +2863,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               )}
               cancellingInvitationId={cancellingInvitationId}
               onCancel={handleCancelInvitation}
+              participants={participants}
             />
             {canManageMembers && (
               <Button

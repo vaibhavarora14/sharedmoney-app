@@ -205,6 +205,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = ({
     splits: transaction.splits,
     participants,
     members,
+    viewerUserId: currentUserId,
   });
 
   return (

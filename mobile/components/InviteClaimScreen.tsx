@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Modal, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Modal, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { ActivityIndicator, Icon, Text, TouchableRipple, useTheme } from "react-native-paper";
 import type { InviteClaimNotice, InviteClaimViewModel } from "../utils/inviteClaim";
 import { inviteClaimPrompt, type InviteClaimPromptState } from "../utils/inviteClaimPrompt";
@@ -77,6 +77,35 @@ function Column({ testID, children }: { testID: string; children: React.ReactNod
 }
 
 /**
+ * On web the modal moves focus to its first button when it opens, which
+ * draws a focus ring before anyone presses a key. Start on the heading
+ * instead so the ring shows only after a keyboard Tab.
+ */
+function useHeadingFocus() {
+  const ref = useRef<React.ComponentRef<typeof View>>(null);
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    // The modal settles its own focus a moment after mounting, so retry for
+    // up to a second. Never take focus from a real tab stop.
+    let tries = 0;
+    const id = setInterval(() => {
+      tries += 1;
+      const heading = ref.current as unknown as HTMLElement | null;
+      const active = document.activeElement as HTMLElement | null;
+      if (heading && active === heading) return clearInterval(id);
+      const onTabStop = active != null && active !== document.body && active.tabIndex >= 0;
+      if (heading && !onTabStop) heading.focus?.();
+      if (onTabStop || tries >= 20) clearInterval(id);
+    }, 50);
+    return () => clearInterval(id);
+  }, []);
+  return ref;
+}
+
+const headingFocusProps =
+  Platform.OS === "web" ? ({ tabIndex: -1 } as Record<string, unknown>) : {};
+
+/**
  * Join step "Is that you?" (24-web-invite). Shows only the group name, the
  * inviter's first name, the placeholder name and the member count.
  */
@@ -95,16 +124,19 @@ export function InviteClaimView({
 }) {
   const theme = useTheme();
   const card = theme.dark ? theme.colors.elevation.level2 : theme.colors.elevation.level1;
+  const headingRef = useHeadingFocus();
   return (
     <Column testID="invite-claim-screen">
-      <Text
-        testID="invite-claim-title"
-        variant="headlineMedium"
-        accessibilityRole="header"
-        style={[styles.title, { color: theme.colors.onSurface }]}
-      >
-        {model.title}
-      </Text>
+      <View ref={headingRef} {...headingFocusProps} style={styles.heading}>
+        <Text
+          testID="invite-claim-title"
+          variant="headlineMedium"
+          accessibilityRole="header"
+          style={[styles.title, { color: theme.colors.onSurface }]}
+        >
+          {model.title}
+        </Text>
+      </View>
       <Text testID="invite-claim-subtitle" variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
         {model.subtitle}
       </Text>
@@ -183,19 +215,22 @@ export function InviteLinkNoticeView({
   onDone: () => void;
 }) {
   const theme = useTheme();
+  const headingRef = useHeadingFocus();
   return (
     <Column testID="invite-link-notice">
       <View style={[styles.noticeIcon, { backgroundColor: theme.colors.surfaceVariant }]}>
         <Icon source="link-variant-off" size={32} color={theme.colors.onSurfaceVariant} />
       </View>
-      <Text
-        testID="invite-link-notice-title"
-        variant="headlineSmall"
-        accessibilityRole="header"
-        style={[styles.bold, { color: theme.colors.onSurface }]}
-      >
-        {notice.title}
-      </Text>
+      <View ref={headingRef} {...headingFocusProps} style={styles.heading}>
+        <Text
+          testID="invite-link-notice-title"
+          variant="headlineSmall"
+          accessibilityRole="header"
+          style={[styles.bold, { color: theme.colors.onSurface }]}
+        >
+          {notice.title}
+        </Text>
+      </View>
       <Text testID="invite-link-notice-message" variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
         {notice.message}
       </Text>
@@ -292,6 +327,8 @@ const styles = StyleSheet.create({
   buttonLabel: { flexShrink: 1, textAlign: "center", fontWeight: "600" },
   footnote: { flexDirection: "row", alignItems: "flex-start", gap: 10, marginTop: 8 },
   footnoteText: { flex: 1, minWidth: 0 },
+  // The heading takes focus only so the modal doesn't start on a button.
+  heading: Platform.OS === "web" ? ({ outlineStyle: "none" } as object) : {},
   noticeIcon: {
     width: 64,
     height: 64,

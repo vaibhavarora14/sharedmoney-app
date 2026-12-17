@@ -178,3 +178,48 @@ Deno.test("settle transfer shows the other person, or from plus remaining", () =
     ["Asha Rao", "Rohan Iyer"],
   );
 });
+
+Deno.test("after claiming a name, the viewer's own face replaces the placeholder name", () => {
+  // Bob claimed "Ravi": the participant row keeps the name but now points to Bob.
+  const participants = [
+    { id: "p-ravi", user_id: "u-bob", full_name: "Ravi" },
+    { id: "p-alice", user_id: "u-alice", full_name: "Alice" },
+  ];
+  const members = [
+    { user_id: "u-bob", full_name: "Bob Shah", avatar_url: "https://example.com/bob.png" },
+    { user_id: "u-alice", full_name: "Alice" },
+  ];
+  const asBob = densePeopleForExpense({
+    payerName: "You",
+    paidByParticipantId: "p-ravi",
+    splits: [{ participant_id: "p-ravi", full_name: "Ravi" }],
+    participants,
+    members,
+    viewerUserId: "u-bob",
+  });
+  assertEquals(asBob.map((person) => person.name), ["Bob Shah"]);
+  assertEquals(asBob[0].avatarUrl, "https://example.com/bob.png");
+  assertEquals(asBob[0].key, "p-ravi", "same person key, only the face changes");
+
+  // Everyone else keeps seeing the row's own name.
+  const asAlice = densePeopleForExpense({
+    payerName: "Ravi",
+    paidByParticipantId: "p-ravi",
+    splits: [{ participant_id: "p-ravi", full_name: "Ravi" }],
+    participants,
+    members,
+    viewerUserId: "u-alice",
+  });
+  assertEquals(asAlice.map((person) => person.name), ["Ravi"]);
+
+  const payment = densePeopleForPayment({
+    fromName: "You",
+    toName: "Alice",
+    fromParticipantId: "p-ravi",
+    toParticipantId: "p-alice",
+    viewerUserId: "u-bob",
+    participants,
+    members,
+  });
+  assertEquals(payment.map((person) => person.name), ["Alice"], "the viewer stays out of a payment pair");
+});

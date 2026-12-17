@@ -100,11 +100,11 @@ export function claimLinkCopy(personName: string | null | undefined, groupName: 
     entryHint: `${first} can join ${group} and see their own bills.`,
     title: `Send ${first} a link`,
     body: `${first} isn't on SharedMoney yet. With this link, ${first} signs in and joins ${group} as ${first}, with the bills already added for them.`,
-    privacyNote: `Nothing in ${group} shows until ${first} confirms it's them.`,
+    privacyNote: `${first} sees ${group} only after confirming it's them.`,
     validity: "The link works once and lasts 7 days. A new link replaces the old one.",
     shareLabel: "Share link",
-    newLinkLabel: "Share a new link",
-    newLinkAccessibilityLabel: `Share a new link with ${first}. The earlier link stops working.`,
+    newLinkLabel: "Make a new link (the old one stops working)",
+    newLinkAccessibilityLabel: `Make a new link for ${first}. The old link stops working.`,
     shareAccessibilityLabel: `Share a link with ${first}`,
     copyLabel: "Copy link",
     copyAccessibilityLabel: `Copy the link for ${first}`,
@@ -132,6 +132,40 @@ export function reusableClaimLink(
   if (!link || link.participantId !== participantId) return null;
   const age = now - link.createdAt;
   return age >= 0 && age < CLAIM_LINK_REUSE_MS ? link : null;
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "24 Dec" (the app's day-month style), in the device's time zone. */
+export function claimLinkShortDate(iso: string): string | null {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
+}
+
+/**
+ * Pending-invitations row for a link made for one named person: "Link for
+ * Ravi" / "Single use · expires 24 Dec". Null for every other invitation
+ * (email, phone, open group links) and when the person isn't in the list.
+ */
+export function claimLinkInvitationRow(
+  invitation: { target_participant_id?: string | null; expires_at: string },
+  participants: ReadonlyArray<{ id: string; full_name?: string | null }> | null | undefined,
+  now: number,
+): { title: string; subtitle: string } | null {
+  const targetId = invitation.target_participant_id;
+  if (!targetId) return null;
+  const person = (participants ?? []).find((entry) => entry.id === targetId);
+  const first = firstName(person?.full_name);
+  if (!first) return null;
+  const expires = new Date(invitation.expires_at).getTime();
+  const when = claimLinkShortDate(invitation.expires_at);
+  const subtitle = Number.isFinite(expires) && expires <= now
+    ? "Single use · expired"
+    : when
+      ? `Single use · expires ${when}`
+      : "Single use";
+  return { title: `Link for ${first}`, subtitle };
 }
 
 /** Refusals from create_participant_invite_link, as fixed copy. */
@@ -244,7 +278,7 @@ export type InviteClaimNotice = {
 
 export const INVITE_LINK_UNUSABLE: InviteClaimNotice = Object.freeze({
   kind: "link_unusable",
-  title: "This link can't be used anymore.",
+  title: "This link can't be used anymore",
   message: "Ask for a new one.",
 });
 
@@ -271,7 +305,7 @@ export function inviteClaimRefusal(error: unknown): InviteClaimNotice {
     case "not_claimable":
       return {
         kind: "not_claimable",
-        title: "You can't join as this person.",
+        title: "You can't join as this person",
         message: "Ask for a new link, or join as someone new from a fresh invite.",
       };
     case "already_member":

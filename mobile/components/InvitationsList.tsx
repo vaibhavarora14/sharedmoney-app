@@ -9,6 +9,7 @@ import {
 } from "react-native-paper";
 import { GroupInvitation } from "../types";
 import { formatDate } from "../utils/date";
+import { claimLinkInvitationRow } from "../utils/inviteClaim";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
@@ -22,6 +23,8 @@ interface InvitationsListProps {
   reserveMenuColumn?: boolean;
   cancellingInvitationId: string | null;
   onCancel: (invitationId: string) => void;
+  /** Group people, so a link made for one person reads "Link for <name>". */
+  participants?: ReadonlyArray<{ id: string; full_name?: string | null }>;
 }
 
 export const InvitationsList: React.FC<InvitationsListProps> = ({
@@ -31,6 +34,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
   reserveMenuColumn = false,
   cancellingInvitationId,
   onCancel,
+  participants,
 }) => {
   const theme = useTheme();
 
@@ -64,6 +68,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
         const expiresDate = new Date(invitation.expires_at);
         const isExpired = expiresDate < new Date();
         const mark = markFor(invitation);
+        const named = claimLinkInvitationRow(invitation, participants, Date.now());
         const identified = !!(invitation.email || invitation.phone);
         const avatarStyle = {
           backgroundColor: identified
@@ -109,6 +114,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                 >
                   {invitation.email ||
                     invitation.phone ||
+                    named?.title ||
                     (() => {
                       const remaining = Math.max(
                         (invitation.max_uses ?? 1) - (invitation.uses_count ?? 0),
@@ -126,9 +132,11 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                     opacity: isCancelling ? 0.6 : 1,
                   }}
                 >
-                  {isExpired
-                    ? "Expired"
-                    : `Expires ${formatDate(invitation.expires_at)}`}
+                  {named
+                    ? named.subtitle
+                    : isExpired
+                      ? "Expired"
+                      : `Expires ${formatDate(invitation.expires_at)}`}
                 </Text>
               </View>
               <View style={styles.memberRight}>
@@ -143,7 +151,8 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                       <IconButton
                         icon="close-circle-outline"
                         size={24}
-                        iconColor={theme.colors.error}
+                        iconColor={theme.colors.onSurfaceVariant}
+                        accessibilityLabel={named ? `Cancel the ${named.title.toLowerCase()}` : "Cancel invitation"}
                         onPress={() => onCancel(invitation.id)}
                         style={styles.removeMemberButton}
                         disabled={cancellingInvitationId !== null}

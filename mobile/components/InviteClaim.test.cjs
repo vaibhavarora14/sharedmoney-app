@@ -221,7 +221,7 @@ test('expired, used, cancelled and unknown links render the same generic screen'
   const tree = app.render('components/InviteClaimScreen.tsx', 'InviteLinkNoticeView', {
     notice: inviteClaimRefusal('expired'), onDone() {},
   });
-  assert.equal(text(byTestId(tree, 'invite-link-notice-title')), "This link can't be used anymore.");
+  assert.equal(text(byTestId(tree, 'invite-link-notice-title')), "This link can't be used anymore");
   assert.equal(text(byTestId(tree, 'invite-link-notice-message')), 'Ask for a new one.');
   assert.equal(byTestId(tree, 'invite-link-notice-done').props.accessibilityLabel, 'Go to your groups');
 });
@@ -531,7 +531,7 @@ test('App.tsx: the claim step and every claim-only screen sit behind invite_clai
 
 // --- Review follow-ups -----------------------------------------------------
 
-test('send-link sheet: reopening for the same person reuses the link; only "Share a new link" makes another', async () => {
+test('send-link sheet: reopening for the same person reuses the link; only "Make a new link" makes another', async () => {
   const app = harness();
   const props = { target: TARGET, userId: 'u-mira', source: 'person_screen', onDismiss() {} };
   let tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
@@ -540,10 +540,10 @@ test('send-link sheet: reopening for the same person reuses the link; only "Shar
   assert.deepEqual(app.calls.rpc, ['p-dev']);
   tree = app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', props);
   const newLink = byTestId(tree, 'send-claim-link-new');
-  assert.ok(newLink, '"Share a new link" shows once a link exists');
-  assert.equal(text(newLink), 'Share a new link');
+  assert.ok(newLink, '"Make a new link" shows once a link exists');
+  assert.equal(text(newLink), 'Make a new link (the old one stops working)');
   assert.ok(flatten(newLink.props.style).minHeight >= 48);
-  assert.match(newLink.props.accessibilityLabel, /earlier link stops working/);
+  assert.match(newLink.props.accessibilityLabel, /old link stops working/);
   // Close, then open again for the same person: same link, no new one.
   byTestId(tree, 'send-claim-link-close').props.onPress();
   app.render('components/SendClaimLinkSheet.tsx', 'SendClaimLinkSheet', { ...props, target: null });

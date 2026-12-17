@@ -4,7 +4,9 @@ import {
   canSendClaimLinkToParticipant,
   CLAIM_LINK_REUSE_MS,
   claimLinkCopy,
+  claimLinkInvitationRow,
   claimLinkPersonIsFormer,
+  claimLinkShortDate,
   claimLinkRefusal,
   INVITE_LINK_UNUSABLE,
   inviteClaimedMessage,
@@ -80,7 +82,7 @@ Deno.test("send-link refusals map to fixed copy, never the server message", () =
 Deno.test("claim refusals: invalid, used, cancelled and expired are one identical screen", () => {
   const screens = ["invalid", "used", "cancelled", "expired"].map((code) => inviteClaimRefusal(new Error(code)));
   for (const screen of screens) assertStrictEquals(screen, INVITE_LINK_UNUSABLE);
-  assertEquals(INVITE_LINK_UNUSABLE.title, "This link can't be used anymore.");
+  assertEquals(INVITE_LINK_UNUSABLE.title, "This link can't be used anymore");
   assertEquals(INVITE_LINK_UNUSABLE.message, "Ask for a new one.");
   // The handoff's failure reasons land on the same screen.
   for (const code of ["invalid", "used", "expired"]) {
@@ -213,8 +215,30 @@ Deno.test("send-link sheet: a link is reused for the same person while it is sti
   assertEquals(reusableClaimLink(made, "p-dev", 999), null, "clock went back");
   assert(CLAIM_LINK_REUSE_MS < 7 * 24 * 60 * 60 * 1000, "inside the 7-day life of a link");
   const copy = claimLinkCopy("Dev Mehta", "Goa trip");
-  assertEquals(copy.newLinkLabel, "Share a new link");
+  assertEquals(copy.newLinkLabel, "Make a new link (the old one stops working)");
   assert(copy.newLinkAccessibilityLabel.includes("Dev"));
+  assertEquals(copy.privacyNote, "Dev sees Goa trip only after confirming it's them.");
+});
+
+Deno.test("pending invitations: a link for one person is named, with a short expiry", () => {
+  const participants = [{ id: "p-ravi", full_name: "Ravi Kumar" }, { id: "p-ira", full_name: "Ira" }];
+  const expires = new Date(2026, 11, 24, 18, 0).toISOString();
+  const now = new Date(2026, 11, 17, 18, 0).getTime();
+  assertEquals(claimLinkShortDate(expires), "24 Dec");
+  assertEquals(claimLinkShortDate("not a date"), null);
+  assertEquals(
+    claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now),
+    { title: "Link for Ravi", subtitle: "Single use · expires 24 Dec" },
+  );
+  assertEquals(
+    claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now + 8 * 86_400_000)?.subtitle,
+    "Single use · expired",
+  );
+  // Email, phone and open group links keep today's row; so does an unknown person.
+  assertEquals(claimLinkInvitationRow({ target_participant_id: null, expires_at: expires }, participants, now), null);
+  assertEquals(claimLinkInvitationRow({ expires_at: expires }, participants, now), null);
+  assertEquals(claimLinkInvitationRow({ target_participant_id: "p-gone", expires_at: expires }, participants, now), null);
+  assertEquals(claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, undefined, now), null);
 });
 
 Deno.test("after a claim only that group's lists, members, balances and People home refresh", () => {
