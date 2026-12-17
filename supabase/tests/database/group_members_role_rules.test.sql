@@ -74,11 +74,10 @@ SELECT is(
 -- 3
 SELECT policies_are('public', 'group_members', ARRAY[
   'Users can view members of their groups',
-  'Group owners can add members',
   'Users can leave groups or owners can remove members',
   'Active owners can update group members',
   'Active members can reactivate members'
-], 'group_members has the owner and reactivation UPDATE policies');
+], 'group_members has the owner and reactivation UPDATE policies and no client INSERT policy');
 
 -- ---------------------------------------------------------------------------
 -- Active member (not owner): role changes are refused

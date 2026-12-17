@@ -1,8 +1,9 @@
 -- Role choice follows the same owner rule on every path.
 --
--- * INSERT: only an active owner adds someone with a role other than
---   'member'. A group creator whose row is 'member' or has left can still add
---   someone as 'member', and cannot choose another role on insert or update.
+-- * add_group_member (the checked add path): only an active owner adds
+--   someone with a role other than 'member'. A group creator whose row is
+--   'member' or has left can still add someone as 'member', and cannot choose
+--   another role on add or update.
 -- * connect_group_participant: an active member who is not an owner links
 --   the account as 'member' whatever p_role says; an active owner and
 --   service_role keep the chosen role; an existing owner row stays owner.
@@ -80,11 +81,11 @@ SELECT set_config('request.jwt.claims',
 
 -- 1
 SELECT throws_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b8000000-0000-4000-8000-000000000001',
-            'a8000000-0000-4000-8000-000000000005', 'owner')$$,
+  $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000001',
+           'a8000000-0000-4000-8000-000000000005', 'owner',
+           p_contact_email => 'new-paths@example.com')$$,
   '42501',
-  'new row violates row-level security policy for table "group_members"',
+  'Permission denied: only group owners can add members',
   'only active owners choose roles: a creator with a member row cannot add someone as owner'
 );
 
@@ -131,11 +132,11 @@ SELECT set_config('request.jwt.claims',
 
 -- 5
 SELECT throws_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b8000000-0000-4000-8000-000000000002',
-            'a8000000-0000-4000-8000-000000000005', 'owner')$$,
+  $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000002',
+           'a8000000-0000-4000-8000-000000000005', 'owner',
+           p_contact_email => 'new-paths@example.com')$$,
   '42501',
-  'new row violates row-level security policy for table "group_members"',
+  'Permission denied: only group owners can add members',
   'only active owners choose roles: a creator who left cannot add someone as owner'
 );
 
@@ -181,9 +182,9 @@ SELECT set_config('request.jwt.claims',
   '{"sub":"a8000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 -- 9
 SELECT lives_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b8000000-0000-4000-8000-000000000001',
-            'a8000000-0000-4000-8000-000000000005', 'member')$$,
+  $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000001',
+           'a8000000-0000-4000-8000-000000000005', 'member',
+           p_contact_email => 'new-paths@example.com')$$,
   'a creator with a member row can still add someone as member'
 );
 
@@ -191,9 +192,9 @@ SELECT set_config('request.jwt.claims',
   '{"sub":"a8000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
 -- 10
 SELECT lives_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b8000000-0000-4000-8000-000000000002',
-            'a8000000-0000-4000-8000-000000000005', 'member')$$,
+  $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000002',
+           'a8000000-0000-4000-8000-000000000005', 'member',
+           p_contact_email => 'new-paths@example.com')$$,
   'a creator who left can still add someone as member'
 );
 
@@ -201,21 +202,21 @@ SELECT lives_ok(
 SELECT set_config('request.jwt.claims',
   '{"sub":"a8000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
 SELECT throws_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b8000000-0000-4000-8000-000000000001',
-            'a8000000-0000-4000-8000-00000000000a', 'member')$$,
+  $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000001',
+           'a8000000-0000-4000-8000-00000000000a', 'member',
+           p_contact_email => 'added-owner-paths@example.com')$$,
   '42501',
-  'new row violates row-level security policy for table "group_members"',
-  'an active member who is not an owner or the creator cannot insert member rows'
+  'Permission denied: only group owners can add members',
+  'an active member who is not an owner or the creator cannot add members'
 );
 
 -- 12. An active owner chooses the role.
 SELECT set_config('request.jwt.claims',
   '{"sub":"a8000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 SELECT lives_ok(
-  $$INSERT INTO public.group_members (group_id, user_id, role)
-    VALUES ('b8000000-0000-4000-8000-000000000001',
-            'a8000000-0000-4000-8000-00000000000a', 'owner')$$,
+  $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000001',
+           'a8000000-0000-4000-8000-00000000000a', 'owner',
+           p_contact_email => 'added-owner-paths@example.com')$$,
   'an active owner can add someone as owner'
 );
 RESET ROLE;
