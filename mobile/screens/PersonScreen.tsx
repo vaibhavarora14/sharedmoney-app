@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { Appbar, Button, Icon, Text, TouchableRipple, useTheme } from "react-native-paper";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { PersonStatusChip } from "../components/PersonStatusChip";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
@@ -32,9 +33,6 @@ import {
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
 import {
-  accountUserId,
-  personAccountStatus,
-  personAccountStatusText,
   personBalanceTabs,
   personHistoryDays,
   personHistoryLines,
@@ -47,6 +45,7 @@ import {
   type PersonBalanceTab,
   type PersonHistoryLine,
 } from "../utils/personScreen";
+import { accountUserId, personStatus } from "../utils/personStatus";
 import { settleFirstName } from "../utils/settleShareMessage";
 import { SettlementFormScreen } from "./SettlementFormScreen";
 
@@ -354,7 +353,7 @@ export function PersonView({
   const name = person?.displayName || fallbackName;
   const first = settleFirstName(name);
   const tab = tabs.find((entry) => entry.id === selectedTabId) ?? tabs[0] ?? null;
-  const status = person ? personAccountStatusText(personAccountStatus(person)) : null;
+  const status = person ? personStatus(person) : null;
   // Not memoised: "Today" must follow the clock, and the list is short.
   const days = personHistoryDays(history.lines, now ?? new Date());
 
@@ -508,14 +507,12 @@ export function PersonView({
               {name}
             </Text>
             {status ? (
-              <Text
+              <PersonStatusChip
                 testID="person-status"
-                variant="labelMedium"
+                status={status}
+                label={`${status.chip} · ${status.detail}`}
                 accessibilityLabel={`${status.chip}, ${status.detail}`}
-                style={[styles.chip, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurfaceVariant }]}
-              >
-                {`${status.chip} · ${status.detail}`}
-              </Text>
+              />
             ) : null}
           </View>
         </View>

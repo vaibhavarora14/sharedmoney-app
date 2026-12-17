@@ -7,6 +7,7 @@
  * currencies are never converted, compared or added together.
  */
 import type { CurrencyBalance, PersonBalances } from "./peopleBalances";
+import { personStatus } from "./personStatus";
 import { formatShareCurrency } from "./settleShareMessage";
 
 /** Below this a figure counts as settled (same threshold as the selector). */
@@ -186,5 +187,6 @@ export function personRowAccessibilityLabel(person: PersonBalances): string {
       : `${directionWords(entry.direction)} ${formatPeopleAmount(entry.amount, entry.currency)}`)
     .join(", ");
   const groups = personGroupsLine(person);
-  return [person.displayName, groups, amounts].filter(Boolean).join(", ");
+  // The status chip is read as part of the row, right after the name.
+  return [person.displayName, personStatus(person).chip, groups, amounts].filter(Boolean).join(", ");
 }

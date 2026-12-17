@@ -12,6 +12,7 @@ import {
 } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { PersonStatusChip } from "../components/PersonStatusChip";
 import { useGroups } from "../hooks/useGroups";
 import { CreateGroupScreen } from "./CreateGroupScreen";
 import type { Group } from "../types";
@@ -41,6 +42,7 @@ import {
   personRowAccessibilityLabel,
   type PeopleHomeSummary,
 } from "../utils/peopleHome";
+import { personStatus } from "../utils/personStatus";
 import { hasActiveSettlementMembership } from "../utils/settlementMembership";
 
 /**
@@ -296,6 +298,9 @@ function PersonRow({
                 ) : null}
               </View>
             ) : null}
+            <View style={styles.rowStatus}>
+              <PersonStatusChip testID={`person-status-${person.key}`} status={personStatus(person)} />
+            </View>
           </View>
           <View
             testID={`person-amounts-${person.key}`}
@@ -775,6 +780,12 @@ const styles = StyleSheet.create({
   },
   groupsMore: {
     flexShrink: 0,
+  },
+  /** Status chip on its own line, so it never squeezes the name or amount. */
+  rowStatus: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    marginTop: 2,
   },
   rowAmounts: {
     alignItems: "flex-end",

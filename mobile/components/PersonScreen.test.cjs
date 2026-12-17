@@ -573,6 +573,24 @@ test('Person screen in light and dark mode uses theme tokens with readable ink',
   }
 });
 
+test('Person screen status uses the shared chip: icon plus text, readable in light and dark', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const tree = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ASHA).props);
+    const chip = byTestId(tree, 'person-status');
+    const icon = nodes(chip).find(n => n.type === 'Icon');
+    assert.equal(icon.props.source, 'account-check-outline');
+    assert.equal(chip.props.accessibilityLabel, 'Joined, On SharedMoney');
+    assert.equal(byTestId(chip, 'person-status-label').props.numberOfLines, undefined, 'never cut');
+    const bg = flatten(chip.props.style).backgroundColor;
+    assert.equal(bg, colors.surfaceVariant);
+    assert.ok(contrastRatio(icon.props.color, bg) >= 4.5, `joined ink in ${dark ? 'dark' : 'light'}`);
+    assert.ok(contrastRatio(colors.onSurfaceVariant, colors.background) >= 4.5, `outlined ink in ${dark ? 'dark' : 'light'}`);
+  }
+});
+
 // --- App.tsx: flag off = today's navigation -------------------------------
 
 function appSource() {

@@ -273,7 +273,7 @@ test('People home shows one row per person with each currency on its own line', 
   assert.match(text(byTestId(tree, 'people-section-needs-you')), /Needs you · 1/);
   assert.match(text(byTestId(tree, 'people-section-needs-you')), /Priya Sharma/);
   assert.match(text(byTestId(tree, 'people-section-everyone-else')), /Everyone else/);
-  assert.match(byTestId(tree, 'person-row-user:arjun').props.accessibilityLabel, /Arjun, Goa trip, NYC weekend, owes you ₹1,50,000, owes you \$40/);
+  assert.match(byTestId(tree, 'person-row-user:arjun').props.accessibilityLabel, /Arjun, Name only, Goa trip, NYC weekend, owes you ₹1,50,000, owes you \$40/);
 });
 
 test('balance card totals one currency only and keeps other currencies separate', () => {
@@ -462,6 +462,83 @@ test('names wrap to two lines; the group line is "first group +N" on one line', 
   assert.equal(text(byTestId(tree, 'person-groups-user:arjun')), 'Goa trip\u00A0+1');
   assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
   assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Mixed Roomies, Multi Empty Audit, Weekly Dinner Club/, 'screen readers still hear every group');
+});
+
+// --- Status chips (slice 5): Joined / Invited / Name only -------------------
+// Balances response shape: a person with no account has user_id equal to their
+// participant_id and no profile, so userId alone must not read as Joined.
+
+const RAVI_PID = 'e2222222-2222-2222-2222-222222222222';
+function withLine(base, other) {
+  return {
+    ...base,
+    groups: base.groups.map(group => ({
+      ...group,
+      lines: [{ groupId: group.groupId, other: { full_name: base.displayName, amount: 0, currency: 'INR', ...other } }],
+    })),
+  };
+}
+const STATUS_PEOPLE = [
+  withLine(
+    { ...person('user:asha', 'Asha Rao', [['INR', 1200]]), userId: 'u-asha' },
+    { user_id: 'u-asha', participant_id: 'p-asha' },
+  ),
+  withLine(
+    { ...person(`participant:demo:${RAVI_PID}`, 'Ravi', [['INR', -500]], [{ groupId: 'demo', groupName: 'You Owe Demo' }]), userId: RAVI_PID },
+    { user_id: RAVI_PID, participant_id: RAVI_PID },
+  ),
+  withLine(
+    { ...person('email:neha@example.test', 'Neha', [['INR', 300]]), email: 'neha@example.test', userId: 'p-neha' },
+    { user_id: 'p-neha', participant_id: 'p-neha' },
+  ),
+];
+
+test('each People row shows its status chip with an icon and text, read with the row', () => {
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const { contrastRatio } = app.load('utils/colorContrast.ts');
+    const rowSurface = dark ? colors.elevation.level2 : colors.surface;
+    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: STATUS_PEOPLE }).props);
+    const expected = [
+      ['user:asha', 'Joined', 'account-check-outline', 'Asha Rao, Joined, '],
+      [`participant:demo:${RAVI_PID}`, 'Name only', 'account-outline', 'Ravi, Name only, You Owe Demo, '],
+      ['email:neha@example.test', 'Invited', 'email-outline', 'Neha, Invited, '],
+    ];
+    for (const [key, label, icon, spoken] of expected) {
+      const chip = byTestId(tree, `person-status-${key}`);
+      assert.ok(chip, `${label} chip on the row`);
+      assert.equal(text(chip), label);
+      assert.equal(nodes(chip).find(n => n.type === 'Icon').props.source, icon, `${label} has an icon, not colour alone`);
+      assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, undefined, 'never cut');
+      const ink = nodes(chip).find(n => n.type === 'Icon').props.color;
+      const style = flatten(chip.props.style);
+      const behind = style.backgroundColor === 'transparent' ? rowSurface : style.backgroundColor;
+      assert.ok(contrastRatio(ink, behind) >= 4.5, `${label} ink in ${dark ? 'dark' : 'light'}`);
+      assert.ok(byTestId(tree, `person-row-${key}`).props.accessibilityLabel.startsWith(spoken), `${label} is read with the row`);
+    }
+    // Joined is filled; people not on SharedMoney yet are outlined.
+    assert.equal(flatten(byTestId(tree, 'person-status-user:asha').props.style).backgroundColor, colors.surfaceVariant);
+    assert.equal(flatten(byTestId(tree, `person-status-participant:demo:${RAVI_PID}`).props.style).borderColor, colors.outline);
+  }
+});
+
+test('at 305 and 320 px the chip sits on its own line and never shortens the name or amount', () => {
+  for (const width of [305, 320]) {
+    const app = harness({ width });
+    const long = withLine(
+      { ...person(`participant:demo:${RAVI_PID}`, 'Ravindranath Subramaniam-Iyer', [['INR', -150000.5]], [{ groupId: 'demo', groupName: 'You Owe Demo' }]), userId: RAVI_PID },
+      { user_id: RAVI_PID, participant_id: RAVI_PID },
+    );
+    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
+    const key = `participant:demo:${RAVI_PID}`;
+    assert.equal(text(byTestId(tree, `person-name-${key}`)), 'Ravindranath Subramaniam-Iyer');
+    assert.equal(text(byTestId(tree, `person-amount-${key}-INR`)), '₹1,50,000.50');
+    const chip = byTestId(tree, `person-status-${key}`);
+    assert.equal(text(chip), 'Name only');
+    assert.equal(flatten(chip.props.style).height, undefined, 'grows with text instead of clipping');
+    assert.equal(flatten(chip.props.style).maxWidth, '100%');
+  }
 });
 
 test('the last row clears the floating nav: list padding is nav height + 16', () => {

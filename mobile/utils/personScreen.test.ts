@@ -4,8 +4,6 @@ import { createPreviewRateBook } from "./previewRates.ts";
 import { clubPersonSettlements, type GroupSettlementContext } from "./peopleSettlements.ts";
 import { peopleBalancesByCurrency, type PersonBalances } from "./peopleBalances.ts";
 import {
-  accountUserId,
-  personAccountStatus,
   personBalanceTabs,
   personHistoryDayLabel,
   personHistoryDays,
@@ -16,6 +14,7 @@ import {
   personTabHeadline,
   type PersonBalanceTab,
 } from "./personScreen.ts";
+import { accountUserId, personAccountStatus } from "./personStatus.ts";
 
 const YOU = "u-you";
 const book = createPreviewRateBook();
@@ -119,12 +118,6 @@ Deno.test("personBalanceTabs merges same-currency lines of one group into one se
   };
   const [tab] = personBalanceTabs(person);
   assertEquals([tab.amount, tab.line.amount, tab.line.signedAmount, tab.line.direction], [1500, 1500, 1500, "receive"]);
-});
-
-Deno.test("personAccountStatus separates joined, invited and name-only people", () => {
-  assertEquals(personAccountStatus({ userId: "u-1", email: null }), "joined");
-  assertEquals(personAccountStatus({ userId: null, email: "a@b.co" }), "invited");
-  assertEquals(personAccountStatus({ userId: null, email: null }), "name_only");
 });
 
 function payTab(currency: string, userId: string | undefined): PersonBalanceTab {

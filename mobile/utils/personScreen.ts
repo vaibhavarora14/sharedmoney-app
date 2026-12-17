@@ -15,6 +15,7 @@ import { resolveExpensePayers, type ExpensePayerShare } from "./expensePayers";
 import { parseLedgerDate, type LocalDate } from "./ledgerDateSections";
 import type { BalanceDirection, PersonBalances, PersonGroupBalance } from "./peopleBalances";
 import { formatPeopleAmount } from "./peopleHome";
+import { accountUserId } from "./personStatus";
 import type { GroupSettlementLine } from "./peopleSettlements";
 import { buildSettleRemindMessage, settleFirstName, settleModalPersonName } from "./settleShareMessage";
 import { hasActiveSettlementMembership } from "./settlementMembership";
@@ -36,8 +37,6 @@ export type PersonBalanceTab = {
   /** The settle-plan line the existing settle form records against. */
   line: GroupSettlementLine;
 };
-
-export type PersonAccountStatus = "joined" | "invited" | "name_only";
 
 export type PersonPayOption =
   | { upi: true }
@@ -164,22 +163,6 @@ function settleLineForTab(lines: GroupSettlementLine[], amount: number): GroupSe
 }
 
 /**
- * The person's account (user) ID, or null when they have none.
- *
- * A balances row for someone without an account carries their participant ID
- * in `user_id` as well (the row needs a key). That value is not an account:
- * there is no profile and no UPI ID behind it. Participant IDs are generated
- * separately from account IDs, so equal values only come from that fallback.
- */
-export function accountUserId(
-  person: { user_id?: string | null; participant_id?: string | null } | null | undefined,
-): string | null {
-  if (!person || !hasText(person.user_id)) return null;
-  if (hasText(person.participant_id) && person.user_id === person.participant_id) return null;
-  return person.user_id;
-}
-
-/**
  * A settle line whose other side has no account gets an empty `user_id`, so
  * nothing downstream (the settle form, Remind, history matching) treats the
  * participant ID as an account or looks up a profile or UPI ID for it.
@@ -187,30 +170,6 @@ export function accountUserId(
 export function withoutPlaceholderAccount(line: GroupSettlementLine): GroupSettlementLine {
   if (!hasText(line.other.user_id) || accountUserId(line.other)) return line;
   return { ...line, other: { ...line.other, user_id: "" } };
-}
-
-/**
- * Linked account, an email invite without an account yet, or a name only.
- * `userId` alone is not trusted: for people without an account it can be
- * their participant ID (see `accountUserId`), so it is checked against the
- * participant IDs in their settle lines.
- */
-export function personAccountStatus(
-  person: Pick<PersonBalances, "userId" | "email"> & { groups?: Pick<PersonGroupBalance, "lines">[] },
-): PersonAccountStatus {
-  const others = (person.groups ?? []).flatMap((group) => group.lines.map((line) => line.other));
-  const participantIds = new Set(others.map((other) => other.participant_id).filter(hasText));
-  const linked = others.some((other) => accountUserId(other) !== null)
-    || (hasText(person.userId) && !participantIds.has(person.userId));
-  if (linked) return "joined";
-  if (hasText(person.email)) return "invited";
-  return "name_only";
-}
-
-export function personAccountStatusText(status: PersonAccountStatus): { chip: string; detail: string } {
-  if (status === "joined") return { chip: "Joined", detail: "On SharedMoney" };
-  if (status === "invited") return { chip: "Invited", detail: "Hasn't joined yet" };
-  return { chip: "Name only", detail: "Not on SharedMoney" };
 }
 
 /**

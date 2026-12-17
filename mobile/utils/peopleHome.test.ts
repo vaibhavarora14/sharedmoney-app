@@ -90,11 +90,11 @@ Deno.test("row text keeps one line per currency with shared or per-line words", 
   assertEquals(personGroupsLine(same), "Goa trip, NYC weekend");
   assertEquals(
     personRowAccessibilityLabel(same),
-    "Arjun, Goa trip, NYC weekend, owes you ₹1,50,000, owes you $40",
+    "Arjun, Name only, Goa trip, NYC weekend, owes you ₹1,50,000, owes you $40",
   );
   const mixed = person("Meera", [["INR", -431.2], ["USD", 5]]);
   assertEquals(personDirectionLabel(mixed), null);
-  assertEquals(personRowAccessibilityLabel(mixed), "Meera, you owe ₹431.20, owes you $5");
+  assertEquals(personRowAccessibilityLabel(mixed), "Meera, Name only, you owe ₹431.20, owes you $5");
 });
 
 Deno.test("row subtitle is the first group plus a count, never a cut list", () => {
