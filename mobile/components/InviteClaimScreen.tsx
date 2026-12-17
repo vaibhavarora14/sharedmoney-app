@@ -164,6 +164,9 @@ export function InviteClaimView({
         <Text testID="invite-claim-body" variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
           {model.body}
         </Text>
+        <Text testID="invite-claim-not-me-note" variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+          {model.notMeNote}
+        </Text>
         <View style={styles.buttons}>
           <ClaimButton
             mode="contained"

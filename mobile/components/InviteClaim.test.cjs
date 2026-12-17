@@ -183,7 +183,8 @@ test('join step shows only group, inviter first name, the placeholder name and m
     assert.ok(!all.includes(extra), `join step must not show ${extra}`);
   }
   const buttons = ['invite-claim-yes', 'invite-claim-not-me', 'invite-claim-later'].map(id => byTestId(tree, id));
-  assert.deepEqual(buttons.map(b => text(b)), ["Yes, that's me", 'Not me', 'Later']);
+  assert.deepEqual(buttons.map(b => text(b)), ["Yes, that's me", "I'm not Dev", 'Later']);
+  assert.equal(text(byTestId(tree, 'invite-claim-not-me-note')), "Not Dev? You'll join as yourself, with no bills.");
   for (const button of buttons) {
     assert.equal(button.props.accessibilityRole, 'button');
     assert.ok(button.props.accessibilityLabel, `${button.props.testID} needs a label`);
@@ -685,4 +686,46 @@ test('GroupDetailsScreen: the members list gets one memoized send-a-link object'
   assert.match(full, /const memberSendLink = useMemo\(\(\) => \(inviteClaim\s*\? \{/);
   assert.match(full, /: undefined\), \[inviteClaim, guest, canManageMembers, group\.kind, group\.name, group\.id\]\);/);
   assert.match(full, /sendLink=\{memberSendLink\}/);
+});
+
+test('pending invitations: a link for one person reads "Link for <name>" with a neutral cancel; other rows are unchanged', () => {
+  const app = harness();
+  app.load('components/InvitationsList.tsx');
+  const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+  const named = { id: 'inv-named', group_id: 'g', token: 't1', expires_at: future, max_uses: 1, uses_count: 0, target_participant_id: 'p-dev' };
+  const plain = { id: 'inv-plain', group_id: 'g', token: 't2', expires_at: future, max_uses: 5, uses_count: 2 };
+  const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: [named, plain],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: [{ id: 'p-dev', full_name: 'Dev Kapoor' }],
+  });
+  const all = text(tree);
+  assert.match(all, /Link for Dev/);
+  assert.match(all, /Single use · expires /);
+  assert.match(all, /Invite link \(3 uses left\)/);
+  const cancels = byType(tree, 'IconButton');
+  assert.equal(cancels.length, 2);
+  assert.equal(cancels[0].props.accessibilityLabel, 'Cancel the link for Dev');
+  assert.equal(cancels[0].props.iconColor, app.theme.colors.onSurfaceVariant);
+  assert.equal(cancels[1].props.accessibilityLabel, 'Cancel invitation');
+  assert.equal(cancels[1].props.iconColor, app.theme.colors.error, 'regular invitations keep their red cancel');
+});
+
+test('pending invitations: without the person list (flag off) every row stays as before', () => {
+  const app = harness();
+  const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+  const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: [{ id: 'inv-named', group_id: 'g', token: 't1', expires_at: future, max_uses: 1, uses_count: 0, target_participant_id: 'p-dev' }],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+  });
+  assert.ok(!text(tree).includes('Link for'));
+  const [cancel] = byType(tree, 'IconButton');
+  assert.equal(cancel.props.accessibilityLabel, 'Cancel invitation');
+  assert.equal(cancel.props.iconColor, app.theme.colors.error);
 });

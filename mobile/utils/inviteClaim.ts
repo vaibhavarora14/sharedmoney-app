@@ -152,7 +152,7 @@ export function claimLinkInvitationRow(
   invitation: { target_participant_id?: string | null; expires_at: string },
   participants: ReadonlyArray<{ id: string; full_name?: string | null }> | null | undefined,
   now: number,
-): { title: string; subtitle: string } | null {
+): { title: string; subtitle: string; firstName: string } | null {
   const targetId = invitation.target_participant_id;
   if (!targetId) return null;
   const person = (participants ?? []).find((entry) => entry.id === targetId);
@@ -165,7 +165,7 @@ export function claimLinkInvitationRow(
     : when
       ? `Single use · expires ${when}`
       : "Single use";
-  return { title: `Link for ${first}`, subtitle };
+  return { title: `Link for ${first}`, subtitle, firstName: first };
 }
 
 /** Refusals from create_participant_invite_link, as fixed copy. */
@@ -202,6 +202,8 @@ export type InviteClaimViewModel = {
   yesAccessibilityLabel: string;
   notMeLabel: string;
   notMeAccessibilityLabel: string;
+  /** What "not me" does: join as yourself, without the named person's bills. */
+  notMeNote: string;
   laterLabel: string;
   laterAccessibilityLabel: string;
 };
@@ -241,8 +243,13 @@ export function inviteClaimViewModel(preview: Pick<
     footnote: "Until you confirm, this shows only first names.",
     yesLabel: "Yes, that's me",
     yesAccessibilityLabel: personFirst ? `Yes, I'm ${person}` : "Yes, that's me",
-    notMeLabel: "Not me",
-    notMeAccessibilityLabel: `Not me. Join ${group} as someone new`,
+    notMeLabel: personFirst ? `I'm not ${personFirst}` : "Not me",
+    notMeAccessibilityLabel: personFirst
+      ? `I'm not ${person}. Join ${group} as yourself, with no bills`
+      : `Not me. Join ${group} as yourself, with no bills`,
+    notMeNote: personFirst
+      ? `Not ${personFirst}? You'll join as yourself, with no bills.`
+      : "Not them? You'll join as yourself, with no bills.",
     laterLabel: "Later",
     laterAccessibilityLabel: "Decide later",
   };

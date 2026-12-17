@@ -2864,7 +2864,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               )}
               cancellingInvitationId={cancellingInvitationId}
               onCancel={handleCancelInvitation}
-              participants={participants}
+              participants={inviteClaim ? participants : undefined}
             />
             {canManageMembers && (
               <Button
@@ -3147,6 +3147,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     item={row.item}
                     members={group.members || []}
                     participants={participants}
+                    showOwnFace={inviteClaim}
                     highlightedTransactionId={visibleHighlightedTransactionId}
                     onHighlightedInteraction={clearVisibleTransactionHighlight}
                     onOpenExpense={(transaction) => setDetailItem({ kind: "expense", transaction })}

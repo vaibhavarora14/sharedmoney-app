@@ -195,7 +195,7 @@ Deno.test("after claiming a name, the viewer's own face replaces the placeholder
     splits: [{ participant_id: "p-ravi", full_name: "Ravi" }],
     participants,
     members,
-    viewerUserId: "u-bob",
+    ownFaceUserId: "u-bob",
   });
   assertEquals(asBob.map((person) => person.name), ["Bob Shah"]);
   assertEquals(asBob[0].avatarUrl, "https://example.com/bob.png");
@@ -208,9 +208,19 @@ Deno.test("after claiming a name, the viewer's own face replaces the placeholder
     splits: [{ participant_id: "p-ravi", full_name: "Ravi" }],
     participants,
     members,
-    viewerUserId: "u-alice",
+    ownFaceUserId: "u-alice",
   });
   assertEquals(asAlice.map((person) => person.name), ["Ravi"]);
+
+  // Without the opt-in (flag off), Bob still sees the row's own name.
+  const asBobFlagOff = densePeopleForExpense({
+    payerName: "You",
+    paidByParticipantId: "p-ravi",
+    splits: [{ participant_id: "p-ravi", full_name: "Ravi" }],
+    participants,
+    members,
+  });
+  assertEquals(asBobFlagOff.map((person) => person.name), ["Ravi"], "own face is opt-in");
 
   const payment = densePeopleForPayment({
     fromName: "You",

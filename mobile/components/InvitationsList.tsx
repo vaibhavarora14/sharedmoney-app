@@ -151,8 +151,8 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                       <IconButton
                         icon="close-circle-outline"
                         size={24}
-                        iconColor={theme.colors.onSurfaceVariant}
-                        accessibilityLabel={named ? `Cancel the ${named.title.toLowerCase()}` : "Cancel invitation"}
+                        iconColor={named ? theme.colors.onSurfaceVariant : theme.colors.error}
+                        accessibilityLabel={named ? `Cancel the link for ${named.firstName}` : "Cancel invitation"}
                         onPress={() => onCancel(invitation.id)}
                         style={styles.removeMemberButton}
                         disabled={cancellingInvitationId !== null}

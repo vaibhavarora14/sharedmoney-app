@@ -123,7 +123,8 @@ Deno.test("join step view model reads only the four allowed fields", () => {
   assertEquals(model.question, "Mira added someone called Dev. Is that you?");
   assertEquals(model.placeholder, "D?");
   assertEquals(model.yesLabel, "Yes, that's me");
-  assertEquals(model.notMeLabel, "Not me");
+  assertEquals(model.notMeLabel, "I'm not Dev");
+  assertEquals(model.notMeNote, "Not Dev? You'll join as yourself, with no bills.");
   assertEquals(model.laterLabel, "Later");
   const all = JSON.stringify(model);
   for (const extra of ["1234", "1,234", "example.test", "+91", "g-1"]) {
@@ -142,6 +143,8 @@ Deno.test("join step view model: first names only and safe fallbacks", () => {
   assertEquals(model.subtitle, "1 person so far.");
   assertEquals(model.question, "Mira added someone to Flat. Is that you?");
   assertEquals(model.placeholder, "?");
+  assertEquals(model.notMeLabel, "Not me");
+  assertEquals(model.notMeNote, "Not them? You'll join as yourself, with no bills.");
   const empty = inviteClaimViewModel({ group_name: "", inviter_first_name: null, person_name: "  ", member_count: Number.NaN });
   assertEquals(empty.title, "Someone invited you to a group");
   assertEquals(empty.subtitle, "No one has joined yet.");
@@ -228,7 +231,7 @@ Deno.test("pending invitations: a link for one person is named, with a short exp
   assertEquals(claimLinkShortDate("not a date"), null);
   assertEquals(
     claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now),
-    { title: "Link for Ravi", subtitle: "Single use · expires 24 Dec" },
+    { title: "Link for Ravi", subtitle: "Single use · expires 24 Dec", firstName: "Ravi" },
   );
   assertEquals(
     claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now + 8 * 86_400_000)?.subtitle,

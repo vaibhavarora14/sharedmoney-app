@@ -193,10 +193,13 @@ export function densePeopleForExpense(input: {
   }> | null;
   participants?: LedgerNameSource[];
   members?: LedgerNameSource[];
-  /** The signed-in user: their face uses their account name and photo. */
-  viewerUserId?: string | null;
+  /**
+   * Opt-in (invite_claim): the signed-in user, whose face then uses their
+   * account name and photo, even on a row added under another name.
+   */
+  ownFaceUserId?: string | null;
 }): DensePerson[] {
-  const viewerFace = (person: DensePerson) => withViewerAccount(person, input.viewerUserId, input.members, input.participants);
+  const viewerFace = (person: DensePerson) => withViewerAccount(person, input.ownFaceUserId, input.members, input.participants);
   const sources = [...(input.participants ?? []), ...(input.members ?? [])];
   const fromSplits = densePeopleFromBalances(input.splits ?? []);
   const payerSources: LedgerNameSource[] = [
@@ -247,16 +250,16 @@ export function densePeopleForPayment(input: {
   members?: LedgerNameSource[];
 }): DensePerson[] {
   const sources = [...(input.participants ?? []), ...(input.members ?? [])];
-  const fromPerson = withViewerAccount(personFromLookup(
+  const fromPerson = personFromLookup(
     lookupPerson(input.fromParticipantId, input.fromUserId, sources),
     input.fromParticipantId || input.fromUserId || "from",
     input.fromName,
-  ), input.viewerUserId, input.members, input.participants);
-  const toPerson = withViewerAccount(personFromLookup(
+  );
+  const toPerson = personFromLookup(
     lookupPerson(input.toParticipantId, input.toUserId, sources),
     input.toParticipantId || input.toUserId || "to",
     input.toName,
-  ), input.viewerUserId, input.members, input.participants);
+  );
   return densePeopleForTransfer(fromPerson, toPerson, input.viewerUserId);
 }
 
