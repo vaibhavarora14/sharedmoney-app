@@ -13,6 +13,7 @@ import {
   saveFastPathDraft,
   saveFastPathFallback,
 } from "./splitFastPathDraft.ts";
+import { personFromKnown } from "./splitFastPath.ts";
 
 function memoryStorage(): KeyValueStorage & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -189,6 +190,54 @@ Deno.test("openFastPathLedger: direct for one other, one-off for two or more, ne
   });
   await assertRejects(() => openFastPathLedger([], ledgerDeps));
   assertEquals(calls, ["direct:Asha", "oneoff:2"]);
+});
+
+Deno.test("a known person with the app is sent as their account, a name-only one as a name", async () => {
+  // Directory rows as GET /participants?directory=true&with_accounts=1 returns them.
+  const bob = personFromKnown({ id: "p-bob", user_id: "u-bob", full_name: "Bob", email: "bob@example.com" });
+  const meera = personFromKnown({ id: "p-meera", user_id: null, full_name: "Meera", email: "meera@example.com" });
+  const ravi = personFromKnown({ id: "p-ravi", user_id: null, full_name: "Ravi", email: null });
+
+  const directInputs: unknown[] = [];
+  const oneoffInputs: unknown[] = [];
+  // The ledger as the server builds it: Bob is the joined account, not a new name.
+  const ledgerPeople = [
+    { id: "p-me", user_id: "me", full_name: "Me", type: "member" },
+    { id: "lp-bob", user_id: "u-bob", full_name: "Bob", email: "bob@example.com", type: "member" },
+    { id: "lp-meera", user_id: null, full_name: "Meera", email: "meera@example.com", type: "invited" },
+    { id: "lp-ravi", user_id: null, full_name: "Ravi", type: "member" },
+  ];
+  const deps = {
+    viewerUserId: "me",
+    openDirect: async (input: unknown) => {
+      directInputs.push(input);
+      return { groupId: "gd", viewerParticipantId: "p-me", counterpartyParticipantId: "dp-bob" };
+    },
+    openOneoff: async (people: Array<Record<string, string>>) => {
+      oneoffInputs.push(people);
+      return { groupId: "go" };
+    },
+    fetchParticipants: async () => ledgerPeople,
+  };
+
+  assertEquals((await openFastPathLedger([bob], deps)).byKey, { "u:u-bob": "dp-bob" });
+  assertEquals(directInputs, [{ counterpartyUserId: "u-bob", name: "Bob", email: "bob@example.com", phone: null }]);
+
+  const direct = await openFastPathLedger([meera], deps);
+  assertEquals(direct.kind, "direct");
+  assertEquals(directInputs[1], { counterpartyUserId: null, name: "Meera", email: "meera@example.com", phone: null });
+
+  const oneoff = await openFastPathLedger([bob, meera, ravi], deps);
+  assertEquals(oneoffInputs, [[
+    { user_id: "u-bob", name: "Bob", email: "bob@example.com" },
+    { name: "Meera", email: "meera@example.com" },
+    { name: "Ravi" },
+  ]]);
+  // Bob maps to the joined account; nobody is added twice.
+  assertEquals(oneoff.byKey, { "u:u-bob": "lp-bob", "p:p-meera": "lp-meera", "p:p-ravi": "lp-ravi" });
+  const sentPeople = oneoffInputs[0] as Array<Record<string, string>>;
+  assertEquals(sentPeople.filter((person) => person.name === "Bob").length, 1);
+  assertEquals(sentPeople.filter((person) => !person.user_id && person.name === "Bob").length, 0);
 });
 
 /**

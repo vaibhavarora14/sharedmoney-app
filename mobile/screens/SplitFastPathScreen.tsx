@@ -91,7 +91,7 @@ function draftSummary(draft: FastPathDraft): KeptDraftSummary {
  * else → the solo guard. The bill is kept on this phone until it saves.
  */
 export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
-  const knownQuery = useBillSplitPeople();
+  const knownQuery = useBillSplitPeople({ withAccounts: true });
   const [step, setStep] = useState<"who" | "bill">("who");
   const [others, setOthers] = useState<FastPathPerson[]>([]);
   const [search, setSearch] = useState("");
