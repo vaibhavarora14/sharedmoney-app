@@ -75,6 +75,8 @@ export type PeopleHomeViewProps = {
   onOpenGroup: (groupId: string) => void;
   /** Space under the last row so it scrolls clear of the floating nav (nav height + 16). */
   listBottomPadding?: number;
+  /** When set (people_home Person screen, slice 5), a row opens the person instead of a group. */
+  onOpenPerson?: (person: PersonBalances) => void;
 };
 
 /** Avatar size on a person row; the divider starts after it. */
@@ -195,12 +197,14 @@ function PersonRow({
   person,
   expandedText,
   first,
+  opensPerson,
   onPress,
 }: {
   person: PersonBalances;
   expandedText: boolean;
   /** The first row in its card has no divider above it. */
   first: boolean;
+  opensPerson: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
@@ -230,7 +234,11 @@ function PersonRow({
         testID={`person-row-${person.key}`}
         accessibilityRole="button"
         accessibilityLabel={personRowAccessibilityLabel(person)}
-        accessibilityHint={person.groups.length > 1 ? "Choose a group to open" : "Opens the group"}
+        accessibilityHint={
+          opensPerson
+            ? "Opens their balances and history"
+            : person.groups.length > 1 ? "Choose a group to open" : "Opens the group"
+        }
         onPress={onPress}
         style={({ pressed }) => [
           styles.row,
@@ -418,6 +426,7 @@ export function PeopleHomeView({
   onCreateGroup,
   onOpenGroup,
   listBottomPadding = floatingNavListClearance(),
+  onOpenPerson,
 }: PeopleHomeViewProps) {
   const theme = useTheme();
   const rowsSurface = denseCardSurface(theme);
@@ -431,7 +440,11 @@ export function PeopleHomeView({
   const sections = useMemo(() => peopleHomeSections(people), [people]);
 
   const openPerson = (person: PersonBalances) => {
-    // The Person screen is slice 5. Until then a person opens their group.
+    if (onOpenPerson) {
+      onOpenPerson(person);
+      return;
+    }
+    // Without the Person screen a person opens their group.
     if (person.groups.length === 1) {
       onOpenGroup(person.groups[0].groupId);
       return;
@@ -462,6 +475,7 @@ export function PeopleHomeView({
               person={person}
               expandedText={expandedText}
               first={index === 0}
+              opensPerson={Boolean(onOpenPerson)}
               onPress={() => openPerson(person)}
             />
           ))}
