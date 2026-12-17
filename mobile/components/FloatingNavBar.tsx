@@ -59,8 +59,10 @@ interface FloatingNavBarProps {
  * People-first navigation (people_home flag): a floating pill with People,
  * Groups and Activity, plus one Split button beside it.
  *
- * The bar sits in the layout below the screen instead of over it, so neither
- * the pill nor Split can ever cover a list row.
+ * By default the bar sits in the layout below the screen. With `overlay` (the
+ * People, Groups and Activity tabs) it floats over the screen with touch
+ * pass-through, and each list ends with `floatingNavListClearance(height)` of
+ * space so the last row always scrolls clear of the pill and Split.
  */
 export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
   activeTab,
@@ -105,7 +107,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                 key={tab.key}
                 testID={`nav-tab-${tab.key}`}
                 accessibilityRole="tab"
-                accessibilityLabel={badge > 0 ? `${tab.label}, ${badge} open ${badge === 1 ? "balance" : "balances"}` : tab.label}
+                accessibilityLabel={badge > 0 ? `${tab.label}, ${badge} ${badge === 1 ? "person" : "people"} to settle with` : tab.label}
                 accessibilityState={{ selected: active, disabled }}
                 disabled={disabled}
                 onPress={() => onTabPress(tab.key)}

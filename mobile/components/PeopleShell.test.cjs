@@ -405,12 +405,12 @@ test('People tab carries the old Settle badge: count, 9+ cap and a spoken count'
   });
   let tree = render({ people: 7 });
   assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '7');
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 open balances');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 people to settle with');
   assert.equal(byTestId(tree, 'nav-tab-groups-badge'), undefined);
   tree = render({ people: 12 });
   assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '9+');
   tree = render({ people: 1 });
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 open balance');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 person to settle with');
   tree = render(undefined);
   assert.equal(byTestId(tree, 'nav-tab-people-badge'), undefined);
   assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People');
@@ -420,7 +420,10 @@ test('App feeds the People badge from the People rows on every shell nav; the ol
   const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
   const helper = source.slice(source.indexOf('const renderPeopleShellNav = ('), source.indexOf('const peopleShellExpenseForm'));
   assert.ok(helper.length > 0);
-  assert.match(helper, /peopleTabBadgeCount\(\s*peopleBalancesByCurrency\(peopleSettlements\.people, \{ groups: homeGroups \}\)/);
+  assert.match(source, /const peopleTabBadge = useMemo\(\s*\(\) => \(peopleHome\s*\? peopleTabBadgeCount\(peopleBalancesByCurrency\(peopleSettlements\.people, \{ groups: homeGroups \}\)\)\s*: 0\)/,
+    'memoised, and computed only with the flag on');
+  assert.ok(source.indexOf('const peopleTabBadge = useMemo(') < source.indexOf('const renderPeopleShellNav = ('), 'hook sits before any early return');
+  assert.match(helper, /const peopleBadge = peopleTabBadge;/);
   assert.match(helper, /badges=\{peopleBadge > 0 \? \{ people: peopleBadge \} : undefined\}/);
   assert.match(source, /settlementsCount=\{peopleSettlements\.summary\.personCount\}/);
 });
@@ -584,6 +587,7 @@ test('Groups tab with the flag on keeps New group and a Former groups section ou
   assert.match(text(former), /College reunion, Diwali party/);
   assert.match(text(former), /You left these groups\. Not in Settle up\./);
   assert.equal(byTestId(tree, 'group-card-reunion'), undefined, 'former groups stay out of the main list until opened');
+  assert.deepEqual(byTestId(tree, 'former-groups-row').props.accessibilityState, { expanded: false });
   assert.equal(byTestId(tree, 'new-group-action'), undefined, 'the footer link is replaced by the card');
   assert.equal(byTestId(tree, 'former-groups-accordion'), undefined);
 
@@ -591,6 +595,7 @@ test('Groups tab with the flag on keeps New group and a Former groups section ou
   tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
   assert.ok(byTestId(tree, 'group-card-reunion'));
   assert.ok(byTestId(tree, 'group-card-diwali'));
+  assert.deepEqual(byTestId(tree, 'former-groups-row').props.accessibilityState, { expanded: true });
 
   byTestId(tree, 'groups-new-group-card').props.onPress();
   tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);

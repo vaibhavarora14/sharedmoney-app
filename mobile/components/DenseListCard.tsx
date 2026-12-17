@@ -24,6 +24,8 @@ interface DenseListCardProps {
   accessibilityLabel?: string;
   accessibilityRole?: "button";
   accessibilityHint?: string;
+  /** e.g. `{ expanded }` for a row that shows or hides a section. */
+  accessibilityState?: { expanded?: boolean };
   style?: StyleProp<ViewStyle>;
 }
 
@@ -35,6 +37,7 @@ export const DenseListCard: React.FC<DenseListCardProps> = ({
   accessibilityLabel,
   accessibilityRole,
   accessibilityHint,
+  accessibilityState,
   style,
 }) => {
   const theme = useTheme();
@@ -60,6 +63,7 @@ export const DenseListCard: React.FC<DenseListCardProps> = ({
           accessibilityRole={accessibilityRole ?? "button"}
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={accessibilityHint}
+          accessibilityState={accessibilityState}
           style={({ pressed }) => [
             pressed && !disabled && { backgroundColor: theme.colors.surfaceVariant },
           ]}

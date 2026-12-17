@@ -997,6 +997,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                         testID="former-groups-row"
                         accessibilityLabel={`Former groups: ${formerGroups.map((group) => group.name).join(", ")}. ${formerGroupsSubline(formerGroups.length)}`}
                         accessibilityHint={formerGroupsExpanded ? "Hides former groups" : "Shows former groups"}
+                        accessibilityState={{ expanded: formerGroupsExpanded }}
                         onPress={() => setFormerGroupsExpanded(!formerGroupsExpanded)}
                         style={styles.shellFormerCard}
                       >

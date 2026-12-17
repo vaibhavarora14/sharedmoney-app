@@ -11,7 +11,7 @@ import { getInstallReferrerAsync } from "expo-application";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ErrorBoundary } from "react-error-boundary";
 import {
   AppState,
@@ -520,6 +520,14 @@ function AppContent() {
   const peopleSettlements = usePeopleSettlements({
     enabled: homeBalancesEnabled || currentRoute === "settlements",
   });
+  // The old Settle tab badge (people with an open settle-up line in an active
+  // group) moves to the shell's People tab, counted over the same rows People shows.
+  const peopleTabBadge = useMemo(
+    () => (peopleHome
+      ? peopleTabBadgeCount(peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups }))
+      : 0),
+    [peopleHome, peopleSettlements.people, homeGroups],
+  );
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [pendingSettleGroupId, setPendingSettleGroupId] = useState<string | null>(null);
   const [groupInitialListMode, setGroupInitialListMode] = useState<"transactions" | "activity">("transactions");
@@ -1743,11 +1751,7 @@ function AppContent() {
     activeTab: PeopleShellTab | null,
     options: { split?: boolean; disabled?: boolean; overlay?: boolean } = {},
   ) => {
-    // The old Settle tab badge (people with an open settle-up line in an active
-    // group) moves to People, counted over the same rows People shows.
-    const peopleBadge = peopleTabBadgeCount(
-      peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups }),
-    );
+    const peopleBadge = peopleTabBadge;
     return (
       <FloatingNavBar
         activeTab={activeTab}

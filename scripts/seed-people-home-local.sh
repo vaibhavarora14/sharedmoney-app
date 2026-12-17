@@ -15,6 +15,9 @@ set -euo pipefail
 DB_URL="${PEOPLE_HOME_SEED_DB_URL:-postgresql://postgres:postgres@127.0.0.1:54322/postgres}"
 
 case "$DB_URL" in
+  *\?*|*\#*|*@*@*|*,*)
+    # Query options (host=, hostaddr=) or multi-host lists could redirect psql elsewhere.
+    echo "Refusing: the database URL must be a plain local URL with no options." >&2; exit 1 ;;
   *supabase.co*|*supabase.com*|*pooler*)
     echo "Refusing: $DB_URL looks like a hosted database." >&2; exit 1 ;;
 esac
