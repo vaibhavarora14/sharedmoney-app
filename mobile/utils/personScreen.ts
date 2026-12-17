@@ -235,13 +235,25 @@ export function personTabHeadline(
   name: string,
 ): string {
   const first = settleFirstName(name);
-  const where = tab.kind === "direct" ? "" : ` in ${tab.groupName}`;
+  const where = tab.kind === "direct"
+    ? ""
+    : tab.kind === "oneoff"
+      ? " on a shared bill"
+      : ` in ${tab.groupName}`;
   return tab.direction === "receive" ? `${first} owes you${where}` : `You owe ${first}${where}`;
 }
 
-/** Tab title: the group name, or "Just you two" for a 1:1 ledger. */
+/**
+ * Tab title: the group name, "Just you two" for a 1:1 ledger, or "Bill with
+ * Asha, Dev" for a one-off ledger (its name lists the people, it is not a group).
+ */
 export function personTabTitle(tab: Pick<PersonBalanceTab, "groupName" | "kind">): string {
-  return tab.kind === "direct" ? "Just you two" : tab.groupName;
+  if (tab.kind === "direct") return "Just you two";
+  if (tab.kind === "oneoff") {
+    const name = tab.groupName?.trim();
+    return name ? `Bill with ${name}` : "Shared bill";
+  }
+  return tab.groupName;
 }
 
 export function personTabAccessibilityLabel(tab: PersonBalanceTab, name: string): string {

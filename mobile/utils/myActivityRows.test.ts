@@ -183,3 +183,22 @@ Deno.test("entries add a header per day, keep order and drop duplicate ids acros
   );
   assertEquals(new Set(entries.map((e) => e.key)).size, entries.length);
 });
+
+Deno.test("a one-off ledger reads as a bill with its people, never a group title", () => {
+  assertEquals(myActivityGroupLabel({ group_kind: "oneoff", group_name: "Asha, Dev" }), "Bill with Asha, Dev");
+  assertEquals(myActivityGroupLabel({ group_kind: "oneoff", group_name: "  " }), "Shared bill");
+  const row = myActivityRowModel(item({ group_kind: "oneoff", group_name: "Asha, Dev" }), "u1", now);
+  assertEquals(row.groupLabel, "Bill with Asha, Dev");
+  assertStringIncludes(row.subtitle, "Bill with Asha, Dev");
+  assertStringIncludes(row.accessibilityLabel, ". Bill with Asha, Dev.");
+  assertEquals(row.accessibilityLabel.includes("Group "), false);
+});
+
+Deno.test("named groups and direct ledgers keep their labels", () => {
+  const named = myActivityRowModel(item(), "u1", now);
+  assertEquals(named.groupLabel, "Goa trip");
+  assertStringIncludes(named.accessibilityLabel, "Group Goa trip");
+  const direct = myActivityRowModel(item({ group_kind: "direct", group_name: "internal" }), "u1", now);
+  assertEquals(direct.groupLabel, "Direct");
+  assertStringIncludes(direct.accessibilityLabel, "Direct, between the two of you");
+});

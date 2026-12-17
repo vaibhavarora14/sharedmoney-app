@@ -40,6 +40,9 @@ const BADGE_WORDS: Record<MyActivityBadge, string> = {
  */
 export const DIRECT_GROUP_LABEL = "Direct";
 
+/** A one-off (hidden) ledger without a name: a bill shared with a few people. */
+export const ONEOFF_BILL_LABEL = "Shared bill";
+
 /** History timestamps are stored without a zone; they are UTC. */
 export function parseActivityTimestamp(value: string): Date | null {
   if (!value) return null;
@@ -74,6 +77,8 @@ export function myActivityBadge(activity: Pick<MyActivityItem, "type">): MyActiv
 export function myActivityGroupLabel(activity: Pick<MyActivityItem, "group_kind" | "group_name">): string {
   if (activity.group_kind === "direct") return DIRECT_GROUP_LABEL;
   const name = activity.group_name?.trim();
+  // A one-off ledger is a shared bill, not a group: its name lists the people.
+  if (activity.group_kind === "oneoff") return name ? `Bill with ${name}` : ONEOFF_BILL_LABEL;
   return name ? name : "Group";
 }
 
@@ -195,7 +200,11 @@ export function myActivityRowModel(
   const accessibilityLabel = [
     `${BADGE_WORDS[badge]}: ${title.replace(/[ \u00A0]·[ \u00A0]/g, ", ")}`,
     method,
-    activity.group_kind === "direct" ? "Direct, between the two of you" : `Group ${groupLabel}`,
+    activity.group_kind === "direct"
+      ? "Direct, between the two of you"
+      : activity.group_kind === "oneoff"
+        ? groupLabel
+        : `Group ${groupLabel}`,
     when,
   ]
     .filter(Boolean)
