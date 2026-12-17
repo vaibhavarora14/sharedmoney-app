@@ -39,6 +39,7 @@ import {
   isGuestAccount,
   localIsoDate,
   personListLabel,
+  quickSettleOfferLabel,
   quickSettleParties,
   quickSettlePickerPeople,
   quickSettleSharePayload,
@@ -773,9 +774,9 @@ export const QuickSettleSheet: React.FC<QuickSettleSheetProps> = ({
                   testID="quick-settle-these"
                 >
                   <Text style={{ color: theme.colors.onPrimary, fontWeight: "600" }}>
-                    {offer?.canSum && offer.currency
-                      ? `Settle these ${formatShareCurrency(Math.abs(offer.net), offer.currency)}`
-                      : "Settle these ₹1,250"}
+                    {offer && chosen?.person
+                      ? quickSettleOfferLabel(chosen.person, offer, peopleQuery.preferredCurrency, peopleQuery.rateBook)
+                      : "Settle these"}
                   </Text>
                 </Pressable>
                 <Pressable

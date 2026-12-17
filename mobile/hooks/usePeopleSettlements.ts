@@ -140,6 +140,8 @@ export function usePeopleSettlements(options?: UsePeopleSettlementsOptions) {
     people,
     summary,
     preferredCurrency: currency.preferredCurrency,
+    /** Same book the headlines above use; Quick settle reuses it for its label. */
+    rateBook: currency.rateBook,
     isLoading: (
       enabled &&
       ((groupsQuery.isLoading || balancesQuery.isLoading || ratesPending)
