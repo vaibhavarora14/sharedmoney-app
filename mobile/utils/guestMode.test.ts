@@ -104,6 +104,23 @@ Deno.test("sign-in sheet copy names the blocked action", () => {
   assertEquals(guestSignInCopy("cap_groups").title, "Sign in to add more");
 });
 
+Deno.test("Keep your data never says 0 expenses; 1 and many keep their counts", () => {
+  assertEquals(keepDataCounts(1, 0), "");
+  assertEquals(
+    guestSignInCopy("chip", keepDataCounts(1, 0)).body,
+    "Sign in to keep your groups and expenses and use them on any device.",
+  );
+  assertEquals(guestSignInCopy("chip", keepDataCounts(1, 0)).body.includes("0 expenses"), false);
+  assertEquals(
+    guestSignInCopy("chip", keepDataCounts(1, 1)).body,
+    "Sign in to keep 1 group and 1 expense and use them on any device.",
+  );
+  assertEquals(
+    guestSignInCopy("chip", keepDataCounts(1, 3)).body,
+    "Sign in to keep 1 group and 3 expenses and use them on any device.",
+  );
+});
+
 Deno.test("cleanup banner uses a real date, then escalates the title on day 59", () => {
   const activity = new Date("2025-11-16T00:00:00.000Z");
   const day = (n: number, extraMs = 0) => new Date(activity.getTime() + n * 86_400_000 + extraMs);

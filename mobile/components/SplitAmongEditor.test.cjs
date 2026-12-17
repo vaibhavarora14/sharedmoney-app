@@ -108,6 +108,8 @@ function createForm(overrides = {}) {
     description: "Dinner", date: "2026-09-16", type: "expense", category: "",
     currency: "USD", effectiveDefaultCurrency: "USD", paidBy: "a", loading: false,
     isGroupExpense: true, areAllParticipantsSelected: false,
+    isGlobalAddExpense: false, pickedGroupId: undefined,
+    setGroupPickError() {}, setShowGroupPicker() {},
     payerMode: "single", paidAmong: [], payerSplitMode: "unequal",
     payerAmounts: {}, payerShares: {}, areAllPayersSelected: false,
     availableParticipants: [], user: { id: "user-a" }, session: {},
@@ -239,6 +241,30 @@ test("editing keeps saved subset, amounts and former participants", () => {
   assert.deepEqual(form.scope.splitAmounts, { a: "40.00", former: "60.00" });
   assert.equal(form.scope.splitMode, "unequal");
   assert.ok(form.scope.availableParticipants.some((person) => person.id === "former"));
+});
+
+test("people_home Split asks for a group first, then saves into the picked group", async () => {
+  const events = [];
+  const form = createForm({
+    isGlobalAddExpense: true, pickedGroupId: undefined,
+    setGroupPickError: (message) => events.push(["error", message]),
+    setShowGroupPicker: (open) => events.push(["picker", open]),
+    onDismiss: () => events.push("dismiss"),
+  });
+  await form.render().handleSave();
+  assert.deepEqual(events, [["error", "Choose a group, or split once without one"], ["picker", true]]);
+  assert.equal(form.saved.length, 0, "nothing is saved without a group");
+
+  form.scope.pickedGroupId = "goa";
+  events.length = 0;
+  await form.render().handleSave();
+  assert.equal(form.saved.length, 1);
+  assert.equal(form.saved[0].group_id, "goa");
+  assert.deepEqual(events.at(-1), "dismiss");
+
+  const inGroup = createForm({});
+  await inGroup.render().handleSave();
+  assert.equal("group_id" in inGroup.saved[0], false, "in-group saves keep today's payload");
 });
 
 test("successful save hands persisted debt feedback to group details and dismisses immediately", async () => {
@@ -1195,4 +1221,17 @@ test("first-run-expense preview seeds a solo Goa trip group without Alex or Sam"
   const authProvider = nodes(tree).find((node) => node.type === "AuthProvider");
   assert.equal(authProvider.props.value.user.id, "first-run-preview-viewer");
   assert.equal(authProvider.props.value.session, null);
+});
+
+test("save tags intentional_solo only when the solo-guard choice passes it", async () => {
+  for (const [arg, expected] of [
+    [undefined, { split_type: "equal" }],
+    [true, { split_type: "equal", intentional_solo: true }],
+    [false, { split_type: "equal", intentional_solo: false }],
+  ]) {
+    const form = createForm({ amount: "500", currency: "INR", splitAmong: ["a"], paidBy: "a", availableParticipants: groupPeople });
+    await form.render().handleSave(arg);
+    assert.equal(form.saved.length, 1);
+    assert.deepEqual(form.saved[0].analytics, expected);
+  }
 });

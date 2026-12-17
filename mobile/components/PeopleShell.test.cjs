@@ -1,0 +1,1248 @@
+const assert = require('node:assert/strict');
+const { readFileSync, existsSync, statSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const ts = require('typescript');
+const React = require('react');
+
+// people_home shell (redesign slice 4): floating nav, People home, Activity
+// placeholder and the flag-off contract in App.tsx. Real components run with
+// native views as opaque strings; nested function components are expanded.
+
+const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
+function nodes(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...React.Children.toArray(tree.props?.children).flatMap(nodes)];
+}
+function text(tree) {
+  if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+  return React.Children.toArray(tree?.props?.children).map(text).join('');
+}
+const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
+
+// Any export of a stubbed module: hooks return {}, components render as their name, the rest are no-ops.
+function stubModule() {
+  return new Proxy({}, {
+    get(_, key) {
+      if (key === '__esModule') return true;
+      if (typeof key !== 'string') return undefined;
+      if (/^use[A-Z]/.test(key)) return () => ({});
+      if (/^[A-Z]/.test(key)) return key;
+      return () => undefined;
+    },
+  });
+}
+
+function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}, stub = () => false, effects = false } = {}) {
+  let stateIndex = 0;
+  const state = [];
+
+  const paper = Object.fromEntries(
+    ['ActivityIndicator', 'Button', 'Icon', 'IconButton', 'Portal', 'Surface', 'Text', 'TouchableRipple'].map(key => [key, key]),
+  );
+  Object.assign(paper, {
+    MD3LightTheme: { dark: false, colors: {} },
+    MD3DarkTheme: { dark: true, colors: {} },
+    configureFonts: () => ({}),
+    Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content', BackAction: 'Appbar.BackAction' },
+    Avatar: { Text: 'Avatar.Text' },
+    Dialog: Object.assign(function Dialog(props) { return React.createElement('Dialog', props); }, {
+      Title: 'Dialog.Title', Content: 'Dialog.Content', Actions: 'Dialog.Actions',
+    }),
+  });
+  const overrides = {
+    '../hooks/useGroups': { useGroups: () => ({ data: [] }) },
+    '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people: [], isLoading: false, refetch: async () => {} }) },
+    '../components/DenseListCard': { DenseListCard: 'DenseListCard' },
+    '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },
+    './themeTokens': { darkThemeTokens: { primary: '#8FB0FF', onPrimary: '#0B1F57', background: '#0F1720', surface: '#141D27', surfaceElevated: '#1D2935' } },
+    ...extraOverrides,
+  };
+  const cache = new Map();
+  function load(filename) {
+    if (cache.has(filename)) return cache.get(filename);
+    const module = { exports: {} };
+    cache.set(filename, module.exports);
+    const code = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
+    }}).outputText;
+    new Function('require', 'module', 'exports', code)(id => {
+      // effects: run each effect once per render (errors from stubbed data are ignored).
+      if (id === 'react') return { ...React, useEffect: effects ? fn => { try { fn(); } catch {} } : () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
+      }};
+      if (id === 'react-native') return {
+        View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal', TouchableOpacity: 'TouchableOpacity',
+        RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
+        Platform: { OS: 'android', select: o => o.default },
+        useWindowDimensions: () => ({ width, height: 800, fontScale }),
+        StyleSheet: { create: x => x, flatten, hairlineWidth: 1 },
+      };
+      if (id === 'react-native-paper') return paper;
+      if (id in overrides) return overrides[id];
+      if (stub(id)) return stubModule();
+      if (id.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find(candidate => existsSync(candidate) && statSync(candidate).isFile());
+        return load(hit || `${resolved}.ts`);
+      }
+      return require(id);
+    }, module, module.exports);
+    cache.set(filename, module.exports);
+    return module.exports;
+  }
+  const themeModule = load(path.join(__dirname, '..', 'theme.ts'));
+  const theme = dark ? themeModule.darkTheme : themeModule.lightTheme;
+  paper.useTheme = () => theme;
+
+  // Calls function components (our own sub-components) so their output is inspectable.
+  function expand(element) {
+    if (Array.isArray(element)) return element.map(expand);
+    if (!element || typeof element !== 'object' || !element.props) return element;
+    if (typeof element.type === 'function') return expand(element.type(element.props));
+    const children = element.props.children;
+    if (children === undefined) return element;
+    const next = Array.isArray(children) ? children.map(expand) : expand(children);
+    return { ...element, props: { ...element.props, children: next } };
+  }
+  return {
+    theme,
+    themeModule,
+    load: file => load(path.join(__dirname, '..', file)),
+    render(file, name, props = {}) {
+      stateIndex = 0;
+      return expand(React.createElement(load(path.join(__dirname, '..', file))[name], props));
+    },
+  };
+}
+
+function person(key, name, currencies, groups = [{ groupId: `g-${key}`, groupName: `${name}'s flat` }]) {
+  return {
+    key,
+    displayName: name,
+    email: null,
+    avatarUrl: null,
+    userId: null,
+    currencies: currencies.map(([currency, amount]) => ({
+      currency,
+      amount,
+      direction: amount > 0.005 ? 'receive' : amount < -0.005 ? 'pay' : 'settled',
+    })),
+    groups: groups.map(group => ({ ...group, kind: 'standard', currencies: [], lines: [] })),
+  };
+}
+
+const PEOPLE = [
+  person('user:priya', 'Priya Sharma', [['INR', -1050]]),
+  person('user:arjun', 'Arjun', [['INR', 150000], ['USD', 40]], [
+    { groupId: 'goa', groupName: 'Goa trip' },
+    { groupId: 'nyc', groupName: 'NYC weekend' },
+  ]),
+  person('user:meera', 'Meera', [['INR', 431.2]]),
+];
+
+function viewProps(overrides = {}) {
+  const calls = [];
+  const record = name => (...args) => calls.push([name, ...args]);
+  return {
+    calls,
+    props: {
+      people: PEOPLE,
+      preferredCurrency: 'INR',
+      loading: false,
+      refreshFailed: false,
+      hasActiveGroups: true,
+      onRetry: record('retry'),
+      onSettleUp: record('settle'),
+      onSplitPress: record('split'),
+      onCreateGroup: record('create'),
+      onOpenGroup: record('open'),
+      ...overrides,
+    },
+  };
+}
+
+// --- Floating nav ---------------------------------------------------------
+
+test('floating nav routes each tab and Split, with roles, names and selection', () => {
+  const app = harness();
+  const pressed = [];
+  let split = 0;
+  const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'groups', onTabPress: tab => pressed.push(tab), onSplitPress: () => { split += 1; },
+  });
+  for (const [key, label] of [['people', 'People'], ['groups', 'Groups'], ['activity', 'Activity']]) {
+    const tab = byTestId(tree, `nav-tab-${key}`);
+    assert.ok(tab, key);
+    assert.equal(tab.props.accessibilityRole, 'tab');
+    assert.equal(tab.props.accessibilityLabel, label);
+    assert.equal(tab.props.accessibilityState.selected, key === 'groups');
+    assert.ok(flatten(tab.props.style).minHeight >= 48, 'tab is a 48dp touch target');
+    tab.props.onPress();
+  }
+  assert.deepEqual(pressed, ['people', 'groups', 'activity']);
+  const splitButton = byTestId(tree, 'nav-split');
+  assert.equal(splitButton.props.accessibilityRole, 'button');
+  assert.equal(splitButton.props.accessibilityLabel, 'Split a bill');
+  splitButton.props.onPress();
+  assert.equal(split, 1);
+  assert.equal(nodes(tree).filter(n => n.props?.accessibilityRole === 'tablist').length, 1);
+});
+
+test('floating nav sits in the layout by default and floats only when asked (tab screens)', () => {
+  const app = harness();
+  const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+  });
+  for (const node of nodes(tree)) {
+    assert.notEqual(flatten(node.props?.style).position, 'absolute', `${node.props?.testID ?? node.type} must not overlay content`);
+  }
+  const heights = [];
+  const floating = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, overlay: true, onHeightChange: h => heights.push(h),
+  });
+  const bar = byTestId(floating, 'floating-nav');
+  assert.equal(flatten(bar.props.style).position, 'absolute');
+  assert.equal(flatten(bar.props.style).bottom, 0);
+  assert.equal(flatten(bar.props.style).backgroundColor, 'transparent');
+  assert.equal(bar.props.pointerEvents, 'box-none', 'rows beside the pill and Split stay tappable');
+  bar.props.onLayout({ nativeEvent: { layout: { height: 132 } } });
+  assert.deepEqual(heights, [132], 'a taller bar at large text reports its height');
+  assert.equal(byTestId(app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {},
+  }), 'nav-split'), undefined, 'no Split without a handler');
+});
+
+test('floating nav at 320 px and at 200% text keeps every label and an icon-only Split with its name', () => {
+  for (const options of [{ width: 320 }, { fontScale: 2 }]) {
+    const app = harness(options);
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+    });
+    const split = byTestId(tree, 'nav-split');
+    assert.equal(text(split), '', 'compact Split drops the visible word');
+    assert.equal(split.props.accessibilityLabel, 'Split a bill');
+    assert.ok(flatten(split.props.style).width >= 48);
+    for (const label of nodes(tree).filter(n => n.type === 'Text')) {
+      assert.equal(label.props.numberOfLines, undefined, 'labels wrap instead of clipping');
+      assert.notEqual(label.props.allowFontScaling, false);
+      assert.equal(flatten(label.props.style).height, undefined);
+    }
+    assert.deepEqual(nodes(tree).filter(n => n.type === 'Text').map(text), ['People', 'Groups', 'Activity']);
+  }
+  const wide = harness({ width: 393 }).render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+  });
+  assert.equal(text(byTestId(wide, 'nav-split')), 'Split');
+});
+
+test('floating nav uses theme tokens in dark mode with readable active and Split ink', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+    });
+    assert.equal(flatten(byTestId(tree, 'floating-nav').props.style).backgroundColor, colors.background);
+    assert.equal(flatten(byTestId(tree, 'nav-tab-people').props.style).backgroundColor, colors.primaryContainer);
+    assert.equal(flatten(byTestId(tree, 'nav-split').props.style).backgroundColor, colors.primary);
+    assert.ok(contrastRatio(colors.onPrimaryContainer, colors.primaryContainer) >= 4.5);
+    assert.ok(contrastRatio(colors.onPrimary, colors.primary) >= 4.5);
+    const pill = nodes(tree).find(n => n.type === 'Surface');
+    assert.equal(flatten(pill.props.style).backgroundColor, dark ? colors.elevation.level2 : colors.surface);
+  }
+});
+
+// --- People home ----------------------------------------------------------
+
+test('People home shows one row per person with each currency on its own line', () => {
+  const app = harness();
+  const { props } = viewProps();
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+  const rows = nodes(tree).filter(n => String(n.props?.testID).startsWith('person-row-'));
+  assert.deepEqual(rows.map(r => r.props.testID), ['person-row-user:priya', 'person-row-user:arjun', 'person-row-user:meera']);
+  const arjun = byTestId(tree, 'person-amounts-user:arjun');
+  assert.equal(text(byTestId(arjun, 'person-amount-user:arjun-INR')), '₹1,50,000');
+  assert.equal(text(byTestId(arjun, 'person-amount-user:arjun-USD')), '$40', 'existing app symbol for USD');
+  assert.doesNotMatch(text(tree), /1,50,040|150040/, 'currencies are never added together');
+  assert.equal(text(byTestId(tree, 'person-amount-user:meera-INR')), '₹431.20', 'paise kept');
+  assert.match(text(byTestId(tree, 'people-section-needs-you')), /Needs you · 1/);
+  assert.match(text(byTestId(tree, 'people-section-needs-you')), /Priya Sharma/);
+  assert.match(text(byTestId(tree, 'people-section-everyone-else')), /Everyone else/);
+  assert.match(byTestId(tree, 'person-row-user:arjun').props.accessibilityLabel, /Arjun, Name only, Goa trip, NYC weekend, owes you ₹1,50,000, owes you \$40/);
+});
+
+test('balance card totals one currency only and keeps other currencies separate', () => {
+  const app = harness();
+  const { props, calls } = viewProps();
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+  const card = byTestId(tree, 'people-balance-card');
+  assert.equal(text(byTestId(card, 'people-balance-net')), '₹1,49,381.20');
+  assert.match(text(card), /Overall, you're owed/);
+  assert.match(text(card), /Owed to you₹1,50,431.20/);
+  assert.match(text(card), /You owe₹1,050/);
+  assert.match(text(byTestId(card, 'people-kept-separate')), /Kept separate\$40 owed/);
+  const settle = byTestId(card, 'people-settle-up');
+  assert.equal(settle.props.accessibilityLabel, 'Settle up');
+  settle.props.onPress();
+  assert.deepEqual(calls, [['settle']]);
+});
+
+test('tapping a person opens their only group, or asks which group when there are several', () => {
+  const app = harness();
+  const { props, calls } = viewProps();
+  let tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+  byTestId(tree, 'person-row-user:priya').props.onPress();
+  assert.deepEqual(calls.pop(), ['open', 'g-user:priya']);
+  byTestId(tree, 'person-row-user:arjun').props.onPress();
+  tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+  const chooser = nodes(tree).find(n => n.type === 'Dialog');
+  assert.equal(chooser.props.visible, true);
+  const nyc = byTestId(tree, 'person-group-nyc');
+  assert.equal(nyc.props.accessibilityLabel, 'Open NYC weekend');
+  nyc.props.onPress();
+  assert.deepEqual(calls.pop(), ['open', 'nyc']);
+});
+
+test('People empty state follows 02-people-empty and its buttons reach the existing flows', () => {
+  const app = harness();
+  const { props, calls } = viewProps({ people: [], hasActiveGroups: false });
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+  const empty = byTestId(tree, 'people-empty-state');
+  assert.ok(empty);
+  assert.match(text(empty), /Who do you split with\?/);
+  assert.match(text(empty), /They don't need the app\./);
+  assert.match(text(empty), /1 · Who was there.*2 · The amount.*3 · Send links/);
+  assert.equal(byTestId(tree, 'people-balance-card'), undefined);
+  byTestId(empty, 'people-empty-split').props.onPress();
+  byTestId(empty, 'people-empty-new-group').props.onPress();
+  assert.deepEqual(calls, [['split'], ['create']]);
+  assert.equal(byTestId(empty, 'people-empty-new-group').props.accessibilityLabel, 'Start a group for a trip or flat');
+
+  const even = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [], hasActiveGroups: true }).props);
+  assert.ok(byTestId(even, 'people-all-even'));
+  assert.equal(byTestId(even, 'people-empty-state'), undefined);
+});
+
+test('People home shows a retry line when balances fail to load', () => {
+  const app = harness();
+  const { props, calls } = viewProps({ refreshFailed: true });
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+  assert.match(text(byTestId(tree, 'people-refresh-error')), /Showing the last balances/);
+  byTestId(tree, 'people-refresh-retry').props.onPress();
+  assert.deepEqual(calls, [['retry']]);
+  assert.ok(byTestId(tree, 'person-row-user:priya'), 'saved rows stay on screen');
+});
+
+test('People home at large text stacks rows and never clamps names or amounts', () => {
+  const app = harness({ fontScale: 2, width: 320 });
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+  // Status chips are the one exception: one line by design (Design r2 #3).
+  const isChipLabel = n => /^person-status-.*-label$/.test(String(n.props?.testID));
+  // One-word names with no . _ @ are one line with "…" (Design r2 #6), full name spoken.
+  const isOneWordName = n => /^person-name-/.test(String(n.props?.testID)) && !/[\s._@]/.test(n.props.accessibilityLabel);
+  for (const name of nodes(tree).filter(n => n.type === 'Text' && isOneWordName(n))) {
+    assert.equal(name.props.numberOfLines, 1);
+    assert.equal(name.props.ellipsizeMode, 'tail');
+    assert.equal(text(name), name.props.accessibilityLabel);
+  }
+  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n))) {
+    assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
+    assert.notEqual(label.props.allowFontScaling, false);
+    assert.equal(flatten(label.props.style).height, undefined);
+  }
+  const row = byTestId(tree, 'person-row-user:arjun');
+  const body = nodes(row).find(n => n.type === 'View' && flatten(n.props.style).flexDirection === 'column');
+  assert.ok(body, 'name and amounts stack at large text');
+  const columns = nodes(byTestId(tree, 'people-balance-card')).filter(n => flatten(n.props?.style).flexWrap === 'wrap');
+  assert.ok(columns.length >= 2, 'card header and columns wrap on narrow screens');
+  const settle = byTestId(tree, 'people-settle-up');
+  assert.ok(flatten(settle.props.contentStyle).minHeight >= 48);
+});
+
+test('People home in dark mode keeps card and row ink readable', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const { BALANCE_CARD_COLORS } = app.load('screens/PeopleHomeScreen.tsx');
+    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+    const card = byTestId(tree, 'people-balance-card');
+    const background = flatten(card.props.style).backgroundColor;
+    assert.equal(background, dark ? app.theme.colors.elevation.level3 : app.theme.colors.onSurface);
+    for (const ink of [BALANCE_CARD_COLORS.number, BALANCE_CARD_COLORS.owed, BALANCE_CARD_COLORS.owe, BALANCE_CARD_COLORS.label]) {
+      assert.ok(contrastRatio(ink, background) >= 4.5, `${ink} on ${background}`);
+    }
+    assert.ok(contrastRatio(BALANCE_CARD_COLORS.settleInk, BALANCE_CARD_COLORS.settleBackground) >= 4.5);
+    const screenBg = flatten(byTestId(tree, 'people-home').props.style).backgroundColor;
+    assert.equal(screenBg, app.theme.colors.background);
+    const priya = byTestId(tree, 'person-amount-user:priya-INR');
+    const owe = flatten(priya.props.style).color;
+    assert.equal(owe, dark ? app.theme.colors.secondary : app.theme.colors.onSecondaryContainer);
+    assert.ok(contrastRatio(owe, app.theme.colors.surface) >= 4.5);
+    const arjun = flatten(byTestId(tree, 'person-amount-user:arjun-INR').props.style).color;
+    assert.equal(arjun, app.theme.colors.tertiary);
+  }
+});
+
+test('Activity tab is a placeholder that points to Groups and notifications', () => {
+  const app = harness();
+  const calls = [];
+  const tree = app.render('screens/PeopleActivityScreen.tsx', 'PeopleActivityScreen', {
+    onOpenGroups: () => calls.push('groups'),
+    onOpenNotifications: () => calls.push('notifications'),
+  });
+  assert.equal((text(tree).match(/coming soon/gi) || []).length, 1, 'says "coming soon" once');
+  assert.match(text(tree), /Activity is coming soon/);
+  assert.match(text(tree), /For now, open a group to see what changed\./);
+  assert.equal(flatten(nodes(tree).find(n => n.type === 'ScrollView').props.contentContainerStyle).paddingBottom, 100);
+  byTestId(tree, 'activity-open-groups').props.onPress();
+  byTestId(tree, 'activity-open-notifications').props.onPress();
+  assert.deepEqual(calls, ['groups', 'notifications']);
+  const noInbox = app.render('screens/PeopleActivityScreen.tsx', 'PeopleActivityScreen', { onOpenGroups: () => {} });
+  assert.equal(byTestId(noInbox, 'activity-open-notifications'), undefined);
+});
+
+// --- Design round 1 -------------------------------------------------------
+
+test('People tab carries the old Settle badge: count, 9+ cap and a spoken count', () => {
+  const app = harness();
+  const render = badges => app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'groups', onTabPress: () => {}, onSplitPress: () => {}, badges,
+  });
+  let tree = render({ people: 7 });
+  assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '7');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 need you');
+  assert.equal(byTestId(tree, 'nav-tab-groups-badge'), undefined);
+  tree = render({ people: 12 });
+  assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '9+');
+  tree = render({ people: 1 });
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 needs you');
+  tree = render(undefined);
+  assert.equal(byTestId(tree, 'nav-tab-people-badge'), undefined);
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People');
+});
+
+test('App feeds the People badge from the People rows (Needs you) on every shell nav; the old bar is untouched', () => {
+  const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
+  const helper = source.slice(source.indexOf('const renderPeopleShellNav = ('), source.indexOf('const peopleShellExpenseForm'));
+  assert.ok(helper.length > 0);
+  assert.match(source, /const peopleTabBadge = useMemo\(\s*\(\) => \(peopleHome\s*\? peopleTabBadgeCount\(peopleBalancesByCurrency\(peopleSettlements\.people, \{ groups: homeGroups \}\)\)\s*: 0\)/,
+    'memoised, and computed only with the flag on');
+  assert.ok(source.indexOf('const peopleTabBadge = useMemo(') < source.indexOf('const renderPeopleShellNav = ('), 'hook sits before any early return');
+  assert.match(helper, /const peopleBadge = peopleTabBadge;/);
+  assert.match(helper, /badges=\{peopleBadge > 0 \? \{ people: peopleBadge \} : undefined\}/);
+  assert.match(source, /settlementsCount=\{peopleSettlements\.summary\.personCount\}/);
+});
+
+test('People badge equals the Needs you count on People home, and is hidden at 0', () => {
+  const app = harness();
+  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
+  const { peopleTabBadgeCount } = app.load('utils/peopleHome.ts');
+  const groups = ['goa', 'flat', 'trip'].map(id => ({ id, user_status: 'active' }));
+  const settlements = [
+    { lines: [settlementLine('goa', 'Goa trip', { id: 'asha', name: 'Asha' }, 'INR', 1200)] },
+    { lines: [settlementLine('flat', 'Flat 4B', { id: 'rohan', name: 'Rohan' }, 'INR', -1050)] },
+    { lines: [settlementLine('trip', 'Trip', { id: 'meera', name: 'Meera' }, 'USD', -40)] },
+    { lines: [settlementLine('trip', 'Trip', { id: 'bob', name: 'Bob' }, 'USD', 15)] },
+    { lines: [settlementLine('flat', 'Flat 4B', { id: 'kiran', name: 'Kiran' }, 'INR', 300)] },
+  ];
+  const renderNav = count => app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+    badges: count > 0 ? { people: count } : undefined,
+  });
+
+  const people = peopleBalancesByCurrency(settlements, { groups });
+  const home = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people }).props);
+  const header = text(byTestId(home, 'people-section-needs-you')).match(/Needs you · (\d+)/);
+  assert.ok(header, 'Needs you header shown');
+  const count = peopleTabBadgeCount(people);
+  assert.equal(count, Number(header[1]));
+  assert.equal(count, 2);
+  assert.equal(text(byTestId(renderNav(count), 'nav-tab-people-badge')), header[1], 'badge text matches the header');
+
+  // Only people who owe you: open rows, but nobody Needs you, so no badge.
+  const owedOnly = peopleBalancesByCurrency([settlements[0], settlements[3], settlements[4]], { groups });
+  const calm = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: owedOnly }).props);
+  assert.equal(byTestId(calm, 'people-section-needs-you'), undefined, 'no Needs you section');
+  assert.equal(peopleTabBadgeCount(owedOnly), 0);
+  const nav = renderNav(peopleTabBadgeCount(owedOnly));
+  assert.equal(byTestId(nav, 'nav-tab-people-badge'), undefined, 'no badge at 0');
+  assert.equal(byTestId(nav, 'nav-tab-people').props.accessibilityLabel, 'People');
+});
+
+test('person rows share one card per section with dividers between them', () => {
+  const app = harness();
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+  const card = byTestId(tree, 'people-section-everyone-else-card');
+  assert.equal(card.type, 'Surface');
+  const rows = nodes(card).filter(n => String(n.props?.testID).startsWith('person-row-'));
+  assert.deepEqual(rows.map(r => r.props.testID), ['person-row-user:arjun', 'person-row-user:meera']);
+  assert.equal(byTestId(card, 'person-divider-user:arjun'), undefined, 'no divider above the first row');
+  const divider = byTestId(card, 'person-divider-user:meera');
+  assert.ok(divider, 'divider between rows');
+  assert.ok(flatten(divider.props.style).height <= 1);
+  assert.ok(byTestId(tree, 'people-section-needs-you-card'));
+  assert.equal(nodes(tree).filter(n => n.type === 'DenseListCard').length, 0, 'no card per person');
+  assert.equal(rows[0].props.accessibilityRole, 'button');
+});
+
+test('names wrap to two lines; the group line is "first group +N" on one line', () => {
+  const app = harness({ width: 320 });
+  const long = person('user:long', 'Christopher Fernandes-Venkataraman', [['INR', 3000]], [
+    { groupId: 'mr', groupName: 'Mixed Roomies' },
+    { groupId: 'me', groupName: 'Multi Empty Audit' },
+    { groupId: 'wd', groupName: 'Weekly Dinner Club' },
+  ]);
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long, ...PEOPLE] }).props);
+  const name = byTestId(tree, 'person-name-user:long');
+  assert.equal(text(name), 'Christopher Fernandes-Venkataraman');
+  assert.equal(name.props.numberOfLines, 2);
+  const groups = byTestId(tree, 'person-groups-user:long');
+  assert.equal(text(groups), 'Mixed Roomies\u00A0+2');
+  assert.equal(byTestId(groups, 'person-group-name-user:long').props.numberOfLines, 1);
+  assert.equal(text(byTestId(tree, 'person-groups-user:arjun')), 'Goa trip\u00A0+1');
+  assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
+  assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Mixed Roomies, Multi Empty Audit, Weekly Dinner Club/, 'screen readers still hear every group');
+});
+
+// --- Status chips (slice 5): Joined / Invited / Name only -------------------
+// Balances response shape: a person with no account has user_id equal to their
+// participant_id and no profile, so userId alone must not read as Joined.
+
+const RAVI_PID = 'e2222222-2222-2222-2222-222222222222';
+function withLine(base, other) {
+  return {
+    ...base,
+    groups: base.groups.map(group => ({
+      ...group,
+      lines: [{ groupId: group.groupId, other: { full_name: base.displayName, amount: 0, currency: 'INR', ...other } }],
+    })),
+  };
+}
+const STATUS_PEOPLE = [
+  withLine(
+    { ...person('user:asha', 'Asha Rao', [['INR', 1200]]), userId: 'u-asha' },
+    { user_id: 'u-asha', participant_id: 'p-asha' },
+  ),
+  withLine(
+    { ...person(`participant:demo:${RAVI_PID}`, 'Ravi', [['INR', -500]], [{ groupId: 'demo', groupName: 'You Owe Demo' }]), userId: RAVI_PID },
+    { user_id: RAVI_PID, participant_id: RAVI_PID },
+  ),
+  withLine(
+    { ...person('email:neha@example.test', 'Neha', [['INR', 300]]), email: 'neha@example.test', userId: 'p-neha' },
+    { user_id: 'p-neha', participant_id: 'p-neha' },
+  ),
+];
+
+test('each People row shows its status chip with an icon and text, read with the row', () => {
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const { contrastRatio } = app.load('utils/colorContrast.ts');
+    const rowSurface = dark ? colors.elevation.level2 : colors.surface;
+    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: STATUS_PEOPLE }).props);
+    const expected = [
+      ['user:asha', 'Joined', 'account-check-outline', 'Asha Rao, Joined, '],
+      [`participant:demo:${RAVI_PID}`, 'Name only', 'account-outline', 'Ravi, Name only, You Owe Demo, '],
+      ['email:neha@example.test', 'Invited', 'email-outline', 'Neha, Invited, '],
+    ];
+    for (const [key, label, icon, spoken] of expected) {
+      const chip = byTestId(tree, `person-status-${key}`);
+      assert.ok(chip, `${label} chip on the row`);
+      assert.equal(text(chip), label);
+      assert.equal(nodes(chip).find(n => n.type === 'Icon').props.source, icon, `${label} has an icon, not colour alone`);
+      assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, 1, 'one line, never wraps');
+      const ink = nodes(chip).find(n => n.type === 'Icon').props.color;
+      const style = flatten(chip.props.style);
+      const behind = style.backgroundColor === 'transparent' ? rowSurface : style.backgroundColor;
+      assert.ok(contrastRatio(ink, behind) >= 4.5, `${label} ink in ${dark ? 'dark' : 'light'}`);
+      assert.ok(byTestId(tree, `person-row-${key}`).props.accessibilityLabel.startsWith(spoken), `${label} is read with the row`);
+    }
+    // Joined: ~20% primary over the card, no visible border.
+    const { compositeHex } = app.load('utils/colorContrast.ts');
+    const joined = flatten(byTestId(tree, 'person-status-user:asha').props.style);
+    assert.equal(joined.backgroundColor, compositeHex(colors.primary, 0.2, rowSurface));
+    assert.equal(joined.borderColor, joined.backgroundColor, 'no border on Joined');
+    assert.ok(contrastRatio(joined.backgroundColor, rowSurface) > 1.2, `Joined fill visible on the ${dark ? 'dark' : 'light'} card`);
+    // Name only / Invited: outlined, border at least 3:1 against the card.
+    for (const key of [`participant:demo:${RAVI_PID}`, 'email:neha@example.test']) {
+      const outlined = flatten(byTestId(tree, `person-status-${key}`).props.style);
+      assert.equal(outlined.backgroundColor, 'transparent');
+      assert.ok(contrastRatio(outlined.borderColor, rowSurface) >= 3, `${key} border 3:1 in ${dark ? 'dark' : 'light'}`);
+    }
+  }
+});
+
+test('at 305 and 320 px the chip sits on its own line and never shortens the name or amount', () => {
+  for (const width of [305, 320]) {
+    const app = harness({ width });
+    const long = withLine(
+      { ...person(`participant:demo:${RAVI_PID}`, 'Ravindranath Subramaniam-Iyer', [['INR', -150000.5]], [{ groupId: 'demo', groupName: 'You Owe Demo' }]), userId: RAVI_PID },
+      { user_id: RAVI_PID, participant_id: RAVI_PID },
+    );
+    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
+    const key = `participant:demo:${RAVI_PID}`;
+    assert.equal(text(byTestId(tree, `person-name-${key}`)), 'Ravindranath Subramaniam-Iyer');
+    assert.equal(text(byTestId(tree, `person-amount-${key}-INR`)), '₹1,50,000.50');
+    const chip = byTestId(tree, `person-status-${key}`);
+    assert.equal(text(chip), 'Name only');
+    assert.equal(flatten(chip.props.style).height, undefined, 'grows with text instead of clipping');
+    assert.equal(flatten(chip.props.style).maxWidth, '100%');
+    assert.equal(flatten(chip.props.style).flexShrink, 0, 'the chip hugs its label');
+    assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, 1, `${width}px: "Name only" on one line`);
+    // The chip line is a sibling of name + amounts, so it spans the full text column (under the amount too).
+    const line = byTestId(tree, `person-status-line-${key}`);
+    assert.ok(byTestId(line, `person-status-${key}`));
+    const main = nodes(byTestId(tree, `person-row-${key}`)).find(n => n.type === 'View'
+      && React.Children.toArray(n.props.children).some(c => c.props?.testID === `person-status-line-${key}`));
+    assert.ok(main, 'chip line sits under the name/amount row');
+    assert.ok(byTestId(main, `person-amounts-${key}`), 'same parent as the amount column');
+    assert.equal(byTestId(byTestId(main, `person-amounts-${key}`), `person-status-${key}`), undefined);
+  }
+});
+
+test('the last row clears the floating nav: list padding is nav height + 16', () => {
+  const app = harness();
+  const { floatingNavListClearance, FLOATING_NAV_HEIGHT } = app.load('components/FloatingNavBar.tsx');
+  assert.equal(FLOATING_NAV_HEIGHT, 84);
+  assert.equal(floatingNavListClearance(), 100);
+  assert.equal(floatingNavListClearance(132), 148, 'a taller bar at large text pads more');
+  assert.equal(floatingNavListClearance(0), 100, 'never less than the default bar');
+  let tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+  assert.equal(flatten(byTestId(tree, 'people-list-clearance').props.style).height, 100);
+  tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ listBottomPadding: 148 }).props);
+  assert.equal(flatten(byTestId(tree, 'people-list-clearance').props.style).height, 148);
+  const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
+  const start = source.indexOf('const shellListPadding = floatingNavListClearance(peopleNavHeight);');
+  assert.ok(start > 0);
+  const shell = source.slice(start, source.indexOf('// Show groups list (with bottom nav)'));
+  assert.equal((shell.match(/listBottomPadding=\{shellListPadding\}/g) || []).length, 3, 'People, Activity and Groups all pad');
+  assert.match(shell, /overlay: true/);
+});
+
+function settlementLine(groupId, groupName, other, currency, signedAmount) {
+  return {
+    groupId, groupName, kind: 'standard', currency, signedAmount,
+    amount: Math.abs(signedAmount), direction: signedAmount > 0 ? 'receive' : 'pay',
+    other: { user_id: other.id, full_name: other.name, email: null, avatar_url: null, participant_id: `p-${other.id}` },
+  };
+}
+
+test('multi-currency balances show a Kept separate column and never add currencies', () => {
+  const app = harness();
+  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
+  const { peopleTabBadgeCount } = app.load('utils/peopleHome.ts');
+  const asha = { id: 'asha', name: 'Asha Fernandes' };
+  const rohan = { id: 'rohan', name: 'Rohan' };
+  const settlements = [
+    { lines: [settlementLine('goa', 'Goa trip', asha, 'INR', 1200), settlementLine('nyc', 'NYC weekend', asha, 'USD', 40)] },
+    { lines: [settlementLine('flat', 'Flat 4B', rohan, 'INR', -1050)] },
+  ];
+  const groups = ['goa', 'nyc', 'flat'].map(id => ({ id, user_status: 'active' }));
+  const people = peopleBalancesByCurrency(settlements, { groups });
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people }).props);
+  const card = byTestId(tree, 'people-balance-card');
+  assert.equal(text(byTestId(card, 'people-balance-net')), '₹150');
+  assert.match(text(card), /Owed to you₹1,200/);
+  assert.match(text(card), /You owe₹1,050/);
+  assert.equal(text(byTestId(card, 'people-kept-separate')), 'Kept separate$40 owed');
+  assert.doesNotMatch(text(card), /1,240|1,160|₹190|₹110/, 'no INR + USD sum on the card');
+  assert.equal(text(byTestId(tree, 'person-amount-user:asha-INR')), '₹1,200');
+  assert.equal(text(byTestId(tree, 'person-amount-user:asha-USD')), '$40');
+  assert.equal(text(byTestId(tree, 'person-groups-user:asha')), 'Goa trip\u00A0+1');
+  assert.equal(peopleTabBadgeCount(people), 1, 'badge counts Needs you (Rohan), not every row');
+
+  const inrOnly = peopleBalancesByCurrency([settlements[1]], { groups });
+  const single = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: inrOnly }).props);
+  assert.equal(byTestId(single, 'people-kept-separate'), undefined, 'one currency: no Kept separate column');
+
+  // A left group's US$ balance never reaches the card.
+  const afterLeaving = peopleBalancesByCurrency(settlements, { groups: groups.map(g => (g.id === 'nyc' ? { ...g, user_status: 'left' } : g)) });
+  const leftTree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: afterLeaving }).props);
+  assert.equal(byTestId(leftTree, 'people-kept-separate'), undefined);
+  assert.equal(text(byTestId(leftTree, 'person-groups-user:asha')), 'Goa trip');
+});
+
+// Groups tab (13-groups). GroupsListScreen runs for real; its data hooks and
+// heavy children are stubbed.
+const SHELL_GROUPS = [
+  { id: 'goa', name: 'Goa trip', user_status: 'active', archived_at: null, members: [] },
+  { id: 'flat', name: 'Flat 4B', user_status: 'active', archived_at: null, members: [] },
+  { id: 'reunion', name: 'College reunion', user_status: 'left', archived_at: null, members: [] },
+  { id: 'diwali', name: 'Diwali party', user_status: 'left', archived_at: null, members: [] },
+];
+
+const realFloatingNav = harness().load('components/FloatingNavBar.tsx');
+
+function groupsHarness({ user = { id: 'me', email: 'me@example.com' }, groups = SHELL_GROUPS, overrides = {}, balanceRows = {}, balancesReady, ...options } = {}) {
+  const balances = {
+    group_balances: groups.map(g => ({ group_id: g.id, group_name: g.name, balances: balanceRows[g.id] ?? [] })),
+    overall_balances: [],
+  };
+  return harness({
+    ...options,
+    stub: id => /^(@tanstack\/|@react-native-async-storage\/|\.\.\/(components|contexts|services|hooks)\/|\.\.\/supabase$|\.\/(SettlementFormScreen|SplitBillScreen)$|\.\.\/utils\/(posthogAnalytics|sentryTelemetry|logger|notificationPermission|recentBillSplits|seenGroups|groupOpenCache|errorHandling|guestGate)$)/.test(id),
+    extraOverrides: {
+      '../hooks/useGroups': { useGroups: () => ({ data: groups, isLoading: false, error: null, refetch: async () => {} }) },
+      '../hooks/useBalances': { useBalances: () => ({ data: balances, hasData: balancesReady, isLoading: false, refetch: async () => {} }) },
+      '../hooks/useSettlements': { useBlockedSettlementGroups: () => [], useCreateSettlement: () => ({ mutateAsync: async () => {} }) },
+      '../contexts/AuthContext': { useAuth: () => ({ user }) },
+      '../components/FloatingNavBar': realFloatingNav,
+      '../components/DenseListCard': { DenseListCard: 'DenseListCard' },
+      '../components/guest/GuestChrome': new Proxy({}, {
+        get: (_, key) => (key === 'useGuestCleanupBannerDismiss' ? () => [true, () => {}] : typeof key === 'string' && /^[A-Z]/.test(key) ? key : undefined),
+      }),
+      ...overrides,
+    },
+  });
+}
+
+function groupsProps(extra = {}) {
+  return { onGroupPress: () => {}, onCreateGroup: async () => {}, ...extra };
+}
+
+test('Groups tab with the flag on: subtitle and the list, no balance header or Settle up', () => {
+  const app = groupsHarness();
+  const tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true, listBottomPadding: 100 }));
+  assert.equal(text(byTestId(tree, 'groups-shell-subtitle')), 'Trips, flats and teams. Each group keeps its own balances and currency.');
+  assert.equal(byTestId(tree, 'home-settle-pill'), undefined, 'Settle up lives on the People card');
+  assert.equal(nodes(tree).filter(n => n.type === 'HomePositionView' || n.props?.position).length, 0, 'no overall balance header');
+  assert.equal(nodes(tree).filter(n => n.type === 'Button' && /Settle up/.test(text(n))).length, 0, 'no Settle up button');
+  const listed = nodes(tree).filter(n => n.type === 'GroupDenseCard').map(n => n.props.group.id);
+  const fold = nodes(tree).find(n => n.type === 'SettledFoldRow');
+  assert.equal(listed.length + (fold?.props.count ?? 0), 2, 'both active groups are in the list');
+  assert.ok(!listed.includes('reunion') && !listed.includes('diwali'), 'former groups are not active rows');
+  assert.equal(flatten(byTestId(tree, 'home-list-clearance').props.style).height, 100);
+});
+
+test('Groups tab with the flag on keeps New group and a Former groups section outside Settle up', () => {
+  const app = groupsHarness({ width: 320 });
+  const props = groupsProps({ peopleShell: true });
+  let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  const newGroup = byTestId(tree, 'groups-new-group-card');
+  assert.match(text(newGroup), /New group/);
+  assert.match(text(newGroup), /Add people first, then bills/);
+  assert.equal(newGroup.props.accessibilityLabel, 'New group. Add people first, then bills');
+
+  const former = byTestId(tree, 'former-groups-section');
+  assert.match(text(former), /Former groups · 2/);
+  assert.match(text(former), /College reunion, Diwali party/);
+  assert.match(text(former), /You left these groups\. Not in Settle up\./);
+  assert.equal(byTestId(tree, 'group-card-reunion'), undefined, 'former groups stay out of the main list until opened');
+  assert.deepEqual(byTestId(tree, 'former-groups-row').props.accessibilityState, { expanded: false });
+  assert.equal(byTestId(tree, 'new-group-action'), undefined, 'the footer link is replaced by the card');
+  assert.equal(byTestId(tree, 'former-groups-accordion'), undefined);
+
+  byTestId(tree, 'former-groups-row').props.onPress();
+  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  assert.ok(byTestId(tree, 'group-card-reunion'));
+  assert.ok(byTestId(tree, 'group-card-diwali'));
+  assert.deepEqual(byTestId(tree, 'former-groups-row').props.accessibilityState, { expanded: true });
+
+  byTestId(tree, 'groups-new-group-card').props.onPress();
+  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  assert.equal(nodes(tree).find(n => n.type === 'CreateGroupScreen').props.visible, true, 'opens the existing create form');
+
+  const { formerGroupsSubline } = app.load('screens/GroupsListScreen.tsx');
+  assert.equal(formerGroupsSubline(1), 'You left this group. Not in Settle up.');
+});
+
+test('Groups tab with the flag off is unchanged: Settle up, footer links and 32 px clearance', () => {
+  const app = groupsHarness();
+  const tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  assert.ok(byTestId(tree, 'home-settle-pill'));
+  assert.equal(byTestId(tree, 'groups-shell-subtitle'), undefined);
+  assert.equal(byTestId(tree, 'groups-new-group-card'), undefined);
+  assert.equal(byTestId(tree, 'former-groups-section'), undefined);
+  assert.match(text(byTestId(tree, 'former-groups-accordion')), /Former 2/);
+  assert.ok(byTestId(tree, 'new-group-action'));
+  assert.equal(flatten(byTestId(tree, 'home-list-clearance').props.style).height, 32);
+});
+
+// Fix round 2: the guest warning, the direct row and the Archived link in the shell.
+
+async function guestGroupsTree(props) {
+  const stored = new Map();
+  const app = groupsHarness({
+    effects: true,
+    user: { id: 'guest-1', is_anonymous: true },
+    overrides: {
+      '@react-native-async-storage/async-storage': {
+        __esModule: true,
+        default: { getItem: async key => stored.get(key) ?? null, setItem: async (key, value) => { stored.set(key, value); } },
+      },
+    },
+  });
+  app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  await new Promise(resolve => setImmediate(resolve));
+  return { tree: app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props), stored };
+}
+
+test('guest "Saved on this phone only" warning sits fully above the floating nav, with Sign in tappable', async () => {
+  const { FLOATING_NAV_HEIGHT, floatingNavListClearance } = realFloatingNav;
+  for (const navHeight of [FLOATING_NAV_HEIGHT, 132]) {
+    const { tree, stored } = await guestGroupsTree(groupsProps({ peopleShell: true, listBottomPadding: floatingNavListClearance(navHeight) }));
+    assert.equal(stored.get('guest-device-warning-shown:guest-1'), '1', 'the one-time warning was shown');
+    const slot = byTestId(tree, 'guest-snackbar-shell-slot');
+    assert.ok(slot, 'the shell lifts the snackbar');
+    const snack = slot.props.children;
+    assert.equal(snack.type, 'GuestSnackbar');
+    assert.equal(snack.props.actionLabel, 'Sign in');
+    assert.equal(typeof snack.props.onAction, 'function');
+    // The slot is the last thing in the screen column, which runs under the
+    // nav (overlay at bottom: 0). The snackbar's own 12 px margin then sits
+    // between its bottom edge and the top of the nav.
+    const root = tree.props.children.filter(Boolean);
+    const lastInColumn = root.filter(n => !['Modal', 'CreateGroupScreen', 'QuickSettleSheet', 'SplitBillScreen'].includes(n.type)).at(-1);
+    assert.equal(lastInColumn.props.testID, 'guest-snackbar-shell-slot', 'nothing below the slot in the column');
+    const lift = flatten(slot.props.style).marginBottom;
+    assert.ok(lift >= navHeight, `snackbar bottom ${lift}px clears the ${navHeight}px nav`);
+    assert.notEqual(slot.props.pointerEvents, 'none', 'Sign in stays tappable');
+  }
+});
+
+test('guest warning with the flag off renders exactly as before (no shell slot)', async () => {
+  const { tree } = await guestGroupsTree(groupsProps());
+  assert.equal(byTestId(tree, 'guest-snackbar-shell-slot'), undefined);
+  const snack = nodes(tree).find(n => n.type === 'GuestSnackbar');
+  assert.ok(snack);
+  assert.equal(snack.props.actionLabel, 'Sign in');
+});
+
+function groupedDirectHarness(calls) {
+  const quickSettle = harness().load('utils/quickSettle.ts');
+  return groupsHarness({
+    overrides: {
+      '../utils/quickSettle': {
+        ...quickSettle,
+        buildDirectHomeRows: () => [{
+          kind: 'grouped', groupIds: ['d1', 'd2', 'd3', 'd4'], title: 'Direct · 4 people', name: '4 people',
+          count: 4, subtitle: '', amount: 500, currency: 'INR', tone: 'owed',
+        }],
+      },
+      '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
+    },
+  });
+}
+
+test('flag on: the grouped direct row opens the People Settle up entry, not QuickSettle', () => {
+  const calls = [];
+  const app = groupedDirectHarness(calls);
+  const props = groupsProps({ peopleShell: true, onSettleUp: () => calls.push('settle') });
+  let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  byTestId(tree, 'direct-grouped-row').props.onPress();
+  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  assert.deepEqual(calls, ['settle']);
+  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet').props.visible, false);
+  assert.match(appSource().getText(), /peopleShell\s+listBottomPadding=\{shellListPadding\}\s+onSettleUp=\{goToSettlements\}/, 'App wires it to the same screen as the People card');
+});
+
+test('flag off: the grouped direct row still opens QuickSettle', () => {
+  const calls = [];
+  const app = groupedDirectHarness(calls);
+  const props = groupsProps({ onSettleUp: () => calls.push('settle') });
+  let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  byTestId(tree, 'direct-grouped-row').props.onPress();
+  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  assert.deepEqual(calls, []);
+  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet').props.visible, true);
+});
+
+test('flag on: the Archived link is a 44 pt button; flag off keeps the old link', () => {
+  const groups = [...SHELL_GROUPS, { id: 'old', name: 'Old trip', user_status: 'active', archived_at: '2026-01-01', members: [] }];
+  const on = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true }));
+  const link = byTestId(on, 'archived-groups-accordion');
+  assert.equal(text(link), 'Archived 1');
+  assert.equal(link.props.accessibilityRole, 'button');
+  const style = flatten(link.props.style);
+  assert.ok(style.minHeight >= 44 && style.minWidth >= 44);
+  assert.ok(style.lineHeight + 2 * style.paddingVertical >= 44);
+
+  const off = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  const offStyle = flatten(byTestId(off, 'archived-groups-accordion').props.style);
+  assert.equal(offStyle.minHeight, undefined);
+  assert.equal(offStyle.paddingVertical, undefined);
+});
+
+// --- Flag off = today's navigation ---------------------------------------
+
+function appSource() {
+  const file = path.join(__dirname, '../App.tsx');
+  return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+}
+
+function guardedByFlag(node, source) {
+  for (let current = node; current.parent; current = current.parent) {
+    const parent = current.parent;
+    if (ts.isIfStatement(parent) && parent.thenStatement === current && /\bpeopleHome\b/.test(parent.expression.getText(source))) return true;
+    if (ts.isConditionalExpression(parent) && parent.whenTrue === current && /^peopleHome\b/.test(parent.condition.getText(source))) return true;
+  }
+  return false;
+}
+
+test('flag off keeps every old BottomNavBar and never reaches the people shell', () => {
+  const source = appSource();
+  const shellNames = new Set(['FloatingNavBar', 'PeopleHomeScreen', 'PeopleActivityScreen', 'ProfileAvatarButton']);
+  const shellValues = new Set(['renderPeopleShellNav', 'peopleShellExpenseForm', 'peopleShellHeaderRight', 'openGlobalExpense', 'selectPeopleTab']);
+  const definitions = new Set();
+  const bottomNavs = [];
+  const shellUses = [];
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && shellValues.has(node.name.getText(source))) {
+      definitions.add(node);
+      return; // A definition is inert until a guarded branch uses it.
+    }
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+      const name = node.tagName.getText(source);
+      if (name === 'BottomNavBar') bottomNavs.push(node);
+      if (shellNames.has(name)) shellUses.push(node);
+    }
+    if (ts.isIdentifier(node) && shellValues.has(node.text) && !ts.isVariableDeclaration(node.parent)) shellUses.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.equal(definitions.size, shellValues.size);
+  assert.ok(shellUses.length >= 8);
+  // Uses inside other shell definitions (e.g. nav inside the expense form helper) are covered by their own guard.
+  const unguarded = shellUses.filter(node => {
+    for (let current = node; current; current = current.parent) if (definitions.has(current)) return false;
+    return !guardedByFlag(node, source);
+  });
+  assert.deepEqual(unguarded.map(n => `${n.getText(source).slice(0, 60)} @${source.getLineAndCharacterOfPosition(n.getStart()).line + 1}`), []);
+
+  // Same seven old nav bars as before the shell; none of them is behind the flag.
+  assert.equal(bottomNavs.length, 7);
+  for (const nav of bottomNavs) assert.equal(guardedByFlag(nav, source), false);
+  // Every flag-off branch the shell touches still has its own unguarded copy.
+  const text = source.getFullText();
+  for (const branch of ['if (currentRoute === "settlements") {', 'if (currentRoute === "profile") {', '// Show groups list (with bottom nav)']) {
+    assert.ok(text.includes(branch), branch);
+  }
+  assert.match(text, /const peopleHome = useRemoteFlag\("people_home"\);/);
+});
+
+test('flag off never opens the expense form without a group', () => {
+  const source = appSource();
+  const forms = [];
+  (function visit(node) {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(source) === 'TransactionFormScreen') forms.push(node);
+    ts.forEachChild(node, visit);
+  })(source);
+  const withoutGroup = forms.filter(form => !form.attributes.properties.some(p => p.name?.getText(source) === 'groupId'));
+  assert.equal(withoutGroup.length, 1, 'only the shell Split opens the form in pick-a-group mode');
+  let owner = withoutGroup[0];
+  while (owner && !(ts.isVariableDeclaration(owner) && owner.name.getText(source) === 'peopleShellExpenseForm')) owner = owner.parent;
+  assert.ok(owner, 'that form lives in peopleShellExpenseForm, used only behind the flag');
+});
+
+// --- Design round 2 -------------------------------------------------------
+
+test('group line at 320 px: only the group name is cut, "+N" is pinned after it', () => {
+  const app = harness({ width: 320 });
+  const long = person('user:long', 'Charlie', [['INR', 3000]], [
+    { groupId: 'a', groupName: 'Our very long annual Himalayan trekking expedition group 2026' },
+    { groupId: 'b', groupName: 'Flat 4B' },
+    { groupId: 'c', groupName: 'Office lunch' },
+  ]);
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long, ...PEOPLE] }).props);
+  const line = byTestId(tree, 'person-groups-user:long');
+  assert.equal(line.type, 'View');
+  assert.equal(flatten(line.props.style).flexDirection, 'row', 'name and +N sit side by side');
+  const name = byTestId(line, 'person-group-name-user:long');
+  const more = byTestId(line, 'person-groups-more-user:long');
+  assert.equal(name.props.numberOfLines, 1, 'the group name truncates');
+  assert.equal(flatten(name.props.style).flexShrink, 1, 'the group name gives up width first');
+  assert.equal(flatten(more.props.style).flexShrink, 0, '+N never shrinks, so it is never cut');
+  assert.equal(text(more).trim(), '+2');
+  assert.deepEqual(nodes(line).filter(n => n.type === 'Text').map(n => n.props.testID), ['person-group-name-user:long', 'person-groups-more-user:long'], '+N comes after the name');
+  assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Himalayan trekking expedition group 2026, Flat 4B, Office lunch/);
+  // One group: no +N part.
+  assert.equal(byTestId(tree, 'person-groups-more-user:priya'), undefined);
+  assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
+  // Large text: nothing is clamped; name and +N wrap as one Text.
+  const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
+  const bigLine = byTestId(big, 'person-groups-user:long');
+  assert.equal(byTestId(bigLine, 'person-group-name-user:long').props.numberOfLines, undefined);
+});
+
+// --- Design round 3 -------------------------------------------------------
+
+test('group line reads "SF trip +1" with a no-break space, at 393, 320 and large text', () => {
+  const sf = person('user:sf', 'Sam', [['INR', 500]], [
+    { groupId: 'sf', groupName: 'SF trip' },
+    { groupId: 'tahoe', groupName: 'Tahoe' },
+  ]);
+  const summer = person('user:summer', 'Riya', [['INR', 900]], [
+    { groupId: 'sv', groupName: 'Summer Vacation 2024' },
+    { groupId: 'x', groupName: 'Flat' },
+  ]);
+  for (const env of [{ width: 393 }, { width: 320 }]) {
+    const tree = harness(env).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [sf, summer] }).props);
+    assert.equal(text(byTestId(tree, 'person-groups-user:sf')), 'SF trip\u00A0+1', `${env.width}: visible gap before +1`);
+    assert.equal(text(byTestId(tree, 'person-groups-user:summer')), 'Summer Vacation 2024\u00A0+1');
+    const more = byTestId(tree, 'person-groups-more-user:sf');
+    assert.equal(text(more), '\u00A0+1', 'the gap is a no-break space, not a plain space that web collapses');
+    // +N is still its own unshrinkable item pinned after the truncated name.
+    assert.equal(flatten(more.props.style).flexShrink, 0);
+    assert.equal(byTestId(tree, 'person-group-name-user:sf').props.numberOfLines, 1);
+  }
+  // Large text: +N is nested inside the name Text (one wrapping run), so the
+  // no-break space keeps "+1" with "trip" and it never wraps onto a line alone.
+  const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [sf] }).props);
+  const line = byTestId(big, 'person-groups-user:sf');
+  const name = byTestId(line, 'person-group-name-user:sf');
+  assert.equal(text(line), 'SF trip\u00A0+1');
+  assert.ok(byTestId(name, 'person-groups-more-user:sf'), '+N lives inside the name Text');
+  assert.equal(React.Children.toArray(line.props.children).filter(child => typeof child === 'object').length, 1, 'no separate +N flex item to wrap alone');
+});
+
+test('mixed-currency rows use the single-currency style: small label, same amount size and weight', () => {
+  const app = harness();
+  const one = person('user:one', 'Priya', [['INR', 1200]]);
+  const split = person('user:split', 'Meera', [['INR', -431.2], ['USD', 5]]);
+  const same = person('user:same', 'Arjun', [['INR', 150000], ['USD', 40]]);
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [one, split, same] }).props);
+  const style = id => flatten(byTestId(tree, id).props.style);
+  const variant = id => byTestId(tree, id).props.variant;
+  const base = { variant: variant('person-amount-user:one-INR'), weight: style('person-amount-user:one-INR').fontWeight };
+  for (const id of ['person-amount-user:split-INR', 'person-amount-user:split-USD', 'person-amount-user:same-INR', 'person-amount-user:same-USD']) {
+    assert.deepEqual({ variant: variant(id), weight: style(id).fontWeight }, base, id);
+  }
+  // Amount lines carry only the amount; the words sit in the small label above.
+  assert.equal(text(byTestId(tree, 'person-amount-user:split-INR')), '₹431.20');
+  assert.equal(text(byTestId(tree, 'person-amount-user:split-USD')), '$5');
+  assert.equal(text(byTestId(tree, 'person-amount-label-user:split-INR')), 'you owe');
+  assert.equal(text(byTestId(tree, 'person-amount-label-user:split-USD')), 'owes you');
+  assert.equal(variant('person-amount-label-user:split-INR'), variant('person-amount-label-user:one-INR'));
+  assert.equal(variant('person-amount-label-user:one-INR'), 'bodySmall');
+  // Stacked: label, amount, label, amount, in currency order.
+  const order = nodes(byTestId(tree, 'person-amounts-user:split')).filter(n => n.type === 'Text').map(n => n.props.testID);
+  assert.deepEqual(order, ['person-amount-label-user:split-INR', 'person-amount-user:split-INR', 'person-amount-label-user:split-USD', 'person-amount-user:split-USD']);
+  // Same direction: one shared label, amounts stacked under it.
+  const sameOrder = nodes(byTestId(tree, 'person-amounts-user:same')).filter(n => n.type === 'Text').map(n => n.props.testID);
+  assert.deepEqual(sameOrder, ['person-amount-label-user:same-INR', 'person-amount-user:same-INR', 'person-amount-user:same-USD']);
+  // Display only: amounts and spoken label are unchanged (the label carries the
+  // person status from the shared status chip, here "Name only").
+  assert.equal(byTestId(tree, 'person-row-user:split').props.accessibilityLabel, "Meera, Name only, Meera's flat, you owe ₹431.20, owes you $5");
+});
+
+test('People badge has a 2 px ring in the pill surface colour (light and dark)', () => {
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+    });
+    const badge = flatten(byTestId(tree, 'nav-tab-people-badge').props.style);
+    assert.equal(badge.borderWidth, 2);
+    assert.equal(badge.borderColor, dark ? colors.elevation.level2 : colors.surface);
+    assert.equal(badge.minWidth - 2 * badge.borderWidth, 16, 'badge face stays 16 px');
+  }
+});
+
+test('People badge uses the accent (not error red) with readable ink in light and dark', () => {
+  const { contrastRatio } = harness().load('utils/colorContrast.ts');
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'groups', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+    });
+    const badge = byTestId(tree, 'nav-tab-people-badge');
+    const background = flatten(badge.props.style).backgroundColor;
+    const ink = flatten(nodes(badge).find(n => n.type === 'Text').props.style).color;
+    assert.equal(background, colors.primary);
+    assert.equal(ink, colors.onPrimary);
+    assert.notEqual(background, colors.error, 'red means "you owe"');
+    assert.ok(contrastRatio(ink, background) >= 4.5, `${ink} on ${background} (${dark ? 'dark' : 'light'})`);
+    assert.ok(contrastRatio(background, dark ? colors.elevation.level2 : colors.surface) >= 3, 'badge stands out from the pill');
+  }
+});
+
+test('People badge counts 1-9 then 9+, and the tab says how many need you', () => {
+  const app = harness();
+  const { floatingNavBadgeText, floatingNavTabLabel } = app.load('components/FloatingNavBar.tsx');
+  assert.deepEqual([1, 3, 9, 10, 42].map(floatingNavBadgeText), ['1', '3', '9', '9+', '9+']);
+  for (const [count, badgeText, label] of [[3, '3', 'People, 3 need you'], [10, '9+', 'People, 10 need you'], [1, '1', 'People, 1 needs you']]) {
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, badges: { people: count },
+    });
+    assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), badgeText);
+    assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, label);
+    assert.equal(byTestId(tree, 'nav-tab-people-badge').props.importantForAccessibility, 'no-hide-descendants', 'count is spoken once, in the tab label');
+  }
+  assert.equal(floatingNavTabLabel('People', 0), 'People');
+});
+
+function appBranch(start, end) {
+  const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
+  const from = source.indexOf(start);
+  assert.ok(from > 0, start);
+  const to = source.indexOf(end, from + start.length);
+  assert.ok(to > from, end);
+  return source.slice(from, to);
+}
+
+test('pushed screens with a back arrow hide the floating nav and Split; tab roots keep them', () => {
+  const settle = appBranch('if (currentRoute === "settlements" && peopleHome) {', 'if (currentRoute === "settlements") {');
+  assert.match(settle, /<AllSettlementsScreen [^>]*onBack=\{goToGroups\}/, 'Settle up has its back arrow');
+  assert.doesNotMatch(settle, /renderPeopleShellNav|FloatingNavBar|openGlobalExpense|peopleShellExpenseForm/, 'no nav or Split on Settle up');
+
+  const group = appBranch('<GroupDetailsScreen', '{showAddMember && selectedGroup && (');
+  assert.match(group, /onBack=\{/);
+  assert.doesNotMatch(group, /renderPeopleShellNav/, 'no nav or Split inside a group');
+  assert.match(group, /<BottomNavBar\s+currentRoute="group-details"/, 'flag off keeps the old bar in a group');
+
+  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '// Show groups list (with bottom nav)');
+  assert.match(tabs, /\{renderPeopleShellNav\(peopleTab, \{[^}]*overlay: true,\s*\}\)\}/, 'nav is back on the tab root');
+  assert.match(tabs, /onSettleUp=\{goToSettlements\}/, 'Settle up is opened from the tab root');
+
+  const profile = appBranch('if (currentRoute === "profile" && peopleHome) {', 'if (currentRoute === "profile") {');
+  assert.doesNotMatch(profile, /onBack=/, 'Profile has no back arrow, so it keeps the nav as its way back');
+  assert.match(profile, /renderPeopleShellNav\(null\)/);
+});
+
+test('flag on: the guest sees the snackbar or the "Save your data" pill, never both', async () => {
+  const shell = await guestGroupsTree(groupsProps({ peopleShell: true, listBottomPadding: 100 }));
+  assert.ok(byTestId(shell.tree, 'guest-snackbar-shell-slot'), 'snackbar is showing');
+  assert.equal(nodes(shell.tree).filter(n => n.type === 'GuestSaveChip').length, 0, 'no pill while the snackbar shows');
+
+  const off = await guestGroupsTree(groupsProps());
+  assert.ok(nodes(off.tree).find(n => n.type === 'GuestSnackbar'));
+  assert.equal(nodes(off.tree).filter(n => n.type === 'GuestSaveChip').length, 1, 'flag off is unchanged');
+});
+
+// Slice 4b (Design Q5): a group with no bills is new, not settled.
+const ACTIVITY = { actor: 'Asha', action: 'added', subject: 'Dinner', at: '2026-12-01T10:00:00Z' };
+const Q5_GROUPS = [
+  { id: 'fresh', name: 'Fresh flat', user_status: 'active', archived_at: null, members: [], last_activity: null },
+  { id: 'even', name: 'Goa trip', user_status: 'active', archived_at: null, members: [], last_activity: ACTIVITY },
+  { id: 'owed', name: 'Office lunch', user_status: 'active', archived_at: null, members: [], last_activity: ACTIVITY },
+];
+const Q5_BALANCES = {
+  fresh: [],
+  even: [{ user_id: 'me', participant_id: 'p-me', amount: 0, currency: 'INR' }],
+  owed: [{ user_id: 'me', participant_id: 'p-me', amount: 250, currency: 'INR' }],
+};
+
+function q5Tree(props, options = {}) {
+  const app = groupsHarness({ groups: Q5_GROUPS, balanceRows: Q5_BALANCES, balancesReady: true, ...options });
+  return { app, tree: app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props) };
+}
+
+test('flag on: an empty group is active with "Add the first bill"; only groups with bills fold under Settled', () => {
+  const opened = [];
+  const added = [];
+  const { tree } = q5Tree(groupsProps({
+    peopleShell: true,
+    onGroupPress: g => opened.push(g.id),
+    onAddFirstBill: g => added.push(g.id),
+  }));
+  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
+  assert.deepEqual(cards.map(n => n.props.group.id), ['fresh', 'owed'], 'empty group and open balance are active; settled is folded');
+  const fold = nodes(tree).find(n => n.type === 'SettledFoldRow');
+  assert.equal(fold.props.count, 1, 'Settled · 1 is the settled group with bills');
+
+  const fresh = cards.find(n => n.props.group.id === 'fresh');
+  const owed = cards.find(n => n.props.group.id === 'owed');
+  assert.equal(typeof fresh.props.onAddFirstBill, 'function');
+  assert.equal(owed.props.onAddFirstBill, undefined, 'a group with an open balance keeps its balance row');
+  fresh.props.onAddFirstBill();
+  assert.deepEqual(added, ['fresh'], 'opens the add-expense flow for that group');
+  assert.deepEqual(opened, [], 'not just the group page');
+});
+
+test('flag on: before balances load, an empty group already reads "No bills yet"', () => {
+  const { tree } = q5Tree(groupsProps({ peopleShell: true }), { balancesReady: false });
+  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
+  assert.deepEqual(cards.map(n => n.props.group.id), ['fresh', 'even', 'owed']);
+  assert.equal(typeof cards[0].props.onAddFirstBill, 'function');
+  assert.equal(cards[1].props.onAddFirstBill, undefined);
+  assert.equal(nodes(tree).find(n => n.type === 'SettledFoldRow'), undefined);
+});
+
+test('flag off: an empty group still folds under Settled with no new action (unchanged)', () => {
+  const { tree } = q5Tree(groupsProps());
+  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
+  assert.deepEqual(cards.map(n => n.props.group.id), ['owed']);
+  assert.equal(nodes(tree).find(n => n.type === 'SettledFoldRow').props.count, 2);
+  assert.ok(nodes(tree).filter(n => n.type === 'GroupDenseCard').every(n => n.props.onAddFirstBill === undefined));
+});
+
+function denseCardHarness(display, options = {}) {
+  return harness({
+    ...options,
+    extraOverrides: {
+      './DenseListCard': { DenseListCard: 'DenseListCard' },
+      './AvatarStack': { AvatarStack: 'AvatarStack', DenseAvatarSlot: 'DenseAvatarSlot' },
+      './Skeleton': { Skeleton: 'Skeleton' },
+      './GroupBalanceBadge': { GroupListBalanceBits: ({ children }) => children(display) },
+    },
+  });
+}
+
+test('empty group row: "No bills yet", no amount, and a 48 pt "Add the first bill" button on the name column, outside the row tap', () => {
+  for (const [width, dark] of [[320, false], [393, true]]) {
+    const app = denseCardHarness({ kind: 'even' }, { width, dark });
+    let added = 0;
+    let opened = 0;
+    const tree = app.render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+      group: Q5_GROUPS[0], currentUserId: 'me', balances: [], loading: false,
+      onPress: () => { opened += 1; }, onAddFirstBill: () => { added += 1; },
+    });
+    const card = nodes(tree).find(n => n.type === 'DenseListCard');
+    assert.equal(text(byTestId(tree, 'group-subline-fresh')), 'No bills yet');
+    assert.doesNotMatch(text(card), /Settled/);
+    assert.match(card.props.accessibilityLabel, /^Fresh flat, No bills yet/);
+    const footer = card.props.footer;
+    const button = byTestId(footer, 'add-first-bill-fresh');
+    assert.equal(button.type, 'Pressable');
+    assert.equal(text(button), 'Add the first bill');
+    assert.equal(button.props.accessibilityRole, 'button');
+    assert.equal(button.props.accessibilityLabel, 'Add the first bill to Fresh flat');
+    const target = flatten(button.props.style({ pressed: false }));
+    assert.ok(target.minHeight >= 48, '48 dp / 44 pt touch target');
+    assert.equal(target.alignItems, 'center', 'the label is centred in the target');
+    // One text column: footer inset == card padding + reserved avatar column + gap == the name's x.
+    const footerStyle = flatten(footer.props.style);
+    assert.equal(footerStyle.paddingLeft, 16 + (36 + 26) + 12);
+    const label = nodes(button).find(n => n.type === 'Text');
+    assert.equal(flatten(label.props.style).fontSize, undefined, 'the text is not enlarged');
+    const icon = nodes(button).find(n => n.type === 'Icon');
+    assert.equal(icon.props.source, 'plus');
+    assert.equal(flatten(nodes(button).find(n => n.type === 'View' && nodes(n).some(c => c.type === 'Icon'))?.props.style).marginLeft, -4, 'the + glyph ink starts on the name column');
+    assert.equal(nodes(card.props.children).filter(n => n.props?.testID === 'add-first-bill-fresh').length, 0, 'the button is not nested in the row tap target');
+    button.props.onPress();
+    card.props.onPress();
+    assert.deepEqual([added, opened], [1, 1]);
+  }
+
+  // Loading balances: the empty row shows its state, not a skeleton.
+  const loadingTree = denseCardHarness({ kind: 'loading' }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    group: Q5_GROUPS[0], loading: true, onPress: () => {}, onAddFirstBill: () => {},
+  });
+  assert.equal(nodes(loadingTree).filter(n => n.type === 'Skeleton').length, 0);
+
+  // A normal settled row is unchanged.
+  const settledTree = denseCardHarness({ kind: 'even' }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    group: Q5_GROUPS[1], loading: false, onPress: () => {},
+  });
+  assert.equal(text(byTestId(settledTree, 'group-subline-even')), 'Settled');
+  assert.equal(nodes(settledTree).find(n => n.type === 'DenseListCard').props.footer, undefined);
+});
+
+test('App: "Add the first bill" opens the group\'s own add-expense form, shell only', () => {
+  const helper = appBranch('const openFirstBillForGroup = (group: Group) => {', '};');
+  assert.match(helper, /handleGroupPress\(group\)/);
+  assert.match(helper, /setEditingTransaction\(null\)/);
+  assert.match(helper, /setTransactionReturnRoute\("group-details"\)/);
+  assert.match(helper, /setCurrentRoute\("transaction-form"\)/);
+  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '// Show groups list (with bottom nav)');
+  assert.match(tabs, /onAddFirstBill=\{openFirstBillForGroup\}/);
+  const flagOff = appBranch('// Show groups list (with bottom nav)', '<BottomNavBar');
+  assert.doesNotMatch(flagOff, /onAddFirstBill/);
+});

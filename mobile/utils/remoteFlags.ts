@@ -1,0 +1,102 @@
+/**
+ * Remote feature flags: a PostHog boolean flag per key, with an
+ * `EXPO_PUBLIC_*` env override. Pure logic only (no React Native imports) so
+ * it runs under Deno tests; `remoteFlagClient.ts` wires storage and fetch.
+ *
+ * Every flag defaults OFF. A missing PostHog key, a network failure, a
+ * non-2xx response, an evaluation error or a missing flag all mean off.
+ * Precedence: env override ("true"/"1" or "false"/"0") > remote > off.
+ */
+
+import { readFlagOverride } from "./guestMode";
+
+export const REMOTE_FLAG_KEYS = [
+  "guest_mode",
+  "guest_cleanup",
+  // People-first redesign (approved 17 Dec 2026): People home and the floating nav shell.
+  "people_home",
+  "split_fast_path",
+  "solo_guard",
+  "invite_claim",
+] as const;
+
+export type RemoteFlagKey = (typeof REMOTE_FLAG_KEYS)[number];
+
+/** Env var that overrides each flag. */
+export const REMOTE_FLAG_ENV: Readonly<Record<RemoteFlagKey, string>> = {
+  guest_mode: "EXPO_PUBLIC_GUEST_MODE",
+  guest_cleanup: "EXPO_PUBLIC_GUEST_CLEANUP",
+  people_home: "EXPO_PUBLIC_PEOPLE_HOME",
+  split_fast_path: "EXPO_PUBLIC_SPLIT_FAST_PATH",
+  solo_guard: "EXPO_PUBLIC_SOLO_GUARD",
+  invite_claim: "EXPO_PUBLIC_INVITE_CLAIM",
+};
+
+export const DEFAULT_FLAG_HOST = "https://us.i.posthog.com";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Expo only inlines `process.env.EXPO_PUBLIC_*` when each name is written
+ * out literally, so the override env is read here with static accesses.
+ */
+export function bundledFlagEnv(): Env {
+  return {
+    EXPO_PUBLIC_GUEST_MODE: process.env.EXPO_PUBLIC_GUEST_MODE,
+    EXPO_PUBLIC_GUEST_CLEANUP: process.env.EXPO_PUBLIC_GUEST_CLEANUP,
+    EXPO_PUBLIC_PEOPLE_HOME: process.env.EXPO_PUBLIC_PEOPLE_HOME,
+    EXPO_PUBLIC_SPLIT_FAST_PATH: process.env.EXPO_PUBLIC_SPLIT_FAST_PATH,
+    EXPO_PUBLIC_SOLO_GUARD: process.env.EXPO_PUBLIC_SOLO_GUARD,
+    EXPO_PUBLIC_INVITE_CLAIM: process.env.EXPO_PUBLIC_INVITE_CLAIM,
+    EXPO_PUBLIC_POSTHOG_KEY: process.env.EXPO_PUBLIC_POSTHOG_KEY,
+    EXPO_PUBLIC_POSTHOG_HOST: process.env.EXPO_PUBLIC_POSTHOG_HOST,
+  };
+}
+
+export function remoteFlagOverride(key: RemoteFlagKey, env: Env = bundledFlagEnv()): boolean | null {
+  return readFlagOverride(env[REMOTE_FLAG_ENV[key]]);
+}
+
+/** Env override wins; otherwise only a remote `true` turns the flag on. */
+export function resolveRemoteFlag(input: { envOverride: boolean | null; remoteEnabled: boolean }): boolean {
+  if (input.envOverride === true) return true;
+  if (input.envOverride === false) return false;
+  return input.remoteEnabled === true;
+}
+
+export type RemoteFlagDeps = {
+  env?: Env;
+  fetchImpl: (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{
+    ok: boolean;
+    json: () => Promise<unknown>;
+  }>;
+  distinctId: () => Promise<string>;
+};
+
+/** Ask PostHog `/flags` for one boolean flag. Never throws; any failure is false. */
+export async function fetchRemoteFlag(key: RemoteFlagKey, deps: RemoteFlagDeps): Promise<boolean> {
+  const env = deps.env ?? bundledFlagEnv();
+  const token = env.EXPO_PUBLIC_POSTHOG_KEY?.trim();
+  if (!token) return false;
+  const host = (env.EXPO_PUBLIC_POSTHOG_HOST?.trim() || DEFAULT_FLAG_HOST).replace(/\/$/, "");
+  try {
+    const response = await deps.fetchImpl(`${host}/flags?v=2`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        api_key: token,
+        distinct_id: await deps.distinctId(),
+        person_properties: {},
+      }),
+    });
+    if (!response.ok) return false;
+    const payload = await response.json() as {
+      errorsWhileComputingFlags?: boolean;
+      flags?: Record<string, { enabled?: unknown } | undefined>;
+    } | null;
+    if (!payload || payload.errorsWhileComputingFlags) return false;
+    return payload.flags?.[key]?.enabled === true;
+  } catch {
+    return false;
+  }
+}
