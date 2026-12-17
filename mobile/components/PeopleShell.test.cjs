@@ -406,12 +406,12 @@ test('People tab carries the old Settle badge: count, 9+ cap and a spoken count'
   });
   let tree = render({ people: 7 });
   assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '7');
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 need settling');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 7 need you');
   assert.equal(byTestId(tree, 'nav-tab-groups-badge'), undefined);
   tree = render({ people: 12 });
   assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), '9+');
   tree = render({ people: 1 });
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 needs settling');
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 1 needs you');
   tree = render(undefined);
   assert.equal(byTestId(tree, 'nav-tab-people-badge'), undefined);
   assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People');
@@ -457,9 +457,9 @@ test('names wrap to two lines; the group line is "first group +N" on one line', 
   assert.equal(text(name), 'Christopher Fernandes-Venkataraman');
   assert.equal(name.props.numberOfLines, 2);
   const groups = byTestId(tree, 'person-groups-user:long');
-  assert.equal(text(groups), 'Mixed Roomies +2');
+  assert.equal(text(groups), 'Mixed Roomies\u00A0+2');
   assert.equal(byTestId(groups, 'person-group-name-user:long').props.numberOfLines, 1);
-  assert.equal(text(byTestId(tree, 'person-groups-user:arjun')), 'Goa trip +1');
+  assert.equal(text(byTestId(tree, 'person-groups-user:arjun')), 'Goa trip\u00A0+1');
   assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
   assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Mixed Roomies, Multi Empty Audit, Weekly Dinner Club/, 'screen readers still hear every group');
 });
@@ -512,7 +512,7 @@ test('multi-currency balances show a Kept separate column and never add currenci
   assert.doesNotMatch(text(card), /1,240|1,160|₹190|₹110/, 'no INR + USD sum on the card');
   assert.equal(text(byTestId(tree, 'person-amount-user:asha-INR')), '₹1,200');
   assert.equal(text(byTestId(tree, 'person-amount-user:asha-USD')), '$40');
-  assert.equal(text(byTestId(tree, 'person-groups-user:asha')), 'Goa trip +1');
+  assert.equal(text(byTestId(tree, 'person-groups-user:asha')), 'Goa trip\u00A0+1');
   assert.equal(peopleTabBadgeCount(people), 2);
 
   const inrOnly = peopleBalancesByCurrency([settlements[1]], { groups });
@@ -822,11 +822,84 @@ test('group line at 320 px: only the group name is cut, "+N" is pinned after it'
   // One group: no +N part.
   assert.equal(byTestId(tree, 'person-groups-more-user:priya'), undefined);
   assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
-  // Large text: nothing is clamped; the line wraps instead.
+  // Large text: nothing is clamped; name and +N wrap as one Text.
   const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
   const bigLine = byTestId(big, 'person-groups-user:long');
-  assert.equal(flatten(bigLine.props.style).flexWrap, 'wrap');
   assert.equal(byTestId(bigLine, 'person-group-name-user:long').props.numberOfLines, undefined);
+});
+
+// --- Design round 3 -------------------------------------------------------
+
+test('group line reads "SF trip +1" with a no-break space, at 393, 320 and large text', () => {
+  const sf = person('user:sf', 'Sam', [['INR', 500]], [
+    { groupId: 'sf', groupName: 'SF trip' },
+    { groupId: 'tahoe', groupName: 'Tahoe' },
+  ]);
+  const summer = person('user:summer', 'Riya', [['INR', 900]], [
+    { groupId: 'sv', groupName: 'Summer Vacation 2024' },
+    { groupId: 'x', groupName: 'Flat' },
+  ]);
+  for (const env of [{ width: 393 }, { width: 320 }]) {
+    const tree = harness(env).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [sf, summer] }).props);
+    assert.equal(text(byTestId(tree, 'person-groups-user:sf')), 'SF trip\u00A0+1', `${env.width}: visible gap before +1`);
+    assert.equal(text(byTestId(tree, 'person-groups-user:summer')), 'Summer Vacation 2024\u00A0+1');
+    const more = byTestId(tree, 'person-groups-more-user:sf');
+    assert.equal(text(more), '\u00A0+1', 'the gap is a no-break space, not a plain space that web collapses');
+    // +N is still its own unshrinkable item pinned after the truncated name.
+    assert.equal(flatten(more.props.style).flexShrink, 0);
+    assert.equal(byTestId(tree, 'person-group-name-user:sf').props.numberOfLines, 1);
+  }
+  // Large text: +N is nested inside the name Text (one wrapping run), so the
+  // no-break space keeps "+1" with "trip" and it never wraps onto a line alone.
+  const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [sf] }).props);
+  const line = byTestId(big, 'person-groups-user:sf');
+  const name = byTestId(line, 'person-group-name-user:sf');
+  assert.equal(text(line), 'SF trip\u00A0+1');
+  assert.ok(byTestId(name, 'person-groups-more-user:sf'), '+N lives inside the name Text');
+  assert.equal(React.Children.toArray(line.props.children).filter(child => typeof child === 'object').length, 1, 'no separate +N flex item to wrap alone');
+});
+
+test('mixed-currency rows use the single-currency style: small label, same amount size and weight', () => {
+  const app = harness();
+  const one = person('user:one', 'Priya', [['INR', 1200]]);
+  const split = person('user:split', 'Meera', [['INR', -431.2], ['USD', 5]]);
+  const same = person('user:same', 'Arjun', [['INR', 150000], ['USD', 40]]);
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [one, split, same] }).props);
+  const style = id => flatten(byTestId(tree, id).props.style);
+  const variant = id => byTestId(tree, id).props.variant;
+  const base = { variant: variant('person-amount-user:one-INR'), weight: style('person-amount-user:one-INR').fontWeight };
+  for (const id of ['person-amount-user:split-INR', 'person-amount-user:split-USD', 'person-amount-user:same-INR', 'person-amount-user:same-USD']) {
+    assert.deepEqual({ variant: variant(id), weight: style(id).fontWeight }, base, id);
+  }
+  // Amount lines carry only the amount; the words sit in the small label above.
+  assert.equal(text(byTestId(tree, 'person-amount-user:split-INR')), '₹431.20');
+  assert.equal(text(byTestId(tree, 'person-amount-user:split-USD')), '$5');
+  assert.equal(text(byTestId(tree, 'person-amount-label-user:split-INR')), 'you owe');
+  assert.equal(text(byTestId(tree, 'person-amount-label-user:split-USD')), 'owes you');
+  assert.equal(variant('person-amount-label-user:split-INR'), variant('person-amount-label-user:one-INR'));
+  assert.equal(variant('person-amount-label-user:one-INR'), 'bodySmall');
+  // Stacked: label, amount, label, amount, in currency order.
+  const order = nodes(byTestId(tree, 'person-amounts-user:split')).filter(n => n.type === 'Text').map(n => n.props.testID);
+  assert.deepEqual(order, ['person-amount-label-user:split-INR', 'person-amount-user:split-INR', 'person-amount-label-user:split-USD', 'person-amount-user:split-USD']);
+  // Same direction: one shared label, amounts stacked under it.
+  const sameOrder = nodes(byTestId(tree, 'person-amounts-user:same')).filter(n => n.type === 'Text').map(n => n.props.testID);
+  assert.deepEqual(sameOrder, ['person-amount-label-user:same-INR', 'person-amount-user:same-INR', 'person-amount-user:same-USD']);
+  // Display only: amounts and spoken label are unchanged.
+  assert.equal(byTestId(tree, 'person-row-user:split').props.accessibilityLabel, "Meera, Meera's flat, you owe ₹431.20, owes you $5");
+});
+
+test('People badge has a 2 px ring in the pill surface colour (light and dark)', () => {
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const colors = app.theme.colors;
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+    });
+    const badge = flatten(byTestId(tree, 'nav-tab-people-badge').props.style);
+    assert.equal(badge.borderWidth, 2);
+    assert.equal(badge.borderColor, dark ? colors.elevation.level2 : colors.surface);
+    assert.equal(badge.minWidth - 2 * badge.borderWidth, 16, 'badge face stays 16 px');
+  }
 });
 
 test('People badge uses the accent (not error red) with readable ink in light and dark', () => {
@@ -848,11 +921,11 @@ test('People badge uses the accent (not error red) with readable ink in light an
   }
 });
 
-test('People badge counts 1-9 then 9+, and the tab says how many need settling', () => {
+test('People badge counts 1-9 then 9+, and the tab says how many need you', () => {
   const app = harness();
   const { floatingNavBadgeText, floatingNavTabLabel } = app.load('components/FloatingNavBar.tsx');
   assert.deepEqual([1, 3, 9, 10, 42].map(floatingNavBadgeText), ['1', '3', '9', '9+', '9+']);
-  for (const [count, badgeText, label] of [[3, '3', 'People, 3 need settling'], [10, '9+', 'People, 10 need settling'], [1, '1', 'People, 1 needs settling']]) {
+  for (const [count, badgeText, label] of [[3, '3', 'People, 3 need you'], [10, '9+', 'People, 10 need you'], [1, '1', 'People, 1 needs you']]) {
     const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
       activeTab: 'people', onTabPress: () => {}, badges: { people: count },
     });

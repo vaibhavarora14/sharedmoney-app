@@ -36,6 +36,7 @@ import {
   peopleHomeSummary,
   personAmountLines,
   personDirectionLabel,
+  personGroupsMoreText,
   personGroupsSummary,
   personRowAccessibilityLabel,
   type PeopleHomeSummary,
@@ -205,7 +206,11 @@ function PersonRow({
   const theme = useTheme();
   const label = personDirectionLabel(person);
   const lines = personAmountLines(person);
+  const amountBlocks = label
+    ? [{ label, lines }]
+    : lines.map((line) => ({ label: directionWords(line.direction), lines: [line] }));
   const groupsLine = personGroupsSummary(person);
+  const moreGroups = personGroupsMoreText(person);
   const colorFor = (direction: string) =>
     balanceAmountColor(
       direction === "receive" ? 1 : direction === "pay" ? -1 : 0,
@@ -249,12 +254,15 @@ function PersonRow({
             >
               {person.displayName}
             </Text>
-            {/* Only the group name is cut; "+N" stays pinned after it (Design Q1). */}
+            {/*
+              Only the group name is cut; "+N" stays pinned after it (Design Q1).
+              "+N" starts with a no-break space: a plain leading space collapses
+              at the start of a flex item on web ("SF trip+1"). At large text the
+              name and "+N" are one wrapping Text, so the no-break space keeps
+              "+N" with the last word and it never wraps onto a line alone.
+            */}
             {groupsLine ? (
-              <View
-                testID={`person-groups-${person.key}`}
-                style={[styles.groupsLine, expandedText ? styles.groupsLineWrap : null]}
-              >
+              <View testID={`person-groups-${person.key}`} style={styles.groupsLine}>
                 <Text
                   variant="bodyMedium"
                   testID={`person-group-name-${person.key}`}
@@ -262,15 +270,20 @@ function PersonRow({
                   style={[styles.groupName, { color: theme.colors.onSurfaceVariant }]}
                 >
                   {person.groups[0].groupName}
+                  {expandedText && moreGroups ? (
+                    <Text variant="bodyMedium" testID={`person-groups-more-${person.key}`}>
+                      {moreGroups}
+                    </Text>
+                  ) : null}
                 </Text>
-                {person.groups.length > 1 ? (
+                {!expandedText && moreGroups ? (
                   <Text
                     variant="bodyMedium"
                     testID={`person-groups-more-${person.key}`}
-                    numberOfLines={expandedText ? undefined : 1}
+                    numberOfLines={1}
                     style={[styles.groupsMore, { color: theme.colors.onSurfaceVariant }]}
                   >
-                    {` +${person.groups.length - 1}`}
+                    {moreGroups}
                   </Text>
                 ) : null}
               </View>
@@ -280,20 +293,31 @@ function PersonRow({
             testID={`person-amounts-${person.key}`}
             style={[styles.rowAmounts, expandedText ? styles.rowAmountsStacked : null]}
           >
-            {label ? (
-              <Text variant="bodySmall" style={{ color: colorFor(person.currencies[0]?.direction ?? "settled") }}>
-                {label}
-              </Text>
-            ) : null}
-            {lines.map((line) => (
-              <Text
-                key={line.currency}
-                testID={`person-amount-${person.key}-${line.currency}`}
-                variant="titleMedium"
-                style={[styles.rowAmount, { color: colorFor(line.direction) }]}
-              >
-                {label ? line.text : `${directionWords(line.direction)} ${line.text}`}
-              </Text>
+            {/*
+              Every row uses the single-currency style: a small direction label,
+              then the amount. Currencies that point the same way share one
+              label; when they differ, each currency gets its own label + amount.
+            */}
+            {amountBlocks.map((block) => (
+              <React.Fragment key={block.lines[0].currency}>
+                <Text
+                  variant="bodySmall"
+                  testID={`person-amount-label-${person.key}-${block.lines[0].currency}`}
+                  style={{ color: colorFor(block.lines[0].direction) }}
+                >
+                  {block.label}
+                </Text>
+                {block.lines.map((line) => (
+                  <Text
+                    key={line.currency}
+                    testID={`person-amount-${person.key}-${line.currency}`}
+                    variant="titleMedium"
+                    style={[styles.rowAmount, { color: colorFor(line.direction) }]}
+                  >
+                    {line.text}
+                  </Text>
+                ))}
+              </React.Fragment>
             ))}
           </View>
         </View>
@@ -730,9 +754,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "baseline",
     minWidth: 0,
-  },
-  groupsLineWrap: {
-    flexWrap: "wrap",
   },
   groupName: {
     flexShrink: 1,

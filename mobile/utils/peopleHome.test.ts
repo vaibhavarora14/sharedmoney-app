@@ -9,6 +9,7 @@ import {
   personAmountLines,
   personDirectionLabel,
   personGroupsLine,
+  personGroupsMoreText,
   personGroupsSummary,
   personRowAccessibilityLabel,
   peopleTabBadgeCount,
@@ -102,6 +103,15 @@ Deno.test("row subtitle is the first group plus a count, never a cut list", () =
   assertEquals(personGroupsLine(many), "Mixed Roomies, Multi Empty Audit, Weekly Dinner Club");
   assertEquals(personGroupsSummary(person("Ravi", [["INR", -1]], ["You Owe Demo"])), "You Owe Demo");
   assertEquals(personGroupsSummary(person("Nobody", [["INR", 1]])), "");
+});
+
+Deno.test("+N after the group name leads with a no-break space so the gap always shows", () => {
+  const two = person("SF", [["INR", 1]], ["SF trip", "Tahoe"]);
+  assertEquals(personGroupsMoreText(two), " +1");
+  assertEquals(`${two.groups[0].groupName}${personGroupsMoreText(two)}`, "SF trip +1");
+  assertEquals(personGroupsMoreText(person("Bob", [["INR", 1]], ["a", "b", "c"])), " +2");
+  assertEquals(personGroupsMoreText(person("Ravi", [["INR", 1]], ["Only"])), "");
+  assertEquals(personGroupsMoreText(person("Nobody", [["INR", 1]])), "");
 });
 
 Deno.test("People tab badge counts every person with an open balance, like the old Settle badge", () => {

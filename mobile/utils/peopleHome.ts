@@ -159,6 +159,16 @@ export function personGroupsSummary(person: PersonBalances): string {
 }
 
 /**
+ * The "+N" part after the first group name, led by a no-break space (U+00A0)
+ * so the gap always shows (a plain leading space collapses at the start of a
+ * flex item on web) and "+N" never wraps away from the name. "" for one group.
+ */
+export function personGroupsMoreText(person: PersonBalances): string {
+  const rest = person.groups.length - 1;
+  return rest > 0 ? ` +${rest}` : "";
+}
+
+/**
  * The People tab badge. The old Settle tab badge counted every person with an
  * open settle-up line in an active group (`settlementSummary(...).personCount`,
  * both directions). Each People row is exactly such a person, so the badge is

@@ -34,11 +34,14 @@ export function floatingNavBadgeText(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
-/** Tab name with its badge for screen readers, e.g. "People, 3 need settling". */
+/** Tab name with its badge for screen readers, e.g. "People, 3 need you". */
 export function floatingNavTabLabel(label: string, count: number): string {
   if (count <= 0) return label;
-  return `${label}, ${count} ${count === 1 ? "needs" : "need"} settling`;
+  return `${label}, ${count} ${count === 1 ? "needs" : "need"} you`;
 }
+
+/** Ring around the badge, in the pill's surface colour, so it stands off the selected tab. */
+export const FLOATING_NAV_BADGE_RING = 2;
 
 /** Narrow phones (320 px) and large text drop the Split label; the button keeps its name for screen readers. */
 export function floatingNavCompact(width: number, fontScale: number): boolean {
@@ -131,7 +134,10 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                   {badge > 0 ? (
                     <View
                       testID={`nav-tab-${tab.key}-badge`}
-                      style={[styles.badge, { backgroundColor: theme.colors.primary }]}
+                      style={[
+                        styles.badge,
+                        { backgroundColor: theme.colors.primary, borderColor: pillBackground },
+                      ]}
                       accessibilityElementsHidden
                       importantForAccessibility="no-hide-descendants"
                     >
@@ -197,13 +203,16 @@ const styles = StyleSheet.create({
     bottom: 0,
     backgroundColor: "transparent",
   },
+  // A 16 px badge plus a 2 px ring on each side; the ring overlaps the
+  // selected pill, not the badge face.
   badge: {
     position: "absolute",
-    top: -4,
-    left: 14,
-    minWidth: 16,
-    minHeight: 16,
-    borderRadius: 8,
+    top: -4 - FLOATING_NAV_BADGE_RING,
+    left: 14 - FLOATING_NAV_BADGE_RING,
+    minWidth: 16 + FLOATING_NAV_BADGE_RING * 2,
+    minHeight: 16 + FLOATING_NAV_BADGE_RING * 2,
+    borderRadius: 8 + FLOATING_NAV_BADGE_RING,
+    borderWidth: FLOATING_NAV_BADGE_RING,
     paddingHorizontal: 4,
     alignItems: "center",
     justifyContent: "center",
