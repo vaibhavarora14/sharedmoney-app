@@ -8,6 +8,7 @@
  *
  * Everything here is used only while the `invite_claim` flag is on.
  */
+import { isHiddenLedger } from "../../shared/groupKind";
 import type { InviteClaimPreview } from "./inviteHandoff";
 import { personAccountStatus, type PersonAccountStatus } from "./personStatus";
 
@@ -29,8 +30,9 @@ export type ClaimLinkVisibilityInput = {
   status: PersonAccountStatus | null;
   /** The person already has an account (never offered, whatever the status says). */
   hasAccount: boolean;
-  /** Former people and 1:1 ledgers keep today's paths. */
+  /** Former people keep today's paths. */
   isFormer?: boolean;
+  /** Hidden ledgers (1:1s and one-off bills) keep today's paths. */
   groupKind?: string | null;
 };
 
@@ -39,7 +41,7 @@ export function canSendClaimLink(input: ClaimLinkVisibilityInput): boolean {
   if (input.enabled !== true) return false;
   if (input.viewerIsGuest || !input.viewerIsActiveMember) return false;
   if (input.hasAccount || input.isFormer) return false;
-  if (input.groupKind === "direct") return false;
+  if (isHiddenLedger(input.groupKind)) return false;
   return input.status !== null && CLAIM_LINK_STATUSES.includes(input.status);
 }
 

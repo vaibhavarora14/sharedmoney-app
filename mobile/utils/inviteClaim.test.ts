@@ -33,14 +33,26 @@ Deno.test("entry point: only Name only and Invited people without an account", (
   assertEquals(canSendClaimLink({ ...viewer, status: "invited", hasAccount: true }), false);
 });
 
-Deno.test("entry point: hidden with the flag off, for guests, non-members, former people and 1:1s", () => {
+Deno.test("entry point: hidden with the flag off, for guests, non-members, former people and hidden ledgers", () => {
   const base = { status: "name_only" as const, hasAccount: false };
   assertEquals(canSendClaimLink({ ...viewer, ...base, enabled: false }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, viewerIsGuest: true }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, viewerIsActiveMember: false }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, isFormer: true }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, groupKind: "direct" }), false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, groupKind: "oneoff" }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, groupKind: "standard" }), true);
+  assertEquals(canSendClaimLink({ ...viewer, ...base, groupKind: null }), true);
+  assertEquals(canSendClaimLink({ ...viewer, ...base }), true);
+});
+
+Deno.test("members list rows: hidden on 1:1 and one-off bill ledgers", () => {
+  const row = { user_id: null, email: null, type: "member" };
+  assertEquals(canSendClaimLinkToParticipant(row, { ...viewer, groupKind: "direct" }), false);
+  assertEquals(canSendClaimLinkToParticipant(row, { ...viewer, groupKind: "oneoff" }), false);
+  assertEquals(canSendClaimLinkToParticipant(row, { ...viewer, groupKind: "standard" }), true);
+  assertEquals(canSendClaimLinkToParticipant(row, { ...viewer, groupKind: null }), true);
+  assertEquals(canSendClaimLinkToParticipant(row, viewer), true);
 });
 
 Deno.test("members list rows use the shared status helper", () => {
