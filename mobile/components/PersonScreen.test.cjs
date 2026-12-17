@@ -21,7 +21,7 @@ function text(tree) {
 const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
 const byType = (tree, type) => nodes(tree).filter(n => n.type === type);
 
-function harness({ width = 393, fontScale = 1, dark = false } = {}) {
+function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) {
   let stateIndex = 0;
   const state = [];
 
@@ -56,6 +56,7 @@ function harness({ width = 393, fontScale = 1, dark = false } = {}) {
       settleRemindLabel: (_channel, first) => (first ? `Remind ${first}` : 'Remind'),
     },
     './themeTokens': { darkThemeTokens: { primary: '#8FB0FF', onPrimary: '#0B1F57', background: '#0F1720', surface: '#141D27', surfaceElevated: '#1D2935' } },
+    ...hooks,
   };
   const cache = new Map();
   function load(filename) {
@@ -373,7 +374,8 @@ test('Pay opens the settle form for the selected group and currency, never anoth
   const pay = byTestId(tree, 'person-pay');
   assert.equal(text(pay), 'Pay Asha');
   assert.equal(pay.props.accessibilityLabel, 'Pay Asha ₹250');
-  assert.match(text(byTestId(tree, 'person-pay-hint')), /Opens your UPI app with ₹250 for Asha/);
+  assert.equal(text(byTestId(tree, 'person-pay-hint')), 'Pay ₹250 to Asha with your UPI app on the next screen. When you come back, we ask if it went through.');
+  assert.equal(pay.props.accessibilityHint, text(byTestId(tree, 'person-pay-hint')));
   pay.props.onPress();
   tree = app.render('screens/PersonScreen.tsx', 'PersonView', props);
   const form = settleForm(tree);
@@ -411,6 +413,64 @@ test('name-only and non-INR payees get no UPI promise; the form gets no account 
   assert.equal(text(byTestId(unknown, 'person-pay-hint')), 'Choose how you paid on the next screen.');
 });
 
+// Ravi as the balances function returns him: no account, so user_id repeats his participant id.
+const RAVI_PID = 'e2222222-2222-2222-2222-222222222222';
+
+function raviPeople(app, extras = {}) {
+  const { clubPersonSettlements } = app.load('utils/peopleSettlements.ts');
+  const { createPreviewRateBook } = app.load('utils/previewRates.ts');
+  return clubPersonSettlements([{
+    groupId: 'demo',
+    groupName: 'You Owe Demo',
+    balances: [
+      { user_id: YOU, participant_id: 'p-you-demo', full_name: 'You', amount: -500, currency: 'INR' },
+      { user_id: RAVI_PID, participant_id: RAVI_PID, full_name: 'Ravi', avatar_url: null, amount: 500, currency: 'INR', ...extras },
+    ],
+    unifyEnabled: false,
+    settlementCurrency: 'INR',
+    rateBook: createPreviewRateBook(),
+    defaultCurrency: 'INR',
+  }], YOU);
+}
+
+test('a name-only person from the real balances response shows Name only and no UPI lookup', () => {
+  const profileLookups = [];
+  let people = [];
+  const hooked = harness({
+    hooks: {
+      '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'demo', user_status: 'active' }] }) },
+      '../hooks/useUserProfiles': { useUserProfiles: ids => { profileLookups.push(ids); return { data: new Map(), isLoading: false }; } },
+      '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
+      '../hooks/useSettlements': { useSettlements: () => ({ data: { settlements: [] } }), useCreateSettlement: () => ({}) },
+      '../contexts/AuthContext': { useAuth: () => ({ user: { id: YOU } }) },
+      '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people, isLoading: false, refetch: async () => {} }) },
+    },
+  });
+  people = raviPeople(hooked);
+  const [ravi] = people;
+  assert.equal(ravi.userId, RAVI_PID, 'the response echoes the participant id as user_id');
+  const props = { personKey: ravi.key, fallbackName: 'Ravi', onBack: () => {}, onOpenGroup: () => {} };
+  let tree = hooked.render('screens/PersonScreen.tsx', 'PersonScreen', props);
+  assert.equal(text(byTestId(tree, 'person-status')), 'Name only · Not on SharedMoney');
+  assert.equal(text(byTestId(tree, 'person-pay-hint')), "Ravi isn't on SharedMoney, so there's no UPI ID to pay. Record cash or another way.");
+  assert.ok(profileLookups.length > 0);
+  assert.ok(profileLookups.every(ids => ids.length === 0), 'no profile / UPI ID lookup for a name-only person');
+  byTestId(tree, 'person-pay').props.onPress();
+  tree = hooked.render('screens/PersonScreen.tsx', 'PersonScreen', props);
+  const form = settleForm(tree);
+  assert.equal(form.props.toParticipantId, RAVI_PID, 'still records against his participant');
+  assert.ok(!form.props.balance.user_id, 'the settle form gets no account, so it looks up no UPI ID');
+  assert.ok(form.props.groupMembers.every(m => m.user_id !== RAVI_PID));
+  assert.ok(form.props.participants.every(p => p.user_id !== RAVI_PID));
+
+  // Only an email known: Invited, still no lookup.
+  people = raviPeople(hooked, { email: 'ravi@example.test' });
+  profileLookups.length = 0;
+  tree = hooked.render('screens/PersonScreen.tsx', 'PersonScreen', { ...props, personKey: people[0].key });
+  assert.equal(text(byTestId(tree, 'person-status')), "Invited · Hasn't joined yet");
+  assert.ok(profileLookups.every(ids => ids.length === 0));
+});
+
 test('320 px and 200% text stack the actions and never clamp text', () => {
   for (const options of [{ width: 320 }, { fontScale: 2 }, { width: 320, fontScale: 2 }]) {
     const app = harness(options);
@@ -427,7 +487,7 @@ test('320 px and 200% text stack the actions and never clamp text', () => {
     const actions = nodes(byTestId(tree, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10);
     assert.equal(flatten(actions.props.style).flexDirection, 'column', 'Remind and Record stack');
     for (const id of ['person-remind', 'person-record', 'person-open-group']) {
-      assert.ok(flatten(byTestId(tree, id).props.contentStyle).minHeight >= 48, `${id} is a 48dp target`);
+      assert.ok(flatten(byTestId(tree, id).props.style).minHeight >= 48, `${id} is a 48dp target`);
     }
     assert.equal(flatten(byTestId(tree, 'person-tabs').props.style).flexWrap, 'wrap');
     for (const tab of nodes(tree).filter(n => n.props?.accessibilityRole === 'tab')) {
@@ -439,11 +499,50 @@ test('320 px and 200% text stack the actions and never clamp text', () => {
   assert.equal(flatten(row.props.style).flexDirection, 'row');
 });
 
+test('Remind, Record and Pay labels wrap or stack, never truncate, at any width', () => {
+  // 360 px is where "Record payment" used to be cut to "Record …"; 305 px is narrower still.
+  for (const width of [305, 360, 393, 600]) {
+    const app = harness({ width });
+    const tree = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ASHA).props);
+    const row = nodes(byTestId(tree, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10);
+    // Side by side only when both fit; otherwise the second button wraps onto its own line.
+    assert.equal(flatten(row.props.style).flexWrap, 'wrap', `${width}px: the pair can wrap`);
+    for (const id of ['person-remind', 'person-record']) {
+      const button = byTestId(tree, id);
+      assert.equal(button.type, 'TouchableRipple', `${id} is not a one-line Paper Button`);
+      const style = flatten(button.props.style);
+      assert.notEqual(style.flexShrink, 1, `${id} never shrinks below its label`);
+      assert.equal(style.maxWidth, '100%', `${id} wraps its label when alone on a line`);
+      const label = byType(button, 'Text')[0];
+      assert.equal(label.props.numberOfLines, undefined, `${id} label must wrap`);
+      assert.equal(flatten(label.props.style).flexShrink, 1);
+    }
+    assert.equal(text(byTestId(tree, 'person-record')), 'Record payment');
+    assert.equal(byType(tree, 'Button').some(b => /Record|Remind|Pay/.test(text(b))), false);
+    const pay = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ASHA, { selectedTabId: 'nyc:INR' }).props);
+    const payButton = byTestId(pay, 'person-pay');
+    assert.equal(payButton.type, 'TouchableRipple');
+    assert.equal(flatten(payButton.props.style).maxWidth, '100%');
+    assert.equal(byType(payButton, 'Text')[0].props.numberOfLines, undefined, 'Pay label must wrap');
+  }
+});
+
+test('the selected group/currency tab is announced as selected', () => {
+  const app = harness();
+  const { props } = viewProps(app, ASHA, { selectedTabId: 'nyc:USD' });
+  const tree = app.render('screens/PersonScreen.tsx', 'PersonView', props);
+  const tabs = nodes(byTestId(tree, 'person-tabs')).filter(n => n.props?.accessibilityRole === 'tab');
+  assert.equal(byTestId(tree, 'person-tabs').props.accessibilityRole, 'tablist');
+  // TalkBack / VoiceOver read accessibilityState; web reads aria-selected.
+  assert.deepEqual(tabs.map(t => t.props.accessibilityState.selected), [false, false, true]);
+  assert.deepEqual(tabs.map(t => t.props['aria-selected']), [false, false, true]);
+});
+
 test('every button, tab and history row has an accessible name', () => {
   const app = harness();
   const { props } = viewProps(app, ASHA, { history: { ...viewProps(app, ASHA).props.history, lines: history(app), hasMore: true } });
   const tree = app.render('screens/PersonScreen.tsx', 'PersonView', props);
-  const interactive = nodes(tree).filter(n => n.type === 'Button' || n.type === 'Appbar.BackAction' || n.props?.accessibilityRole === 'tab');
+  const interactive = nodes(tree).filter(n => n.type === 'Button' || n.type === 'Appbar.BackAction' || ['tab', 'button'].includes(n.props?.accessibilityRole));
   assert.ok(interactive.length >= 7);
   for (const node of interactive) assert.ok(node.props.accessibilityLabel, `${node.props.testID} needs a label`);
   for (const row of nodes(tree).filter(n => String(n.props?.testID).startsWith('person-history-') && n.props.accessible)) {

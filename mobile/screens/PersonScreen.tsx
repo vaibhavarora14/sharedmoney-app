@@ -1,6 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { BackHandler, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
-import { Appbar, Button, Icon, Text, useTheme } from "react-native-paper";
+import {
+  BackHandler,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
+import { Appbar, Button, Icon, Text, TouchableRipple, useTheme } from "react-native-paper";
 import { PersonAvatar } from "../components/PersonAvatar";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
@@ -23,6 +32,7 @@ import {
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
 import {
+  accountUserId,
   personAccountStatus,
   personAccountStatusText,
   personBalanceTabs,
@@ -108,6 +118,7 @@ function TabCard({
       accessibilityRole="tab"
       accessibilityLabel={personTabAccessibilityLabel(tab, name)}
       accessibilityState={{ selected }}
+      aria-selected={selected}
       onPress={onPress}
       style={[
         styles.tab,
@@ -124,6 +135,58 @@ function TabCard({
         {formatPeopleAmount(tab.amount, tab.currency)}
       </Text>
     </Pressable>
+  );
+}
+
+/**
+ * A pill button whose label wraps instead of truncating (Paper's Button keeps
+ * its label to one line). Used for the hero actions and Open group, where
+ * long names or large text must stay readable.
+ */
+function ActionButton({
+  mode,
+  icon,
+  label,
+  testID,
+  accessibilityLabel,
+  accessibilityHint,
+  onPress,
+  style,
+}: {
+  mode: "contained" | "outlined";
+  icon: string;
+  label: string;
+  testID: string;
+  accessibilityLabel: string;
+  accessibilityHint?: string;
+  onPress: () => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const theme = useTheme();
+  const contained = mode === "contained";
+  const ink = contained ? theme.colors.onPrimary : theme.colors.primary;
+  return (
+    <TouchableRipple
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      onPress={onPress}
+      style={[
+        styles.actionButton,
+        contained
+          ? { backgroundColor: theme.colors.primary, borderColor: theme.colors.primary }
+          : { borderColor: theme.colors.outline },
+        style,
+      ]}
+    >
+      <View style={styles.actionButtonInner}>
+        <Icon source={icon} size={18} color={ink} />
+        <Text variant="labelLarge" style={[styles.actionLabel, { color: ink }]}>
+          {label}
+        </Text>
+      </View>
+    </TouchableRipple>
   );
 }
 
@@ -162,43 +225,36 @@ function HeroCard({
       </View>
       {tab.direction === "receive" ? (
         <View style={[styles.actions, stacked ? styles.actionsStacked : null]}>
-          <Button
+          <ActionButton
             mode="outlined"
             icon="bell-outline"
+            label="Remind"
             testID="person-remind"
             accessibilityLabel={`Remind ${first}`}
             onPress={() => onAction("remind")}
-            style={[styles.action, stacked ? null : styles.actionFlex]}
-            contentStyle={styles.actionContent}
-          >
-            Remind
-          </Button>
-          <Button
+            style={stacked ? null : styles.actionFlex}
+          />
+          <ActionButton
             mode="contained"
             icon="check"
+            label="Record payment"
             testID="person-record"
             accessibilityLabel={`Record a payment from ${first}`}
             onPress={() => onAction("record")}
-            style={[styles.action, stacked ? null : styles.actionFlex]}
-            contentStyle={styles.actionContent}
-          >
-            Record payment
-          </Button>
+            style={stacked ? null : styles.actionFlex}
+          />
         </View>
       ) : (
         <View style={styles.payBlock}>
-          <Button
+          <ActionButton
             mode="contained"
             icon={payOption.upi ? "cellphone-arrow-down" : "check"}
+            label={`Pay ${first}`}
             testID="person-pay"
             accessibilityLabel={`Pay ${first} ${amount}`}
-            accessibilityHint={payHint}
+            accessibilityHint={payHint || undefined}
             onPress={() => onAction("pay")}
-            style={styles.action}
-            contentStyle={styles.actionContent}
-          >
-            {`Pay ${first}`}
-          </Button>
+          />
           <Text testID="person-pay-hint" variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
             {payHint}
           </Text>
@@ -422,17 +478,15 @@ export function PersonView({
             Show older
           </Button>
         ) : null}
-        <Button
+        <ActionButton
           mode="outlined"
           icon="account-group-outline"
+          label={`Open ${personTabTitle(tab)}`}
           testID="person-open-group"
           accessibilityLabel={`Open ${personTabTitle(tab)}`}
           onPress={() => onOpenGroup(tab.groupId)}
           style={styles.openGroup}
-          contentStyle={styles.actionContent}
-        >
-          {`Open ${personTabTitle(tab)}`}
-        </Button>
+        />
       </>
     );
   }
@@ -533,7 +587,10 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   const groupSettlements = useSettlements(tab?.groupId ?? null, { enabled: Boolean(tab) });
 
   // UPI is only ever offered to an INR payee with an account (the form checks again).
-  const payeeUserId = tab && tab.direction === "pay" && tab.currency === "INR" ? tab.line.other.user_id || "" : "";
+  // No profile lookup for a name-only or invited payee: they have no UPI ID.
+  const payeeUserId = tab && tab.direction === "pay" && tab.currency === "INR"
+    ? accountUserId(tab.line.other) ?? ""
+    : "";
   const profiles = useUserProfiles(payeeUserId ? [payeeUserId] : []);
   const payeeUpiId = !payeeUserId || profiles.isLoading || profiles.error
     ? undefined
@@ -549,7 +606,7 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
       you: { participantId: tab.line.you.participant_id, userId: user?.id ?? null },
       them: {
         participantId: tab.line.other.participant_id,
-        userId: tab.line.other.user_id || null,
+        userId: accountUserId(tab.line.other),
         name: person.displayName,
       },
     });
@@ -620,10 +677,24 @@ const styles = StyleSheet.create({
   tab: { minHeight: 56, minWidth: 120, flexGrow: 1, borderRadius: 16, borderWidth: 1, paddingHorizontal: 14, paddingVertical: 8, gap: 2 },
   hero: { borderRadius: 24, borderWidth: StyleSheet.hairlineWidth, padding: 18, gap: 14 },
   heroAmount: { fontWeight: "700", marginTop: 4 },
-  actions: { flexDirection: "row", gap: 10 },
+  // Wraps to one button per row whenever the pair does not fit side by side.
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   actionsStacked: { flexDirection: "column" },
   action: { borderRadius: 24 },
-  actionFlex: { flex: 1 },
+  // Grow to share the row, never shrink below the label's natural width.
+  actionFlex: { flexGrow: 1, flexShrink: 0, flexBasis: "auto" },
+  actionButton: {
+    minHeight: 48,
+    maxWidth: "100%",
+    borderRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  actionButtonInner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  actionLabel: { flexShrink: 1, textAlign: "center" },
   actionContent: { minHeight: 48 },
   payBlock: { gap: 8 },
   sectionTitle: { marginTop: 24, marginBottom: 4 },
