@@ -76,6 +76,7 @@ export function useRealtimeGroupSync(
       queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.groupStats(groupId) });
       queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
     };
 
     // Pull fallback: debounced cache invalidation
@@ -89,6 +90,7 @@ export function useRealtimeGroupSync(
         queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
         queryClient.invalidateQueries({ queryKey: queryKeys.settlements(groupId) });
         queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
         queryClient.invalidateQueries({ queryKey: queryKeys.groupStats(groupId) });
       }, 150);
     };

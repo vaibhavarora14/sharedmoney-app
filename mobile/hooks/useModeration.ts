@@ -95,6 +95,7 @@ export function useModeration(groupId: string) {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["activity"] });
+      queryClient.invalidateQueries({ queryKey: ["myActivity"] });
     },
   });
 

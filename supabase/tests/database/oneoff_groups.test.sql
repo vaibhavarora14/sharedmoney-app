@@ -7,7 +7,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(44);
+SELECT plan(46);
 
 -- O owner, K Kabir, R Riya, X outsider, G guest.
 INSERT INTO auth.users (id, email)
@@ -23,6 +23,19 @@ INSERT INTO auth.users (id, email)
 VALUES ('e5555555-5555-4555-8555-555555555555', NULL);
 UPDATE auth.users SET is_anonymous = true
 WHERE id = 'e5555555-5555-4555-8555-555555555555';
+
+-- P8 has the number only on the profile; P9 has it as the confirmed sign-in
+-- number (auth.users.phone with phone_confirmed_at set). Neither shares a
+-- group with the owner.
+INSERT INTO auth.users (id, email)
+VALUES
+  ('ea000000-0000-4000-8000-000000000008', 'profile-phone@example.com'),
+  ('ea000000-0000-4000-8000-000000000009', 'signin-phone@example.com');
+INSERT INTO public.profiles (id, phone)
+VALUES ('ea000000-0000-4000-8000-000000000008', '+919811000066')
+ON CONFLICT (id) DO UPDATE SET phone = EXCLUDED.phone;
+UPDATE auth.users SET phone = '919811000077', phone_confirmed_at = now()
+WHERE id = 'ea000000-0000-4000-8000-000000000009';
 
 -- ---------------------------------------------------------------------------
 -- Shape and privileges
@@ -196,6 +209,23 @@ SELECT throws_ok(
   'P0001',
   'Pick someone else',
   'the caller cannot add themselves'
+);
+
+SELECT is(
+  (
+    public.create_oneoff_group(
+      '[{"user_id": "ea000000-0000-4000-8000-000000000009", "phone": "+919811000077"}, {"name": "Asha"}]'::jsonb
+    ) ->> 'created'
+  )::boolean,
+  true,
+  'an account can be added by its confirmed sign-in number'
+);
+
+SELECT throws_ok(
+  $$SELECT public.create_oneoff_group('[{"user_id": "ea000000-0000-4000-8000-000000000008", "phone": "+919811000066"}, {"name": "Asha"}]'::jsonb)$$,
+  '42501',
+  'Could not add one of these people',
+  'a number saved only on the profile does not identify an account'
 );
 RESET ROLE;
 
