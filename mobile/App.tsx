@@ -537,6 +537,8 @@ function AppContent() {
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [pendingSettleGroupId, setPendingSettleGroupId] = useState<string | null>(null);
   const [groupInitialListMode, setGroupInitialListMode] = useState<"transactions" | "activity">("transactions");
+  // Set only when the people_home Activity tab opens a group: History is titled with the group name.
+  const [groupHistoryTitleShowsGroup, setGroupHistoryTitleShowsGroup] = useState(false);
   const [highlightedTransactionId, setHighlightedTransactionId] = useState<number | null>(null);
   /** Wall-clock start for group_details_ready (set at tap / deep-link intent). */
   const [groupDetailsOpenStartedAtMs, setGroupDetailsOpenStartedAtMs] = useState<
@@ -721,6 +723,7 @@ function AppContent() {
       setEditingTransaction(null);
       setStatsContext(null);
       setGroupInitialListMode(initialMode);
+      setGroupHistoryTitleShowsGroup(false);
       setHighlightedTransactionId(initialMode === "transactions" ? transactionId : null);
       setGroupDetailsOpenStartedAtMs(Date.now());
       setSelectedGroup(group);
@@ -767,6 +770,7 @@ function AppContent() {
         setEditingTransaction(null);
         setStatsContext(null);
         setGroupInitialListMode(initialMode);
+        setGroupHistoryTitleShowsGroup(false);
         setHighlightedTransactionId(initialMode === "transactions" ? transactionId : null);
         setGroupDetailsOpenStartedAtMs(Date.now());
         setSelectedGroup(group);
@@ -1508,6 +1512,7 @@ function AppContent() {
     setFirstRun({ userId: currentUserId, phase: "expense" });
     setSelectedGroup(createdGroup);
     setGroupInitialListMode("transactions");
+    setGroupHistoryTitleShowsGroup(false);
     setHighlightedTransactionId(null);
     setStatsContext(null);
     setEditingTransaction(null);
@@ -1564,6 +1569,7 @@ function AppContent() {
       setTimeout(() => {
         setSelectedGroup(createdGroup);
         setGroupInitialListMode("transactions");
+        setGroupHistoryTitleShowsGroup(false);
         setHighlightedTransactionId(null);
         setStatsContext(null);
         setCurrentRoute("group-details");
@@ -1643,6 +1649,7 @@ function AppContent() {
     );
     setSelectedGroup(group);
     setGroupInitialListMode("transactions");
+    setGroupHistoryTitleShowsGroup(false);
     setHighlightedTransactionId(null);
     setCurrentRoute("group-details");
     setStatsContext(null);
@@ -2475,6 +2482,7 @@ function AppContent() {
                 setCurrentRoute("group-stats");
               }}
               initialListMode={groupInitialListMode}
+              historyTitleShowsGroup={groupHistoryTitleShowsGroup}
               highlightedTransactionId={highlightedTransactionId}
               onHighlightedTransactionShown={handleTransactionHighlightShown}
             />
@@ -2643,6 +2651,7 @@ function AppContent() {
               }
               handleGroupPress(group);
               setGroupInitialListMode("activity");
+              setGroupHistoryTitleShowsGroup(true);
             }}
           />
         ) : (
