@@ -1,6 +1,6 @@
 import {
+  acceptPhoneInviteAndLinkParticipant,
   type CallerClient,
-  linkPhoneInviteParticipant,
   type ParticipantsFilter,
   type ServiceClient,
 } from "./phone-invite-link.ts";
@@ -14,7 +14,7 @@ function assertEquals(actual: unknown, expected: unknown, message?: string) {
 }
 
 const link = {
-  callerId: "caller-1",
+  invitationId: "invitation-1",
   groupId: "group-1",
   phone: "+919876543210",
   userId: "user-2",
@@ -22,21 +22,46 @@ const link = {
   acceptedAt: "2026-12-17T00:00:00.000Z",
 };
 
+// Records every call in order, across both clients, so tests can assert the
+// sequence (check -> accept invitation -> link participant).
+type Call =
+  | { kind: "rpc"; fn: string; args: Record<string, unknown> }
+  | { kind: "caller_update"; table: string; values: unknown; filters: unknown[] }
+  | { kind: "service_update"; table: string; values: unknown; filters: unknown[] };
+
 function callerClient(
-  result: { data: unknown; error: { message: string } | null },
-  calls: unknown[],
+  rpcResult: { data: unknown; error: { message: string } | null },
+  calls: Call[],
+  acceptError: { message: string } | null = null,
 ): CallerClient {
   return {
     rpc(fn, args) {
-      calls.push({ fn, args });
-      return Promise.resolve(result);
+      calls.push({ kind: "rpc", fn, args });
+      return Promise.resolve(rpcResult);
+    },
+    from(table) {
+      return {
+        update(values) {
+          return {
+            eq(column, value) {
+              calls.push({
+                kind: "caller_update",
+                table,
+                values,
+                filters: [["eq", column, value]],
+              });
+              return Promise.resolve({ error: acceptError });
+            },
+          };
+        },
+      };
     },
   };
 }
 
 function serviceClient(
   error: { message: string } | null,
-  calls: unknown[],
+  calls: Call[],
 ): ServiceClient {
   return {
     from(table) {
@@ -50,7 +75,7 @@ function serviceClient(
             },
             is(column, value) {
               filters.push(["is", column, value]);
-              calls.push({ table, values, filters });
+              calls.push({ kind: "service_update", table, values, filters });
               return Promise.resolve({ error });
             },
           };
@@ -61,77 +86,114 @@ function serviceClient(
   };
 }
 
-Deno.test("links the phone placeholder with the service client for an active member", async () => {
-  const rpcCalls: unknown[] = [];
-  const writes: unknown[] = [];
-  const result = await linkPhoneInviteParticipant(
-    callerClient({ data: true, error: null }, rpcCalls),
-    serviceClient(null, writes),
+Deno.test("active member: checks, then accepts the invitation, then links with the service client", async () => {
+  const calls: Call[] = [];
+  const result = await acceptPhoneInviteAndLinkParticipant(
+    callerClient({ data: true, error: null }, calls),
+    serviceClient(null, calls),
     link,
   );
 
   assertEquals(result, { ok: true });
-  assertEquals(rpcCalls, [{
-    fn: "is_user_active_group_member",
-    args: { check_group_id: "group-1", check_user_id: "caller-1" },
-  }]);
-  assertEquals(writes, [{
-    table: "participants",
-    values: {
-      user_id: "user-2",
-      phone: null,
-      type: "member",
-      role: "member",
-      joined_at: link.acceptedAt,
-      updated_at: link.acceptedAt,
+  assertEquals(calls, [
+    {
+      kind: "rpc",
+      fn: "current_user_can_link_group_participants",
+      args: { p_group_id: "group-1" },
     },
-    filters: [
-      ["eq", "group_id", "group-1"],
-      ["eq", "phone", "+919876543210"],
-      ["eq", "type", "invited"],
-      ["is", "user_id", null],
-    ],
-  }]);
+    {
+      kind: "caller_update",
+      table: "group_invitations",
+      values: {
+        status: "accepted",
+        accepted_at: link.acceptedAt,
+        accepted_by: "user-2",
+      },
+      filters: [["eq", "id", "invitation-1"]],
+    },
+    {
+      kind: "service_update",
+      table: "participants",
+      values: {
+        user_id: "user-2",
+        phone: null,
+        type: "member",
+        role: "member",
+        joined_at: link.acceptedAt,
+        updated_at: link.acceptedAt,
+      },
+      filters: [
+        ["eq", "group_id", "group-1"],
+        ["eq", "phone", "+919876543210"],
+        ["eq", "type", "invited"],
+        ["is", "user_id", null],
+      ],
+    },
+  ]);
 });
 
-Deno.test("does not write when the caller is not an active member", async () => {
-  const writes: unknown[] = [];
-  const result = await linkPhoneInviteParticipant(
-    callerClient({ data: false, error: null }, []),
-    serviceClient(null, writes),
+Deno.test("refused caller (departed creator, guest, outsider): invitation stays un-accepted and nothing is linked", async () => {
+  const calls: Call[] = [];
+  const result = await acceptPhoneInviteAndLinkParticipant(
+    callerClient({ data: false, error: null }, calls),
+    serviceClient(null, calls),
     link,
   );
 
   assertEquals(result, { ok: false, reason: "not_active_member" });
-  assertEquals(writes, [], "service client must not be used");
+  assertEquals(
+    calls.map((c) => c.kind),
+    ["rpc"],
+    "only the permission check may run; the invitation must not be accepted",
+  );
 });
 
-Deno.test("does not write when the membership check fails", async () => {
-  const writes: unknown[] = [];
-  const result = await linkPhoneInviteParticipant(
-    callerClient({ data: null, error: { message: "boom" } }, []),
-    serviceClient(null, writes),
+Deno.test("permission check error: no writes at all", async () => {
+  const calls: Call[] = [];
+  const result = await acceptPhoneInviteAndLinkParticipant(
+    callerClient({ data: null, error: { message: "boom" } }, calls),
+    serviceClient(null, calls),
     link,
   );
 
   assertEquals(result, {
     ok: false,
     reason: "error",
+    stage: "check",
     error: { message: "boom" },
   });
-  assertEquals(writes, []);
+  assertEquals(calls.map((c) => c.kind), ["rpc"]);
 });
 
-Deno.test("returns the update error", async () => {
-  const result = await linkPhoneInviteParticipant(
-    callerClient({ data: true, error: null }, []),
-    serviceClient({ message: "unique violation" }, []),
+Deno.test("invitation accept error: does not link", async () => {
+  const calls: Call[] = [];
+  const result = await acceptPhoneInviteAndLinkParticipant(
+    callerClient({ data: true, error: null }, calls, { message: "rls" }),
+    serviceClient(null, calls),
     link,
   );
 
   assertEquals(result, {
     ok: false,
     reason: "error",
+    stage: "accept",
+    error: { message: "rls" },
+  });
+  assertEquals(calls.map((c) => c.kind), ["rpc", "caller_update"]);
+});
+
+Deno.test("returns the link update error", async () => {
+  const calls: Call[] = [];
+  const result = await acceptPhoneInviteAndLinkParticipant(
+    callerClient({ data: true, error: null }, calls),
+    serviceClient({ message: "unique violation" }, calls),
+    link,
+  );
+
+  assertEquals(result, {
+    ok: false,
+    reason: "error",
+    stage: "link",
     error: { message: "unique violation" },
   });
 });

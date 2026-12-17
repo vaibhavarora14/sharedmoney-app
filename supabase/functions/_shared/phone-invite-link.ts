@@ -1,21 +1,33 @@
 /**
- * Links a pending phone-invite placeholder to an existing account.
+ * Accepts a pending phone invitation for an existing account and links the
+ * phone placeholder participant to that account.
  *
  * Clients cannot change participants.user_id (database trigger
- * prevent_client_participant_user_id_change), so the write runs with the
- * service-role client. Because that bypasses RLS, the caller is checked first
- * with their own client using the same rule as the participants UPDATE policy:
- * an active member of the group, or its creator.
+ * prevent_client_participant_user_id_change), so the participant write runs
+ * with the service-role client. Because that bypasses RLS, the caller is
+ * checked first with their own client using the same rule as
+ * connect_group_participant (current_user_can_link_group_participants): an
+ * ACTIVE group_members row (no group-creator fallback) and not a guest.
+ *
+ * Order matters: the permission check runs before the invitation is marked
+ * accepted, so a refused caller never consumes the invitation.
  */
 
 // Minimal client shapes so tests can pass stubs.
 type QueryError = { message: string } | null;
+
+export interface InvitationsFilter {
+  eq(column: string, value: unknown): PromiseLike<{ error: QueryError }>;
+}
 
 export interface CallerClient {
   rpc(
     fn: string,
     args: Record<string, unknown>,
   ): PromiseLike<{ data: unknown; error: QueryError }>;
+  from(table: string): {
+    update(values: Record<string, unknown>): InvitationsFilter;
+  };
 }
 
 export interface ParticipantsFilter {
@@ -30,7 +42,7 @@ export interface ServiceClient {
 }
 
 export interface PhoneInviteLink {
-  callerId: string;
+  invitationId: string;
   groupId: string;
   phone: string;
   userId: string;
@@ -41,24 +53,51 @@ export interface PhoneInviteLink {
 export type PhoneInviteLinkResult =
   | { ok: true }
   | { ok: false; reason: "not_active_member" }
-  | { ok: false; reason: "error"; error: { message: string } };
+  | {
+    ok: false;
+    reason: "error";
+    stage: "check" | "accept" | "link";
+    error: { message: string };
+  };
 
-export async function linkPhoneInviteParticipant(
+/** Error-log context per failing stage (same wording the handlers used before). */
+export const phoneInviteErrorContext = {
+  check: "checking phone invite link permission",
+  accept: "accepting phone invitation for existing user",
+  link: "connecting phone invite participant",
+} as const;
+
+export async function acceptPhoneInviteAndLinkParticipant(
   callerClient: CallerClient,
   serviceClient: ServiceClient,
   link: PhoneInviteLink,
 ): Promise<PhoneInviteLinkResult> {
-  const { data: isActive, error: checkError } = await callerClient.rpc(
-    "is_user_active_group_member",
-    { check_group_id: link.groupId, check_user_id: link.callerId },
+  // 1. Permission check, before any write.
+  const { data: canLink, error: checkError } = await callerClient.rpc(
+    "current_user_can_link_group_participants",
+    { p_group_id: link.groupId },
   );
   if (checkError) {
-    return { ok: false, reason: "error", error: checkError };
+    return { ok: false, reason: "error", stage: "check", error: checkError };
   }
-  if (isActive !== true) {
+  if (canLink !== true) {
     return { ok: false, reason: "not_active_member" };
   }
 
+  // 2. Accept the invitation (caller's client, RLS applies).
+  const { error: acceptError } = await callerClient
+    .from("group_invitations")
+    .update({
+      status: "accepted",
+      accepted_at: link.acceptedAt,
+      accepted_by: link.userId,
+    })
+    .eq("id", link.invitationId);
+  if (acceptError) {
+    return { ok: false, reason: "error", stage: "accept", error: acceptError };
+  }
+
+  // 3. Link the placeholder (service role, caller already checked).
   const { error } = await serviceClient
     .from("participants")
     .update({
@@ -75,7 +114,7 @@ export async function linkPhoneInviteParticipant(
     .is("user_id", null);
 
   if (error) {
-    return { ok: false, reason: "error", error };
+    return { ok: false, reason: "error", stage: "link", error };
   }
   return { ok: true };
 }
