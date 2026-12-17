@@ -139,7 +139,7 @@ export function personBalanceTabs(
         currency: entry.currency,
         amount: entry.amount,
         direction: entry.direction,
-        line: settleLineForTab(lines, entry.amount),
+        line: withoutPlaceholderAccount(settleLineForTab(lines, entry.amount)),
       });
     }
   }
@@ -163,11 +163,46 @@ function settleLineForTab(lines: GroupSettlementLine[], amount: number): GroupSe
   };
 }
 
-/** Linked account, an email invite without an account yet, or a name only. */
+/**
+ * The person's account (user) ID, or null when they have none.
+ *
+ * A balances row for someone without an account carries their participant ID
+ * in `user_id` as well (the row needs a key). That value is not an account:
+ * there is no profile and no UPI ID behind it. Participant IDs are generated
+ * separately from account IDs, so equal values only come from that fallback.
+ */
+export function accountUserId(
+  person: { user_id?: string | null; participant_id?: string | null } | null | undefined,
+): string | null {
+  if (!person || !hasText(person.user_id)) return null;
+  if (hasText(person.participant_id) && person.user_id === person.participant_id) return null;
+  return person.user_id;
+}
+
+/**
+ * A settle line whose other side has no account gets an empty `user_id`, so
+ * nothing downstream (the settle form, Remind, history matching) treats the
+ * participant ID as an account or looks up a profile or UPI ID for it.
+ */
+export function withoutPlaceholderAccount(line: GroupSettlementLine): GroupSettlementLine {
+  if (!hasText(line.other.user_id) || accountUserId(line.other)) return line;
+  return { ...line, other: { ...line.other, user_id: "" } };
+}
+
+/**
+ * Linked account, an email invite without an account yet, or a name only.
+ * `userId` alone is not trusted: for people without an account it can be
+ * their participant ID (see `accountUserId`), so it is checked against the
+ * participant IDs in their settle lines.
+ */
 export function personAccountStatus(
-  person: Pick<PersonBalances, "userId" | "email">,
+  person: Pick<PersonBalances, "userId" | "email"> & { groups?: Pick<PersonGroupBalance, "lines">[] },
 ): PersonAccountStatus {
-  if (hasText(person.userId)) return "joined";
+  const others = (person.groups ?? []).flatMap((group) => group.lines.map((line) => line.other));
+  const participantIds = new Set(others.map((other) => other.participant_id).filter(hasText));
+  const linked = others.some((other) => accountUserId(other) !== null)
+    || (hasText(person.userId) && !participantIds.has(person.userId));
+  if (linked) return "joined";
   if (hasText(person.email)) return "invited";
   return "name_only";
 }
@@ -190,7 +225,7 @@ export function personPayOption(
   payeeUpiId?: string | null,
 ): PersonPayOption {
   if (tab.direction !== "pay") return { upi: false, reason: "not_paying" };
-  if (!hasText(tab.line.other.user_id)) return { upi: false, reason: "name_only" };
+  if (!accountUserId(tab.line.other)) return { upi: false, reason: "name_only" };
   if (tab.currency.toUpperCase() !== "INR") return { upi: false, reason: "not_inr" };
   if (payeeUpiId === undefined) return { upi: false, reason: "unknown" };
   if (!hasText(payeeUpiId)) return { upi: false, reason: "no_upi_id" };
@@ -205,7 +240,7 @@ export function personPayHint(
 ): string {
   const first = settleFirstName(name);
   if (option.upi) {
-    return `Opens your UPI app with ${formatPeopleAmount(tab.amount, tab.currency)} for ${first}. When you come back, we ask if it went through.`;
+    return `Pay ${formatPeopleAmount(tab.amount, tab.currency)} to ${first} with your UPI app on the next screen. When you come back, we ask if it went through.`;
   }
   if (option.reason === "name_only") {
     return `${first} isn't on SharedMoney, so there's no UPI ID to pay. Record cash or another way.`;
@@ -433,7 +468,7 @@ export function personHistoryDays(lines: PersonHistoryLine[], now: Date): Person
 export function personRemindMessage(line: GroupSettlementLine, groupLink: string): string {
   if (line.direction !== "receive") return "";
   const counterpartyName = settleModalPersonName(line.other);
-  const hasAccount = hasText(line.other.user_id);
+  const hasAccount = accountUserId(line.other) !== null;
   return buildSettleRemindMessage({
     counterpartyName,
     amount: Math.abs(line.amount),

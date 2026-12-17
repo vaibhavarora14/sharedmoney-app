@@ -4,6 +4,7 @@ import { createPreviewRateBook } from "./previewRates.ts";
 import { clubPersonSettlements, type GroupSettlementContext } from "./peopleSettlements.ts";
 import { peopleBalancesByCurrency, type PersonBalances } from "./peopleBalances.ts";
 import {
+  accountUserId,
   personAccountStatus,
   personBalanceTabs,
   personHistoryDayLabel,
@@ -151,8 +152,16 @@ Deno.test("personPayHint never promises UPI when it is hidden", () => {
   const tab = payTab("INR", "u-asha");
   assertEquals(
     personPayHint({ upi: true }, tab, "Asha Rao"),
-    "Opens your UPI app with ₹250 for Asha. When you come back, we ask if it went through.",
+    "Pay ₹250 to Asha with your UPI app on the next screen. When you come back, we ask if it went through.",
   );
+  // Pay opens the settle form first, so no hint claims to open the UPI app.
+  for (const option of [
+    { upi: true } as const,
+    ...(["name_only", "not_inr", "no_upi_id", "unknown", "not_paying"] as const).map((reason) => ({ upi: false as const, reason })),
+  ]) {
+    assertEquals(personPayHint(option, tab, "Asha").includes("Opens your UPI app"), false);
+    assertEquals(personPayHint(option, tab, "Asha").includes("with your UPI app"), option.upi);
+  }
   assertEquals(personPayHint({ upi: false, reason: "name_only" }, tab, "Asha").includes("UPI ID"), true);
   assertEquals(personPayHint({ upi: false, reason: "not_inr" }, payTab("USD", "u-asha"), "Asha"),
     "UPI works in rupees only. Record how you paid in USD.");
@@ -344,4 +353,89 @@ Deno.test("personRemindMessage matches Settle up copy for app members and off-ap
     "Hi Asha, quick one from Goa trip: you owe me ₹1,200. No rush, just let me know once you've paid.",
   );
   assertEquals(personRemindMessage({ ...tab.line, direction: "pay" }, "x"), "");
+});
+
+// --- People without an account, as the balances function returns them ------
+// A participant with no account comes back with `user_id` set to the same
+// value as `participant_id`, no email and no profile fields.
+
+const RAVI_PID = "e2222222-2222-2222-2222-222222222222";
+
+function placeholderRow(amount: number, extras: Partial<Balance> = {}): Balance {
+  return balance(amount, {
+    user_id: RAVI_PID,
+    participant_id: RAVI_PID,
+    full_name: "Ravi",
+    avatar_url: null,
+    ...extras,
+  });
+}
+
+function ravi(extras: Partial<Balance> = {}, youAmount = -500): PersonBalances {
+  const [person] = people([
+    context("demo", "You Owe Demo", [you("demo", youAmount), placeholderRow(-youAmount, extras)]),
+  ]);
+  return person;
+}
+
+Deno.test("accountUserId ignores a participant ID echoed in user_id", () => {
+  assertEquals(accountUserId({ user_id: RAVI_PID, participant_id: RAVI_PID }), null);
+  assertEquals(accountUserId({ user_id: "", participant_id: RAVI_PID }), null);
+  assertEquals(accountUserId({ user_id: null, participant_id: RAVI_PID }), null);
+  assertEquals(accountUserId(null), null);
+  assertEquals(accountUserId({ user_id: "u-asha", participant_id: "p-asha" }), "u-asha");
+  assertEquals(accountUserId({ user_id: "u-asha" }), "u-asha");
+});
+
+Deno.test("a name-only person from the balances response is Name only, not Joined", () => {
+  const person = ravi();
+  // The upstream selector passes the echoed ID through; the Person screen must not trust it.
+  assertEquals(person.userId, RAVI_PID);
+  assertEquals(person.email, null);
+  assertEquals(personAccountStatus(person), "name_only");
+  const [tab] = personBalanceTabs(person);
+  assertEquals([tab.id, tab.direction, tab.amount], ["demo:INR", "pay", -500]);
+  assertEquals(tab.line.other.user_id, "", "no account ID reaches the settle form");
+  assertEquals(tab.line.other.participant_id, RAVI_PID, "the participant is still recorded against");
+});
+
+Deno.test("an email-only person from the balances response is Invited", () => {
+  const person = ravi({ email: "ravi@example.test" });
+  assertEquals(personAccountStatus(person), "invited");
+  assertEquals(personBalanceTabs(person)[0].line.other.user_id, "");
+});
+
+Deno.test("a name-only payee gets the name-only Pay reason, never a UPI ID lookup result", () => {
+  const [tab] = personBalanceTabs(ravi());
+  // Even if a UPI ID were somehow supplied, a name-only payee is never offered UPI.
+  assertEquals(personPayOption(tab), { upi: false, reason: "name_only" });
+  assertEquals(personPayOption(tab, "someone@upi"), { upi: false, reason: "name_only" });
+  assertEquals(personPayOption(tab, null), { upi: false, reason: "name_only" });
+  // The raw response shape, before the tab clears it, is name-only too.
+  const raw = { ...tab, line: { ...tab.line, other: { ...tab.line.other, user_id: RAVI_PID } } };
+  assertEquals(personPayOption(raw, "someone@upi"), { upi: false, reason: "name_only" });
+  assertEquals(
+    personPayHint(personPayOption(tab), tab, "Ravi"),
+    "Ravi isn't on SharedMoney, so there's no UPI ID to pay. Record cash or another way.",
+  );
+});
+
+Deno.test("Remind for a name-only person uses the off-app copy without a group link", () => {
+  const [tab] = personBalanceTabs(ravi({}, 500));
+  assertEquals(tab.direction, "receive");
+  const raw = { ...tab.line, other: { ...tab.line.other, user_id: RAVI_PID } };
+  for (const line of [tab.line, raw]) {
+    assertEquals(
+      personRemindMessage(line, "https://example.test/g/demo"),
+      "Hi Ravi, quick one from You Owe Demo: you owe me ₹500. No rush, just let me know once you've paid.",
+    );
+  }
+});
+
+Deno.test("a joined person keeps their account through the same path", () => {
+  const person = asha();
+  assertEquals(personAccountStatus(person), "joined");
+  const tab = personBalanceTabs(person).find((entry) => entry.id === "nyc:INR")!;
+  assertEquals(tab.line.other.user_id, "u-asha");
+  assertEquals(personPayOption(tab, "asha@upi"), { upi: true });
 });
