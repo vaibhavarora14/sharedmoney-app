@@ -18,7 +18,7 @@ appId: com.vaibhavarora.sharemoney
 
 - tapOn: "Car rental for the week"
 - waitForAnimationToEnd
-- assertVisible: "Edit Expense"
+- assertVisible: "Edit expense"
 
 # Dismiss the form; the same row should still be on screen
 - tapOn:
@@ -26,7 +26,7 @@ appId: com.vaibhavarora.sharemoney
 - waitForAnimationToEnd
 - assertVisible: "Car rental for the week"
 - assertVisible: "Transactions"
-- assertNotVisible: "Edit Expense"
+- assertNotVisible: "Edit expense"
 
 - tapOn: "Navigate back"
 - waitForAnimationToEnd

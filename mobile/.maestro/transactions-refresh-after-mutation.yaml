@@ -8,7 +8,7 @@ appId: com.vaibhavarora.sharemoney
 # Open seeded group and create a transaction
 - tapOn: "Summer Vacation 2024"
 - waitForAnimationToEnd
-- tapOn: "Add Expense"
+- tapOn: "Add expense"
 - waitForAnimationToEnd
 - tapOn:
     id: "amount-input"
