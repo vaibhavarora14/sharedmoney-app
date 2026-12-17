@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
-import { Text, useTheme } from "react-native-paper";
+import { Button, Text, useTheme } from "react-native-paper";
 import { Balance, Group } from "../types";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import {
@@ -9,6 +9,8 @@ import {
 } from "../utils/denseListPeople";
 import {
   DENSE_AVATAR_SIZE,
+  DENSE_AVATAR_TITLE_GAP,
+  DENSE_CARD_PADDING_H,
   DENSE_SUBLINE_LINE_HEIGHT,
   DENSE_TITLE_LINE_HEIGHT,
   DENSE_TITLE_SUBLINE_GAP,
@@ -33,7 +35,15 @@ interface GroupDenseCardProps {
   expandedText?: boolean;
   onPress: () => void;
   accessibilityExtra?: string;
+  /**
+   * people_home shell (Design Q5): the group has no bills yet. The row reads
+   * "No bills yet" and shows an "Add the first bill" button under it.
+   */
+  onAddFirstBill?: () => void;
 }
+
+export const GROUP_NO_BILLS_SUBLINE = "No bills yet";
+export const GROUP_ADD_FIRST_BILL_LABEL = "Add the first bill";
 
 export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   group,
@@ -45,6 +55,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   expandedText = false,
   onPress,
   accessibilityExtra = "",
+  onAddFirstBill,
 }) => {
   const theme = useTheme();
   const people = densePeopleForHomeGroup(balances, {
@@ -64,8 +75,9 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
       loading={loading}
     >
       {(display) => {
-        const subline = groupListDenseSubline(display);
-        const amountText = groupListDenseAmountText(display);
+        const noBills = Boolean(onAddFirstBill);
+        const subline = noBills ? GROUP_NO_BILLS_SUBLINE : groupListDenseSubline(display);
+        const amountText = noBills ? "" : groupListDenseAmountText(display);
         const amountColor = display.kind === "amount"
           ? balanceAmountColor(display.signedAmount, theme.colors, { dark: theme.dark })
           : theme.colors.onSurfaceVariant;
@@ -75,6 +87,22 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             onPress={onPress}
             accessibilityLabel={`${group.name}${subline ? `, ${subline}` : ""}${amountText ? `, ${amountText}` : ""}${isNew ? ", new group" : ""}${hasUnreadActivity ? `, ${unreadActivityCount} unread ${unreadActivityCount === 1 ? "notification" : "notifications"}` : ""}${accessibilityExtra}`}
             style={expandedText ? styles.expandedCard : undefined}
+            footer={onAddFirstBill ? (
+              <View style={styles.footer}>
+                <Button
+                  mode="text"
+                  icon="plus"
+                  compact
+                  onPress={onAddFirstBill}
+                  testID={`add-first-bill-${group.id}`}
+                  accessibilityLabel={`${GROUP_ADD_FIRST_BILL_LABEL} to ${group.name}`}
+                  contentStyle={styles.footerButtonContent}
+                  labelStyle={styles.footerButtonLabel}
+                >
+                  {GROUP_ADD_FIRST_BILL_LABEL}
+                </Button>
+              </View>
+            ) : undefined}
           >
             <DenseAvatarSlot size={DENSE_AVATAR_SIZE}>
               <AvatarStack
@@ -127,7 +155,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
               ) : null}
             </View>
             <View style={styles.amountSlot}>
-              {display.kind === "loading" ? (
+              {display.kind === "loading" && !noBills ? (
                 <Skeleton width={72} height={16} borderRadius={4} />
               ) : amountText ? (
                 <Text
@@ -177,6 +205,20 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     alignItems: "flex-end",
     justifyContent: "center",
+  },
+  // Lines the button text up with the group name, above the card's bottom edge.
+  footer: {
+    flexDirection: "row",
+    paddingLeft: DENSE_CARD_PADDING_H + DENSE_AVATAR_SIZE + DENSE_AVATAR_TITLE_GAP - 12,
+    paddingRight: DENSE_CARD_PADDING_H,
+    paddingBottom: 4,
+    marginTop: -8,
+  },
+  footerButtonContent: {
+    minHeight: 44,
+  },
+  footerButtonLabel: {
+    fontWeight: "700",
   },
   expandedCard: {
     alignSelf: "stretch",

@@ -537,9 +537,9 @@ const SHELL_GROUPS = [
 
 const realFloatingNav = harness().load('components/FloatingNavBar.tsx');
 
-function groupsHarness({ user = { id: 'me', email: 'me@example.com' }, groups = SHELL_GROUPS, overrides = {}, ...options } = {}) {
+function groupsHarness({ user = { id: 'me', email: 'me@example.com' }, groups = SHELL_GROUPS, overrides = {}, balanceRows = {}, balancesReady, ...options } = {}) {
   const balances = {
-    group_balances: groups.map(g => ({ group_id: g.id, group_name: g.name, balances: [] })),
+    group_balances: groups.map(g => ({ group_id: g.id, group_name: g.name, balances: balanceRows[g.id] ?? [] })),
     overall_balances: [],
   };
   return harness({
@@ -547,7 +547,7 @@ function groupsHarness({ user = { id: 'me', email: 'me@example.com' }, groups = 
     stub: id => /^(@tanstack\/|@react-native-async-storage\/|\.\.\/(components|contexts|services|hooks)\/|\.\.\/supabase$|\.\/(SettlementFormScreen|SplitBillScreen)$|\.\.\/utils\/(posthogAnalytics|sentryTelemetry|logger|notificationPermission|recentBillSplits|seenGroups|groupOpenCache|errorHandling|guestGate)$)/.test(id),
     extraOverrides: {
       '../hooks/useGroups': { useGroups: () => ({ data: groups, isLoading: false, error: null, refetch: async () => {} }) },
-      '../hooks/useBalances': { useBalances: () => ({ data: balances, isLoading: false, refetch: async () => {} }) },
+      '../hooks/useBalances': { useBalances: () => ({ data: balances, hasData: balancesReady, isLoading: false, refetch: async () => {} }) },
       '../hooks/useSettlements': { useBlockedSettlementGroups: () => [], useCreateSettlement: () => ({ mutateAsync: async () => {} }) },
       '../contexts/AuthContext': { useAuth: () => ({ user }) },
       '../components/FloatingNavBar': realFloatingNav,
@@ -972,4 +972,124 @@ test('flag on: the guest sees the snackbar or the "Save your data" pill, never b
   const off = await guestGroupsTree(groupsProps());
   assert.ok(nodes(off.tree).find(n => n.type === 'GuestSnackbar'));
   assert.equal(nodes(off.tree).filter(n => n.type === 'GuestSaveChip').length, 1, 'flag off is unchanged');
+});
+
+// Slice 4b (Design Q5): a group with no bills is new, not settled.
+const ACTIVITY = { actor: 'Asha', action: 'added', subject: 'Dinner', at: '2026-12-01T10:00:00Z' };
+const Q5_GROUPS = [
+  { id: 'fresh', name: 'Fresh flat', user_status: 'active', archived_at: null, members: [], last_activity: null },
+  { id: 'even', name: 'Goa trip', user_status: 'active', archived_at: null, members: [], last_activity: ACTIVITY },
+  { id: 'owed', name: 'Office lunch', user_status: 'active', archived_at: null, members: [], last_activity: ACTIVITY },
+];
+const Q5_BALANCES = {
+  fresh: [],
+  even: [{ user_id: 'me', participant_id: 'p-me', amount: 0, currency: 'INR' }],
+  owed: [{ user_id: 'me', participant_id: 'p-me', amount: 250, currency: 'INR' }],
+};
+
+function q5Tree(props, options = {}) {
+  const app = groupsHarness({ groups: Q5_GROUPS, balanceRows: Q5_BALANCES, balancesReady: true, ...options });
+  return { app, tree: app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props) };
+}
+
+test('flag on: an empty group is active with "Add the first bill"; only groups with bills fold under Settled', () => {
+  const opened = [];
+  const added = [];
+  const { tree } = q5Tree(groupsProps({
+    peopleShell: true,
+    onGroupPress: g => opened.push(g.id),
+    onAddFirstBill: g => added.push(g.id),
+  }));
+  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
+  assert.deepEqual(cards.map(n => n.props.group.id), ['fresh', 'owed'], 'empty group and open balance are active; settled is folded');
+  const fold = nodes(tree).find(n => n.type === 'SettledFoldRow');
+  assert.equal(fold.props.count, 1, 'Settled · 1 is the settled group with bills');
+
+  const fresh = cards.find(n => n.props.group.id === 'fresh');
+  const owed = cards.find(n => n.props.group.id === 'owed');
+  assert.equal(typeof fresh.props.onAddFirstBill, 'function');
+  assert.equal(owed.props.onAddFirstBill, undefined, 'a group with an open balance keeps its balance row');
+  fresh.props.onAddFirstBill();
+  assert.deepEqual(added, ['fresh'], 'opens the add-expense flow for that group');
+  assert.deepEqual(opened, [], 'not just the group page');
+});
+
+test('flag on: before balances load, an empty group already reads "No bills yet"', () => {
+  const { tree } = q5Tree(groupsProps({ peopleShell: true }), { balancesReady: false });
+  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
+  assert.deepEqual(cards.map(n => n.props.group.id), ['fresh', 'even', 'owed']);
+  assert.equal(typeof cards[0].props.onAddFirstBill, 'function');
+  assert.equal(cards[1].props.onAddFirstBill, undefined);
+  assert.equal(nodes(tree).find(n => n.type === 'SettledFoldRow'), undefined);
+});
+
+test('flag off: an empty group still folds under Settled with no new action (unchanged)', () => {
+  const { tree } = q5Tree(groupsProps());
+  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
+  assert.deepEqual(cards.map(n => n.props.group.id), ['owed']);
+  assert.equal(nodes(tree).find(n => n.type === 'SettledFoldRow').props.count, 2);
+  assert.ok(nodes(tree).filter(n => n.type === 'GroupDenseCard').every(n => n.props.onAddFirstBill === undefined));
+});
+
+function denseCardHarness(display, options = {}) {
+  return harness({
+    ...options,
+    extraOverrides: {
+      './DenseListCard': { DenseListCard: 'DenseListCard' },
+      './AvatarStack': { AvatarStack: 'AvatarStack', DenseAvatarSlot: 'DenseAvatarSlot' },
+      './Skeleton': { Skeleton: 'Skeleton' },
+      './GroupBalanceBadge': { GroupListBalanceBits: ({ children }) => children(display) },
+    },
+  });
+}
+
+test('empty group row: "No bills yet", no amount, and a 44 pt "Add the first bill" button outside the row tap', () => {
+  for (const [width, dark] of [[320, false], [393, true]]) {
+    const app = denseCardHarness({ kind: 'even' }, { width, dark });
+    let added = 0;
+    let opened = 0;
+    const tree = app.render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+      group: Q5_GROUPS[0], currentUserId: 'me', balances: [], loading: false,
+      onPress: () => { opened += 1; }, onAddFirstBill: () => { added += 1; },
+    });
+    const card = nodes(tree).find(n => n.type === 'DenseListCard');
+    assert.equal(text(byTestId(tree, 'group-subline-fresh')), 'No bills yet');
+    assert.doesNotMatch(text(card), /Settled/);
+    assert.match(card.props.accessibilityLabel, /^Fresh flat, No bills yet/);
+    const footer = card.props.footer;
+    const button = nodes(footer).find(n => n.type === 'Button');
+    assert.equal(text(button), 'Add the first bill');
+    assert.equal(button.props.testID, 'add-first-bill-fresh');
+    assert.equal(button.props.accessibilityLabel, 'Add the first bill to Fresh flat');
+    assert.ok(flatten(button.props.contentStyle).minHeight >= 44);
+    assert.equal(nodes(card.props.children).filter(n => n.type === 'Button').length, 0, 'the button is not nested in the row tap target');
+    button.props.onPress();
+    card.props.onPress();
+    assert.deepEqual([added, opened], [1, 1]);
+  }
+
+  // Loading balances: the empty row shows its state, not a skeleton.
+  const loadingTree = denseCardHarness({ kind: 'loading' }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    group: Q5_GROUPS[0], loading: true, onPress: () => {}, onAddFirstBill: () => {},
+  });
+  assert.equal(nodes(loadingTree).filter(n => n.type === 'Skeleton').length, 0);
+
+  // A normal settled row is unchanged.
+  const settledTree = denseCardHarness({ kind: 'even' }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    group: Q5_GROUPS[1], loading: false, onPress: () => {},
+  });
+  assert.equal(text(byTestId(settledTree, 'group-subline-even')), 'Settled');
+  assert.equal(nodes(settledTree).find(n => n.type === 'DenseListCard').props.footer, undefined);
+});
+
+test('App: "Add the first bill" opens the group\'s own add-expense form, shell only', () => {
+  const helper = appBranch('const openFirstBillForGroup = (group: Group) => {', '};');
+  assert.match(helper, /handleGroupPress\(group\)/);
+  assert.match(helper, /setEditingTransaction\(null\)/);
+  assert.match(helper, /setTransactionReturnRoute\("group-details"\)/);
+  assert.match(helper, /setCurrentRoute\("transaction-form"\)/);
+  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '// Show groups list (with bottom nav)');
+  assert.match(tabs, /onAddFirstBill=\{openFirstBillForGroup\}/);
+  const flagOff = appBranch('// Show groups list (with bottom nav)', '<BottomNavBar');
+  assert.doesNotMatch(flagOff, /onAddFirstBill/);
 });
