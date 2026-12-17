@@ -56,7 +56,10 @@ import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { getSeenGroupIds, markGroupSeen } from "../utils/seenGroups";
 import { rememberAllBalances } from "../utils/groupOpenCache";
 import { partitionGroupsBySection } from "../utils/groupListSections";
-import { partitionActiveGroupsBySettlement } from "../utils/groupListBalanceDisplay";
+import {
+  partitionActiveGroupsBySettlement,
+  shellGroupsWithoutBills,
+} from "../utils/groupListBalanceDisplay";
 import { fallbackDensePerson } from "../utils/denseListPeople";
 import {
   DENSE_AVATAR_SIZE,
@@ -128,6 +131,11 @@ interface GroupsListScreenProps {
    * to open QuickSettle here go there instead, so People stays the one entry.
    */
   onSettleUp?: () => void;
+  /**
+   * people_home shell (Design Q5): "Add the first bill" on a group with no
+   * bills opens the existing add-expense form for that group.
+   */
+  onAddFirstBill?: (group: Group) => void;
 }
 
 /** 13-groups subtitle under the Groups title in the people_home shell. */
@@ -293,6 +301,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   peopleShell = false,
   listBottomPadding = 32,
   onSettleUp,
+  onAddFirstBill,
 }) => {
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
   const [quickSettleOpen, setQuickSettleOpen] = useState(false);
@@ -415,7 +424,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   };
   const oneTimeSummary: OneTimeBillsHomeSummary | null = summarizeUnsettledOneTimeBills(recentBills);
 
-  const handleGroupPress = (group: Group) => {
+  const markGroupOpened = (group: Group) => {
     if (user?.id) {
       // Clear the NEW badge as soon as the group is opened.
       setSeenGroupIds((prev) => {
@@ -426,7 +435,20 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
       });
       markGroupSeen(user.id, group.id);
     }
+  };
+
+  const handleGroupPress = (group: Group) => {
+    markGroupOpened(group);
     onGroupPress(group);
+  };
+
+  const handleAddFirstBill = (group: Group) => {
+    if (!onAddFirstBill) {
+      handleGroupPress(group);
+      return;
+    }
+    markGroupOpened(group);
+    onAddFirstBill(group);
   };
 
   // Expose refetch functions to parent component
@@ -465,12 +487,17 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const standardGroups = groups.filter((group) => group.kind !== "direct");
   const { activeGroups, archivedGroups, formerGroups } =
     partitionGroupsBySection(standardGroups);
-  const { openGroups, settledGroups } = partitionActiveGroupsBySettlement(
+  const settlementPartition = partitionActiveGroupsBySettlement(
     activeGroups,
     balancesData?.group_balances,
     user?.id,
     balancesReady,
   );
+  // people_home shell (Design Q5): a group with no bills is new, not settled.
+  // Flag off keeps the plain settlement fold.
+  const { openGroups, settledGroups, noBillGroupIds } = peopleShell
+    ? shellGroupsWithoutBills(activeGroups, settlementPartition, balancesReady)
+    : { ...settlementPartition, noBillGroupIds: new Set<string>() };
   const directRows = buildDirectHomeRows({
     groups,
     groupBalances: balancesData?.group_balances ?? [],
@@ -648,6 +675,9 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
         expandedText={expandedText}
         onPress={() => handleGroupPress(group)}
         accessibilityExtra={`${group.archived_at ? ", archived" : ""}${group.user_status === "left" ? ", former member" : ""}`}
+        onAddFirstBill={noBillGroupIds.has(group.id)
+          ? () => handleAddFirstBill(group)
+          : undefined}
       />
     );
   };

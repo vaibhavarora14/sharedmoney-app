@@ -1646,6 +1646,18 @@ function AppContent() {
     // Group details will be fetched via useGroupDetails hook
   };
 
+  // people_home Groups tab (Design Q5): "Add the first bill" opens the group's
+  // own add-expense form; back or save returns to the group.
+  const openFirstBillForGroup = (group: Group) => {
+    handleGroupPress(group);
+    setEditingTransaction(null);
+    setTransactionReturnRoute("group-details");
+    setTransactionFormDefaultCurrency(
+      getGroupFormDefaultCurrency(queryClientInstance, group.id),
+    );
+    setCurrentRoute("transaction-form");
+  };
+
   const goToGroups = () => {
     setSelectedGroup(null);
     setStatsContext(null);
@@ -2627,6 +2639,7 @@ function AppContent() {
             peopleShell
             listBottomPadding={shellListPadding}
             onSettleUp={goToSettlements}
+            onAddFirstBill={openFirstBillForGroup}
           />
         )}
         <InAppBanner notice={banner} onDismiss={dismissBanner} />

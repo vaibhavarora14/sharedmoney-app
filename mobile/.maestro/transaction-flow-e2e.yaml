@@ -6,7 +6,7 @@ appId: com.vaibhavarora.sharemoney
 - runFlow: _helpers/ensure-groups.yaml
 - tapOn: "Summer Vacation 2024"
 - waitForAnimationToEnd
-- tapOn: "Add Expense"
+- tapOn: "Add expense"
 - waitForAnimationToEnd
 - tapOn:
     id: "amount-input"
