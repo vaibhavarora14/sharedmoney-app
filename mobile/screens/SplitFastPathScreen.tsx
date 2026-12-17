@@ -10,6 +10,7 @@ import type { ExistingPerson } from "../utils/peoplePicker";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import {
   duplicatePersonError,
+  fastPathPeopleLabel,
   fastPathSavedMessage,
   type FastPathPerson,
   knownPeopleForPicker,
@@ -19,6 +20,7 @@ import {
   ONEOFF_MAX_OTHERS,
   oneoffAutoName,
   personFromKnown,
+  typedPersonBlock,
   validateTypedPerson,
   VIEWER_KEY,
 } from "../utils/splitFastPath";
@@ -82,6 +84,7 @@ function draftSummary(draft: FastPathDraft): KeptDraftSummary {
     clientRequestId: draft.clientRequestId,
     title: draft.description.trim() || "Bill",
     detail: amount ? formatShareCurrency(amount, draft.currency) : "No amount",
+    people: fastPathPeopleLabel(draft.others),
   };
 }
 
@@ -143,11 +146,8 @@ export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
       setPeopleError(result.error);
       return;
     }
-    const duplicate = duplicatePersonError(others, result.person);
-    if (duplicate) {
-      setPeopleError(duplicate);
-      return;
-    }
+    // Blocked live under the field (Add is off); never add a same-name duplicate.
+    if (duplicatePersonError(others, { ...result.person, source: "typed" })) return;
     typedCounter.current += 1;
     setOthers([...others, { ...result.person, key: `t:${typedCounter.current}`, source: "typed" }]);
     setPeopleError(null);
@@ -211,6 +211,8 @@ export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
     setKeptDrafts((drafts) => [result.draft, ...drafts.filter((d) => d.clientRequestId !== result.draft.clientRequestId)]);
   };
 
+  const typedBlock = typedPersonBlock(others, { name: search, email, phone });
+
   const keptDraft = keptDrafts.find((draft) => draft.clientRequestId !== problem?.draft.clientRequestId) ?? null;
 
   if (problem) {
@@ -220,6 +222,7 @@ export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
         kind={problem.kind}
         title={problem.draft.description || "Bill"}
         amountLabel={amountValue ? formatShareCurrency(amountValue, problem.draft.currency) : ""}
+        people={fastPathPeopleLabel(problem.draft.others)}
         retrying={saving}
         onRetry={() => void runSave(problem.draft)}
         onPickGroup={() => props.onPickGroup({
@@ -289,6 +292,7 @@ export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
         setPeopleError(null);
       }}
       error={peopleError}
+      blocked={typedBlock}
       onAddTyped={addTyped}
       onToggleKnown={toggleKnown}
       onRemove={removePerson}

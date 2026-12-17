@@ -227,20 +227,30 @@ test('The bill with only you: solo notice and Save becomes "Add who shared it" b
 
 test('offline (31) and save failed (33) keep the bill and offer Try again and Pick a group instead', () => {
   const h = harness({ width: 320, fontScale: 2 });
-  const props = { title: 'Dinner', amountLabel: '₹900', retrying: false, onRetry: noop, onPickGroup: noop, onClose: noop };
+  const props = { title: 'Dinner', amountLabel: '₹900', people: 'with Asha and Dev', retrying: false, onRetry: noop, onPickGroup: noop, onClose: noop };
   const offline = h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'offline' });
   assert.ok(byTestId(offline, 'fast-path-offline'));
   assert.match(text(offline), /You're offline/);
-  assert.match(text(offline), /saved on this phone/);
-  assert.match(text(offline), /Waiting/);
+  // Offline copy is unchanged.
+  assert.match(text(offline), /This bill is saved on this phone\. Tap Try again when you're back online\./);
   const failed = h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'failed' });
   assert.match(text(failed), /Couldn't save Dinner/);
-  assert.match(text(failed), /SharedMoney couldn't save it\. The bill is kept on this phone as a draft, so nothing is lost\./);
-  assert.doesNotMatch(text(failed), /didn't respond/);
+  // One message for a timeout or a server error.
+  assert.match(text(failed), /SharedMoney couldn't save it just now\. It's kept on this phone, so nothing is lost\./);
+  assert.doesNotMatch(text(failed), /didn't respond|as a draft/);
   assert.doesNotMatch(text(offline), /couldn't save it/);
   for (const tree of [offline, failed]) {
+    // Draft wording: "Kept on this phone" and "Not saved yet"; never "Saved on this phone", "Waiting" or "Draft kept".
+    const row = byTestId(tree, 'fast-path-waiting-row');
+    assert.equal(text(row), 'Dinnerwith Asha and DevKept on this phone₹900Not saved yet');
+    assert.equal(row.props.accessibilityLabel, 'Dinner, with Asha and Dev, Kept on this phone, ₹900, Not saved yet');
+    assert.doesNotMatch(text(row), /Saved on this phone|Waiting|Draft kept/);
     assert.ok(byTestId(tree, 'fast-path-retry'));
-    assert.ok(byTestId(tree, 'fast-path-pick-group'));
+    // Pick a group instead: the same tonal button in both states, in the primary tonal pair.
+    const pick = byTestId(tree, 'fast-path-pick-group');
+    assert.equal(pick.props.mode, 'contained-tonal');
+    assert.equal(pick.props.buttonColor, h.theme.colors.primaryContainer);
+    assert.equal(pick.props.textColor, h.theme.colors.onPrimaryContainer);
     assert.deepEqual(unlabelledControls(tree), []);
   }
   const busy = h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'failed', retrying: true });
@@ -284,10 +294,149 @@ test('Who\'s in: typing a second same-name person shows the inline block', () =>
   assert.ok(byTestId(tree, 'fast-path-chip-t:1'));
   byTestId(tree, 'fast-path-search').props.onChangeText('  asha ');
   tree = render();
-  byTestId(tree, 'fast-path-add-typed').props.onPress();
-  tree = render();
-  assert.match(text(byTestId(tree, 'fast-path-people-error')), /You already have someone called Asha with no email or phone\. Add a last initial, like Asha K\./);
+  // Blocked while typing: the message sits right under the field and Add cannot be pressed.
+  const block = byTestId(tree, 'fast-path-same-name');
+  assert.equal(text(block), 'You already have someone called Asha with no email or phone. Add a last initial, like Asha K., or add their email or phone.');
+  assert.equal(block.props.accessibilityLiveRegion, 'polite', 'announced like other inline errors');
+  const add = byTestId(tree, 'fast-path-add-typed');
+  assert.equal(add.props.disabled, true);
+  assert.deepEqual(add.props.accessibilityState, { disabled: true });
+  assert.equal(add.props.onPress, undefined);
+  assert.equal(byTestId(tree, 'fast-path-search').props.onSubmitEditing, undefined, 'Return does not add it either');
+  assert.equal(byTestId(tree, 'fast-path-people-error'), undefined);
   assert.equal(nodes(tree).filter(n => /^fast-path-chip-t:/.test(n.props?.testID ?? '')).length, 1);
+  const order = nodes(tree).map(n => n.props?.testID).filter(Boolean);
+  assert.equal(order.indexOf('fast-path-same-name'), order.indexOf('fast-path-search') + 1, 'directly under the field');
+  assert.ok(order.indexOf('fast-path-same-name') < order.indexOf('fast-path-add-typed'));
+  // An email tells them apart: unblocked.
+  byTestId(tree, 'fast-path-contact-toggle').props.onPress();
+  tree = render();
+  byTestId(tree, 'fast-path-email').props.onChangeText('asha2@example.com');
+  tree = render();
+  assert.equal(byTestId(tree, 'fast-path-same-name'), undefined);
+  assert.equal(byTestId(tree, 'fast-path-add-typed').props.disabled, false);
+});
+
+test('same-name block copy: a typed name-only clash vs someone already in this bill', () => {
+  const util = harness().load('utils/splitFastPath.ts');
+  const typed = { key: 't:1', name: 'Asha', source: 'typed', email: null, phone: null };
+  const meera = { key: 'p:p-meera', name: 'Meera', source: 'known', email: null, phone: null };
+  assert.equal(util.typedPersonBlock([typed], { name: ' asha ' }),
+    'You already have someone called Asha with no email or phone. Add a last initial, like Asha K., or add their email or phone.');
+  assert.equal(util.typedPersonBlock([meera], { name: 'meera' }), 'Meera is already in this bill.');
+  assert.equal(util.duplicatePersonError([typed], { name: 'Asha', source: 'known' }), 'Asha is already in this bill.');
+  assert.equal(util.typedPersonBlock([{ ...typed, email: 'a@example.com' }], { name: 'Asha', email: 'A@example.com' }), 'Asha is already in this bill.');
+  assert.equal(util.typedPersonBlock([typed], { name: 'Asha K.' }), null);
+  assert.equal(util.typedPersonBlock([typed], { name: 'Asha', phone: 'not a phone' }), null, 'input that fails validation is not blocked live');
+  assert.equal(util.typedPersonBlock([typed], { name: '   ' }), null);
+});
+
+test('Who\'s in: the same-name message from the screen shows under the field', () => {
+  const h = harness();
+  const tree = h.render('components/SplitFastPath.tsx', 'WhosInStep', whosInProps({
+    others: [{ key: 'p:p-x', name: 'Ravi', source: 'known', email: null, phone: null }],
+    knownPeople: [], search: 'Ravi', blocked: 'Ravi is already in this bill.',
+  }));
+  assert.equal(text(byTestId(tree, 'fast-path-same-name')), 'Ravi is already in this bill.');
+  assert.equal(byTestId(tree, 'fast-path-add-typed').props.disabled, true);
+});
+
+for (const dark of [false, true]) {
+  test(`colour (${dark ? 'dark' : 'light'}): people chips, avatars and tonal buttons never use the "you owe" tint`, () => {
+    const h = harness({ dark });
+    const c = h.theme.colors;
+    const owe = new Set([c.secondary, c.secondaryContainer, c.onSecondaryContainer]);
+    const usesOwe = tree => nodes(tree).flatMap(n => [
+      flatten(n.props?.style).backgroundColor, flatten(n.props?.style).color, n.props?.color, n.props?.buttonColor, n.props?.textColor,
+    ]).filter(value => owe.has(value));
+    const who = h.render('components/SplitFastPath.tsx', 'WhosInStep', whosInProps({
+      others: [asha, dev], search: 'Ravi',
+      keptDraft: { clientRequestId: 'r1', title: 'Cab', detail: '₹600', people: 'with Asha' }, onResumeDraft: noop, onDiscardDraft: noop,
+    }));
+    const bill = h.render('components/SplitFastPath.tsx', 'BillStep', billProps());
+    const failed = h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', {
+      kind: 'failed', title: 'Dinner', amountLabel: '₹900', retrying: false, onRetry: noop, onPickGroup: noop, onClose: noop,
+    });
+    const list = h.render('components/SplitFastPath.tsx', 'WhosInStep', whosInProps({ others: [dev] }));
+    for (const tree of [who, list, bill, failed]) assert.deepEqual(usesOwe(tree), []);
+    // Chips: the primary tonal pair, as the expense form's selected split chips.
+    for (const id of ['fast-path-chip-you', 'fast-path-chip-t:1']) {
+      assert.equal(flatten(byTestId(who, id).props.style).backgroundColor, c.primaryContainer, id);
+    }
+    assert.equal(flatten(byTestId(bill, 'fast-path-between-me').props.style).backgroundColor, c.primaryContainer);
+    // Known-people avatars: neutral, like other people avatars in the app.
+    assert.equal(flatten(byTestId(list, 'fast-path-known-avatar-u:dev').props.style).backgroundColor, c.surfaceVariant);
+    assert.equal(flatten(byTestId(list, 'fast-path-known-avatar-p:p-meera').props.style).backgroundColor, c.surfaceVariant);
+    const retry = byTestId(who, 'fast-path-kept-draft-retry');
+    assert.equal(retry.props.buttonColor, c.primaryContainer);
+    assert.equal(retry.props.textColor, c.onPrimaryContainer);
+  });
+}
+
+test('offline uses the neutral info banner; couldn\'t save keeps the error tone', () => {
+  for (const dark of [false, true]) {
+    const h = harness({ dark });
+    const c = h.theme.colors;
+    const props = { title: 'Dinner', amountLabel: '₹900', retrying: false, onRetry: noop, onPickGroup: noop, onClose: noop };
+    const offline = byTestId(h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'offline' }), 'fast-path-problem-card');
+    assert.equal(flatten(offline.props.style).backgroundColor, c.surfaceVariant, 'same token as the Activity refresh banner');
+    assert.equal(flatten(offline.props.style).borderRadius, 16);
+    assert.equal(offline.props.accessibilityRole, undefined, 'not announced as an alert');
+    assert.equal(offline.props.accessibilityLiveRegion, 'polite');
+    const errorTones = new Set([c.error, c.errorContainer, c.onErrorContainer]);
+    for (const n of nodes(offline)) {
+      for (const value of [flatten(n.props?.style).backgroundColor, flatten(n.props?.style).color, n.props?.color]) {
+        assert.ok(!errorTones.has(value), `offline uses no error colour (${n.type})`);
+      }
+    }
+    const failed = byTestId(h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'failed' }), 'fast-path-problem-card');
+    assert.equal(flatten(failed.props.style).backgroundColor, c.errorContainer);
+    assert.equal(failed.props.accessibilityRole, 'alert');
+  }
+});
+
+test('kept draft card and draft row show who is in', () => {
+  const h = harness();
+  const util = h.load('utils/splitFastPath.ts');
+  const people = names => names.map(name => ({ name }));
+  assert.equal(util.fastPathPeopleLabel(people(['Asha'])), 'with Asha');
+  assert.equal(util.fastPathPeopleLabel(people(['Asha', 'Dev'])), 'with Asha and Dev');
+  assert.equal(util.fastPathPeopleLabel(people(['Asha', 'Dev', 'Kabir'])), 'with Asha, Dev and Kabir');
+  assert.equal(util.fastPathPeopleLabel(people(['Asha', 'Dev', 'Kabir', 'Bob'])), 'with Asha, Dev and 2 more');
+  assert.equal(util.fastPathPeopleLabel([]), '');
+  const tree = h.render('components/SplitFastPath.tsx', 'WhosInStep', whosInProps({
+    keptDraft: { clientRequestId: 'r1', title: 'Movie tickets', detail: '₹400', people: 'with Asha' }, onResumeDraft: noop, onDiscardDraft: noop,
+  }));
+  assert.equal(text(byTestId(tree, 'fast-path-kept-draft')).split('Try again')[0], 'Not saved yetMovie tickets · ₹400 · with Asha');
+  const screen = readFileSync(path.join(__dirname, '..', 'screens', 'SplitFastPathScreen.tsx'), 'utf8');
+  assert.match(screen, /people: fastPathPeopleLabel\(draft\.others\)/);
+  assert.match(screen, /people=\{fastPathPeopleLabel\(problem\.draft\.others\)\}/);
+});
+
+test('The bill focuses Amount on arrival (number keypad), but not on the solo guard', () => {
+  const h = harness();
+  const amount = byTestId(h.render('components/SplitFastPath.tsx', 'BillStep', billProps()), 'fast-path-amount');
+  assert.equal(amount.props.autoFocus, true);
+  assert.equal(amount.props.keyboardType, 'decimal-pad');
+  const solo = byTestId(h.render('components/SplitFastPath.tsx', 'BillStep', billProps({ others: [] })), 'fast-path-amount');
+  assert.equal(solo.props.autoFocus, false);
+});
+
+test('Saved notice with "Keep them as a group" has no timer: it stays until dismissed', () => {
+  const src = readFileSync(path.join(__dirname, 'SplitFastPath.tsx'), 'utf8');
+  const notice = src.slice(src.indexOf('export function FastPathSavedNotice'), src.indexOf('const styles = StyleSheet.create'));
+  assert.doesNotMatch(notice, /setTimeout|setInterval|useEffect/, 'no auto-hide');
+  const app = readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
+  // Only Dismiss, or opening Split again, clears it.
+  assert.equal([...app.matchAll(/setFastPathSaved\(null\)/g)].length, 2);
+  assert.match(app, /onDismiss=\{\(\) => setFastPathSaved\(null\)\}/);
+  let dismissed = 0;
+  const tree = harness().render('components/SplitFastPath.tsx', 'FastPathSavedNotice', {
+    message: 'Saved · Asha and Dev owe you ₹300 each', ledgerKind: 'oneoff', autoName: 'Asha, Dev', onKeep: async () => {}, onDismiss: () => { dismissed += 1; },
+  });
+  assert.ok(byTestId(tree, 'fast-path-keep-group'));
+  byTestId(tree, 'fast-path-saved-dismiss').props.onPress();
+  assert.equal(dismissed, 1);
 });
 
 test('Who\'s in → The bill with nobody else lands on the solo guard, Add who shared it goes back', () => {

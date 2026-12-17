@@ -78,11 +78,14 @@ function contactKey(person: Pick<FastPathPerson, "email" | "phone">): string {
 /**
  * Two people without an account who share a normalized name and contact
  * would be saved as one person, so the second one is blocked with copy that
- * says how to tell them apart.
+ * says how to tell them apart. Two typed names with no contact may be two
+ * different people, so the copy asks for a last initial or a contact; a clash
+ * with someone picked from people you know, or with the same contact, is the
+ * same person already in this bill.
  */
 export function duplicatePersonError(
   people: readonly FastPathPerson[],
-  candidate: Pick<FastPathPerson, "name" | "email" | "phone" | "userId">,
+  candidate: Pick<FastPathPerson, "name" | "email" | "phone" | "userId"> & { source?: FastPathPerson["source"] },
 ): string | null {
   if (candidate.userId) return null;
   const name = normalizePersonName(candidate.name);
@@ -94,10 +97,35 @@ export function duplicatePersonError(
   ));
   if (!clash) return null;
   const shown = cleanName(clash.name);
-  if (!candidate.email && !candidate.phone) {
+  const picked = clash.source === "known" || candidate.source === "known";
+  if (!picked && !candidate.email && !candidate.phone) {
     return `You already have someone called ${shown} with no email or phone. Add a last initial, like ${shown} K., or add their email or phone.`;
   }
-  return `${shown} is already on this bill.`;
+  return `${shown} is already in this bill.`;
+}
+
+/**
+ * Live same-name check while typing on Who's in: the block message, or null.
+ * Input that does not pass validation yet is not blocked here (its own error
+ * shows when Add is pressed).
+ */
+export function typedPersonBlock(
+  people: readonly FastPathPerson[],
+  input: TypedPersonInput,
+  countryCode: string = DEFAULT_PHONE_COUNTRY_CODE,
+): string | null {
+  if (!(input.name || "").trim()) return null;
+  const checked = validateTypedPerson(input, countryCode);
+  if (!checked.ok) return null;
+  return duplicatePersonError(people, { ...checked.person, source: "typed" });
+}
+
+/** Who else is on a kept bill: "with Asha", "with Asha and Dev", "with Asha, Dev and 2 more". */
+export function fastPathPeopleLabel(others: ReadonlyArray<{ name: string }>): string {
+  const names = others.map((person) => cleanName(person.name || "")).filter(Boolean);
+  if (names.length === 0) return "";
+  if (names.length <= 3) return `with ${joinNames(names)}`;
+  return `with ${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
 }
 
 export type TypedPersonInput = { name: string; email?: string; phone?: string };

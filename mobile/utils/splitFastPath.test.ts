@@ -7,6 +7,7 @@ import {
   equalSharePreview,
   equalShareRows,
   fastPathFailureKind,
+  fastPathPeopleLabel,
   fastPathSavedMessage,
   type FastPathPerson,
   localDateString,
@@ -16,6 +17,7 @@ import {
   oneoffAutoName,
   oneoffPeoplePayload,
   routeByHeadcount,
+  typedPersonBlock,
   validateTypedPerson,
   VIEWER_KEY,
 } from "./splitFastPath.ts";
@@ -48,10 +50,38 @@ Deno.test("same-name block: two typed people with the same name and no contact a
   assertEquals(duplicatePersonError(people, { name: "Asha", phone: "+919800000001" }), null);
   // The same name and the same contact is the same person.
   const withEmail = [typed("t:1", "Asha", { email: "asha@example.com" })];
-  assertEquals(duplicatePersonError(withEmail, { name: "asha", email: "ASHA@example.com" }), "Asha is already on this bill.");
+  assertEquals(duplicatePersonError(withEmail, { name: "asha", email: "ASHA@example.com" }), "Asha is already in this bill.");
   // Accounts are told apart by their account, never blocked by name.
   assertEquals(duplicatePersonError(people, { name: "Asha", userId: "u-asha" }), null);
   assertEquals(duplicatePersonError([typed("u:1", "Asha", { userId: "u-1", source: "known" })], { name: "Asha" }), null);
+});
+
+Deno.test("same-name block: someone picked from people you know is already in this bill", () => {
+  const meera = typed("p:1", "Meera", { source: "known" });
+  assertEquals(duplicatePersonError([meera], { name: "meera" }), "Meera is already in this bill.");
+  assertEquals(duplicatePersonError([typed("t:1", "Meera")], { name: "Meera", source: "known" }), "Meera is already in this bill.");
+});
+
+Deno.test("live same-name block while typing uses the validated input", () => {
+  const people = [typed("t:1", "Asha")];
+  assertEquals(
+    typedPersonBlock(people, { name: "  asha " }),
+    "You already have someone called Asha with no email or phone. Add a last initial, like Asha K., or add their email or phone.",
+  );
+  assertEquals(typedPersonBlock(people, { name: "Asha", email: "asha@example.com" }), null);
+  assertEquals(typedPersonBlock(people, { name: "Asha", email: "nope" }), null, "invalid input is not blocked live");
+  assertEquals(typedPersonBlock(people, { name: "" }), null);
+  const withEmail = [typed("t:1", "Asha", { email: "asha@example.com" })];
+  assertEquals(typedPersonBlock(withEmail, { name: "Asha", email: " ASHA@example.com " }), "Asha is already in this bill.");
+});
+
+Deno.test("kept bill people label: with Asha, with Asha and Dev, with Asha, Dev and 2 more", () => {
+  const people = (...names: string[]) => names.map((name) => ({ name }));
+  assertEquals(fastPathPeopleLabel(people("Asha")), "with Asha");
+  assertEquals(fastPathPeopleLabel(people("Asha", "Dev")), "with Asha and Dev");
+  assertEquals(fastPathPeopleLabel(people("Asha", "Dev", "Kabir")), "with Asha, Dev and Kabir");
+  assertEquals(fastPathPeopleLabel(people("Asha", " Dev  Kumar ", "Kabir", "Bob")), "with Asha, Dev Kumar and 2 more");
+  assertEquals(fastPathPeopleLabel([]), "");
 });
 
 Deno.test("typed people use the app's email and phone checks", () => {

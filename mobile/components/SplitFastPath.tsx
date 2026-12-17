@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
-import { Button, HelperText, Icon, IconButton, Text, TextInput, useTheme } from "react-native-paper";
+import { Button, HelperText, Icon, IconButton, type MD3Theme, Text, TextInput, useTheme } from "react-native-paper";
 import { filterCurrencies } from "../utils/currency";
 import { type ExistingPerson, existingPersonLabel, filterAndSortExistingPeople } from "../utils/peoplePicker";
 import { SOLO_GUARD_COPY, soloNoticeColors } from "../utils/soloGuard";
@@ -21,6 +21,15 @@ import {
 
 const KNOWN_ROWS_MAX = 30;
 
+/** Draft wording, the same on the kept-draft card, the draft row and its status. */
+export const KEPT_COPY = { title: "Not saved yet", row: "Kept on this phone", status: "Not saved yet" } as const;
+
+/** Offline is not an error (neutral info banner); a timeout or server error is one message. */
+export const SAVE_PROBLEM_COPY = {
+  offline: "This bill is saved on this phone. Tap Try again when you're back online.",
+  failed: "SharedMoney couldn't save it just now. It's kept on this phone, so nothing is lost.",
+} as const;
+
 function useLayout() {
   const { width, fontScale } = useWindowDimensions();
   return {
@@ -33,6 +42,15 @@ function useLayout() {
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] ?? "") + (parts[1]?.[0] ?? "")).toUpperCase() || "?";
+}
+
+/**
+ * Selected-people chips and tonal buttons: the primary tonal pair, as the
+ * expense form's selected split chips use. Never the secondary (pink/maroon)
+ * pair, which this app uses for "you owe".
+ */
+export function neutralTonal(theme: MD3Theme): { background: string; text: string } {
+  return { background: theme.colors.primaryContainer, text: theme.colors.onPrimaryContainer };
 }
 
 function StepHeader({
@@ -79,9 +97,10 @@ function PersonChip({
   testID: string;
 }) {
   const theme = useTheme();
-  const chipStyle = [styles.chip, { backgroundColor: theme.colors.secondaryContainer }];
+  const tint = neutralTonal(theme);
+  const chipStyle = [styles.chip, { backgroundColor: tint.background }];
   const label = (
-    <Text variant="labelLarge" numberOfLines={1} style={[styles.chipLabel, { color: theme.colors.onSecondaryContainer }]}>
+    <Text variant="labelLarge" numberOfLines={1} style={[styles.chipLabel, { color: tint.text }]}>
       {name}
     </Text>
   );
@@ -102,12 +121,18 @@ function PersonChip({
       hitSlop={6}
     >
       {label}
-      <Icon source="close" size={16} color={theme.colors.onSecondaryContainer} />
+      <Icon source="close" size={16} color={tint.text} />
     </Pressable>
   );
 }
 
-export type KeptDraftSummary = { clientRequestId: string; title: string; detail: string };
+export type KeptDraftSummary = {
+  clientRequestId: string;
+  title: string;
+  detail: string;
+  /** "with Asha", "with Asha and Dev", "with Asha, Dev and 2 more". */
+  people?: string;
+};
 
 export function KeptDraftCard({
   draft,
@@ -125,14 +150,16 @@ export function KeptDraftCard({
       style={[styles.card, { backgroundColor: theme.colors.surfaceVariant }]}
     >
       <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-        Not saved yet
+        {KEPT_COPY.title}
       </Text>
       <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-        {draft.title} · {draft.detail}
+        {[draft.title, draft.detail, draft.people].filter(Boolean).join(" · ")}
       </Text>
       <View style={styles.cardActions}>
         <Button
           mode="contained-tonal"
+          buttonColor={neutralTonal(theme).background}
+          textColor={neutralTonal(theme).text}
           testID="fast-path-kept-draft-retry"
           accessibilityLabel={`Try again to save ${draft.title}`}
           onPress={onResume}
@@ -166,6 +193,8 @@ export type WhosInStepProps = {
   phone: string;
   onPhoneChange: (text: string) => void;
   error: string | null;
+  /** Same-name block for the typed name, shown under the field; Add is off while set. */
+  blocked?: string | null;
   onAddTyped: () => void;
   onToggleKnown: (person: ExistingPerson) => void;
   onRemove: (key: string) => void;
@@ -187,6 +216,8 @@ export function WhosInStep(props: WhosInStepProps) {
     (person) => existingPersonLabel(person).trim().toLocaleLowerCase() === typedName.toLocaleLowerCase(),
   );
   const atMax = props.others.length >= ONEOFF_MAX_OTHERS;
+  const blocked = typedName && !exactKnown && props.blocked ? props.blocked : null;
+  const addDisabled = atMax || !!blocked;
 
   return (
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]} testID="fast-path-whos-in">
@@ -225,9 +256,21 @@ export function WhosInStep(props: WhosInStepProps) {
           autoCapitalize="words"
           autoCorrect={false}
           returnKeyType="done"
-          onSubmitEditing={typedName && !exactKnown ? props.onAddTyped : undefined}
+          onSubmitEditing={typedName && !exactKnown && !addDisabled ? props.onAddTyped : undefined}
           left={<TextInput.Icon icon="magnify" accessibilityLabel="Search" />}
         />
+
+        {blocked ? (
+          <HelperText
+            type="error"
+            visible
+            testID="fast-path-same-name"
+            accessibilityLiveRegion="polite"
+            style={[styles.helper, styles.underField]}
+          >
+            {blocked}
+          </HelperText>
+        ) : null}
 
         {typedName && !exactKnown ? (
           <View style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant, borderWidth: 1 }]}>
@@ -235,13 +278,13 @@ export function WhosInStep(props: WhosInStepProps) {
               testID="fast-path-add-typed"
               accessibilityRole="button"
               accessibilityLabel={`Add ${typedName} as a name`}
-              accessibilityState={{ disabled: atMax }}
-              disabled={atMax}
-              onPress={props.onAddTyped}
-              style={styles.row}
+              accessibilityState={{ disabled: addDisabled }}
+              disabled={addDisabled}
+              onPress={addDisabled ? undefined : props.onAddTyped}
+              style={[styles.row, addDisabled && styles.disabledRow]}
             >
-              <View style={[styles.avatar, { backgroundColor: theme.colors.primaryContainer }]}>
-                <Icon source="account-plus-outline" size={20} color={theme.colors.onPrimaryContainer} />
+              <View style={[styles.avatar, { backgroundColor: neutralTonal(theme).background }]}>
+                <Icon source="account-plus-outline" size={20} color={neutralTonal(theme).text} />
               </View>
               <View style={styles.rowText}>
                 <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
@@ -330,8 +373,8 @@ export function WhosInStep(props: WhosInStepProps) {
                   onPress={() => props.onToggleKnown(person)}
                   style={styles.row}
                 >
-                  <View style={[styles.avatar, { backgroundColor: theme.colors.secondaryContainer }]}>
-                    <Text variant="labelLarge" style={{ color: theme.colors.onSecondaryContainer }}>
+                  <View testID={`fast-path-known-avatar-${key}`} style={[styles.avatar, { backgroundColor: theme.colors.surfaceVariant }]}>
+                    <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
                       {initials(name)}
                     </Text>
                   </View>
@@ -425,8 +468,8 @@ export function BillStep(props: BillStepProps) {
         </Text>
         <View style={styles.chips} testID="fast-path-split-between" accessible accessibilityLabel={`Split between ${everyone.map((p) => p.name).join(", ")}`}>
           {everyone.map((person) => (
-            <View key={person.key} style={[styles.chip, { backgroundColor: theme.colors.secondaryContainer }]}>
-              <Text variant="labelLarge" numberOfLines={1} style={[styles.chipLabel, { color: theme.colors.onSecondaryContainer }]}>
+            <View key={person.key} testID={`fast-path-between-${person.key}`} style={[styles.chip, { backgroundColor: neutralTonal(theme).background }]}>
+              <Text variant="labelLarge" numberOfLines={1} style={[styles.chipLabel, { color: neutralTonal(theme).text }]}>
                 {person.name}
               </Text>
             </View>
@@ -468,6 +511,7 @@ export function BillStep(props: BillStepProps) {
             value={props.amount}
             onChangeText={props.onAmountChange}
             keyboardType="decimal-pad"
+            autoFocus={!solo}
             testID="fast-path-amount"
             accessibilityLabel={`Amount in ${props.currency}`}
             style={styles.amountInput}
@@ -616,6 +660,8 @@ export type SaveProblemProps = {
   kind: "offline" | "failed";
   title: string;
   amountLabel: string;
+  /** "with Asha", "with Asha and Dev", "with Asha, Dev and 2 more". */
+  people?: string;
   retrying: boolean;
   onRetry: () => void;
   onPickGroup: () => void;
@@ -631,37 +677,59 @@ export function FastPathSaveProblem(props: SaveProblemProps) {
     <View style={[styles.fill, { backgroundColor: theme.colors.background }]} testID={`fast-path-${props.kind}`}>
       <ScrollView contentContainerStyle={[styles.content, { paddingHorizontal: layout.padding }]}>
         <StepHeader step="Step 2 of 2" title="The bill" leading="close" onLeading={props.onClose} />
-        <View
-          testID="fast-path-problem-card"
-          accessible
-          accessibilityRole="alert"
-          accessibilityLiveRegion="polite"
-          style={[styles.card, { backgroundColor: theme.colors.errorContainer }]}
-        >
-          <View style={styles.row}>
-            <Icon source={offline ? "wifi-off" : "alert-circle-outline"} size={24} color={theme.colors.onErrorContainer} />
-            <Text variant="titleMedium" style={[styles.rowText, styles.bold, { color: theme.colors.onErrorContainer }]}>
-              {offline ? "You're offline" : `Couldn't save ${props.title}`}
+        {offline ? (
+          <View
+            testID="fast-path-problem-card"
+            accessible
+            accessibilityLiveRegion="polite"
+            style={[styles.infoBanner, { backgroundColor: theme.colors.surfaceVariant }]}
+          >
+            <View style={styles.row}>
+              <Icon source="wifi-off" size={20} color={theme.colors.onSurfaceVariant} />
+              <Text variant="titleMedium" style={[styles.rowText, styles.bold, { color: theme.colors.onSurface }]}>
+                You're offline
+              </Text>
+            </View>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+              {SAVE_PROBLEM_COPY.offline}
             </Text>
           </View>
-          <Text variant="bodyMedium" style={{ color: theme.colors.onErrorContainer }}>
-            {offline
-              ? "This bill is saved on this phone. Tap Try again when you're back online."
-              : "SharedMoney couldn't save it. The bill is kept on this phone as a draft, so nothing is lost."}
-          </Text>
-        </View>
+        ) : (
+          <View
+            testID="fast-path-problem-card"
+            accessible
+            accessibilityRole="alert"
+            accessibilityLiveRegion="polite"
+            style={[styles.card, { backgroundColor: theme.colors.errorContainer }]}
+          >
+            <View style={styles.row}>
+              <Icon source="alert-circle-outline" size={24} color={theme.colors.onErrorContainer} />
+              <Text variant="titleMedium" style={[styles.rowText, styles.bold, { color: theme.colors.onErrorContainer }]}>
+                {`Couldn't save ${props.title}`}
+              </Text>
+            </View>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onErrorContainer }}>
+              {SAVE_PROBLEM_COPY.failed}
+            </Text>
+          </View>
+        )}
         <View
           testID="fast-path-waiting-row"
           accessible
-          accessibilityLabel={`${props.title}, saved on this phone, ${props.amountLabel}, waiting`}
-          style={[styles.card, styles.waitingRow, { backgroundColor: theme.colors.surfaceVariant }]}
+          accessibilityLabel={[props.title, props.people, KEPT_COPY.row, props.amountLabel, KEPT_COPY.status].filter(Boolean).join(", ")}
+          style={[styles.card, styles.waitingRow, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant, borderWidth: 1 }]}
         >
           <View style={styles.rowText}>
             <Text variant="titleSmall" numberOfLines={2} style={{ color: theme.colors.onSurface }}>
               {props.title}
             </Text>
+            {props.people ? (
+              <Text variant="bodySmall" testID="fast-path-waiting-people" style={{ color: theme.colors.onSurfaceVariant }}>
+                {props.people}
+              </Text>
+            ) : null}
             <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-              Saved on this phone
+              {KEPT_COPY.row}
             </Text>
           </View>
           <View style={styles.waitingAmount}>
@@ -669,7 +737,7 @@ export function FastPathSaveProblem(props: SaveProblemProps) {
               {props.amountLabel}
             </Text>
             <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-              {offline ? "Waiting" : "Draft kept"}
+              {KEPT_COPY.status}
             </Text>
           </View>
         </View>
@@ -688,7 +756,9 @@ export function FastPathSaveProblem(props: SaveProblemProps) {
           Try again
         </Button>
         <Button
-          mode="text"
+          mode="contained-tonal"
+          buttonColor={neutralTonal(theme).background}
+          textColor={neutralTonal(theme).text}
           testID="fast-path-pick-group"
           accessibilityLabel="Pick a group instead"
           disabled={props.retrying}
@@ -712,7 +782,12 @@ export type FastPathSavedNoticeProps = {
   bottomInset?: number;
 };
 
-/** Screen 10: back on People with a short confirmation. "Keep them as a group" is for one-off ledgers only. */
+/**
+ * Screen 10: back on People with a short confirmation. "Keep them as a group"
+ * is for one-off ledgers only. The notice has no timer: it stays until
+ * dismissed (or Split is opened again), so people and screen readers can reach
+ * the action.
+ */
 export function FastPathSavedNotice(props: FastPathSavedNoticeProps) {
   const theme = useTheme();
   const layout = useLayout();
@@ -853,12 +928,16 @@ const styles = StyleSheet.create({
   payerChip: { borderWidth: 1 },
   chipLabel: { flexShrink: 1 },
   card: { borderRadius: 12, padding: 12, gap: 8 },
+  // Same shape and tokens as the Activity tab's refresh banner (#718): neutral, not an error.
+  infoBanner: { borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, gap: 4 },
   cardActions: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 48 },
   rowText: { flex: 1, minWidth: 0 },
   avatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   sectionLabel: { textTransform: "uppercase", letterSpacing: 0.5 },
   helper: { paddingHorizontal: 0 },
+  underField: { marginTop: -12 },
+  disabledRow: { opacity: 0.5 },
   contactFields: { gap: 8 },
   amountRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   amountInput: { flex: 1, fontSize: 28 },
