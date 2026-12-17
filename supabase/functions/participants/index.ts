@@ -11,6 +11,7 @@ import { fetchUserProfiles } from "../_shared/user-profiles.ts";
 import {
   findUserIdByEmail,
   findUserIdByPhone,
+  isGuestAccount,
   isMutuallyBlocked,
 } from "../_shared/user-lookup.ts";
 import {
@@ -58,6 +59,10 @@ import {
  * @route /functions/v1/participants
  * @requires Authentication
  */
+
+/** Same text connect_group_participant raises for a refused account. */
+const ACCOUNT_NOT_CONNECTABLE_MESSAGE =
+  "This account can't be connected to this participant";
 
 interface Participant {
   id: string;
@@ -466,6 +471,26 @@ Deno.serve(async (req: Request) => {
             }
             if (existingByUser) {
               return createSuccessResponse(existingByUser, 200, 0, req);
+            }
+
+            // Same account rules as connect_group_participant: no guest
+            // account and no block either way. Checked before the placeholder
+            // insert, with the RPC's neutral message.
+            let accountRefused: boolean;
+            try {
+              accountRefused = await isGuestAccount(source.user_id) ||
+                await isMutuallyBlocked(user.id, source.user_id);
+            } catch (error: unknown) {
+              return handleError(error, "checking account", req);
+            }
+            if (accountRefused) {
+              return createErrorResponse(
+                403,
+                ACCOUNT_NOT_CONNECTABLE_MESSAGE,
+                "PERMISSION_DENIED",
+                undefined,
+                req,
+              );
             }
 
             // Checks the link rule (active, non-guest member) before the
@@ -1114,6 +1139,9 @@ Deno.serve(async (req: Request) => {
           const primaryIdentity = candidates[0];
 
           let targetUserId: string | null = null;
+          // The contact that found the account; sent to the RPC so it can
+          // check the account against the same contact.
+          let matchedIdentity: (typeof candidates)[number] | null = null;
           try {
             for (const candidate of candidates) {
               const foundUserId = candidate.kind === "email"
@@ -1128,6 +1156,7 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               targetUserId = foundUserId;
+              matchedIdentity = candidate;
               break;
             }
           } catch (error: unknown) {
@@ -1193,6 +1222,12 @@ Deno.serve(async (req: Request) => {
               p_participant_id: participant.id,
               p_user_id: targetUserId,
               p_role: participant.role || "member",
+              p_contact_email: matchedIdentity?.kind === "email"
+                ? matchedIdentity.value
+                : null,
+              p_contact_phone: matchedIdentity?.kind === "phone"
+                ? matchedIdentity.value
+                : null,
             });
 
           if (connectError) {
