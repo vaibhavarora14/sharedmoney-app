@@ -15,6 +15,21 @@ export const PEOPLE_SHELL_TABS: ReadonlyArray<{
   { key: "activity", label: "Activity", icon: "clock-outline", activeIcon: "clock" },
 ];
 
+/** Bar height at default text: 8 top + 64 Split + 12 bottom. Large text can grow it; App measures it. */
+export const FLOATING_NAV_HEIGHT = 84;
+/** Space between the last list row and the top of the floating bar. */
+export const FLOATING_NAV_LIST_GAP = 16;
+
+/** Bottom padding for a list the bar floats over: nav height + 16, so the last row scrolls fully clear. */
+export function floatingNavListClearance(navHeight: number = FLOATING_NAV_HEIGHT): number {
+  return Math.max(navHeight, FLOATING_NAV_HEIGHT) + FLOATING_NAV_LIST_GAP;
+}
+
+/** Badge text, capped like the old bottom bar ("9+"). */
+export function floatingNavBadgeText(count: number): string {
+  return count > 9 ? "9+" : String(count);
+}
+
 /** Narrow phones (320 px) and large text drop the Split label; the button keeps its name for screen readers. */
 export function floatingNavCompact(width: number, fontScale: number): boolean {
   return width < 360 || fontScale >= 1.3;
@@ -28,6 +43,16 @@ interface FloatingNavBarProps {
   onSplitPress?: () => void;
   /** Shown but inert while Home waits for its first answer. */
   disabled?: boolean;
+  /**
+   * Float over the screen (People, Groups, Activity tabs). The list under it
+   * must pad by `floatingNavListClearance(...)`. Other screens keep the bar in
+   * the layout, below their content.
+   */
+  overlay?: boolean;
+  /** Reports the bar's height so lists can pad by it (large text makes it taller). */
+  onHeightChange?: (height: number) => void;
+  /** Count shown on a tab, e.g. people with an open balance on People. */
+  badges?: Partial<Record<PeopleShellTab, number>>;
 }
 
 /**
@@ -42,6 +67,9 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
   onTabPress,
   onSplitPress,
   disabled = false,
+  overlay = false,
+  onHeightChange,
+  badges,
 }) => {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -53,7 +81,12 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
   return (
     <View
       testID="floating-nav"
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      pointerEvents={overlay ? "box-none" : "auto"}
+      onLayout={onHeightChange ? (event) => onHeightChange(event.nativeEvent.layout.height) : undefined}
+      style={[
+        styles.container,
+        overlay ? styles.overlay : { backgroundColor: theme.colors.background },
+      ]}
     >
       <Surface
         elevation={2}
@@ -66,12 +99,13 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
           {PEOPLE_SHELL_TABS.map((tab) => {
             const active = tab.key === activeTab;
             const ink = active ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant;
+            const badge = badges?.[tab.key] ?? 0;
             return (
               <Pressable
                 key={tab.key}
                 testID={`nav-tab-${tab.key}`}
                 accessibilityRole="tab"
-                accessibilityLabel={tab.label}
+                accessibilityLabel={badge > 0 ? `${tab.label}, ${badge} open ${badge === 1 ? "balance" : "balances"}` : tab.label}
                 accessibilityState={{ selected: active, disabled }}
                 disabled={disabled}
                 onPress={() => onTabPress(tab.key)}
@@ -80,7 +114,21 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                   active ? { backgroundColor: theme.colors.primaryContainer } : null,
                 ]}
               >
-                <Icon source={active ? tab.activeIcon : tab.icon} size={22} color={ink} />
+                <View>
+                  <Icon source={active ? tab.activeIcon : tab.icon} size={22} color={ink} />
+                  {badge > 0 ? (
+                    <View
+                      testID={`nav-tab-${tab.key}-badge`}
+                      style={[styles.badge, { backgroundColor: theme.colors.error }]}
+                      accessibilityElementsHidden
+                      importantForAccessibility="no-hide-descendants"
+                    >
+                      <Text style={[styles.badgeText, { color: theme.colors.onError }]}>
+                        {floatingNavBadgeText(badge)}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
                 <Text
                   variant="labelMedium"
                   style={[styles.tabLabel, { color: ink, fontWeight: active ? "700" : "500" }]}
@@ -129,6 +177,29 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 8,
     paddingBottom: 12,
+  },
+  overlay: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "transparent",
+  },
+  badge: {
+    position: "absolute",
+    top: -4,
+    left: 14,
+    minWidth: 16,
+    minHeight: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+    lineHeight: 12,
   },
   pill: {
     flex: 1,

@@ -31,7 +31,12 @@ import {
 } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BottomNavBar } from "./components/BottomNavBar";
-import { FloatingNavBar, type PeopleShellTab } from "./components/FloatingNavBar";
+import {
+  FLOATING_NAV_HEIGHT,
+  FloatingNavBar,
+  floatingNavListClearance,
+  type PeopleShellTab,
+} from "./components/FloatingNavBar";
 import { ProfileAvatarButton } from "./components/ProfileAvatarButton";
 import { CrashErrorFallback } from "./components/CrashErrorFallback";
 import {
@@ -109,6 +114,8 @@ import { GroupStatsMode, GroupStatsScreen } from "./screens/GroupStatsScreen";
 import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen";
 import { PeopleActivityScreen } from "./screens/PeopleActivityScreen";
 import { hasActivePeopleGroups, PeopleHomeScreen } from "./screens/PeopleHomeScreen";
+import { peopleBalancesByCurrency } from "./utils/peopleBalances";
+import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
 import { useRemoteFlag } from "./hooks/useRemoteFlag";
 import { SplitBillScreen } from "./screens/SplitBillScreen";
@@ -425,6 +432,8 @@ function AppContent() {
   const peopleHome = useRemoteFlag("people_home");
   const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
+  // Measured floating nav height; the shell tabs pad their lists by it + 16.
+  const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
   // The Split form lives on shell routes; leaving them (deep link, notification) closes it.
   useEffect(() => {
     if (globalExpenseOpen && !["groups", "settlements", "profile"].includes(currentRoute)) {
@@ -1732,15 +1741,25 @@ function AppContent() {
 
   const renderPeopleShellNav = (
     activeTab: PeopleShellTab | null,
-    options: { split?: boolean; disabled?: boolean } = {},
-  ) => (
-    <FloatingNavBar
-      activeTab={activeTab}
-      onTabPress={selectPeopleTab}
-      onSplitPress={options.split === false ? undefined : openGlobalExpense}
-      disabled={options.disabled}
-    />
-  );
+    options: { split?: boolean; disabled?: boolean; overlay?: boolean } = {},
+  ) => {
+    // The old Settle tab badge (people with an open settle-up line in an active
+    // group) moves to People, counted over the same rows People shows.
+    const peopleBadge = peopleTabBadgeCount(
+      peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups }),
+    );
+    return (
+      <FloatingNavBar
+        activeTab={activeTab}
+        onTabPress={selectPeopleTab}
+        onSplitPress={options.split === false ? undefined : openGlobalExpense}
+        disabled={options.disabled}
+        overlay={options.overlay}
+        onHeightChange={options.overlay ? setPeopleNavHeight : undefined}
+        badges={peopleBadge > 0 ? { people: peopleBadge } : undefined}
+      />
+    );
+  };
 
   const peopleShellExpenseForm = globalExpenseOpen ? (
     <ExpenseFormOverlay backgroundColor={theme.colors.background}>
@@ -2526,6 +2545,8 @@ function AppContent() {
 
   if (peopleHome) {
     const notificationsInHeader = notificationFeatureEnabled && !isGuestUser(user);
+    // The nav floats over these tabs; each list pads by nav height + 16.
+    const shellListPadding = floatingNavListClearance(peopleNavHeight);
     const peopleHeaderRight = (
       <>
         {notificationsInHeader ? (
@@ -2542,6 +2563,7 @@ function AppContent() {
         {peopleTab === "people" ? (
           <PeopleHomeScreen
             headerRight={peopleHeaderRight}
+            listBottomPadding={shellListPadding}
             onSettleUp={goToSettlements}
             onSplitPress={openGlobalExpense}
             onCreateGroup={handleCreateGroup}
@@ -2555,6 +2577,7 @@ function AppContent() {
         ) : peopleTab === "activity" ? (
           <PeopleActivityScreen
             headerRight={peopleHeaderRight}
+            listBottomPadding={shellListPadding}
             onOpenGroups={() => selectPeopleTab("groups")}
             onOpenNotifications={notificationsInHeader ? openNotifications : undefined}
           />
@@ -2570,6 +2593,8 @@ function AppContent() {
             homeLoadStartedAtMs={homeLoadClockRef.current.startedAtMs}
             homeSawInitialLoading={sawHomeInitialLoadingRef.current}
             headerAccessory={peopleShellHeaderRight}
+            peopleShell
+            listBottomPadding={shellListPadding}
           />
         )}
         <InAppBanner notice={banner} onDismiss={dismissBanner} />
@@ -2577,6 +2602,7 @@ function AppContent() {
         {/* The empty People screen has its own Split button (02-people-empty). */}
         {renderPeopleShellNav(peopleTab, {
           split: !(peopleTab === "people" && homeGroupsSuccess && !hasActivePeopleGroups(homeGroups)),
+          overlay: true,
         })}
         {peopleShellExpenseForm}
         <StatusBar style={theme.dark ? "light" : "dark"} />

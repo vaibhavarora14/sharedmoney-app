@@ -1,12 +1,15 @@
 import React from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { Appbar, Button, Icon, Text, useTheme } from "react-native-paper";
+import { floatingNavListClearance } from "../components/FloatingNavBar";
 
 type PeopleActivityScreenProps = {
   headerRight?: React.ReactNode;
   onOpenGroups: () => void;
   /** Present only when the notification inbox is available. */
   onOpenNotifications?: () => void;
+  /** Space under the content so it scrolls clear of the floating nav (nav height + 16). */
+  listBottomPadding?: number;
 };
 
 /**
@@ -17,6 +20,7 @@ export function PeopleActivityScreen({
   headerRight,
   onOpenGroups,
   onOpenNotifications,
+  listBottomPadding = floatingNavListClearance(),
 }: PeopleActivityScreenProps) {
   const theme = useTheme();
   return (
@@ -25,7 +29,7 @@ export function PeopleActivityScreen({
         <Appbar.Content title="Activity" titleStyle={styles.title} />
         {headerRight}
       </Appbar.Header>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingBottom: listBottomPadding }]}>
         <View
           style={[styles.icon, { backgroundColor: theme.colors.primaryContainer }]}
           accessibilityElementsHidden
@@ -41,7 +45,7 @@ export function PeopleActivityScreen({
           Activity is coming soon
         </Text>
         <Text variant="bodyLarge" style={[styles.body, { color: theme.colors.onSurfaceVariant }]}>
-          Activity across all your groups is coming soon. For now, open a group to see what changed.
+          For now, open a group to see what changed.
         </Text>
         <Button
           mode="contained"

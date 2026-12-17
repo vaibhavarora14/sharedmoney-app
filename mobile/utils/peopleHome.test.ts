@@ -9,7 +9,9 @@ import {
   personAmountLines,
   personDirectionLabel,
   personGroupsLine,
+  personGroupsSummary,
   personRowAccessibilityLabel,
+  peopleTabBadgeCount,
 } from "./peopleHome.ts";
 
 function person(key: string, entries: Array<[string, number]>, groups: string[] = []): PersonBalances {
@@ -92,4 +94,23 @@ Deno.test("row text keeps one line per currency with shared or per-line words", 
   const mixed = person("Meera", [["INR", -431.2], ["USD", 5]]);
   assertEquals(personDirectionLabel(mixed), null);
   assertEquals(personRowAccessibilityLabel(mixed), "Meera, you owe ₹431.20, owes you $5");
+});
+
+Deno.test("row subtitle is the first group plus a count, never a cut list", () => {
+  const many = person("Bob", [["INR", 1521]], ["Mixed Roomies", "Multi Empty Audit", "Weekly Dinner Club"]);
+  assertEquals(personGroupsSummary(many), "Mixed Roomies +2");
+  assertEquals(personGroupsLine(many), "Mixed Roomies, Multi Empty Audit, Weekly Dinner Club");
+  assertEquals(personGroupsSummary(person("Ravi", [["INR", -1]], ["You Owe Demo"])), "You Owe Demo");
+  assertEquals(personGroupsSummary(person("Nobody", [["INR", 1]])), "");
+});
+
+Deno.test("People tab badge counts every person with an open balance, like the old Settle badge", () => {
+  const people = [
+    person("pay", [["INR", -1]]),
+    person("get", [["INR", 2]]),
+    person("usd", [["USD", 40]]),
+    person("crossed", [["INR", 0]], ["Flat", "Trip"]),
+  ];
+  assertEquals(peopleTabBadgeCount(people), 4);
+  assertEquals(peopleTabBadgeCount([]), 0);
 });

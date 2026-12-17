@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
   Appbar,
   Button,
   Dialog,
   Icon,
   Portal,
+  Surface,
   Text,
   useTheme,
 } from "react-native-paper";
-import { DenseListCard } from "../components/DenseListCard";
+import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
 import { useGroups } from "../hooks/useGroups";
 import { CreateGroupScreen } from "./CreateGroupScreen";
@@ -17,7 +18,14 @@ import type { Group } from "../types";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { darkTheme, lightTheme } from "../theme";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
-import { DENSE_AVATAR_SIZE, DENSE_CARD_GAP } from "../utils/denseListTokens";
+import {
+  DENSE_AVATAR_SIZE,
+  DENSE_AVATAR_TITLE_GAP,
+  DENSE_CARD_PADDING_H,
+  DENSE_CARD_PADDING_V,
+  DENSE_ROW_MIN_HEIGHT,
+  denseCardSurface,
+} from "../utils/denseListTokens";
 import { peopleBalancesByCurrency, type PersonBalances } from "../utils/peopleBalances";
 import {
   directionWords,
@@ -28,7 +36,7 @@ import {
   peopleHomeSummary,
   personAmountLines,
   personDirectionLabel,
-  personGroupsLine,
+  personGroupsSummary,
   personRowAccessibilityLabel,
   type PeopleHomeSummary,
 } from "../utils/peopleHome";
@@ -64,7 +72,12 @@ export type PeopleHomeViewProps = {
   onSplitPress: () => void;
   onCreateGroup: () => void;
   onOpenGroup: (groupId: string) => void;
+  /** Space under the last row so it scrolls clear of the floating nav (nav height + 16). */
+  listBottomPadding?: number;
 };
+
+/** Avatar size on a person row; the divider starts after it. */
+const PERSON_AVATAR_SIZE = DENSE_AVATAR_SIZE + 8;
 
 function BalanceCard({
   summary,
@@ -180,16 +193,19 @@ function BalanceCard({
 function PersonRow({
   person,
   expandedText,
+  first,
   onPress,
 }: {
   person: PersonBalances;
   expandedText: boolean;
+  /** The first row in its card has no divider above it. */
+  first: boolean;
   onPress: () => void;
 }) {
   const theme = useTheme();
   const label = personDirectionLabel(person);
   const lines = personAmountLines(person);
-  const groupsLine = personGroupsLine(person);
+  const groupsLine = personGroupsSummary(person);
   const colorFor = (direction: string) =>
     balanceAmountColor(
       direction === "receive" ? 1 : direction === "pay" ? -1 : 0,
@@ -198,61 +214,76 @@ function PersonRow({
     );
 
   return (
-    <DenseListCard
-      testID={`person-row-${person.key}`}
-      accessibilityLabel={personRowAccessibilityLabel(person)}
-      accessibilityHint={person.groups.length > 1 ? "Choose a group to open" : "Opens the group"}
-      onPress={onPress}
-      style={styles.rowCard}
-    >
-      <PersonAvatar
-        name={person.displayName}
-        uri={person.avatarUrl}
-        personKey={person.key}
-        size={DENSE_AVATAR_SIZE + 8}
-      />
-      <View style={[styles.rowBody, expandedText ? styles.rowBodyStacked : null]}>
-        <View style={styles.rowText}>
-          <Text
-            variant="titleMedium"
-            numberOfLines={expandedText ? undefined : 1}
-            style={[styles.rowName, { color: theme.colors.onSurface }]}
-          >
-            {person.displayName}
-          </Text>
-          {groupsLine ? (
-            <Text
-              variant="bodyMedium"
-              numberOfLines={expandedText ? undefined : 2}
-              style={{ color: theme.colors.onSurfaceVariant }}
-            >
-              {groupsLine}
-            </Text>
-          ) : null}
-        </View>
+    <View>
+      {first ? null : (
         <View
-          testID={`person-amounts-${person.key}`}
-          style={[styles.rowAmounts, expandedText ? styles.rowAmountsStacked : null]}
-        >
-          {label ? (
-            <Text variant="bodySmall" style={{ color: colorFor(person.currencies[0]?.direction ?? "settled") }}>
-              {label}
-            </Text>
-          ) : null}
-          {lines.map((line) => (
+          testID={`person-divider-${person.key}`}
+          style={[styles.divider, { backgroundColor: theme.colors.outlineVariant }]}
+        />
+      )}
+      <Pressable
+        testID={`person-row-${person.key}`}
+        accessibilityRole="button"
+        accessibilityLabel={personRowAccessibilityLabel(person)}
+        accessibilityHint={person.groups.length > 1 ? "Choose a group to open" : "Opens the group"}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.row,
+          pressed ? { backgroundColor: theme.colors.surfaceVariant } : null,
+        ]}
+      >
+        <PersonAvatar
+          name={person.displayName}
+          uri={person.avatarUrl}
+          personKey={person.key}
+          size={PERSON_AVATAR_SIZE}
+        />
+        <View style={[styles.rowBody, expandedText ? styles.rowBodyStacked : null]}>
+          <View style={styles.rowText}>
+            {/* Names are never cut: up to two lines, or all of it at large text. */}
             <Text
-              key={line.currency}
-              testID={`person-amount-${person.key}-${line.currency}`}
               variant="titleMedium"
-              style={[styles.rowAmount, { color: colorFor(line.direction) }]}
+              testID={`person-name-${person.key}`}
+              numberOfLines={expandedText ? undefined : 2}
+              style={[styles.rowName, { color: theme.colors.onSurface }]}
             >
-              {label ? line.text : `${directionWords(line.direction)} ${line.text}`}
+              {person.displayName}
             </Text>
-          ))}
+            {groupsLine ? (
+              <Text
+                variant="bodyMedium"
+                testID={`person-groups-${person.key}`}
+                numberOfLines={expandedText ? undefined : 1}
+                style={{ color: theme.colors.onSurfaceVariant }}
+              >
+                {groupsLine}
+              </Text>
+            ) : null}
+          </View>
+          <View
+            testID={`person-amounts-${person.key}`}
+            style={[styles.rowAmounts, expandedText ? styles.rowAmountsStacked : null]}
+          >
+            {label ? (
+              <Text variant="bodySmall" style={{ color: colorFor(person.currencies[0]?.direction ?? "settled") }}>
+                {label}
+              </Text>
+            ) : null}
+            {lines.map((line) => (
+              <Text
+                key={line.currency}
+                testID={`person-amount-${person.key}-${line.currency}`}
+                variant="titleMedium"
+                style={[styles.rowAmount, { color: colorFor(line.direction) }]}
+              >
+                {label ? line.text : `${directionWords(line.direction)} ${line.text}`}
+              </Text>
+            ))}
+          </View>
         </View>
-      </View>
-      <Icon source="chevron-right" size={22} color={theme.colors.onSurfaceVariant} />
-    </DenseListCard>
+        <Icon source="chevron-right" size={22} color={theme.colors.onSurfaceVariant} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -346,8 +377,10 @@ export function PeopleHomeView({
   onSplitPress,
   onCreateGroup,
   onOpenGroup,
+  listBottomPadding = floatingNavListClearance(),
 }: PeopleHomeViewProps) {
   const theme = useTheme();
+  const rowsSurface = denseCardSurface(theme);
   const { fontScale } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const [chooser, setChooser] = useState<PersonBalances | null>(null);
@@ -377,16 +410,22 @@ export function PeopleHomeView({
         >
           {title}
         </Text>
-        <View style={styles.list}>
-          {list.map((person) => (
+        {/* One card per section with dividers between people (12-people). */}
+        <Surface
+          testID={`${testID}-card`}
+          elevation={rowsSurface.elevation}
+          style={[styles.list, { backgroundColor: rowsSurface.backgroundColor }]}
+        >
+          {list.map((person, index) => (
             <PersonRow
               key={person.key}
               person={person}
               expandedText={expandedText}
+              first={index === 0}
               onPress={() => openPerson(person)}
             />
           ))}
-        </View>
+        </Surface>
       </View>
     );
   };
@@ -465,8 +504,8 @@ export function PeopleHomeView({
         showsVerticalScrollIndicator={false}
       >
         {body}
-        {/* Room under the last row; the nav bar sits below this list, never over it. */}
-        <View testID="people-list-clearance" style={styles.clearance} />
+        {/* The nav floats over this list: nav height + 16 lets the last row scroll fully clear. */}
+        <View testID="people-list-clearance" style={{ height: listBottomPadding }} />
       </ScrollView>
       <Portal>
         <Dialog
@@ -574,9 +613,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 4,
   },
-  clearance: {
-    height: 24,
-  },
   card: {
     borderRadius: 24,
     borderWidth: StyleSheet.hairlineWidth,
@@ -640,10 +676,20 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   list: {
-    gap: DENSE_CARD_GAP,
-  },
-  rowCard: {
     borderRadius: 20,
+    overflow: "hidden",
+  },
+  row: {
+    minHeight: DENSE_ROW_MIN_HEIGHT,
+    paddingHorizontal: DENSE_CARD_PADDING_H,
+    paddingVertical: DENSE_CARD_PADDING_V,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: DENSE_AVATAR_TITLE_GAP,
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: DENSE_CARD_PADDING_H + PERSON_AVATAR_SIZE + DENSE_AVATAR_TITLE_GAP,
   },
   rowBody: {
     flex: 1,

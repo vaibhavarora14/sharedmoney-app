@@ -143,9 +143,29 @@ export function directionWords(direction: CurrencyBalance["direction"]): string 
   return "even";
 }
 
-/** Group names for the row subtitle, e.g. "Goa trip, NYC weekend". */
+/** Every group name, e.g. "Goa trip, NYC weekend" (screen readers). */
 export function personGroupsLine(person: PersonBalances): string {
   return person.groups.map((group) => group.groupName).join(", ");
+}
+
+/**
+ * The row subtitle: the first group, then "+N" for the rest, e.g.
+ * "Mixed Roomies +2". One short line, so it never wraps or cuts mid-list.
+ */
+export function personGroupsSummary(person: PersonBalances): string {
+  const [first, ...rest] = person.groups;
+  if (!first) return "";
+  return rest.length > 0 ? `${first.groupName} +${rest.length}` : first.groupName;
+}
+
+/**
+ * The People tab badge. The old Settle tab badge counted every person with an
+ * open settle-up line in an active group (`settlementSummary(...).personCount`,
+ * both directions). Each People row is exactly such a person, so the badge is
+ * the number of rows. Former groups never reach this list.
+ */
+export function peopleTabBadgeCount(people: PersonBalances[]): number {
+  return people.length;
 }
 
 /** Screen-reader sentence for a person row. */
