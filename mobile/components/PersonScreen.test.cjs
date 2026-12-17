@@ -507,8 +507,9 @@ test('Remind, Record and Pay labels wrap or stack, never truncate, at any width'
     const app = harness({ width });
     const tree = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, ASHA).props);
     const row = nodes(byTestId(tree, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10);
-    // Side by side only when both fit; otherwise the second button wraps onto its own line.
-    assert.equal(flatten(row.props.style).flexWrap, 'wrap', `${width}px: the pair can wrap`);
+    // Wide: side by side only when both fit; otherwise the second button wraps onto its own line.
+    // Narrow: an unwrapped column, so each button can stretch to the full content width.
+    assert.equal(flatten(row.props.style).flexWrap, width < 360 ? 'nowrap' : 'wrap', `${width}px wrap mode`);
     for (const id of ['person-remind', 'person-record']) {
       const button = byTestId(tree, id);
       assert.equal(button.type, 'TouchableRipple', `${id} is not a one-line Paper Button`);
@@ -722,6 +723,32 @@ test('names without spaces break only after . _ @, else one line with "…"; ful
   }
 });
 
+test('stacked layout: the name column fills the width and actions stack unwrapped', () => {
+  const long = personWith('user:u-x', 'Venkataraghavanmeenakshisundaram', 'u-x', [['goa', 'Goa trip', 'INR', 100]]);
+  for (const options of [{ width: 305 }, { fontScale: 2 }]) {
+    const app = harness(options);
+    const tree = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, long).props);
+    const column = flatten(byTestId(tree, 'person-identity-text').props.style);
+    assert.equal(column.alignSelf, 'stretch', 'text column takes the row width, so the name ellipsizes');
+    assert.equal(column.minWidth, 0);
+    const name = byTestId(tree, 'person-name');
+    assert.equal(name.props.numberOfLines, 1);
+    assert.equal(name.props.ellipsizeMode, 'tail');
+    assert.equal(name.props.accessibilityLabel, 'Venkataraghavanmeenakshisundaram');
+    assert.equal(flatten(name.props.style).maxWidth, '100%');
+    const actions = flatten(nodes(byTestId(tree, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10).props.style);
+    assert.equal(actions.flexDirection, 'column');
+    assert.equal(actions.flexWrap, 'nowrap');
+    assert.equal(actions.alignItems, 'stretch');
+  }
+  const app = harness({ width: 393 });
+  const wide = app.render('screens/PersonScreen.tsx', 'PersonView', viewProps(app, long).props);
+  assert.equal(flatten(byTestId(wide, 'person-identity-text').props.style).alignSelf, undefined, 'row layout unchanged');
+  const row = flatten(nodes(byTestId(wide, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10).props.style);
+  assert.equal(row.flexDirection, 'row');
+  assert.equal(row.flexWrap, 'wrap');
+});
+
 test('at 305 px Remind, Record payment and the pay button are full width, one per line', () => {
   for (const width of [305, 320]) {
     const app = harness({ width });
@@ -729,6 +756,7 @@ test('at 305 px Remind, Record payment and the pay button are full width, one pe
     const actions = nodes(byTestId(tree, 'person-hero')).find(n => n.type === 'View' && flatten(n.props.style).gap === 10);
     assert.equal(flatten(actions.props.style).flexDirection, 'column');
     assert.equal(flatten(actions.props.style).alignItems, 'stretch');
+    assert.equal(flatten(actions.props.style).flexWrap, 'nowrap', `${width}px: a wrapping column would shrink to its widest button`);
     for (const id of ['person-remind', 'person-record']) {
       assert.equal(flatten(byTestId(tree, id).props.style).alignSelf, 'stretch', `${width}px ${id} full width`);
     }

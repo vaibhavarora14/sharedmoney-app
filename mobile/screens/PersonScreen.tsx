@@ -509,7 +509,7 @@ export function PersonView({
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={[styles.identity, stacked ? styles.identityStacked : null]}>
           <PersonAvatar name={name} uri={person?.avatarUrl ?? null} personKey={person?.key ?? name} size={56} />
-          <View style={styles.identityText}>
+          <View testID="person-identity-text" style={[styles.identityText, stacked ? styles.identityTextStacked : null]}>
             <Text
               testID="person-name"
               variant="headlineSmall"
@@ -685,6 +685,9 @@ const styles = StyleSheet.create({
   identity: { flexDirection: "row", alignItems: "center", gap: 14, marginBottom: 16 },
   identityStacked: { flexDirection: "column", alignItems: "flex-start" },
   identityText: { flex: 1, minWidth: 0, gap: 6, alignItems: "flex-start" },
+  // In the column layout the avatar stays left, but the text column must take the
+  // full row width so a long one-word name ellipsizes instead of running off-screen.
+  identityTextStacked: { alignSelf: "stretch" },
   personName: { maxWidth: "100%" },
   chip: { borderRadius: 8, overflow: "hidden", paddingHorizontal: 8, paddingVertical: 3, alignSelf: "flex-start" },
   tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
@@ -694,7 +697,8 @@ const styles = StyleSheet.create({
   // Wraps to one button per row whenever the pair does not fit side by side.
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   // Narrow (< 360 px) or large text: one full-width button per line.
-  actionsStacked: { flexDirection: "column", alignItems: "stretch" },
+  // No wrap: a wrapping column line shrinks to its widest button, so stretch had nothing to fill.
+  actionsStacked: { flexDirection: "column", flexWrap: "nowrap", alignItems: "stretch" },
   actionFull: { alignSelf: "stretch" },
   action: { borderRadius: 24 },
   // Grow to share the row, never shrink below the label's natural width.
