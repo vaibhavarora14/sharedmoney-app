@@ -78,7 +78,8 @@ SELECT throws_ok(
   $$SELECT public.get_or_create_participant(
       'b1000000-0000-4000-8000-000000000001'::uuid,
       'a1000000-0000-4000-8000-000000000003'::uuid, NULL::varchar)$$,
-  '42501', NULL,
+  '42501',
+  'permission denied for function get_or_create_participant',
   'a client cannot call get_or_create_participant'
 );
 SELECT throws_ok(
@@ -86,7 +87,8 @@ SELECT throws_ok(
       'b1000000-0000-4000-8000-000000000001'::uuid,
       'a1000000-0000-4000-8000-000000000003'::uuid,
       'outsider-b2@example.com', 'member', 'member')$$,
-  '42501', NULL,
+  '42501',
+  'permission denied for function sync_participant_state',
   'a client cannot call sync_participant_state'
 );
 RESET ROLE;
@@ -143,7 +145,8 @@ SELECT throws_ok(
   $$SELECT public.connect_group_participant(
       'c1000000-0000-4000-8000-000000000001'::uuid,
       'a1000000-0000-4000-8000-000000000004'::uuid, 'member')$$,
-  '42501', NULL,
+  '42501',
+  'Permission denied: you must be an active member of this group to connect people',
   'a creator who has left the group cannot connect a participant'
 );
 RESET ROLE;
@@ -162,7 +165,8 @@ SELECT throws_ok(
   $$SELECT public.connect_group_participant(
       'c1000000-0000-4000-8000-000000000001'::uuid,
       'a1000000-0000-4000-8000-000000000004'::uuid, 'member')$$,
-  '42501', NULL,
+  '42501',
+  'Permission denied: you must be an active member of this group to connect people',
   'a guest cannot connect a participant'
 );
 RESET ROLE;

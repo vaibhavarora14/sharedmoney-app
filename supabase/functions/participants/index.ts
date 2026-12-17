@@ -29,6 +29,11 @@ import {
   type ReusablePerson,
 } from "../_shared/reusable-people.ts";
 import {
+  addExistingAccountErrorContext,
+  addExistingAccountParticipant,
+  canManageGroupParticipants,
+} from "../_shared/participant-permissions.ts";
+import {
   isMissingTargetMembershipError,
   planPersonRemoval,
 } from "../_shared/remove-person.ts";
@@ -111,28 +116,8 @@ async function requireCanManageParticipants(
   groupId: string,
   userId: string,
 ): Promise<boolean> {
-  const { data: membership, error: membershipError } = await supabase
-    .from("group_members")
-    .select("id, status")
-    .eq("group_id", groupId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (
-    !membershipError && membership &&
-    ((membership as { status?: string }).status ?? "active") === "active"
-  ) {
-    return true;
-  }
-
-  const { data: group, error: groupError } = await supabase
-    .from("groups")
-    .select("created_by")
-    .eq("id", groupId)
-    .maybeSingle();
-
-  return !groupError && !!group &&
-    (group as { created_by: string }).created_by === userId;
+  // Active membership only. A group creator who left is refused (#677).
+  return await canManageGroupParticipants(supabase, groupId, userId);
 }
 
 async function hasBeenGroupedIn(
@@ -483,39 +468,34 @@ Deno.serve(async (req: Request) => {
               return createSuccessResponse(existingByUser, 200, 0, req);
             }
 
-            const { data: pendingParticipant, error: pendingInsertError } =
-              await supabase
-                .from("participants")
-                .insert({
-                  group_id: groupId,
-                  type: "member",
-                  role: "member",
-                  full_name: fullName,
-                  avatar_url: source.avatar_url || sourceProfile?.avatar_url ||
-                    null,
-                  joined_at: new Date().toISOString(),
-                })
-                .select()
-                .single();
+            // Checks the link rule (active, non-guest member) before the
+            // placeholder insert, so a refused caller leaves no stray row.
+            const added = await addExistingAccountParticipant(supabase, {
+              groupId,
+              accountUserId: source.user_id,
+              fullName,
+              avatarUrl: source.avatar_url || sourceProfile?.avatar_url ||
+                null,
+              joinedAt: new Date().toISOString(),
+            });
 
-            if (pendingInsertError) {
-              return handleError(
-                pendingInsertError,
-                "preparing existing account",
+            if (!added.ok && added.reason === "not_allowed") {
+              return createErrorResponse(
+                403,
+                "You must be an active group member to add an existing account",
+                "PERMISSION_DENIED",
+                undefined,
                 req,
               );
             }
-
-            const { data: canonicalParticipantId, error: connectError } =
-              await supabase.rpc("connect_group_participant", {
-                p_participant_id: (pendingParticipant as Participant).id,
-                p_user_id: source.user_id,
-                p_role: "member",
-              });
-
-            if (connectError) {
-              return handleError(connectError, "adding existing account", req);
+            if (!added.ok) {
+              return handleError(
+                added.error,
+                addExistingAccountErrorContext[added.stage],
+                req,
+              );
             }
+            const canonicalParticipantId = added.participantId;
             const connectedParticipant = await fetchParticipantById(
               supabase,
               canonicalParticipantId as string,
