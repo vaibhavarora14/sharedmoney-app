@@ -1,10 +1,9 @@
-import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import {
   type ConfirmedPhoneLookupDeps,
   lookupUserIdByConfirmedPhone,
   type SignInPhone,
 } from "./confirmed-phone-lookup.ts";
-import { ensureUserForPhone } from "./whatsapp-otp-account.ts";
+import { ensureUserForPhone, type PhoneAccountAdmin } from "./whatsapp-otp-account.ts";
 
 function assertEquals(actual: unknown, expected: unknown, message?: string) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -24,7 +23,7 @@ interface Recorded {
 }
 
 // Admin client stub: only the calls ensureUserForPhone makes.
-function adminStub(rec: Recorded): SupabaseClient {
+function adminStub(rec: Recorded): PhoneAccountAdmin<{ id: string }> {
   return {
     auth: {
       admin: {
@@ -46,7 +45,7 @@ function adminStub(rec: Recorded): SupabaseClient {
         },
       };
     },
-  } as unknown as SupabaseClient;
+  } as unknown as PhoneAccountAdmin<{ id: string }>;
 }
 
 // The handler's lookup (findUserIdByPhone) with stubbed data access. The

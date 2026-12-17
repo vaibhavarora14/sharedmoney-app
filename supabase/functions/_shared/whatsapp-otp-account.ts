@@ -9,17 +9,45 @@
  *
  * Moved out of whatsapp-otp/index.ts unchanged so it can be tested with stubs.
  */
-import type { SupabaseClient, User } from 'jsr:@supabase/supabase-js@2';
 import { log } from './logger.ts';
 import { phonePlaceholderEmail } from './whatsapp-otp.ts';
 
 export type FindUserIdByPhone = (phone: string) => Promise<string | null>;
 
-export async function ensureUserForPhone(
-  admin: SupabaseClient,
+type AdminError = { message: string } | null;
+
+/**
+ * Minimal admin client surface so Deno tests at the repo root do not need
+ * `jsr:@supabase/supabase-js` (see user-profiles.ts). The service-role
+ * SupabaseClient satisfies it, with U = User.
+ */
+export interface PhoneAccountAdmin<U extends { id: string }> {
+  auth: {
+    admin: {
+      getUserById(id: string): PromiseLike<{ data: { user: U | null }; error: AdminError }>;
+      createUser(attributes: {
+        email?: string;
+        phone?: string;
+        email_confirm?: boolean;
+        phone_confirm?: boolean;
+        user_metadata?: object;
+        app_metadata?: object;
+      }): PromiseLike<{ data: { user: U | null }; error: AdminError }>;
+    };
+  };
+  from(table: string): {
+    upsert(
+      values: Record<string, unknown>,
+      options?: { onConflict?: string },
+    ): PromiseLike<{ error: AdminError }>;
+  };
+}
+
+export async function ensureUserForPhone<U extends { id: string }>(
+  admin: PhoneAccountAdmin<U>,
   phone: string,
   findUserId: FindUserIdByPhone,
-): Promise<User> {
+): Promise<U> {
   const existingId = await findUserId(phone);
   if (existingId) {
     const { data, error } = await admin.auth.admin.getUserById(existingId);
