@@ -1,121 +1,109 @@
 /**
- * Accepts a pending phone invitation for an existing account and links the
- * phone placeholder participant to that account.
+ * Accepts a pending phone invitation for an existing account (#673).
  *
- * A database trigger that blocks client writes to participants.user_id is
- * deferred to a follow-up PR. The participant write runs with the
- * service-role client so this path keeps working once that trigger blocks
- * client writes to user_id. Because that bypasses RLS, the caller is
- * checked first with their own client using the same rule as
- * connect_group_participant (current_user_can_link_group_participants): an
- * ACTIVE group_members row (no group-creator fallback) and not a guest.
+ * Everything happens in one SECURITY DEFINER RPC,
+ * public.accept_phone_invite_for_existing_user, called with the CALLER's
+ * client (user JWT). In one transaction it:
+ *   - checks the caller with current_user_can_link_group_participants (an
+ *     ACTIVE, non-guest group member; no group-creator fallback), plus an
+ *     active owner when adding someone as an owner;
+ *   - marks the pending phone invitation accepted;
+ *   - links the invited placeholder participant (user_id IS NULL guard);
+ *   - inserts the group_members row (idempotent if already a member).
+ * A refused caller (42501) or a conflict (23505) writes nothing.
  *
- * Order matters: the permission check runs before the invitation is marked
- * accepted, so a refused caller never consumes the invitation.
+ * Before #673 this was three separate writes (caller-client invitation
+ * update, service-role participant update, caller-client group_members
+ * insert), which half-failed for non-owner members.
  */
 
-// Minimal client shapes so tests can pass stubs.
-type QueryError = { message: string } | null;
+export const PHONE_INVITE_RPC = "accept_phone_invite_for_existing_user";
 
-export interface InvitationsFilter {
-  eq(column: string, value: unknown): PromiseLike<{ error: QueryError }>;
-}
+type RpcError = { message: string; code?: string } | null;
 
-export interface CallerClient {
+// Minimal client shape so tests can pass a stub.
+export interface PhoneInviteRpcClient {
   rpc(
     fn: string,
     args: Record<string, unknown>,
-  ): PromiseLike<{ data: unknown; error: QueryError }>;
-  from(table: string): {
-    update(values: Record<string, unknown>): InvitationsFilter;
-  };
-}
-
-export interface ParticipantsFilter {
-  eq(column: string, value: unknown): ParticipantsFilter;
-  is(column: string, value: null): PromiseLike<{ error: QueryError }>;
-}
-
-export interface ServiceClient {
-  from(table: string): {
-    update(values: Record<string, unknown>): ParticipantsFilter;
-  };
+  ): PromiseLike<{ data: unknown; error: RpcError }>;
 }
 
 export interface PhoneInviteLink {
   invitationId: string;
   groupId: string;
-  phone: string;
   userId: string;
+  role?: string | null;
+}
+
+export interface PhoneInviteMember {
+  id: string;
+  group_id: string;
+  user_id: string;
   role: string;
-  acceptedAt: string;
+  joined_at: string | null;
 }
 
 export type PhoneInviteLinkResult =
-  | { ok: true }
-  | { ok: false; reason: "not_active_member" }
+  | { ok: true; member: PhoneInviteMember }
   | {
     ok: false;
-    reason: "error";
-    stage: "check" | "accept" | "link";
-    error: { message: string };
-  };
+    status: 400 | 403 | 404 | 409;
+    code: "PERMISSION_DENIED" | "VALIDATION_ERROR" | "NOT_FOUND" | "CONFLICT";
+    message: string;
+  }
+  | { ok: false; status: 500; error: { message: string } };
 
-/** Error-log context per failing stage (same wording the handlers used before). */
-export const phoneInviteErrorContext = {
-  check: "checking phone invite link permission",
-  accept: "accepting phone invitation for existing user",
-  link: "connecting phone invite participant",
-} as const;
+/** Error-log context for unexpected RPC failures. */
+export const PHONE_INVITE_ERROR_CONTEXT = "accepting phone invitation for existing user";
 
-export async function acceptPhoneInviteAndLinkParticipant(
-  callerClient: CallerClient,
-  serviceClient: ServiceClient,
+export async function acceptPhoneInviteForExistingUser(
+  callerClient: PhoneInviteRpcClient,
   link: PhoneInviteLink,
+  forbiddenMessage: string,
 ): Promise<PhoneInviteLinkResult> {
-  // 1. Permission check, before any write.
-  const { data: canLink, error: checkError } = await callerClient.rpc(
-    "current_user_can_link_group_participants",
-    { p_group_id: link.groupId },
-  );
-  if (checkError) {
-    return { ok: false, reason: "error", stage: "check", error: checkError };
-  }
-  if (canLink !== true) {
-    return { ok: false, reason: "not_active_member" };
-  }
-
-  // 2. Accept the invitation (caller's client, RLS applies).
-  const { error: acceptError } = await callerClient
-    .from("group_invitations")
-    .update({
-      status: "accepted",
-      accepted_at: link.acceptedAt,
-      accepted_by: link.userId,
-    })
-    .eq("id", link.invitationId);
-  if (acceptError) {
-    return { ok: false, reason: "error", stage: "accept", error: acceptError };
-  }
-
-  // 3. Link the placeholder (service role, caller already checked).
-  const { error } = await serviceClient
-    .from("participants")
-    .update({
-      user_id: link.userId,
-      phone: null,
-      type: "member",
-      role: link.role,
-      joined_at: link.acceptedAt,
-      updated_at: link.acceptedAt,
-    })
-    .eq("group_id", link.groupId)
-    .eq("phone", link.phone)
-    .eq("type", "invited")
-    .is("user_id", null);
+  const { data, error } = await callerClient.rpc(PHONE_INVITE_RPC, {
+    p_group_id: link.groupId,
+    p_invitation_id: link.invitationId,
+    p_user_id: link.userId,
+    p_role: link.role || "member",
+  });
 
   if (error) {
-    return { ok: false, reason: "error", stage: "link", error };
+    switch (error.code) {
+      case "42501":
+        // Ownership refusal keeps the database's message; the generic
+        // membership refusal uses the handler's wording.
+        return {
+          ok: false,
+          status: 403,
+          code: "PERMISSION_DENIED",
+          message: error.message?.startsWith("Permission denied: only group owners")
+            ? error.message
+            : forbiddenMessage,
+        };
+      case "22023":
+        return { ok: false, status: 400, code: "VALIDATION_ERROR", message: error.message };
+      case "P0002":
+        return {
+          ok: false,
+          status: 404,
+          code: "NOT_FOUND",
+          message: "This phone invitation is no longer pending",
+        };
+      case "23505":
+        return { ok: false, status: 409, code: "CONFLICT", message: error.message };
+      default:
+        return { ok: false, status: 500, error };
+    }
   }
-  return { ok: true };
+
+  if (!data || typeof data !== "object") {
+    return {
+      ok: false,
+      status: 500,
+      error: { message: "Phone invite RPC returned no membership" },
+    };
+  }
+  return { ok: true, member: data as PhoneInviteMember };
 }

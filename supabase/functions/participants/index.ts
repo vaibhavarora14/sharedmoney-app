@@ -11,6 +11,7 @@ import { fetchUserProfiles } from "../_shared/user-profiles.ts";
 import {
   findUserIdByEmail,
   findUserIdByPhone,
+  isGuestAccount,
   isMutuallyBlocked,
 } from "../_shared/user-lookup.ts";
 import {
@@ -31,6 +32,7 @@ import {
 import {
   addExistingAccountErrorContext,
   addExistingAccountParticipant,
+  reuseAccountAllowed,
   canManageGroupParticipants,
 } from "../_shared/participant-permissions.ts";
 import {
@@ -58,6 +60,10 @@ import {
  * @route /functions/v1/participants
  * @requires Authentication
  */
+
+/** Same text connect_group_participant raises for a refused account. */
+const ACCOUNT_NOT_CONNECTABLE_MESSAGE =
+  "This account can't be connected to this participant";
 
 interface Participant {
   id: string;
@@ -468,8 +474,9 @@ Deno.serve(async (req: Request) => {
               return createSuccessResponse(existingByUser, 200, 0, req);
             }
 
-            // Checks the link rule (active, non-guest member) before the
-            // placeholder insert, so a refused caller leaves no stray row.
+            // Caller check first (link rule), then the account rule (no
+            // guest account, no block either way; a failed lookup refuses),
+            // both before the placeholder insert.
             const added = await addExistingAccountParticipant(supabase, {
               groupId,
               accountUserId: source.user_id,
@@ -477,12 +484,27 @@ Deno.serve(async (req: Request) => {
               avatarUrl: source.avatar_url || sourceProfile?.avatar_url ||
                 null,
               joinedAt: new Date().toISOString(),
+              accountAllowed: () =>
+                reuseAccountAllowed(
+                  { isGuestAccount, isMutuallyBlocked },
+                  user.id,
+                  source.user_id as string,
+                ),
             });
 
             if (!added.ok && added.reason === "not_allowed") {
               return createErrorResponse(
                 403,
                 "You must be an active group member to add an existing account",
+                "PERMISSION_DENIED",
+                undefined,
+                req,
+              );
+            }
+            if (!added.ok && added.reason === "account_refused") {
+              return createErrorResponse(
+                403,
+                ACCOUNT_NOT_CONNECTABLE_MESSAGE,
                 "PERMISSION_DENIED",
                 undefined,
                 req,
@@ -1114,6 +1136,9 @@ Deno.serve(async (req: Request) => {
           const primaryIdentity = candidates[0];
 
           let targetUserId: string | null = null;
+          // The contact that found the account; sent to the RPC so it can
+          // check the account against the same contact.
+          let matchedIdentity: (typeof candidates)[number] | null = null;
           try {
             for (const candidate of candidates) {
               const foundUserId = candidate.kind === "email"
@@ -1128,6 +1153,7 @@ Deno.serve(async (req: Request) => {
                 break;
               }
               targetUserId = foundUserId;
+              matchedIdentity = candidate;
               break;
             }
           } catch (error: unknown) {
@@ -1192,7 +1218,13 @@ Deno.serve(async (req: Request) => {
             await supabase.rpc("connect_group_participant", {
               p_participant_id: participant.id,
               p_user_id: targetUserId,
-              p_role: participant.role || "member",
+              p_role: "member",
+              p_contact_email: matchedIdentity?.kind === "email"
+                ? matchedIdentity.value
+                : null,
+              p_contact_phone: matchedIdentity?.kind === "phone"
+                ? matchedIdentity.value
+                : null,
             });
 
           if (connectError) {

@@ -1,11 +1,12 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { guestSignInRequiredResponse } from '../_shared/guest.ts';
+import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-group-member.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, InviteIdentity, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
-import { acceptPhoneInviteAndLinkParticipant, phoneInviteErrorContext } from '../_shared/phone-invite-link.ts';
+import { resolveMemberRole } from '../_shared/member-role.ts';
+import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
-import { createServiceRoleClient } from '../_shared/service-client.ts';
 import { findUserIdByEmail, findUserIdByPhone } from '../_shared/user-lookup.ts';
 import { isValidUUID, validateBodySize } from '../_shared/validation.ts';
 
@@ -109,7 +110,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: membership, error: membershipError } = await supabase
         .from('group_members')
-        .select('id')
+        .select('id, role, status')
         .eq('group_id', requestData.group_id)
         .eq('user_id', currentUser.id)
         .single();
@@ -117,6 +118,9 @@ Deno.serve(async (req: Request) => {
       if (membershipError || !membership) {
         return createErrorResponse(403, 'You must be a member of the group to add members', 'PERMISSION_DENIED', undefined, req);
       }
+
+      // Only an active owner may add or reactivate someone as owner.
+      const memberRole = resolveMemberRole(requestData.role, membership);
 
       const identityResult = normalizeInviteIdentity(requestData);
       if (identityResult.error || !identityResult.identity) {
@@ -194,7 +198,7 @@ Deno.serve(async (req: Request) => {
             .update({
               status: 'active',
               left_at: null,
-              role: requestData.role || 'member',
+              role: memberRole,
             })
             .eq('group_id', requestData.group_id)
             .eq('user_id', targetUserId)
@@ -264,41 +268,45 @@ Deno.serve(async (req: Request) => {
           }
         }
       } else if (pendingInvitation && identity.kind === 'phone') {
-        const acceptedAt = new Date().toISOString();
-        // Checks the caller first, then accepts the invitation, then links.
-        const linkResult = await acceptPhoneInviteAndLinkParticipant(supabase, createServiceRoleClient(), {
+        // One RPC checks the caller, accepts the invitation, links the
+        // placeholder and adds the membership atomically (#673).
+        const linkResult = await acceptPhoneInviteForExistingUser(supabase, {
           invitationId: pendingInvitation.id,
           groupId: requestData.group_id,
-          phone: identity.value,
           userId: targetUserId as string,
-          role: requestData.role || 'member',
-          acceptedAt,
-        });
+          role: memberRole,
+        }, 'You must be an active group member to add members');
 
-        if (!linkResult.ok && linkResult.reason === 'not_active_member') {
-          return createErrorResponse(403, 'You must be an active group member to add members', 'PERMISSION_DENIED', undefined, req);
+        if (linkResult.ok) {
+          return createSuccessResponse({
+            ...linkResult.member,
+            [identity.kind]: identity.value,
+          }, 201, 0, req);
         }
-        if (!linkResult.ok) {
-          return handleError(linkResult.error, phoneInviteErrorContext[linkResult.stage], req);
+        if (linkResult.status === 500) {
+          return handleError(linkResult.error, PHONE_INVITE_ERROR_CONTEXT, req);
         }
+        return createErrorResponse(linkResult.status, linkResult.message, linkResult.code, undefined, req);
       }
 
-      const { data: member, error: addError } = await supabase
-        .from('group_members')
-        .insert({
-          group_id: requestData.group_id,
-          user_id: targetUserId,
-          role: requestData.role || 'member',
-        })
-        .select()
-        .single();
+      // Checked path: caller rule, then the account must match the contact
+      // that found it, not be a guest and not be blocked either way.
+      const added = await addGroupMember(supabase, {
+        groupId: requestData.group_id,
+        userId: targetUserId as string,
+        role: memberRole,
+        contact: { kind: identity.kind, value: identity.value },
+      });
 
-      if (addError) {
-        return handleError(addError, 'adding member', req);
+      if (!added.ok && added.reason === 'account_refused') {
+        return createErrorResponse(403, ACCOUNT_NOT_ADDABLE_MESSAGE, 'PERMISSION_DENIED', undefined, req);
+      }
+      if (!added.ok) {
+        return handleError(added.error, 'adding member', req);
       }
 
       return createSuccessResponse({
-        ...member,
+        ...added.member,
         [identity.kind]: identity.value,
       }, 201, 0, req);
     }

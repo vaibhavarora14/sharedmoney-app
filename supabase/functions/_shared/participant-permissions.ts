@@ -10,6 +10,10 @@
  *   a guest), the same rule connect_group_participant enforces in SQL. It is
  *   checked BEFORE the placeholder is inserted, so a refused caller never
  *   leaves an unlinked placeholder row behind.
+ * - After the caller passes, the account itself is checked (no guest account,
+ *   no block either way; see reuseAccountAllowed), still before the insert.
+ *   The caller check runs first, so a caller who may not link people learns
+ *   nothing about the account.
  */
 
 type QueryError = { message: string; code?: string } | null;
@@ -72,11 +76,14 @@ export interface AddExistingAccountInput {
   fullName: string;
   avatarUrl: string | null;
   joinedAt: string;
+  /** Account rule, run after the caller check and before any write. */
+  accountAllowed?: () => Promise<boolean>;
 }
 
 export type AddExistingAccountResult =
   | { ok: true; participantId: string }
   | { ok: false; reason: "not_allowed" }
+  | { ok: false; reason: "account_refused" }
   | {
     ok: false;
     reason: "error";
@@ -109,6 +116,10 @@ export async function addExistingAccountParticipant(
   }
   if (canLink !== true) {
     return { ok: false, reason: "not_allowed" };
+  }
+
+  if (input.accountAllowed && !(await input.accountAllowed())) {
+    return { ok: false, reason: "account_refused" };
   }
 
   const { data: placeholder, error: insertError } = await client
@@ -151,4 +162,29 @@ export async function addExistingAccountParticipant(
   }
 
   return { ok: true, participantId: canonicalId as string };
+}
+
+export interface ReuseAccountLookups {
+  isGuestAccount(userId: string): Promise<boolean>;
+  isMutuallyBlocked(viewerUserId: string, targetUserId: string): Promise<boolean>;
+}
+
+/**
+ * Account rule for "add existing account", the same as
+ * connect_group_participant: the account is not a guest and neither side has
+ * blocked the other. A failed lookup (including an account that no longer
+ * exists) counts as not allowed, so the caller gets the same clean refusal.
+ */
+export async function reuseAccountAllowed(
+  lookups: ReuseAccountLookups,
+  callerUserId: string,
+  accountUserId: string,
+): Promise<boolean> {
+  try {
+    if (await lookups.isGuestAccount(accountUserId)) return false;
+    if (await lookups.isMutuallyBlocked(callerUserId, accountUserId)) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }

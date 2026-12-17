@@ -1,12 +1,12 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { guestSignInRequiredResponse } from '../_shared/guest.ts';
+import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-group-member.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
 import { parsePath } from '../_shared/path-parser.ts';
-import { acceptPhoneInviteAndLinkParticipant, phoneInviteErrorContext } from '../_shared/phone-invite-link.ts';
+import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
-import { createServiceRoleClient } from '../_shared/service-client.ts';
 import { findUserIdByEmail, findUserIdByPhone } from '../_shared/user-lookup.ts';
 import { isValidUUID, validateBodySize } from '../_shared/validation.ts';
 
@@ -156,22 +156,20 @@ Deno.serve(async (req: Request) => {
               return handleError(acceptError, 'accepting invitation for existing user', req);
             }
           } else if (pendingInvitation && identity.kind === 'phone') {
-            const acceptedAt = new Date().toISOString();
-            // Checks the caller first, then accepts the invitation, then links.
-            const linkResult = await acceptPhoneInviteAndLinkParticipant(supabase, createServiceRoleClient(), {
+            // One RPC checks the caller, accepts the invitation, links the
+            // placeholder and adds the membership atomically (#673).
+            const linkResult = await acceptPhoneInviteForExistingUser(supabase, {
               invitationId: pendingInvitation.id,
               groupId: requestData.group_id,
-              phone: identity.value,
               userId: targetUserId as string,
               role: 'member',
-              acceptedAt,
-            });
+            }, 'You must be an active group member to create invitations');
 
-            if (!linkResult.ok && linkResult.reason === 'not_active_member') {
-              return createErrorResponse(403, 'You must be an active group member to create invitations', 'PERMISSION_DENIED', undefined, req);
+            if (!linkResult.ok && linkResult.status === 500) {
+              return handleError(linkResult.error, PHONE_INVITE_ERROR_CONTEXT, req);
             }
             if (!linkResult.ok) {
-              return handleError(linkResult.error, phoneInviteErrorContext[linkResult.stage], req);
+              return createErrorResponse(linkResult.status, linkResult.message, linkResult.code, undefined, req);
             }
           } else if (existingMember && existingMember.status === 'left') {
             const { error: reactivateError } = await supabase
@@ -184,16 +182,20 @@ Deno.serve(async (req: Request) => {
               return handleError(reactivateError, 'reactivating member', req);
             }
           } else {
-            const { error: addError } = await supabase
-              .from('group_members')
-              .insert({
-                group_id: requestData.group_id,
-                user_id: targetUserId,
-                role: 'member',
-              });
+            // Checked path: caller rule, then the account must match the
+            // contact that found it, not be a guest and not be blocked.
+            const added = await addGroupMember(supabase, {
+              groupId: requestData.group_id,
+              userId: targetUserId as string,
+              role: 'member',
+              contact: { kind: identity.kind, value: identity.value },
+            });
 
-            if (addError) {
-              return handleError(addError, 'adding member', req);
+            if (!added.ok && added.reason === 'account_refused') {
+              return createErrorResponse(403, ACCOUNT_NOT_ADDABLE_MESSAGE, 'PERMISSION_DENIED', undefined, req);
+            }
+            if (!added.ok) {
+              return handleError(added.error, 'adding member', req);
             }
           }
 
