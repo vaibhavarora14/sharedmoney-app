@@ -21,6 +21,7 @@ import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from '../_shared/env.ts';
 import { log } from '../_shared/logger.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 import { findUserIdByPhone } from '../_shared/user-lookup.ts';
+import { ensureUserForPhone } from '../_shared/whatsapp-otp-account.ts';
 import { isValidE164Phone, validateBodySize } from '../_shared/validation.ts';
 import {
   assertChallengeVerifiable,
@@ -196,63 +197,6 @@ async function deliverOtp(phone: string, code: string): Promise<{ messageId: str
   });
 
   return { messageId: result.messageId, delivery };
-}
-
-async function ensureUserForPhone(
-  admin: SupabaseClient,
-  phone: string,
-): Promise<User> {
-  const existingId = await findUserIdByPhone(phone);
-  if (existingId) {
-    const { data, error } = await admin.auth.admin.getUserById(existingId);
-    if (error || !data.user) {
-      throw new Error(error?.message || 'Failed to load existing user');
-    }
-    return data.user;
-  }
-
-  const email = phonePlaceholderEmail(phone);
-  const { data: created, error: createError } = await admin.auth.admin.createUser({
-    email,
-    phone,
-    email_confirm: true,
-    phone_confirm: true,
-    user_metadata: {
-      phone_login: true,
-      auth_channel: 'whatsapp_otp',
-    },
-    app_metadata: {
-      provider: 'whatsapp_otp',
-      providers: ['whatsapp_otp'],
-    },
-  });
-
-  if (createError || !created.user) {
-    // Race: another request created the user — try phone lookup again.
-    const racedId = await findUserIdByPhone(phone);
-    if (racedId) {
-      const { data, error } = await admin.auth.admin.getUserById(racedId);
-      if (error || !data.user) {
-        throw new Error(createError?.message || 'Failed to create user');
-      }
-      return data.user;
-    }
-    throw new Error(createError?.message || 'Failed to create user');
-  }
-
-  const { error: profileError } = await admin.from('profiles').upsert({
-    id: created.user.id,
-    phone,
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'id' });
-
-  if (profileError) {
-    log.error('Failed to set profile phone after WhatsApp OTP signup', 'whatsapp-otp', {
-      error: profileError.message,
-    });
-  }
-
-  return created.user;
 }
 
 async function mintSessionForUser(
@@ -494,7 +438,7 @@ async function handleVerify(
     throw new Error(`Failed to consume OTP: ${consumeError.message}`);
   }
 
-  const user = await ensureUserForPhone(admin, phone);
+  const user = await ensureUserForPhone(admin, phone, findUserIdByPhone);
 
   // Keep profile.phone in sync for returning users who signed up another way.
   await admin.from('profiles').upsert({
