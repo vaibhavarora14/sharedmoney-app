@@ -30,6 +30,7 @@ function invalidateSettlementAdjacents(queryClient: QueryClient, groupId?: strin
   queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.groupStats(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
 }
 
 export function useSettlements(
