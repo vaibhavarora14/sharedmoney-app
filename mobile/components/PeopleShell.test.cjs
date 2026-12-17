@@ -33,7 +33,7 @@ function stubModule() {
   });
 }
 
-function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}, stub = () => false } = {}) {
+function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}, stub = () => false, effects = false } = {}) {
   let stateIndex = 0;
   const state = [];
 
@@ -68,7 +68,8 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
     }}).outputText;
     new Function('require', 'module', 'exports', code)(id => {
-      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
+      // effects: run each effect once per render (errors from stubbed data are ignored).
+      if (id === 'react') return { ...React, useEffect: effects ? fn => { try { fn(); } catch {} } : () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -534,23 +535,27 @@ const SHELL_GROUPS = [
   { id: 'diwali', name: 'Diwali party', user_status: 'left', archived_at: null, members: [] },
 ];
 
-function groupsHarness(options = {}) {
+const realFloatingNav = harness().load('components/FloatingNavBar.tsx');
+
+function groupsHarness({ user = { id: 'me', email: 'me@example.com' }, groups = SHELL_GROUPS, overrides = {}, ...options } = {}) {
   const balances = {
-    group_balances: SHELL_GROUPS.map(g => ({ group_id: g.id, group_name: g.name, balances: [] })),
+    group_balances: groups.map(g => ({ group_id: g.id, group_name: g.name, balances: [] })),
     overall_balances: [],
   };
   return harness({
     ...options,
     stub: id => /^(@tanstack\/|@react-native-async-storage\/|\.\.\/(components|contexts|services|hooks)\/|\.\.\/supabase$|\.\/(SettlementFormScreen|SplitBillScreen)$|\.\.\/utils\/(posthogAnalytics|sentryTelemetry|logger|notificationPermission|recentBillSplits|seenGroups|groupOpenCache|errorHandling|guestGate)$)/.test(id),
     extraOverrides: {
-      '../hooks/useGroups': { useGroups: () => ({ data: SHELL_GROUPS, isLoading: false, error: null, refetch: async () => {} }) },
+      '../hooks/useGroups': { useGroups: () => ({ data: groups, isLoading: false, error: null, refetch: async () => {} }) },
       '../hooks/useBalances': { useBalances: () => ({ data: balances, isLoading: false, refetch: async () => {} }) },
       '../hooks/useSettlements': { useBlockedSettlementGroups: () => [], useCreateSettlement: () => ({ mutateAsync: async () => {} }) },
-      '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me', email: 'me@example.com' } }) },
+      '../contexts/AuthContext': { useAuth: () => ({ user }) },
+      '../components/FloatingNavBar': realFloatingNav,
       '../components/DenseListCard': { DenseListCard: 'DenseListCard' },
       '../components/guest/GuestChrome': new Proxy({}, {
         get: (_, key) => (key === 'useGuestCleanupBannerDismiss' ? () => [true, () => {}] : typeof key === 'string' && /^[A-Z]/.test(key) ? key : undefined),
       }),
+      ...overrides,
     },
   });
 }
@@ -615,6 +620,111 @@ test('Groups tab with the flag off is unchanged: Settle up, footer links and 32 
   assert.match(text(byTestId(tree, 'former-groups-accordion')), /Former 2/);
   assert.ok(byTestId(tree, 'new-group-action'));
   assert.equal(flatten(byTestId(tree, 'home-list-clearance').props.style).height, 32);
+});
+
+// Fix round 2: the guest warning, the direct row and the Archived link in the shell.
+
+async function guestGroupsTree(props) {
+  const stored = new Map();
+  const app = groupsHarness({
+    effects: true,
+    user: { id: 'guest-1', is_anonymous: true },
+    overrides: {
+      '@react-native-async-storage/async-storage': {
+        __esModule: true,
+        default: { getItem: async key => stored.get(key) ?? null, setItem: async (key, value) => { stored.set(key, value); } },
+      },
+    },
+  });
+  app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  await new Promise(resolve => setImmediate(resolve));
+  return { tree: app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props), stored };
+}
+
+test('guest "Saved on this phone only" warning sits fully above the floating nav, with Sign in tappable', async () => {
+  const { FLOATING_NAV_HEIGHT, floatingNavListClearance } = realFloatingNav;
+  for (const navHeight of [FLOATING_NAV_HEIGHT, 132]) {
+    const { tree, stored } = await guestGroupsTree(groupsProps({ peopleShell: true, listBottomPadding: floatingNavListClearance(navHeight) }));
+    assert.equal(stored.get('guest-device-warning-shown:guest-1'), '1', 'the one-time warning was shown');
+    const slot = byTestId(tree, 'guest-snackbar-shell-slot');
+    assert.ok(slot, 'the shell lifts the snackbar');
+    const snack = slot.props.children;
+    assert.equal(snack.type, 'GuestSnackbar');
+    assert.equal(snack.props.actionLabel, 'Sign in');
+    assert.equal(typeof snack.props.onAction, 'function');
+    // The slot is the last thing in the screen column, which runs under the
+    // nav (overlay at bottom: 0). The snackbar's own 12 px margin then sits
+    // between its bottom edge and the top of the nav.
+    const root = tree.props.children.filter(Boolean);
+    const lastInColumn = root.filter(n => !['Modal', 'CreateGroupScreen', 'QuickSettleSheet', 'SplitBillScreen'].includes(n.type)).at(-1);
+    assert.equal(lastInColumn.props.testID, 'guest-snackbar-shell-slot', 'nothing below the slot in the column');
+    const lift = flatten(slot.props.style).marginBottom;
+    assert.ok(lift >= navHeight, `snackbar bottom ${lift}px clears the ${navHeight}px nav`);
+    assert.notEqual(slot.props.pointerEvents, 'none', 'Sign in stays tappable');
+  }
+});
+
+test('guest warning with the flag off renders exactly as before (no shell slot)', async () => {
+  const { tree } = await guestGroupsTree(groupsProps());
+  assert.equal(byTestId(tree, 'guest-snackbar-shell-slot'), undefined);
+  const snack = nodes(tree).find(n => n.type === 'GuestSnackbar');
+  assert.ok(snack);
+  assert.equal(snack.props.actionLabel, 'Sign in');
+});
+
+function groupedDirectHarness(calls) {
+  const quickSettle = harness().load('utils/quickSettle.ts');
+  return groupsHarness({
+    overrides: {
+      '../utils/quickSettle': {
+        ...quickSettle,
+        buildDirectHomeRows: () => [{
+          kind: 'grouped', groupIds: ['d1', 'd2', 'd3', 'd4'], title: 'Direct · 4 people', name: '4 people',
+          count: 4, subtitle: '', amount: 500, currency: 'INR', tone: 'owed',
+        }],
+      },
+      '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
+    },
+  });
+}
+
+test('flag on: the grouped direct row opens the People Settle up entry, not QuickSettle', () => {
+  const calls = [];
+  const app = groupedDirectHarness(calls);
+  const props = groupsProps({ peopleShell: true, onSettleUp: () => calls.push('settle') });
+  let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  byTestId(tree, 'direct-grouped-row').props.onPress();
+  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  assert.deepEqual(calls, ['settle']);
+  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet').props.visible, false);
+  assert.match(appSource().getText(), /peopleShell\s+listBottomPadding=\{shellListPadding\}\s+onSettleUp=\{goToSettlements\}/, 'App wires it to the same screen as the People card');
+});
+
+test('flag off: the grouped direct row still opens QuickSettle', () => {
+  const calls = [];
+  const app = groupedDirectHarness(calls);
+  const props = groupsProps({ onSettleUp: () => calls.push('settle') });
+  let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  byTestId(tree, 'direct-grouped-row').props.onPress();
+  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
+  assert.deepEqual(calls, []);
+  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet').props.visible, true);
+});
+
+test('flag on: the Archived link is a 44 pt button; flag off keeps the old link', () => {
+  const groups = [...SHELL_GROUPS, { id: 'old', name: 'Old trip', user_status: 'active', archived_at: '2026-01-01', members: [] }];
+  const on = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true }));
+  const link = byTestId(on, 'archived-groups-accordion');
+  assert.equal(text(link), 'Archived 1');
+  assert.equal(link.props.accessibilityRole, 'button');
+  const style = flatten(link.props.style);
+  assert.ok(style.minHeight >= 44 && style.minWidth >= 44);
+  assert.ok(style.lineHeight + 2 * style.paddingVertical >= 44);
+
+  const off = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  const offStyle = flatten(byTestId(off, 'archived-groups-accordion').props.style);
+  assert.equal(offStyle.minHeight, undefined);
+  assert.equal(offStyle.paddingVertical, undefined);
 });
 
 // --- Flag off = today's navigation ---------------------------------------
