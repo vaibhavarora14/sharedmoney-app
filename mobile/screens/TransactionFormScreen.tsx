@@ -20,6 +20,7 @@ import {
     useWindowDimensions,
 } from "react-native";
 import {
+    ActivityIndicator,
     Appbar,
     Button,
     Card,
@@ -241,12 +242,12 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [splitAmounts, setSplitAmounts] = useState<Record<string, string>>({});
   const [splitShares, setSplitShares] = useState<Record<string, number>>({});
   const [showPaidByPicker, setShowPaidByPicker] = useState(false);
-  // Solo-bill guard (`solo_guard` flag): people picker opened from "Add who shared it".
+  // Solo-bill guard (`solo_guard` flag): "Add who shared it" opens a people picker.
   const soloGuardFlag = useRemoteFlag("solo_guard");
+  const [showSoloPeoplePicker, setShowSoloPeoplePicker] = useState(false);
   const [showSoloAddPeople, setShowSoloAddPeople] = useState(false);
-  const splitCardLayoutRef = useRef<{ y: number; height: number } | null>(null);
-  // Participant IDs known when the picker opened; anyone new is added to the split once.
-  const soloKnownParticipantIdsRef = useRef<Set<string> | null>(null);
+  // People added from the picker; each joins this bill once they load as participants.
+  const [soloPendingAddIds, setSoloPendingAddIds] = useState<string[]>([]);
   const addMember = useAddMember();
 
   // Error states
@@ -989,46 +990,60 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   });
   // Flag on, new bill: tag every create with intentional_solo. Flag off: undefined, payload as today.
   const saveIntentionalSolo = soloGuardFlag && !transaction ? false : undefined;
-  const otherActiveParticipantIds = activeParticipants
-    .map((person) => person.id)
-    .filter((id) => id !== currentUserParticipantId);
+  const otherActiveParticipants = activeParticipants
+    .filter((person) => person.id !== currentUserParticipantId);
 
-  // After someone is added from the picker, include them in this bill once.
+  // Someone added from the picker joins this bill once they load as a participant.
   useEffect(() => {
-    const known = soloKnownParticipantIdsRef.current;
-    if (!known) return;
-    const added = activeParticipants
-      .map((person) => person.id)
-      .filter((id) => !known.has(id));
-    if (added.length === 0) return;
-    added.forEach((id) => known.add(id));
+    if (soloPendingAddIds.length === 0) return;
+    const loaded = soloPendingAddIds.filter((id) => activeParticipants.some((person) => person.id === id));
+    if (loaded.length === 0) return;
     didDefaultSplitRef.current = true;
-    setSplitAmong((current) => [...new Set([...current, ...added])]);
+    setSplitAmong((current) => [...new Set([...current, ...loaded])]);
     setSplitAmongError("");
-  }, [activeParticipants]);
+    setSoloPendingAddIds((current) => current.filter((id) => !loaded.includes(id)));
+  }, [activeParticipants, soloPendingAddIds]);
 
-  // "Add who shared it": with other people already in the group, bring the
-  // Split among chips into view; otherwise open the add-person sheet.
+  const openSoloAddPerson = () => {
+    setShowSoloPeoplePicker(false);
+    if (effectiveGroupId) setShowSoloAddPeople(true);
+  };
+
+  // "Add who shared it": pick from the group's other people, or add someone new.
   const handleAddWhoShared = () => {
     if (loading) return;
     Keyboard.dismiss();
-    if (otherActiveParticipantIds.length > 0) {
-      const card = splitCardLayoutRef.current;
-      const viewportHeight = getStickyBarScrollViewportHeight(
-        scrollViewportHeightRef.current,
-        bottomBarHeight,
-      );
-      if (card && viewportHeight > 0) {
-        scrollViewRef.current?.scrollTo({
-          y: scrollYToRevealBlock({ blockY: card.y, blockHeight: card.height, viewportHeight }),
-          animated: true,
-        });
-      }
-      return;
+    if (otherActiveParticipants.length > 0) {
+      setShowSoloPeoplePicker(true);
+    } else {
+      openSoloAddPerson();
     }
-    if (!effectiveGroupId) return;
-    soloKnownParticipantIdsRef.current = new Set(activeParticipants.map((person) => person.id));
-    setShowSoloAddPeople(true);
+  };
+
+  const handleSoloAddMember = async (person: {
+    fullName?: string;
+    email?: string | null;
+    phone?: string | null;
+    countryCode?: string | null;
+    sourceParticipantId?: string;
+  }) => {
+    if (!effectiveGroupId) throw new Error("Invalid request");
+    const result: unknown = await addMember.mutate({
+      groupId: effectiveGroupId,
+      fullName: person.fullName,
+      email: person.email || null,
+      phone: person.phone || null,
+      countryCode: person.countryCode || null,
+      sourceParticipantId: person.sourceParticipantId,
+    });
+    // A name or email add returns the participant; a phone add returns an invitation.
+    const addedId = !person.phone && result && typeof result === "object"
+      ? (result as { id?: unknown }).id
+      : undefined;
+    if (typeof addedId === "string" && addedId) {
+      setSoloPendingAddIds((current) => [...new Set([...current, addedId])]);
+    }
+    return result;
   };
 
   const handleBack = useCallback(() => {
@@ -1504,14 +1519,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
           {/* SPLITTING CARD - Only for group expenses */}
           {isGroupExpense && (
-            <Card
-              style={styles.card}
-              mode="outlined"
-              onLayout={(event) => {
-                const { y, height } = event.nativeEvent.layout;
-                splitCardLayoutRef.current = { y, height };
-              }}
-            >
+            <Card style={styles.card} mode="outlined">
               <Card.Content>
                 {/* Paid By Section */}
                 {payerMode === "single" ? (
@@ -1733,18 +1741,23 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 onPress={() => void handleSave(true)}
                 disabled={isSaveDisabled}
                 accessibilityRole="button"
+                accessibilityLabel={SOLO_GUARD_COPY.justMine}
                 accessibilityState={{ disabled: isSaveDisabled, busy: loading }}
                 style={({ pressed }) => [
                   styles.soloGuardJustMine,
                   { opacity: isSaveDisabled ? 0.38 : pressed ? 0.6 : 1 },
                 ]}
               >
-                <Text
-                  variant="labelLarge"
-                  style={[styles.soloGuardJustMineLabel, { color: theme.colors.primary }]}
-                >
-                  {SOLO_GUARD_COPY.justMine}
-                </Text>
+                {loading ? (
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
+                ) : (
+                  <Text
+                    variant="labelLarge"
+                    style={[styles.soloGuardJustMineLabel, { color: theme.colors.primary }]}
+                  >
+                    {SOLO_GUARD_COPY.justMine}
+                  </Text>
+                )}
               </Pressable>
             </>
           ) : (
@@ -2178,19 +2191,107 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         />
       ) : null}
 
+      {/* Solo guard: who shared it, from the group's other people */}
+      {soloGuardFlag ? (
+      <Modal
+        visible={showSoloPeoplePicker}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowSoloPeoplePicker(false)}
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setShowSoloPeoplePicker(false)}
+          accessible={false}
+        >
+          <View
+            style={[styles.pickerModal, { backgroundColor: theme.colors.surface }]}
+            onStartShouldSetResponder={() => true}
+            testID="solo-guard-people-picker"
+          >
+            <View style={styles.pickerHeader}>
+              <Text variant="titleLarge" accessibilityRole="header" style={styles.soloPickerTitle}>
+                {SOLO_GUARD_COPY.pickerTitle}
+              </Text>
+              <Button
+                mode="text"
+                compact
+                onPress={() => setShowSoloPeoplePicker(false)}
+                testID="solo-guard-people-done"
+              >
+                Done
+              </Button>
+            </View>
+            <FlatList
+              data={otherActiveParticipants}
+              keyExtractor={(item) => item.id}
+              style={styles.pickerList}
+              renderItem={({ item }) => {
+                const isSelected = splitAmong.includes(item.id);
+                const displayName = resolveParticipantNameString({
+                  currentUserId: user?.id,
+                  participantId: item.id,
+                  userId: item.user_id,
+                  row: item,
+                  participants: [item],
+                });
+                return (
+                  <TouchableOpacity
+                    style={[
+                      styles.pickerItem,
+                      isSelected && { backgroundColor: theme.colors.primaryContainer },
+                    ]}
+                    onPress={() => handleToggleSplitMember(item.id)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: isSelected }}
+                    accessibilityLabel={displayName}
+                    testID={`solo-guard-person-${item.email || item.id}`}
+                  >
+                    <Text variant="bodyLarge" style={styles.soloPickerName}>
+                      {displayName}
+                    </Text>
+                    {isSelected ? (
+                      <IconButton icon="check" size={20} iconColor={theme.colors.primary} accessible={false} importantForAccessibility="no" />
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              }}
+              ListFooterComponent={
+                <TouchableOpacity
+                  style={styles.pickerItem}
+                  onPress={openSoloAddPerson}
+                  accessibilityRole="button"
+                  accessibilityLabel={SOLO_GUARD_COPY.addSomeoneNew}
+                  testID="solo-guard-add-someone-new"
+                >
+                  <View style={styles.pickerItemLabel}>
+                    <IconButton
+                      icon="account-plus-outline"
+                      size={20}
+                      iconColor={theme.colors.primary}
+                      style={styles.pickerItemIcon}
+                      accessible={false}
+                      importantForAccessibility="no"
+                    />
+                    <Text variant="bodyLarge" style={[styles.soloPickerName, { color: theme.colors.primary }]}>
+                      {SOLO_GUARD_COPY.addSomeoneNew}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              }
+            />
+          </View>
+        </TouchableOpacity>
+      </Modal>
+      ) : null}
+
       {showSoloAddPeople && effectiveGroupId ? (
         <AddMemberScreen
           visible={showSoloAddPeople}
           groupId={effectiveGroupId}
           groupName={targetGroupName || undefined}
-          onAddMember={(person) => addMember.mutate({
-            groupId: effectiveGroupId,
-            fullName: person.fullName,
-            email: person.email || null,
-            phone: person.phone || null,
-            countryCode: person.countryCode || null,
-            sourceParticipantId: person.sourceParticipantId,
-          })}
+          onAddMember={handleSoloAddMember}
           onDismiss={() => setShowSoloAddPeople(false)}
         />
       ) : null}
@@ -2401,6 +2502,14 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: "center",
     justifyContent: "center",
+  },
+  soloPickerTitle: {
+    flex: 1,
+    minWidth: 0,
+  },
+  soloPickerName: {
+    flex: 1,
+    minWidth: 0,
   },
   soloGuardJustMineLabel: {
     textAlign: "center",

@@ -12,6 +12,8 @@ export const SOLO_GUARD_COPY = {
   body: "A split needs at least one more person. Add who shared it, or keep it as your own.",
   addPeople: "Add who shared it",
   justMine: "It's just mine. Save without splitting",
+  pickerTitle: "Who shared it?",
+  addSomeoneNew: "Add someone new",
 } as const;
 
 export interface SoloGuardInput {
