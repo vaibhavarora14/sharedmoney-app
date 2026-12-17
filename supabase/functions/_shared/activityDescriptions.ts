@@ -141,7 +141,7 @@ function emailLocalPart(email?: string | null): string {
   return (email ?? "").split("@")[0].split("+")[0].trim();
 }
 
-function activityPersonName(participant?: {
+export function activityPersonName(participant?: {
   full_name?: string | null;
   email?: string | null;
   type?: string | null;

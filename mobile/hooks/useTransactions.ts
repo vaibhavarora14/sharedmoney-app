@@ -184,6 +184,7 @@ function invalidateTransactionAdjacents(queryClient: QueryClient, groupId?: stri
   queryClient.invalidateQueries({ queryKey: ["balances"] }); // Invalidate all balances (including global)
   queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
 }
 
 function resolveActiveGroupMemberCount(
