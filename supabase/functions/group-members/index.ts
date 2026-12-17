@@ -3,6 +3,7 @@ import { guestSignInRequiredResponse } from '../_shared/guest.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, InviteIdentity, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
+import { resolveMemberRole } from '../_shared/member-role.ts';
 import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 import { findUserIdByEmail, findUserIdByPhone } from '../_shared/user-lookup.ts';
@@ -108,7 +109,7 @@ Deno.serve(async (req: Request) => {
 
       const { data: membership, error: membershipError } = await supabase
         .from('group_members')
-        .select('id')
+        .select('id, role, status')
         .eq('group_id', requestData.group_id)
         .eq('user_id', currentUser.id)
         .single();
@@ -116,6 +117,9 @@ Deno.serve(async (req: Request) => {
       if (membershipError || !membership) {
         return createErrorResponse(403, 'You must be a member of the group to add members', 'PERMISSION_DENIED', undefined, req);
       }
+
+      // Only an active owner may add or reactivate someone as owner.
+      const memberRole = resolveMemberRole(requestData.role, membership);
 
       const identityResult = normalizeInviteIdentity(requestData);
       if (identityResult.error || !identityResult.identity) {
@@ -193,7 +197,7 @@ Deno.serve(async (req: Request) => {
             .update({
               status: 'active',
               left_at: null,
-              role: requestData.role || 'member',
+              role: memberRole,
             })
             .eq('group_id', requestData.group_id)
             .eq('user_id', targetUserId)
@@ -269,7 +273,7 @@ Deno.serve(async (req: Request) => {
           invitationId: pendingInvitation.id,
           groupId: requestData.group_id,
           userId: targetUserId as string,
-          role: requestData.role || 'member',
+          role: memberRole,
         }, 'You must be an active group member to add members');
 
         if (linkResult.ok) {
@@ -289,7 +293,7 @@ Deno.serve(async (req: Request) => {
         .insert({
           group_id: requestData.group_id,
           user_id: targetUserId,
-          role: requestData.role || 'member',
+          role: memberRole,
         })
         .select()
         .single();
