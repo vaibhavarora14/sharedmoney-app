@@ -81,21 +81,27 @@ SELECT is(
 );
 RESET ROLE;
 
+-- Keep each RPC result and compare it in a later statement: a key the RPC
+-- inserts is not visible to subqueries of the statement that called it.
+CREATE TEMP TABLE direct_rpc_results (label text PRIMARY KEY, group_id text)
+  ON COMMIT DROP;
+GRANT ALL ON TABLE direct_rpc_results TO authenticated;
+
 SET LOCAL ROLE authenticated;
+INSERT INTO direct_rpc_results (label, group_id)
+SELECT 'same_name', public.create_or_get_direct_group(NULL, '  kabir ', NULL, NULL) ->> 'group_id';
+RESET ROLE;
+
 SELECT is(
+  (SELECT COALESCE(r.group_id, 'no group_id returned') FROM direct_rpc_results r WHERE r.label = 'same_name'),
   (
-    SELECT (public.create_or_get_direct_group(NULL, '  kabir ', NULL, NULL) ->> 'group_id')
-      = (
-        SELECT k.group_id::text
-        FROM public.direct_group_keys k
-        WHERE k.owner_user_id = '11111111-1111-4111-8111-111111111111'
-          AND k.name_key = 'kabir'
-      )
+    SELECT k.group_id::text
+    FROM public.direct_group_keys k
+    WHERE k.owner_user_id = '11111111-1111-4111-8111-111111111111'
+      AND k.name_key = 'kabir'
   ),
-  true,
   'the same name opens the same direct ledger'
 );
-RESET ROLE;
 
 SELECT is(
   (
@@ -167,16 +173,20 @@ SELECT is(
 
 SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
 SET LOCAL ROLE authenticated;
+INSERT INTO direct_rpc_results (label, group_id)
+SELECT
+  'account_pair',
+  public.create_or_get_direct_group(
+    '22222222-2222-4222-8222-222222222222',
+    'Kabir Account',
+    -- The account is found by its email, as the app does.
+    'kabir@example.com',
+    NULL
+  ) ->> 'group_id';
+RESET ROLE;
+
 SELECT is(
-  (
-    public.create_or_get_direct_group(
-      '22222222-2222-4222-8222-222222222222',
-      'Kabir Account',
-      -- The account is found by its email, as the app does.
-      'kabir@example.com',
-      NULL
-    ) ->> 'group_id'
-  ),
+  (SELECT COALESCE(r.group_id, 'no group_id returned') FROM direct_rpc_results r WHERE r.label = 'account_pair'),
   (
     SELECT k.group_id::text
     FROM public.direct_group_keys k
@@ -191,7 +201,6 @@ SELECT is(
   ),
   'an account pair gets one direct ledger'
 );
-RESET ROLE;
 
 SELECT set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
 SET LOCAL ROLE authenticated;
