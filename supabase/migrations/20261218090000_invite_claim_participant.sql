@@ -184,15 +184,25 @@ BEGIN
     RAISE EXCEPTION 'not_allowed' USING ERRCODE = '42501';
   END IF;
 
+  -- Lock order, shared with claim_invite_participant: the person row first,
+  -- then that person's invitation rows. Both functions take the locks in
+  -- this order, so a link being made and a link being claimed for the same
+  -- person wait for each other instead of deadlocking.
   SELECT p.id, p.group_id, p.user_id, p.type
   INTO v_participant
   FROM public.participants p
   WHERE p.id = p_participant_id
   FOR UPDATE;
 
+  -- Targeted links are for shared groups; direct ledgers keep today's
+  -- connect path.
   IF NOT FOUND
      OR v_participant.user_id IS NOT NULL
-     OR v_participant.type NOT IN ('member', 'invited') THEN
+     OR v_participant.type NOT IN ('member', 'invited')
+     OR EXISTS (
+       SELECT 1 FROM public.groups g
+       WHERE g.id = v_participant.group_id AND g.kind = 'direct'
+     ) THEN
     RAISE EXCEPTION 'not_claimable';
   END IF;
 
@@ -228,7 +238,7 @@ REVOKE ALL ON FUNCTION public.create_participant_invite_link(UUID) FROM PUBLIC, 
 GRANT EXECUTE ON FUNCTION public.create_participant_invite_link(UUID) TO authenticated;
 
 COMMENT ON FUNCTION public.create_participant_invite_link(UUID) IS
-  'Creates a single-use invite link (valid 7 days) for one person without an account (user_id NULL, type member or invited) and returns its 64-hex token. Caller must be an active, non-guest member of the group (current_user_can_link_group_participants). Cancels older pending links for the same person. Refusals: not_authenticated, invite_claim_disabled, not_allowed (42501); not_claimable.';
+  'Creates a single-use invite link (valid 7 days) for one person without an account (user_id NULL, type member or invited) in a shared (not direct) group and returns its 64-hex token. Locks the person row before their invitation rows, as claim_invite_participant does. Caller must be an active, non-guest member of the group (current_user_can_link_group_participants). Cancels older pending links for the same person. Refusals: not_authenticated, invite_claim_disabled, not_allowed (42501); not_claimable.';
 
 -- ---------------------------------------------------------------------------
 -- 5. get_invite_claim_preview
@@ -320,10 +330,7 @@ BEGIN
   -- with no membership row and no linked person in the group yet.
   v_claimable :=
     NOT public.current_user_is_guest()
-    AND NOT EXISTS (
-      SELECT 1 FROM auth.users u
-      WHERE u.id = v_uid AND COALESCE(u.is_anonymous, false)
-    )
+    AND NOT COALESCE(public.user_is_anonymous(v_uid), false)
     AND NOT EXISTS (
       SELECT 1 FROM public.group_members gm
       WHERE gm.group_id = v_inv.group_id AND gm.user_id = v_uid
@@ -364,6 +371,7 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_uid UUID := auth.uid();
+  v_ref RECORD;
   v_inv RECORD;
   v_target RECORD;
   v_canonical_participant_id UUID;
@@ -372,11 +380,10 @@ BEGIN
     RAISE EXCEPTION 'not_authenticated' USING ERRCODE = '42501';
   END IF;
 
-  -- Guests sign in first (same message as the guest check on redeem).
-  IF public.current_user_is_guest() OR EXISTS (
-    SELECT 1 FROM auth.users u
-    WHERE u.id = v_uid AND COALESCE(u.is_anonymous, false)
-  ) THEN
+  -- Guests sign in first (same message as the guest check on redeem; same
+  -- helpers as the other guest rules).
+  IF public.current_user_is_guest()
+     OR COALESCE(public.user_is_anonymous(v_uid), false) THEN
     RAISE EXCEPTION 'GUEST_SIGNIN_REQUIRED' USING ERRCODE = '42501';
   END IF;
 
@@ -384,21 +391,47 @@ BEGIN
     RAISE EXCEPTION 'invalid';
   END IF;
 
-  -- 1. Lock the invitation row; concurrent claims of one link run one at a
-  --    time and the second sees it used.
-  SELECT *
-  INTO v_inv
+  -- 1. Find the link (no lock yet) to learn its group and its person.
+  SELECT gi.id, gi.group_id, gi.target_participant_id
+  INTO v_ref
   FROM public.group_invitations gi
   WHERE gi.token = p_token
     AND gi.email IS NULL
-    AND gi.phone IS NULL
-  FOR UPDATE;
+    AND gi.phone IS NULL;
 
-  IF NOT FOUND OR v_inv.target_participant_id IS NULL THEN
+  IF NOT FOUND OR v_ref.target_participant_id IS NULL THEN
     RAISE EXCEPTION 'invalid';
   END IF;
 
-  -- 2. The caller must not be in the group yet. An active member gets the
+  -- 2. One claim per account per group at a time: claims by the same
+  --    account in the same group (on any link) run one after another, so
+  --    the membership check below always sees the earlier claim.
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended(v_ref.group_id::text || ':' || v_uid::text, 0)
+  );
+
+  -- 3. Lock order, shared with create_participant_invite_link: the person
+  --    row first, then the invitation row. Concurrent claims of one link
+  --    run one at a time and the second sees it used. A person row that is
+  --    gone by now leaves v_target empty and is refused below.
+  SELECT p.id, p.group_id, p.user_id, p.type
+  INTO v_target
+  FROM public.participants p
+  WHERE p.id = v_ref.target_participant_id
+    AND p.group_id = v_ref.group_id
+  FOR UPDATE;
+
+  SELECT *
+  INTO v_inv
+  FROM public.group_invitations gi
+  WHERE gi.id = v_ref.id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'invalid';
+  END IF;
+
+  -- 4. The caller must not be in the group yet. An active member gets the
   --    same answer as redeem (open the group); any other membership row or
   --    linked person in the group is refused. Two account-backed people are
   --    never merged.
@@ -425,10 +458,14 @@ BEGIN
     RAISE EXCEPTION 'already_member';
   END IF;
 
-  -- 3. Link state, as redeem_group_invite_link: used or cancelled first,
+  -- 5. Link state, as redeem_group_invite_link: used or cancelled first,
   --    then expiry. An expired link is marked expired and the call returns
-  --    (raising would roll the mark back).
-  IF v_inv.status <> 'pending' OR v_inv.uses_count >= COALESCE(v_inv.max_uses, 1) THEN
+  --    (raising would roll the mark back). A link that a finished claim
+  --    re-pointed while this call waited is no longer pending, so it is
+  --    refused here as used.
+  IF v_inv.status <> 'pending'
+     OR v_inv.uses_count >= COALESCE(v_inv.max_uses, 1)
+     OR v_inv.target_participant_id IS DISTINCT FROM v_ref.target_participant_id THEN
     RAISE EXCEPTION 'used';
   END IF;
 
@@ -437,19 +474,18 @@ BEGIN
     RETURN jsonb_build_object('status', 'expired');
   END IF;
 
-  -- 4. Lock the target. It must still be a person without an account in the
-  --    same group, and the caller and the link creator must not have blocked
-  --    each other. All of these get the same refusal.
-  SELECT p.id, p.group_id, p.user_id, p.type
-  INTO v_target
-  FROM public.participants p
-  WHERE p.id = v_inv.target_participant_id
-    AND p.group_id = v_inv.group_id
-  FOR UPDATE;
-
-  IF NOT FOUND
+  -- 6. The person (locked above) must still be someone without an account
+  --    in the same shared group, and the caller and the link creator must
+  --    not have blocked each other. All of these get the same refusal.
+  --    Targeted links are for shared groups; direct ledgers keep today's
+  --    connect path.
+  IF v_target.id IS NULL
      OR v_target.user_id IS NOT NULL
      OR v_target.type NOT IN ('member', 'invited')
+     OR EXISTS (
+       SELECT 1 FROM public.groups g
+       WHERE g.id = v_inv.group_id AND g.kind = 'direct'
+     )
      OR (
        v_uid IS DISTINCT FROM v_inv.invited_by
        AND EXISTS (
@@ -462,7 +498,7 @@ BEGIN
     RAISE EXCEPTION 'not_claimable';
   END IF;
 
-  -- 5. Link the caller, as the trusted path of connect_group_participant:
+  -- 7. Link the caller, as the trusted path of connect_group_participant:
   --    account row (sync_participant_state also folds in an unlinked email
   --    invite row matching the caller's own sign-in email), membership as
   --    'member', then the target's history moves onto the account row.
@@ -485,12 +521,14 @@ BEGIN
     status = 'active',
     left_at = NULL;
 
-  -- 6. Mark this link used and keep it (and older links for the same
+  -- 8. Mark this link used and keep it (and older links for the same
   --    person) pointing at the account row, so the merge below does not
   --    remove them. Any other pending link for the person is cancelled.
-  --    (If the target was an invite row for the caller's own email,
-  --    sync_participant_state has already merged it, and its links went
-  --    with it; the token then resolves to nothing.)
+  --    If the target was an invite row for the caller's own sign-in email,
+  --    sync_participant_state has already folded it into the account row,
+  --    and its link rows were deleted with it (ON DELETE CASCADE): nothing
+  --    is updated here, the merge below finds no row, the call still
+  --    returns 'claimed', and the token then resolves to nothing.
   UPDATE public.group_invitations gi
   SET target_participant_id = v_canonical_participant_id,
       status = CASE
@@ -521,6 +559,6 @@ REVOKE ALL ON FUNCTION public.claim_invite_participant(TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.claim_invite_participant(TEXT) TO authenticated;
 
 COMMENT ON FUNCTION public.claim_invite_participant(TEXT) IS
-  'Links the signed-in, non-guest caller to the person a targeted invite link was made for, moving that person''s splits, payers and settlements to the caller (sync_participant_state, membership as member, merge_participant_into_canonical), and marks the link used. Returns {status: claimed|already_member, group_id} or {status: expired} (the link is marked expired). Refusals (message): not_authenticated, GUEST_SIGNIN_REQUIRED (42501); invalid (unknown, generic or flag off), already_member (caller already has a membership row or linked person in the group), used (used or cancelled), not_claimable (person linked, former or gone, or a block with the link creator).';
+  'Links the signed-in, non-guest caller to the person a targeted invite link was made for, moving that person''s splits, payers and settlements to the caller (sync_participant_state, membership as member, merge_participant_into_canonical), and marks the link used. Returns {status: claimed|already_member, group_id} or {status: expired} (the link is marked expired). Refusals (message): not_authenticated, GUEST_SIGNIN_REQUIRED (42501); invalid (unknown, generic or flag off), already_member (caller already has a membership row or linked person in the group), used (used or cancelled), not_claimable (person linked, former or gone, a direct group, or a block with the link creator). Claims by one account in one group run one at a time (transaction advisory lock); locks the person row before the invitation row, as create_participant_invite_link does.';
 
 COMMIT;

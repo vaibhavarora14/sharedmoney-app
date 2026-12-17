@@ -7,23 +7,29 @@
 --   generic, unknown, expired, used, cancelled or claimed links, unclaimable
 --   targets, a block with the link creator, no signed-in caller, flag off.
 -- * claim_invite_participant: refusals (flag off, generic, unknown, expired,
---   used, cancelled, linked target, former target, existing member, guest,
---   block either way), then a claim that moves every split, payer and both
---   sides of every settlement to the claimant with group totals and every
---   net unchanged; a claimant with their own email invite row keeps both
---   histories.
+--   used, cancelled, linked target, former target, existing member, linked
+--   person without membership, guest, block either way, direct group), then
+--   a claim that moves every split, payer and both sides of every settlement
+--   to the claimant with group totals and every net unchanged; a claimant
+--   with their own email invite row keeps both histories; an `invited`
+--   email row as the target; a target that is the claimant's own email
+--   invite row; a second claim by the same account in the same group is
+--   refused.
 -- * "Not me" (redeem_group_invite_link) on a targeted link joins as a new
 --   person and leaves the named person untouched.
 -- * Client writes of target_participant_id and cross-group targets refused.
 --
 -- Concurrent claims of one link are serialised by the invitation row lock
 -- (FOR UPDATE); a single pgTAP session checks the outcome of that lock: the
--- second claim of a used link is refused.
+-- second claim of a used link is refused. Claims by one account in one group
+-- also take a transaction advisory lock keyed on (group, account); this file
+-- checks the lock is held after a claim and that a second claim by the same
+-- account in the same group is refused (run one after another).
 
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(84);
+SELECT plan(97);
 
 -- Accounts
 --   O  owner of G1          M  member of G1        X  no group
@@ -31,6 +37,9 @@ SELECT plan(84);
 --   AM active member of G1  LM left member of G1   GU guest
 --   B1 blocked by O         B2 blocks O            E  claimant with an email invite row
 --   N  "Not me" redeemer    LU account linked to Tara
+--   GM guest, active member of G1 (only for the link-creation guest test)
+--   Q  claimant of Quinn (an `invited` email row)
+--   R  claimant whose own email invite row (Rhea) is the target
 INSERT INTO auth.users (id, email, is_anonymous) VALUES
   ('a5900000-0000-4000-8000-000000000001', 's9-owner@example.com', false),
   ('a5900000-0000-4000-8000-000000000002', 's9-member@example.com', false),
@@ -45,10 +54,14 @@ INSERT INTO auth.users (id, email, is_anonymous) VALUES
   ('a5900000-0000-4000-8000-00000000000b', 's9-blocking@example.com', false),
   ('a5900000-0000-4000-8000-00000000000c', 's9-eclaim@example.com', false),
   ('a5900000-0000-4000-8000-00000000000d', 's9-notme@example.com', false),
-  ('a5900000-0000-4000-8000-00000000000e', 's9-linked@example.com', false);
+  ('a5900000-0000-4000-8000-00000000000e', 's9-linked@example.com', false),
+  ('a5900000-0000-4000-8000-00000000000f', 's9-guest-member@example.com', false),
+  ('a5900000-0000-4000-8000-000000000010', 's9-quinn-claimant@example.com', false),
+  ('a5900000-0000-4000-8000-000000000011', 's9-rhea@example.com', false);
 
 UPDATE auth.users SET is_anonymous = true
-WHERE id = 'a5900000-0000-4000-8000-000000000009';
+WHERE id IN ('a5900000-0000-4000-8000-000000000009',
+             'a5900000-0000-4000-8000-00000000000f');
 
 INSERT INTO public.profiles (id, full_name) VALUES
   ('a5900000-0000-4000-8000-000000000001', '  Olivia   Owner ')
@@ -88,6 +101,26 @@ INSERT INTO public.participants (id, group_id, type, role, full_name) VALUES
 INSERT INTO public.participants (id, group_id, type, role, email) VALUES
   ('c5900000-0000-4000-8000-000000000003', 'b5900000-0000-4000-8000-000000000001',
    'invited', 'member', 's9-eclaim@example.com');
+
+-- Email invite rows in G1: Quinn (claimed by Q, another account) and Rhea
+-- (R's own sign-in email; R claims this row through its link).
+INSERT INTO public.participants (id, group_id, type, role, full_name, email) VALUES
+  ('c5900000-0000-4000-8000-00000000000c', 'b5900000-0000-4000-8000-000000000001',
+   'invited', 'member', 'Quinn', 's9-quinn@example.com'),
+  ('c5900000-0000-4000-8000-00000000000d', 'b5900000-0000-4000-8000-000000000001',
+   'invited', 'member', 'Rhea', 's9-rhea@example.com');
+
+-- G3: a direct ledger owned by O with one name-only person (Pat).
+INSERT INTO public.groups (id, name, created_by, kind) VALUES
+  ('b5900000-0000-4000-8000-000000000003', 'Pat', 'a5900000-0000-4000-8000-000000000001', 'direct');
+INSERT INTO public.direct_group_keys (group_id, owner_user_id, name_key) VALUES
+  ('b5900000-0000-4000-8000-000000000003', 'a5900000-0000-4000-8000-000000000001', 's9 pat');
+INSERT INTO public.group_members (group_id, user_id, role, status, left_at) VALUES
+  ('b5900000-0000-4000-8000-000000000003', 'a5900000-0000-4000-8000-000000000001', 'owner', 'active', NULL)
+ON CONFLICT (group_id, user_id) DO UPDATE
+SET role = EXCLUDED.role, status = EXCLUDED.status, left_at = EXCLUDED.left_at;
+INSERT INTO public.participants (id, group_id, type, role, full_name) VALUES
+  ('c5900000-0000-4000-8000-00000000000e', 'b5900000-0000-4000-8000-000000000003', 'member', 'member', 'Pat');
 
 CREATE TEMP TABLE s9_pids AS
 SELECT
@@ -166,7 +199,28 @@ INSERT INTO public.transaction_splits (transaction_id, participant_id, amount)
 SELECT currval(pg_get_serial_sequence('public.transactions', 'id')), pid, 15
 FROM s9_pids, LATERAL (VALUES (wes_pid), (o_pid)) AS v(pid);
 
--- Settlements: Dev -> O 20, O -> Dev 10, email row -> O 5, M -> Kiran 7.
+-- T7: O pays 24, split Quinn 12 / O 12.
+INSERT INTO public.transactions
+  (amount, description, date, type, user_id, group_id, currency, paid_by_participant_id)
+SELECT 24, 'Lunch', '2026-12-07', 'expense',
+  'a5900000-0000-4000-8000-000000000001', 'b5900000-0000-4000-8000-000000000001', 'USD', o_pid
+FROM s9_pids;
+INSERT INTO public.transaction_splits (transaction_id, participant_id, amount)
+SELECT currval(pg_get_serial_sequence('public.transactions', 'id')), pid, 12
+FROM s9_pids, LATERAL (VALUES (o_pid), ('c5900000-0000-4000-8000-00000000000c'::uuid)) AS v(pid);
+
+-- T8: O pays 20, split Rhea 10 / O 10.
+INSERT INTO public.transactions
+  (amount, description, date, type, user_id, group_id, currency, paid_by_participant_id)
+SELECT 20, 'Tickets', '2026-12-08', 'expense',
+  'a5900000-0000-4000-8000-000000000001', 'b5900000-0000-4000-8000-000000000001', 'USD', o_pid
+FROM s9_pids;
+INSERT INTO public.transaction_splits (transaction_id, participant_id, amount)
+SELECT currval(pg_get_serial_sequence('public.transactions', 'id')), pid, 10
+FROM s9_pids, LATERAL (VALUES (o_pid), ('c5900000-0000-4000-8000-00000000000d'::uuid)) AS v(pid);
+
+-- Settlements: Dev -> O 20, O -> Dev 10, email row -> O 5, M -> Kiran 7,
+-- Quinn -> O 3.
 INSERT INTO public.settlements
   (group_id, from_participant_id, to_participant_id, amount, currency, created_by)
 SELECT 'b5900000-0000-4000-8000-000000000001', f, t, a, 'USD',
@@ -175,7 +229,8 @@ FROM s9_pids, LATERAL (VALUES
   (dev_pid, o_pid, 20),
   (o_pid, dev_pid, 10),
   (erow_pid, o_pid, 5),
-  (m_pid, kiran_pid, 7)
+  (m_pid, kiran_pid, 7),
+  ('c5900000-0000-4000-8000-00000000000c'::uuid, o_pid, 3)
 ) AS v(f, t, a);
 
 -- Fire deferred payer triggers, then restore normal deferred timing.
@@ -295,6 +350,8 @@ INSERT INTO s9_tok VALUES
   ('vik',  public.create_participant_invite_link('c5900000-0000-4000-8000-000000000007'::uuid)),
   ('wes',  public.create_participant_invite_link('c5900000-0000-4000-8000-000000000008'::uuid)),
   ('yara', public.create_participant_invite_link('c5900000-0000-4000-8000-00000000000a'::uuid)),
+  ('quinn', public.create_participant_invite_link('c5900000-0000-4000-8000-00000000000c'::uuid)),
+  ('rhea', public.create_participant_invite_link('c5900000-0000-4000-8000-00000000000d'::uuid)),
   ('generic', public.create_group_share_link('b5900000-0000-4000-8000-000000000001'::uuid));
 
 -- A plain member (not owner) can also make one.
@@ -312,6 +369,15 @@ VALUES ('b5900000-0000-4000-8000-000000000001', NULL, 'a5900000-0000-4000-8000-0
   repeat('e1', 32), 'pending', CURRENT_TIMESTAMP - INTERVAL '1 day', 1,
   'c5900000-0000-4000-8000-000000000009');
 INSERT INTO s9_tok VALUES ('xena_expired', repeat('e1', 32));
+
+-- Targeted link in the direct ledger G3 (server-written row; the RPC refuses
+-- to make one, see section C).
+INSERT INTO public.group_invitations
+  (group_id, email, invited_by, token, status, expires_at, max_uses, target_participant_id)
+VALUES ('b5900000-0000-4000-8000-000000000003', NULL, 'a5900000-0000-4000-8000-000000000001',
+  repeat('d1', 32), 'pending', CURRENT_TIMESTAMP + INTERVAL '7 days', 1,
+  'c5900000-0000-4000-8000-00000000000e');
+INSERT INTO s9_tok VALUES ('pat_direct', repeat('d1', 32));
 
 -- 10
 SELECT ok(
@@ -397,13 +463,34 @@ SELECT throws_ok(
   'no targeted link for a former person'
 );
 
--- 19
+-- 19. A guest who is an active member of G1, so only the guest rule refuses.
+RESET ROLE;
+INSERT INTO public.group_members (group_id, user_id, role, status, left_at) VALUES
+  ('b5900000-0000-4000-8000-000000000001', 'a5900000-0000-4000-8000-00000000000f', 'member', 'active', NULL)
+ON CONFLICT (group_id, user_id) DO UPDATE
+SET role = EXCLUDED.role, status = EXCLUDED.status, left_at = EXCLUDED.left_at;
+SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
-  '{"sub":"a5900000-0000-4000-8000-000000000009","role":"authenticated","is_anonymous":true}', true);
+  '{"sub":"a5900000-0000-4000-8000-00000000000f","role":"authenticated","is_anonymous":true}', true);
 SELECT throws_ok(
   $$SELECT public.create_participant_invite_link('c5900000-0000-4000-8000-000000000001'::uuid)$$,
   '42501', 'not_allowed',
-  'a guest cannot make a targeted link'
+  'a guest who is an active member cannot make a targeted link'
+);
+-- The guest leaves again so the member counts below are unchanged.
+RESET ROLE;
+UPDATE public.group_members SET status = 'left', left_at = now()
+WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
+  AND user_id = 'a5900000-0000-4000-8000-00000000000f';
+SET LOCAL ROLE authenticated;
+
+-- 20
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a5900000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.create_participant_invite_link('c5900000-0000-4000-8000-00000000000e'::uuid)$$,
+  'P0001', 'not_claimable',
+  'no targeted link for a person in a direct ledger, even for its owner'
 );
 
 -- ---------------------------------------------------------------------------
@@ -413,7 +500,7 @@ SELECT throws_ok(
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 
--- 20
+-- 21
 SELECT throws_ok(
   $$INSERT INTO public.group_invitations
       (group_id, email, invited_by, token, status, expires_at, max_uses, target_participant_id)
@@ -424,7 +511,7 @@ SELECT throws_ok(
   'a client cannot insert a targeted invitation row'
 );
 
--- 21
+-- 22
 SELECT throws_ok(
   $$UPDATE public.group_invitations
     SET target_participant_id = 'c5900000-0000-4000-8000-000000000005'
@@ -433,7 +520,7 @@ SELECT throws_ok(
   'a client cannot point a generic link at a person'
 );
 
--- 22
+-- 23
 SELECT throws_ok(
   $$UPDATE public.group_invitations
     SET expires_at = expires_at + INTERVAL '30 days'
@@ -442,7 +529,7 @@ SELECT throws_ok(
   'a client cannot extend a targeted link'
 );
 
--- 23
+-- 24
 SELECT lives_ok(
   $$UPDATE public.group_invitations
     SET status = 'cancelled'
@@ -452,7 +539,7 @@ SELECT lives_ok(
 
 RESET ROLE;
 
--- 24
+-- 25
 SELECT is(
   (SELECT status::text FROM public.group_invitations
    WHERE token = (SELECT token FROM s9_tok WHERE name = 'yara')),
@@ -460,7 +547,7 @@ SELECT is(
   'the cancelled targeted link is saved as cancelled'
 );
 
--- 25
+-- 26
 SELECT throws_ok(
   $$INSERT INTO public.group_invitations
       (group_id, email, invited_by, token, status, expires_at, max_uses, target_participant_id)
@@ -479,7 +566,7 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 
--- 26
+-- 27
 SELECT is(
   (SELECT row(group_name, inviter_first_name, person_name, member_count, claimable)::text
    FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'dev2'))),
@@ -487,66 +574,66 @@ SELECT is(
   'the preview shows group name, inviter first name, the person''s name and the member count'
 );
 
--- 27
+-- 28
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'generic'))),
   0, 'no claim preview for a generic link');
 
--- 28
+-- 29
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview(repeat('e1', 32))),
   0, 'no claim preview for an expired link');
 
--- 29
+-- 30
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'yara'))),
   0, 'no claim preview for a cancelled link');
 
--- 30
+-- 31
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'dev1'))),
   0, 'no claim preview for a link replaced by a newer one');
 
--- 31
+-- 32
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview(repeat('0f', 32))),
   0, 'no claim preview for an unknown token');
 
--- 32
+-- 33
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000007","role":"authenticated"}', true);
 SELECT is(
   (SELECT claimable FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'dev2'))),
   false, 'an existing member sees claimable = false');
 
--- 33
+-- 34
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000009","role":"authenticated","is_anonymous":true}', true);
 SELECT is(
   (SELECT claimable FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'dev2'))),
   false, 'a guest sees claimable = false');
 
--- 34
+-- 35
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'vik'))),
   0, 'no claim preview for someone the link creator blocked');
 
--- 35
+-- 36
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-00000000000b","role":"authenticated"}', true);
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'vik'))),
   0, 'no claim preview for someone who blocked the link creator');
 
--- 36
+-- 37
 SELECT set_config('request.jwt.claims', '{"role":"authenticated"}', true);
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'dev2'))),
   0, 'no claim preview without a signed-in user');
 
--- 37-38. Flag off: no preview and no claim.
+-- 38-39. Flag off: no preview and no claim.
 RESET ROLE;
 UPDATE public.app_feature_flags SET enabled = false WHERE key = 'invite_claim';
 SET LOCAL ROLE authenticated;
@@ -576,12 +663,12 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 
--- 39
+-- 40
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'tara'))),
   0, 'no claim preview once the person has an account');
 
--- 40
+-- 41
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'uma'))),
   0, 'no claim preview for a former person');
@@ -590,7 +677,7 @@ SELECT is(
 -- F. Claim refusals
 -- ---------------------------------------------------------------------------
 
--- 41
+-- 42
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000009","role":"authenticated","is_anonymous":true}', true);
 SELECT throws_ok(
@@ -599,7 +686,7 @@ SELECT throws_ok(
   'a guest cannot claim'
 );
 
--- 42
+-- 43
 SELECT set_config('request.jwt.claims', '{"role":"authenticated"}', true);
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'dev2'))$$,
@@ -610,49 +697,49 @@ SELECT throws_ok(
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 
--- 43
+-- 44
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'generic'))$$,
   'P0001', 'invalid', 'a generic link cannot be claimed');
 
--- 44
+-- 45
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant(repeat('0f', 32))$$,
   'P0001', 'invalid', 'an unknown token cannot be claimed');
 
--- 45
+-- 46
 SELECT is(
   public.claim_invite_participant(repeat('e1', 32)),
   '{"status":"expired"}'::jsonb,
   'an expired link returns expired'
 );
 
--- 46
+-- 47
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant(repeat('e1', 32))$$,
   'P0001', 'used', 'an expired link stays refused after it was marked');
 
--- 47
+-- 48
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'dev1'))$$,
   'P0001', 'used', 'a replaced (cancelled) link cannot be claimed');
 
--- 48
+-- 49
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'yara'))$$,
   'P0001', 'used', 'a cancelled link cannot be claimed');
 
--- 49
+-- 50
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'tara'))$$,
   'P0001', 'not_claimable', 'a person who already has an account cannot be claimed');
 
--- 50
+-- 51
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'uma'))$$,
   'P0001', 'not_claimable', 'a former person cannot be claimed');
 
--- 51
+-- 52
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000007","role":"authenticated"}', true);
 SELECT is(
@@ -661,21 +748,36 @@ SELECT is(
   'an active member gets already_member and the group'
 );
 
--- 52
+-- 53
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000008","role":"authenticated"}', true);
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'dev2'))$$,
   'P0001', 'already_member', 'a member who left cannot claim another person');
 
--- 53
+-- 54. LU is linked to Tara in G1 but has no membership row.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a5900000-0000-4000-8000-00000000000e","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'dev2'))$$,
+  'P0001', 'already_member',
+  'an account linked to a person in the group, with no membership row, cannot claim another person');
+
+-- 55
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a5900000-0000-4000-8000-000000000006","role":"authenticated"}', true);
+SELECT throws_ok(
+  $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'pat_direct'))$$,
+  'P0001', 'not_claimable', 'a targeted link in a direct ledger cannot be claimed');
+
+-- 56
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-00000000000a","role":"authenticated"}', true);
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'vik'))$$,
   'P0001', 'not_claimable', 'someone the link creator blocked cannot claim');
 
--- 54
+-- 57
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-00000000000b","role":"authenticated"}', true);
 SELECT throws_ok(
@@ -684,11 +786,13 @@ SELECT throws_ok(
 
 RESET ROLE;
 
--- 55
+-- 58
 SELECT is(
   (SELECT count(*)::int FROM public.group_members
    WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
      AND user_id IN ('a5900000-0000-4000-8000-000000000005',
+                     'a5900000-0000-4000-8000-000000000006',
+                     'a5900000-0000-4000-8000-00000000000e',
                      'a5900000-0000-4000-8000-000000000009',
                      'a5900000-0000-4000-8000-00000000000a',
                      'a5900000-0000-4000-8000-00000000000b')),
@@ -696,7 +800,7 @@ SELECT is(
   'refused claims added no membership'
 );
 
--- 56
+-- 59
 SELECT is(
   (SELECT count(*)::int FROM public.participants
    WHERE id IN ('c5900000-0000-4000-8000-000000000001',
@@ -706,7 +810,7 @@ SELECT is(
   'refused claims linked nobody'
 );
 
--- 57
+-- 60
 SELECT is(
   (SELECT row(status, uses_count)::text FROM public.group_invitations
    WHERE token = (SELECT token FROM s9_tok WHERE name = 'dev2')),
@@ -722,26 +826,65 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 
--- 58
+-- 61
 SELECT is(
   public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'dev2')),
   jsonb_build_object('status', 'claimed', 'group_id', 'b5900000-0000-4000-8000-000000000001'),
   'the claim succeeds and returns the group'
 );
 
--- 59
+RESET ROLE;
+
+-- 62. The claim took a transaction advisory lock keyed on (group, account);
+-- it is held until the transaction ends.
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_locks l
+    WHERE l.locktype = 'advisory'
+      AND l.pid = pg_backend_pid()
+      AND l.granted
+      AND ((l.classid::bigint << 32) | l.objid::bigint)
+          = hashtextextended('b5900000-0000-4000-8000-000000000001' || ':'
+                             || 'a5900000-0000-4000-8000-000000000005', 0)
+  ),
+  'the claim holds the (group, account) advisory lock'
+);
+
+SET LOCAL ROLE authenticated;
+
+-- 63. The same account then claims a second person in the same group.
+SELECT is(
+  public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'vik')),
+  jsonb_build_object('status', 'already_member', 'group_id', 'b5900000-0000-4000-8000-000000000001'),
+  'a second claim by the same account in the same group is refused (already_member)'
+);
+
+RESET ROLE;
+
+-- 64
+SELECT ok(
+  EXISTS (SELECT 1 FROM public.participants
+          WHERE id = 'c5900000-0000-4000-8000-000000000007' AND user_id IS NULL)
+  AND (SELECT row(status, uses_count)::text FROM public.group_invitations
+       WHERE token = (SELECT token FROM s9_tok WHERE name = 'vik')) = '(pending,0)',
+  'the refused second claim left that person and that link untouched'
+);
+
+SET LOCAL ROLE authenticated;
+
+-- 65
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000006","role":"authenticated"}', true);
 SELECT throws_ok(
   $$SELECT public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'dev2'))$$,
   'P0001', 'used', 'a second claim of the same link is refused');
 
--- 60
+-- 66
 SELECT is(
   (SELECT count(*)::int FROM public.get_invite_claim_preview((SELECT token FROM s9_tok WHERE name = 'dev2'))),
   0, 'no claim preview for a claimed link');
 
--- 61
+-- 67
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 SELECT is(
@@ -754,12 +897,12 @@ RESET ROLE;
 SET CONSTRAINTS ALL IMMEDIATE;
 SET CONSTRAINTS ALL DEFERRED;
 
--- 62
+-- 68
 SELECT is(
   (SELECT count(*)::int FROM public.participants WHERE id = 'c5900000-0000-4000-8000-000000000001'),
   0, 'the claimed name row is gone (no duplicate left)');
 
--- 63
+-- 69
 SELECT is(
   (SELECT (SELECT count(*) FROM public.transaction_splits WHERE participant_id = 'c5900000-0000-4000-8000-000000000001')
         + (SELECT count(*) FROM public.transaction_payers WHERE participant_id = 'c5900000-0000-4000-8000-000000000001')
@@ -771,7 +914,7 @@ SELECT is(
   'no split, payer or settlement still points at the claimed name row'
 );
 
--- 64
+-- 70
 SELECT is(
   (SELECT count(*)::int FROM public.participants
    WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
@@ -779,14 +922,14 @@ SELECT is(
      AND type = 'member'),
   1, 'the claimant has exactly one person row in the group');
 
--- 65
+-- 71
 SELECT is(
   (SELECT row(role, status)::text FROM public.group_members
    WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
      AND user_id = 'a5900000-0000-4000-8000-000000000005'),
   '(member,active)', 'the claimant is an active member');
 
--- 66
+-- 72
 SELECT ok(
   EXISTS (
     SELECT 1 FROM public.group_invitations gi
@@ -801,7 +944,7 @@ SELECT ok(
   'the link is marked used by the claimant and now points at their row'
 );
 
--- 67
+-- 73
 SELECT ok(
   EXISTS (SELECT 1 FROM public.participants
           WHERE id = 'c5900000-0000-4000-8000-000000000007' AND user_id IS NULL),
@@ -816,7 +959,7 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-00000000000c","role":"authenticated"}', true);
 
--- 68
+-- 74
 SELECT is(
   public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'kiran'))->>'status',
   'claimed',
@@ -827,20 +970,20 @@ RESET ROLE;
 SET CONSTRAINTS ALL IMMEDIATE;
 SET CONSTRAINTS ALL DEFERRED;
 
--- 69
+-- 75
 SELECT is(
   (SELECT count(*)::int FROM public.participants
    WHERE id IN ('c5900000-0000-4000-8000-000000000002', 'c5900000-0000-4000-8000-000000000003')),
   0, 'both the name row and the email invite row are folded into the account');
 
--- 70
+-- 76
 SELECT is(
   (SELECT count(*)::int FROM public.participants
    WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
      AND user_id = 'a5900000-0000-4000-8000-00000000000c'),
   1, 'the claimant has exactly one person row');
 
--- 71
+-- 77
 SELECT is(
   (SELECT ts.amount::numeric FROM public.transaction_splits ts
    JOIN public.participants p ON p.id = ts.participant_id
@@ -851,6 +994,65 @@ SELECT is(
 );
 
 -- ---------------------------------------------------------------------------
+-- H2. Q claims Quinn (an `invited` email row); R claims Rhea (R's own email
+--     invite row)
+-- ---------------------------------------------------------------------------
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a5900000-0000-4000-8000-000000000010","role":"authenticated"}', true);
+
+-- 78
+SELECT is(
+  public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'quinn')),
+  jsonb_build_object('status', 'claimed', 'group_id', 'b5900000-0000-4000-8000-000000000001'),
+  'an invited email row can be claimed by another account'
+);
+
+-- 79. R's own email invite row: sync_participant_state folds that row into
+-- R's new account row first, and the link row is deleted with it (ON DELETE
+-- CASCADE). The call still returns claimed.
+SELECT set_config('request.jwt.claims',
+  '{"sub":"a5900000-0000-4000-8000-000000000011","role":"authenticated"}', true);
+SELECT is(
+  public.claim_invite_participant((SELECT token FROM s9_tok WHERE name = 'rhea')),
+  jsonb_build_object('status', 'claimed', 'group_id', 'b5900000-0000-4000-8000-000000000001'),
+  'claiming one''s own email invite row returns claimed'
+);
+
+RESET ROLE;
+SET CONSTRAINTS ALL IMMEDIATE;
+SET CONSTRAINTS ALL DEFERRED;
+
+-- 80
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM public.participants WHERE id = 'c5900000-0000-4000-8000-00000000000c')
+  AND (SELECT count(*) FROM public.participants
+       WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
+         AND user_id = 'a5900000-0000-4000-8000-000000000010'
+         AND type = 'member') = 1,
+  'the Quinn row is folded into Q''s single account row'
+);
+
+-- 81
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM public.participants WHERE id = 'c5900000-0000-4000-8000-00000000000d')
+  AND (SELECT count(*) FROM public.participants
+       WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
+         AND user_id = 'a5900000-0000-4000-8000-000000000011'
+         AND type = 'member') = 1,
+  'the Rhea row is folded into R''s single account row'
+);
+
+-- 82
+SELECT is(
+  (SELECT count(*)::int FROM public.group_invitations
+   WHERE token = (SELECT token FROM s9_tok WHERE name = 'rhea')),
+  0,
+  'the link for one''s own email invite row is deleted with that row'
+);
+
+-- ---------------------------------------------------------------------------
 -- I. "Not me": redeem on a targeted link
 -- ---------------------------------------------------------------------------
 
@@ -858,14 +1060,14 @@ SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-00000000000d","role":"authenticated"}', true);
 
--- 72
+-- 83
 SELECT is(
   public.redeem_group_invite_link((SELECT token FROM s9_tok WHERE name = 'wes'))->>'status',
   'joined',
   '"Not me" redeems the targeted link and joins as today'
 );
 
--- 73
+-- 84
 SELECT set_config('request.jwt.claims',
   '{"sub":"a5900000-0000-4000-8000-000000000006","role":"authenticated"}', true);
 SELECT throws_ok(
@@ -875,7 +1077,7 @@ SELECT throws_ok(
 RESET ROLE;
 SET CONSTRAINTS ALL IMMEDIATE;
 
--- 74
+-- 85
 SELECT ok(
   EXISTS (SELECT 1 FROM public.participants
           WHERE id = 'c5900000-0000-4000-8000-000000000008'
@@ -883,7 +1085,7 @@ SELECT ok(
   'after "Not me" the named person is still a name with no account'
 );
 
--- 75
+-- 86
 SELECT ok(
   EXISTS (SELECT 1 FROM public.participants
           WHERE group_id = 'b5900000-0000-4000-8000-000000000001'
@@ -907,14 +1109,14 @@ SELECT
 FROM public.participants p
 WHERE p.group_id = 'b5900000-0000-4000-8000-000000000001';
 
--- 76
+-- 87
 SELECT is(
   (SELECT net FROM s9_post_balances WHERE user_id = 'a5900000-0000-4000-8000-000000000005'),
   (SELECT net FROM s9_pre_balances WHERE participant_id = 'c5900000-0000-4000-8000-000000000001'),
   'the claimant''s net is exactly Dev''s net before the claim'
 );
 
--- 77
+-- 88
 SELECT is(
   (SELECT net FROM s9_post_balances WHERE user_id = 'a5900000-0000-4000-8000-00000000000c'),
   (SELECT sum(net) FROM s9_pre_balances
@@ -923,35 +1125,49 @@ SELECT is(
   'the email-row claimant''s net is Kiran''s net plus their email row''s net'
 );
 
--- 78
+-- 89
+SELECT is(
+  (SELECT net FROM s9_post_balances WHERE user_id = 'a5900000-0000-4000-8000-000000000010'),
+  (SELECT net FROM s9_pre_balances WHERE participant_id = 'c5900000-0000-4000-8000-00000000000c'),
+  'Q''s net is exactly Quinn''s net before the claim'
+);
+
+-- 90
+SELECT is(
+  (SELECT net FROM s9_post_balances WHERE user_id = 'a5900000-0000-4000-8000-000000000011'),
+  (SELECT net FROM s9_pre_balances WHERE participant_id = 'c5900000-0000-4000-8000-00000000000d'),
+  'R''s net is exactly the Rhea row''s net before the claim'
+);
+
+-- 91
 SELECT is(
   (SELECT net FROM s9_post_balances, s9_pids WHERE participant_id = o_pid),
   (SELECT net FROM s9_pre_balances, s9_pids WHERE participant_id = o_pid),
   'the owner''s net is unchanged'
 );
 
--- 79
+-- 92
 SELECT is(
   (SELECT net FROM s9_post_balances, s9_pids WHERE participant_id = m_pid),
   (SELECT net FROM s9_pre_balances, s9_pids WHERE participant_id = m_pid),
   'the member''s net is unchanged'
 );
 
--- 80
+-- 93
 SELECT is(
   (SELECT net FROM s9_post_balances WHERE participant_id = 'c5900000-0000-4000-8000-000000000008'),
   (SELECT net FROM s9_pre_balances WHERE participant_id = 'c5900000-0000-4000-8000-000000000008'),
   'the "Not me" person''s net is unchanged'
 );
 
--- 81
+-- 94
 SELECT is(
   (SELECT COALESCE(SUM(net), 0)::NUMERIC FROM s9_post_balances),
   0::NUMERIC,
   'nets still sum to zero'
 );
 
--- 82
+-- 95
 SELECT is(
   (SELECT row(
      (SELECT COALESCE(SUM(amount), 0) FROM public.transactions
@@ -962,7 +1178,7 @@ SELECT is(
   'transaction and settlement totals are unchanged'
 );
 
--- 83
+-- 96
 SELECT is(
   (SELECT COALESCE(SUM(ts.amount), 0)::NUMERIC FROM public.transaction_splits ts
    JOIN public.transactions t ON t.id = ts.transaction_id
@@ -971,7 +1187,7 @@ SELECT is(
   'split total is unchanged'
 );
 
--- 84
+-- 97
 SELECT is(
   (SELECT COALESCE(SUM(tp.amount), 0)::NUMERIC FROM public.transaction_payers tp
    JOIN public.transactions t ON t.id = tp.transaction_id
