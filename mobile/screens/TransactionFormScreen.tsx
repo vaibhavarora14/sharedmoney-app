@@ -136,7 +136,16 @@ interface TransactionFormScreenProps {
    * Global Add expense only: amount, description and currency carried over
    * from the one-off bill fast path ("Pick a group instead"). Read once.
    */
-  initialDraft?: { amount?: string; description?: string; currency?: string };
+  initialDraft?: {
+    amount?: string;
+    description?: string;
+    currency?: string;
+    /**
+     * A failed fast-path bill's request id: sent with the new bill so a bill
+     * the server already saved is returned instead of saved twice.
+     */
+    clientRequestId?: string;
+  };
 }
 
 const AMOUNT_INPUT_ACCESSORY_ID = "transaction-amount-accessory";
@@ -913,6 +922,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             }
           : {}),
         ...(isGlobalAddExpense && pickedGroupId ? { group_id: pickedGroupId } : {}),
+        ...(!transaction && initialDraftRef.current?.clientRequestId
+          ? { client_request_id: initialDraftRef.current.clientRequestId }
+          : {}),
       };
       const saved = await onSave(payload);
       const savedId = saved?.id ?? transaction?.id;

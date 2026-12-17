@@ -44,7 +44,25 @@ export type FastPathPrefill = {
   amount: string;
   description: string;
   currency: string;
+  /**
+   * The confirmation to show if the server says this bill was already saved
+   * (the first attempt reached it). Only set once the ledger had opened.
+   */
+  ifAlreadySaved?: FastPathSavedResult;
 };
+
+function savedResultFor(draft: FastPathDraft, ledger: FastPathLedger): FastPathSavedResult {
+  return {
+    message: fastPathSavedMessage({
+      amount: parseAmountInput(draft.amount) ?? 0,
+      currency: draft.currency,
+      others: draft.others,
+      payerKey: draft.payerKey,
+    }),
+    ledger,
+    autoName: oneoffAutoName(draft.others),
+  };
+}
 
 export type SplitFastPathScreenProps = {
   viewerUserId: string;
@@ -186,17 +204,7 @@ export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
     if (!mounted.current) return;
     setSaving(false);
     if (result.ok) {
-      const savedAmount = parseAmountInput(result.draft.amount) ?? 0;
-      props.onSaved({
-        message: fastPathSavedMessage({
-          amount: savedAmount,
-          currency: result.draft.currency,
-          others: result.draft.others,
-          payerKey: result.draft.payerKey,
-        }),
-        ledger: result.ledger,
-        autoName: oneoffAutoName(result.draft.others),
-      });
+      props.onSaved(savedResultFor(result.draft, result.ledger));
       return;
     }
     setProblem({ kind: result.kind, draft: result.draft });
@@ -219,6 +227,9 @@ export function SplitFastPathScreen(props: SplitFastPathScreenProps) {
           amount: problem.draft.amount,
           description: problem.draft.description,
           currency: problem.draft.currency,
+          ...(problem.draft.ledger
+            ? { ifAlreadySaved: savedResultFor(problem.draft, problem.draft.ledger) }
+            : {}),
         })}
         onClose={props.onClose}
       />

@@ -124,9 +124,10 @@ import { FastPathSavedNotice } from "./components/SplitFastPath";
 import { createOrGetDirectGroup } from "./utils/directGroup";
 import { createOneoffGroup, promoteErrorMessage, promoteOneoffGroup } from "./utils/oneoffGroup";
 import {
-  clearFastPathDraft,
+  clearAllFastPathDrafts,
   type FastPathDraft,
   openFastPathLedger,
+  saveFastPathFallback,
 } from "./utils/splitFastPathDraft";
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
@@ -470,6 +471,8 @@ function AppContent() {
     groupId: string;
     summary: ExpenseSaveSummary | null;
   } | null>(null);
+  // "Pick a group instead" found the bill already saved by the fast path.
+  const fastPathAlreadySavedRef = React.useRef<FastPathSavedResult | null>(null);
   // Groups, rates, and the notification inbox wait until Profile has painted.
   const profileHomeReleased = useDeferUntilIdle(
     Platform.OS === "web" && currentRoute === "profile",
@@ -685,6 +688,8 @@ function AppContent() {
     if (!previousUserId) return;
     signedInUserIdRef.current = null;
     void clearSavedGroupMoney(previousUserId, AsyncStorage);
+    // Unsaved Split bills hold other people's names and contacts.
+    void clearAllFastPathDrafts(AsyncStorage).catch(() => {});
   }, [queryClientInstance, session?.user?.id]);
 
   // Ask storage once per sign-in, after the cold-start URL has been saved or
@@ -1756,6 +1761,7 @@ function AppContent() {
   // people_home Split: the existing expense form in its "pick a group" mode.
   const openGlobalExpense = () => {
     globalExpenseResultRef.current = null;
+    fastPathAlreadySavedRef.current = null;
     setFastPathFallback(null);
     setFastPathSaved(null);
     setGlobalExpenseMode(peopleHome && splitFastPath ? "fast" : "form");
@@ -1764,14 +1770,28 @@ function AppContent() {
 
   const handleSaveGlobalTransaction = async (transactionData: any) => {
     if (!transactionData.group_id) return;
-    const saved = await createTx.mutate({
+    const payload = {
       ...transactionData,
       currency: transactionData.currency || getDefaultCurrency(),
-    });
-    globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
-    // The bill was saved to a picked group, so its fast-path draft is done.
-    if (fastPathFallback) {
-      void clearFastPathDraft(AsyncStorage, fastPathFallback.clientRequestId).catch(() => {});
+    };
+    if (!fastPathFallback) {
+      const saved = await createTx.mutate(payload);
+      globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
+      return saved;
+    }
+    // A failed fast-path bill: the same client_request_id, so a bill the
+    // server already saved comes back instead of being saved twice.
+    const { saved, alreadySaved } = await saveFastPathFallback(
+      payload,
+      fastPathFallback.clientRequestId,
+      { storage: AsyncStorage, createExpense: (body) => createTx.mutate(body as any) },
+    );
+    if (alreadySaved) {
+      globalExpenseResultRef.current = null;
+      fastPathAlreadySavedRef.current = fastPathFallback.ifAlreadySaved ?? null;
+      void queryClientInstance.invalidateQueries({ queryKey: queryKeys.groups });
+    } else {
+      globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
     }
     return saved;
   };
@@ -1802,6 +1822,14 @@ function AppContent() {
 
   const closeGlobalExpense = () => {
     setGlobalExpenseOpen(false);
+    const alreadySaved = fastPathAlreadySavedRef.current;
+    fastPathAlreadySavedRef.current = null;
+    // Only the people_home Split fast path sets this.
+    if (peopleHome && alreadySaved) {
+      handleFastPathSaved(alreadySaved);
+      selectPeopleTab("people");
+      return;
+    }
     const result = globalExpenseResultRef.current;
     globalExpenseResultRef.current = null;
     if (!result) return;

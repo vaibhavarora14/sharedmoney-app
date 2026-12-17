@@ -204,7 +204,12 @@ export function saveFastPathDraft(draft: FastPathDraft, deps: FastPathSaveDeps):
         await keepFastPathDraft(deps.storage, current);
       }
       const saved = await deps.createExpense(draftExpensePayload(current, ledger));
-      await clearFastPathDraft(deps.storage, current.clientRequestId);
+      try {
+        await clearFastPathDraft(deps.storage, current.clientRequestId);
+      } catch {
+        // The server confirmed the save. A draft left behind is offered again
+        // and, sent with the same client_request_id, returns this same bill.
+      }
       return { ok: true, draft: current, ledger, saved };
     } catch (error) {
       const kind = fastPathFailureKind(error, deps.online?.());
@@ -220,4 +225,46 @@ export function saveFastPathDraft(draft: FastPathDraft, deps: FastPathSaveDeps):
   inFlight.set(draft.clientRequestId, run);
   void run.finally(() => inFlight.delete(draft.clientRequestId));
   return run;
+}
+
+/** Removes every kept fast-path draft on this phone (sign-out). */
+export async function clearAllFastPathDrafts(storage: Pick<KeyValueStorage, "removeItem">): Promise<void> {
+  await storage.removeItem(FAST_PATH_DRAFTS_KEY);
+}
+
+/**
+ * "Pick a group instead" after a failed fast-path save. The form's bill is
+ * sent with the draft's client_request_id: if the first attempt did reach the
+ * server, the server returns that bill (from its hidden ledger) instead of
+ * saving a second one.
+ */
+export type FastPathFallbackDeps<Saved> = {
+  storage: KeyValueStorage;
+  createExpense: (payload: Record<string, unknown> & { client_request_id: string }) => Promise<Saved>;
+};
+
+export type FastPathFallbackResult<Saved> = {
+  saved: Saved;
+  /** True when the server returned the bill the fast path already saved. */
+  alreadySaved: boolean;
+};
+
+export async function saveFastPathFallback<Saved>(
+  formPayload: Record<string, unknown> & { group_id?: unknown },
+  clientRequestId: string,
+  deps: FastPathFallbackDeps<Saved>,
+): Promise<FastPathFallbackResult<Saved>> {
+  const saved = await deps.createExpense({ ...formPayload, client_request_id: clientRequestId });
+  const savedGroupId = saved && typeof saved === "object"
+    ? (saved as { group_id?: unknown }).group_id
+    : undefined;
+  const alreadySaved = typeof savedGroupId === "string"
+    && typeof formPayload.group_id === "string"
+    && savedGroupId !== formPayload.group_id;
+  try {
+    await clearFastPathDraft(deps.storage, clientRequestId);
+  } catch {
+    // Saved on the server; a draft left behind returns this same bill on retry.
+  }
+  return { saved, alreadySaved };
 }

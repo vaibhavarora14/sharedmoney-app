@@ -349,3 +349,22 @@ test('flag off: the expense form ignores a missing initialDraft', () => {
   assert.match(text, /setAmount\(carried\?\.amount \?\? ""\);/);
   assert.match(text, /setCurrency\(carried\?\.currency \|\| effectiveDefaultCurrency\);/);
 });
+
+test('Pick a group instead: the form sends the draft id, and the app saves through the idempotent fallback', () => {
+  const formFile = path.join(__dirname, '..', 'screens', 'TransactionFormScreen.tsx');
+  const formTextSrc = readFileSync(formFile, 'utf8');
+  // Only a new bill carried from the fast path sends a client_request_id.
+  assert.match(formTextSrc, /!transaction && initialDraftRef\.current\?\.clientRequestId\s*\?\s*\{ client_request_id: initialDraftRef\.current\.clientRequestId \}\s*:\s*\{\}/);
+  const source = appSource();
+  const save = declaration(source, 'handleSaveGlobalTransaction').getText(source);
+  // Flag off (no fallback draft): the same single create as before.
+  assert.match(save, /if \(!fastPathFallback\) \{\s*const saved = await createTx\.mutate\(payload\);/);
+  assert.match(save, /saveFastPathFallback\(\s*payload,\s*fastPathFallback\.clientRequestId,/);
+  const close = declaration(source, 'closeGlobalExpense').getText(source);
+  assert.match(close, /handleFastPathSaved\(alreadySaved\)/);
+});
+
+test('sign-out clears the kept Split drafts with the rest of the saved data', () => {
+  const text = appSource().getFullText();
+  assert.match(text, /void clearSavedGroupMoney\(previousUserId, AsyncStorage\);\s*\/\/[^\n]*\n\s*void clearAllFastPathDrafts\(AsyncStorage\)\.catch\(\(\) => \{\}\);/);
+});

@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import {
+  clearAllFastPathDrafts,
   clearFastPathDraft,
   FAST_PATH_DRAFTS_KEY,
   type FastPathDraft,
@@ -10,6 +11,7 @@ import {
   listFastPathDrafts,
   openFastPathLedger,
   saveFastPathDraft,
+  saveFastPathFallback,
 } from "./splitFastPathDraft.ts";
 
 function memoryStorage(): KeyValueStorage & { data: Map<string, string> } {
@@ -187,4 +189,130 @@ Deno.test("openFastPathLedger: direct for one other, one-off for two or more, ne
   });
   await assertRejects(() => openFastPathLedger([], ledgerDeps));
   assertEquals(calls, ["direct:Asha", "oneoff:2"]);
+});
+
+/**
+ * A fake of the transactions function's create: one expense per user per
+ * client_request_id. A repeat id returns the saved expense, wherever it is.
+ */
+function idempotentServer() {
+  const expenses = new Map<string, { id: number; group_id: string }>();
+  let nextId = 1;
+  return {
+    expenses,
+    create: async (payload: { client_request_id?: string; group_id?: unknown }) => {
+      const key = payload.client_request_id;
+      if (key && expenses.has(key)) return expenses.get(key)!;
+      const saved = { id: nextId++, group_id: String(payload.group_id) };
+      if (key) expenses.set(key, saved);
+      return saved;
+    },
+  };
+}
+
+Deno.test("Pick a group after an ambiguous failure sends the same client_request_id and cannot save a second bill", async () => {
+  const storage = memoryStorage();
+  const server = idempotentServer();
+  const sent: Array<string | undefined> = [];
+  // The fast-path save reaches the server but the answer is lost.
+  const { deps: saveDeps } = deps(storage, async (payload) => {
+    sent.push(payload.client_request_id);
+    await server.create(payload);
+    throw new TypeError("Failed to fetch");
+  });
+  const failed = await saveFastPathDraft(draft(), saveDeps);
+  assertEquals(failed.ok, false);
+  assertEquals(server.expenses.size, 1);
+
+  // "Pick a group instead": the form saves into a real group it picked.
+  const fallback = await saveFastPathFallback(
+    { description: "Dinner", amount: 900, group_id: "picked-group" },
+    failed.draft.clientRequestId,
+    {
+      storage,
+      createExpense: async (payload) => {
+        sent.push(payload.client_request_id);
+        return await server.create(payload);
+      },
+    },
+  );
+  assertEquals(sent, [ID, ID], "the form sends the draft's client_request_id");
+  assertEquals(server.expenses.size, 1, "no second expense");
+  assertEquals(fallback.alreadySaved, true, "the server returned the bill from the hidden ledger");
+  assertEquals(fallback.saved, { id: 1, group_id: LEDGER.groupId });
+  assertEquals(await listFastPathDrafts(storage, "me"), [], "the draft is cleared");
+});
+
+Deno.test("Pick a group when nothing reached the server saves once into the picked group", async () => {
+  const storage = memoryStorage();
+  const server = idempotentServer();
+  await keepFastPathDraft(storage, draft());
+  const fallback = await saveFastPathFallback(
+    { description: "Dinner", amount: 900, group_id: "picked-group" },
+    ID,
+    { storage, createExpense: (payload) => server.create(payload) },
+  );
+  assertEquals(fallback.alreadySaved, false);
+  assertEquals(fallback.saved, { id: 1, group_id: "picked-group" });
+  // A later retry of the same id still cannot add another bill.
+  await server.create({ client_request_id: ID, group_id: LEDGER.groupId });
+  assertEquals(server.expenses.size, 1);
+  assertEquals(await listFastPathDrafts(storage, "me"), []);
+});
+
+Deno.test("a confirmed save whose draft cannot be cleared still counts as saved, and a retry returns the same bill", async () => {
+  const storage = memoryStorage();
+  const server = idempotentServer();
+  let storageBroken = false;
+  const flaky: KeyValueStorage = {
+    getItem: storage.getItem,
+    setItem: async (key, value) => {
+      if (storageBroken) throw new Error("storage full");
+      await storage.setItem(key, value);
+    },
+    removeItem: async (key) => {
+      if (storageBroken) throw new Error("storage full");
+      await storage.removeItem(key);
+    },
+  };
+  const { deps: saveDeps } = deps(flaky, async (payload) => {
+    const saved = await server.create(payload);
+    storageBroken = true; // the clear after the confirmed save fails
+    return saved;
+  });
+  const first = await saveFastPathDraft(draft(), saveDeps);
+  assertEquals(first.ok, true, "the server confirmed the save");
+  assertEquals(server.expenses.size, 1);
+  const left = await listFastPathDrafts(storage, "me");
+  assertEquals(left.length, 1, "the draft stayed on the phone");
+
+  storageBroken = false;
+  const { deps: retryDeps, ledgerCalls } = deps(flaky, (payload) => server.create(payload));
+  const retry = await saveFastPathDraft(left[0], retryDeps);
+  assertEquals(retry.ok, true);
+  assertEquals(ledgerCalls.length, 0, "the kept ledger is reused");
+  assertEquals(server.expenses.size, 1, "the retry returned the same bill");
+  if (retry.ok) assertEquals(retry.saved, { id: 1, group_id: LEDGER.groupId });
+  assertEquals(await listFastPathDrafts(storage, "me"), []);
+
+  // The same holds for Pick a group: a failed clear never fails the save.
+  await keepFastPathDraft(storage, draft());
+  storageBroken = true;
+  const fallback = await saveFastPathFallback({ group_id: "picked-group" }, ID, {
+    storage: flaky,
+    createExpense: (payload) => server.create(payload),
+  });
+  assertEquals(fallback.alreadySaved, true);
+  assertEquals(server.expenses.size, 1);
+});
+
+Deno.test("sign-out clears every kept draft on this phone", async () => {
+  const storage = memoryStorage();
+  await keepFastPathDraft(storage, draft());
+  await keepFastPathDraft(storage, draft({ clientRequestId: "22222222-2222-4222-8222-222222222222", userId: "other" }));
+  storage.data.set("unrelated", "kept");
+  await clearAllFastPathDrafts(storage);
+  assertEquals(storage.data.has(FAST_PATH_DRAFTS_KEY), false);
+  assertEquals(storage.data.get("unrelated"), "kept");
+  assertEquals(await listFastPathDrafts(storage, "me"), []);
 });
