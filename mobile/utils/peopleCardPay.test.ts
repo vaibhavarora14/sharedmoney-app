@@ -57,7 +57,7 @@ Deno.test("card Pay shows for exactly one INR payee with an account and a UPI ID
   assertEquals(payeeAccountForUpi(candidate?.tab), "u-rohan");
 
   const pay = peopleCardPay(candidate, "rohan@okbank");
-  assertEquals(pay?.label, "Pay Rohan");
+  assertEquals(pay?.label, "Pay Rohan ₹1,050");
   assertEquals(pay?.accessibilityLabel, "Pay Rohan ₹1,050 with a UPI app");
   assertEquals(
     pay?.accessibilityHint,
@@ -179,7 +179,7 @@ Deno.test("left and former groups never count toward the card's Pay", () => {
     groups: [{ id: "goa", user_status: "active" }, { id: "old", user_status: "left" }],
   });
   assertEquals(left?.person.displayName, "Rohan Mehta");
-  assertEquals(peopleCardPay(left, "rohan@okbank")?.label, "Pay Rohan");
+  assertEquals(peopleCardPay(left, "rohan@okbank")?.label, "Pay Rohan ₹1,050");
   // Missing from the viewer's groups = former: same result.
   assertEquals(peopleCardPayCandidate(list, { groups: active("goa") })?.tab.id, "goa:INR");
   // Only the left group owes: nothing to pay.

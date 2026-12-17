@@ -29,7 +29,7 @@ export type PeopleCardPayCandidate = {
 };
 
 export type PeopleCardPay = PeopleCardPayCandidate & {
-  /** "Pay Rohan" */
+  /** "Pay Rohan ₹1,050": the amount stays visible (wraps, never dropped) */
   label: string;
   /** "Pay Rohan ₹1,050 with a UPI app" */
   accessibilityLabel: string;
@@ -76,7 +76,7 @@ export function peopleCardPay(
   const amount = formatPeopleAmount(candidate.tab.amount, candidate.tab.currency);
   return {
     ...candidate,
-    label: `Pay ${first}`,
+    label: `Pay ${first} ${amount}`,
     accessibilityLabel: `Pay ${first} ${amount} with a UPI app`,
     accessibilityHint: personPayHint(option, candidate.tab, name),
   };

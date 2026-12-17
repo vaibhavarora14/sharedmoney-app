@@ -1299,14 +1299,14 @@ function payHome({ contexts = ROHAN_ONLY, groups = activeGroups('goa'), profiles
 }
 const settleForms = tree => nodes(tree).filter(n => n.type === 'SettlementFormScreen');
 
-test('card Pay: one INR payee with a UPI ID shows "Pay Rohan" and opens the existing settle form for that group, INR and amount', async () => {
+test('card Pay: one INR payee with a UPI ID shows "Pay Rohan ₹1,050" and opens the existing settle form for that group, INR and amount', async () => {
   const home = payHome();
   let tree = home.render();
   assert.deepEqual(home.lookups.at(-1), ['u-rohan'], 'only the one payee is looked up');
   const card = byTestId(tree, 'people-balance-card');
   const pay = byTestId(card, 'people-card-pay');
   assert.ok(pay, 'Pay is on the balance card');
-  assert.equal(text(pay), 'Pay Rohan');
+  assert.equal(text(pay), 'Pay Rohan ₹1,050');
   assert.equal(pay.props.accessibilityRole, 'button');
   assert.equal(pay.props.accessibilityLabel, 'Pay Rohan ₹1,050 with a UPI app');
   assert.equal(pay.props.accessibilityHint, 'Pay ₹1,050 to Rohan with your UPI app on the next screen. When you come back, we ask if it went through.');
@@ -1406,7 +1406,7 @@ test('card Pay at 320 px, 200% text and in dark mode: full-width row, 48dp, wrap
     assert.equal(cardChildren.at(-1).props.testID, 'people-card-pay');
     assert.ok(!nodes(cardChildren.at(-1)).some(n => n.props?.testID === 'people-settle-up'));
     const label = nodes(pay).find(n => n.type === 'Text');
-    assert.equal(text(label), 'Pay Venkataraghavan');
+    assert.equal(text(label), 'Pay Venkataraghavan ₹1,05,000.50');
     assert.equal(label.props.numberOfLines, undefined, 'wraps, never truncates');
     assert.notEqual(label.props.allowFontScaling, false);
     assert.equal(flatten(label.props.style).flexShrink, 1);
