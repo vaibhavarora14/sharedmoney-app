@@ -1,0 +1,302 @@
+const assert = require("node:assert/strict");
+const { readFileSync, existsSync } = require("node:fs");
+const path = require("node:path");
+const { test } = require("node:test");
+const ts = require("typescript");
+const React = require("react");
+
+// Redesign slice 10: the People hand-off (PeopleSettleForm) driving the REAL
+// SettlementFormScreen. Proves a payment is recorded only after "Yes, record
+// it", never on opening the form or on coming back from the UPI app, and that
+// the no-UPI-ID note shows only for the People flow once the lookup answers.
+
+function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "android" } = {}) {
+  const theme = { colors: { primary: "#1F5EFF", primaryContainer: "#DCE6FF", onPrimaryContainer: "#123A99", surfaceVariant: "#EEF2F7", surface: "#fff", onSurface: "#17202A", onSurfaceVariant: "#5B6776", outline: "#C9D2DF", error: "#B42318", onError: "#fff", background: "#fff" } };
+  const cache = new Map();
+  const paper = Object.fromEntries(["ActivityIndicator", "Button", "Chip", "Divider", "Icon", "Portal", "Surface", "Text", "TouchableRipple"].map(name => [name, name]));
+  paper.Appbar = { Header: "Appbar.Header", Content: "Appbar.Content", Action: "Appbar.Action", BackAction: "Appbar.BackAction" };
+  paper.Dialog = Object.assign("Dialog", { Title: "Dialog.Title", Content: "Dialog.Content", Actions: "Dialog.Actions" });
+  paper.TextInput = Object.assign("TextInput", { Icon: "TextInput.Icon", Affix: "TextInput.Affix" });
+  paper.useTheme = () => theme;
+
+  let stateList = [];
+  let cursor = 0;
+  let effectDeps = [];
+  let effectCursor = 0;
+  let memoList = [];
+  let memoCursor = 0;
+  let refList = [];
+  let refCursor = 0;
+  const opened = [];
+  const appStateListeners = [];
+  const lookups = [];
+
+  function load(filename) {
+    if (cache.has(filename)) return cache.get(filename).exports;
+    const module = { exports: {} };
+    cache.set(filename, module);
+    const code = ts.transpileModule(readFileSync(filename, "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+    }).outputText;
+    const localRequire = (id) => {
+      if (id === "react") return {
+        ...React,
+        useMemo: (fn, deps) => {
+          const i = memoCursor++;
+          const prev = memoList[i];
+          if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev.deps[idx]))) {
+            memoList[i] = { deps: deps ? [...deps] : undefined, value: fn() };
+          }
+          return memoList[i].value;
+        },
+        useState: (initial) => {
+          const i = cursor++;
+          if (!(i in stateList)) stateList[i] = typeof initial === "function" ? initial() : initial;
+          return [stateList[i], (val) => { stateList[i] = typeof val === "function" ? val(stateList[i]) : val; }];
+        },
+        // Stable refs across renders: launchedUpiRef must survive the UPI round trip.
+        useRef: (initial) => {
+          const i = refCursor++;
+          if (!(i in refList)) refList[i] = { current: initial };
+          return refList[i];
+        },
+        useEffect: (fn, deps) => {
+          const i = effectCursor++;
+          const prev = effectDeps[i];
+          if (!prev || !deps || deps.some((d, idx) => !Object.is(d, prev[idx]))) {
+            effectDeps[i] = deps ? [...deps] : undefined;
+            fn();
+          }
+        },
+      };
+      if (id === "react-native") return {
+        View: "View", Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView",
+        Platform: { OS: platform },
+        Alert: { alert: () => {} },
+        Clipboard: { setString: () => {} },
+        ActionSheetIOS: { showActionSheetWithOptions: () => {} },
+        Linking: { openURL: async (url) => { opened.push(url); } },
+        AppState: { addEventListener: (_event, fn) => { appStateListeners.push(fn); return { remove: () => {} }; } },
+        StyleSheet: { create: styles => styles, hairlineWidth: 1 },
+      };
+      if (id === "react-native-paper") return paper;
+      if (id === "react-native-safe-area-context") return { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+      if (id === "@react-native-community/datetimepicker") return "DateTimePicker";
+      if (id.endsWith("/Skeleton")) return { Skeleton: "Skeleton", SkeletonGroup: "SkeletonGroup" };
+      if (id.endsWith("/UpiQrCode")) return { UpiQrCode: "UpiQrCode" };
+      if (id.endsWith("/useUserProfiles")) {
+        return {
+          useUserProfiles: (ids) => {
+            lookups.push(ids);
+            const data = new Map(ids.filter(uid => uid in profiles).map(uid => [uid, { id: uid, upi_id: profiles[uid] }]));
+            return { data, isLoading: false, error: null, ...profilesState };
+          },
+        };
+      }
+      if (id.endsWith("/useSettlements")) return { useCreateSettlement: () => ({ mutate: async () => {} }) };
+      if (id.endsWith("/posthogAnalytics")) return { captureIdentifiedAnalyticsEvent: () => {} };
+      if (id === "posthog-react-native" || id === "@react-native-async-storage/async-storage") return {};
+      if (id.startsWith(".")) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find(candidate => existsSync(candidate));
+        return load(hit || `${resolved}.ts`);
+      }
+      return require(id);
+    };
+    new Function("require", "module", "exports", code)(localRequire, module, module.exports);
+    return module.exports;
+  }
+
+  const { PeopleSettleForm } = load(path.join(__dirname, "../screens/PeopleSettleForm.tsx"));
+  const { SettlementFormScreen } = load(path.join(__dirname, "../screens/SettlementFormScreen.tsx"));
+  const { clubPersonSettlements } = load(path.join(__dirname, "../utils/peopleSettlements.ts"));
+  const { createPreviewRateBook } = load(path.join(__dirname, "../utils/previewRates.ts"));
+
+  // Mount the real screen with the given props and re-render on demand.
+  function mount(screenProps) {
+    stateList = []; effectDeps = []; memoList = []; refList = [];
+    const render = () => {
+      cursor = 0; effectCursor = 0; memoCursor = 0; refCursor = 0;
+      return SettlementFormScreen(screenProps);
+    };
+    render();
+    let tree = render();
+    return {
+      props: screenProps,
+      get tree() { return tree; },
+      render() { tree = render(); return tree; },
+    };
+  }
+  // Open the form the way the card does: PeopleSettleForm hands its props to the real screen.
+  function open(formProps) {
+    const element = PeopleSettleForm(formProps);
+    assert.equal(element.type, SettlementFormScreen, "the existing settle form, not a new one");
+    return mount(element.props);
+  }
+  return { open, mount, opened, appStateListeners, lookups, clubPersonSettlements, createPreviewRateBook };
+}
+
+function nodes(tree) {
+  if (!tree || typeof tree !== "object") return [];
+  return [tree, ...React.Children.toArray(tree.props?.children).flatMap(nodes)];
+}
+function text(tree) {
+  if (typeof tree === "string" || typeof tree === "number") return String(tree);
+  return React.Children.toArray(tree?.props?.children).map(text).join("");
+}
+const find = (tree, id) => nodes(tree).find(node => node.props?.testID === id);
+
+const YOU = "u-you";
+function rohanLine(env, rohan = { user_id: "u-rohan", participant_id: "p-rohan-goa", full_name: "Rohan Mehta" }) {
+  const [person] = env.clubPersonSettlements([{
+    groupId: "goa", groupName: "Goa trip",
+    balances: [
+      { user_id: YOU, participant_id: "p-you-goa", full_name: "You", amount: -1050, currency: "INR" },
+      { ...rohan, amount: 1050, currency: "INR" },
+    ],
+    unifyEnabled: false, settlementCurrency: "INR", rateBook: env.createPreviewRateBook(), defaultCurrency: "INR",
+  }], YOU);
+  return person.lines[0];
+}
+
+function formProps(env, overrides = {}) {
+  const saved = [];
+  let closed = 0;
+  return {
+    saved,
+    closed: () => closed,
+    props: {
+      line: rohanLine(env),
+      name: "Rohan Mehta",
+      currentUserId: YOU,
+      onRecordSettlement: async (data) => { saved.push(data); },
+      onClose: () => { closed += 1; },
+      ...overrides,
+    },
+  };
+}
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test("Pay from People: UPI opens, coming back asks, and only \"Yes, record it\" records", async () => {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": "rohan@okbank" } });
+  const { props, saved, closed } = formProps(env);
+  const form = env.open(props);
+  assert.deepEqual(env.lookups.at(-1), ["u-rohan"], "the form looks the payee up itself");
+  assert.equal(find(form.tree, "settlement-amount-input").props.value, "1,050", "amount prefilled from the line");
+  assert.equal(find(form.tree, "settlement-no-upi-id-note"), undefined, "payee has a UPI ID: no note");
+  const upi = find(form.tree, "settlement-pay-via-upi-button");
+  assert.ok(upi, "the existing Pay via UPI button");
+  assert.equal(saved.length, 0, "opening the form records nothing");
+
+  upi.props.onPress();
+  await flush();
+  form.render();
+  assert.equal(env.opened.length, 1, "the UPI app is opened once");
+  assert.match(env.opened[0], /^upi:\/\/pay\?/);
+  assert.match(env.opened[0], /pa=rohan%40okbank/);
+  assert.match(env.opened[0], /am=1050/);
+  assert.match(env.opened[0], /cu=INR/);
+  assert.equal(saved.length, 0, "launching the UPI app records nothing");
+
+  // Back from the UPI app.
+  assert.ok(env.appStateListeners.length > 0);
+  env.appStateListeners.at(-1)("active");
+  form.render();
+  assert.equal(saved.length, 0, "coming back records nothing");
+  assert.match(text(find(form.tree, "settlement-upi-confirm-question")), /Did you pay/);
+  const yes = find(form.tree, "settlement-upi-confirm-yes");
+  assert.equal(text(yes), "Yes, record it");
+  assert.equal(yes.props.accessibilityLabel, "Yes, record it");
+
+  await yes.props.onPress();
+  assert.deepEqual(
+    saved.map(s => [s.group_id, s.from_participant_id, s.to_participant_id, s.amount, s.currency]),
+    [["goa", "p-you-goa", "p-rohan-goa", 1050, "INR"]],
+  );
+  assert.equal(closed(), 1, "the People form closes after saving");
+});
+
+test("\"Not yet\" after the UPI app records nothing", async () => {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": "rohan@okbank" } });
+  const { props, saved } = formProps(env);
+  const form = env.open(props);
+  find(form.tree, "settlement-pay-via-upi-button").props.onPress();
+  await flush();
+  form.render();
+  env.appStateListeners.at(-1)("active");
+  form.render();
+  find(form.tree, "settlement-upi-confirm-not-yet").props.onPress();
+  form.render();
+  assert.equal(saved.length, 0);
+  assert.ok(find(form.tree, "settlement-pay-via-upi-button"), "back to the Pay choice");
+});
+
+test("payee with an account but no UPI ID: plain note in the form from People, never a UPI button", () => {
+  for (const profiles of [{}, { "u-rohan": null }, { "u-rohan": "not a upi id" }]) {
+    const env = loadPeopleSettleForm({ profiles });
+    const { props, saved } = formProps(env);
+    const form = env.open(props);
+    assert.equal(find(form.tree, "settlement-pay-via-upi-button"), undefined);
+    const note = find(form.tree, "settlement-no-upi-id-note");
+    assert.ok(note, JSON.stringify(profiles));
+    assert.equal(text(note), "Rohan hasn't added a UPI ID. Record cash or another way.");
+    assert.ok(find(form.tree, "settlement-save-button"), "Record stays the way to log it");
+    assert.equal(saved.length, 0);
+  }
+});
+
+test("UPI ID loading or failed: no note and no UPI button (no promise either way)", () => {
+  for (const profilesState of [{ isLoading: true }, { error: new Error("offline") }]) {
+    const env = loadPeopleSettleForm({ profilesState });
+    const form = env.open(formProps(env).props);
+    assert.equal(find(form.tree, "settlement-no-upi-id-note"), undefined);
+    assert.equal(find(form.tree, "settlement-pay-via-upi-button"), undefined);
+  }
+});
+
+test("name-only payee from People: no lookup, no UPI button, no no-UPI-ID note", () => {
+  const env = loadPeopleSettleForm({ profiles: { "e-ravi": "ravi@upi" } });
+  const line = rohanLine(env, { user_id: "e-ravi", participant_id: "e-ravi", full_name: "Ravi" });
+  // The tab layer blanks a name-only person's echoed user_id before it reaches the form.
+  const { props } = formProps(env, { line: { ...line, other: { ...line.other, user_id: "" } }, name: "Ravi" });
+  const form = env.open(props);
+  assert.equal(find(form.tree, "settlement-pay-via-upi-button"), undefined);
+  assert.equal(find(form.tree, "settlement-no-upi-id-note"), undefined);
+  assert.ok(env.lookups.every(ids => ids.length === 0), "never looked up");
+});
+
+test("owed to you from People: no note and no UPI, Record stays", () => {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": "rohan@okbank" } });
+  const [person] = env.clubPersonSettlements([{
+    groupId: "goa", groupName: "Goa trip",
+    balances: [
+      { user_id: YOU, participant_id: "p-you-goa", full_name: "You", amount: 1050, currency: "INR" },
+      { user_id: "u-rohan", participant_id: "p-rohan-goa", full_name: "Rohan Mehta", amount: -1050, currency: "INR" },
+    ],
+    unifyEnabled: false, settlementCurrency: "INR", rateBook: env.createPreviewRateBook(), defaultCurrency: "INR",
+  }], YOU);
+  const { props } = formProps(env, { line: person.lines[0] });
+  const form = env.open(props);
+  assert.equal(form.props.noPayeeUpiIdNote, undefined);
+  assert.equal(find(form.tree, "settlement-no-upi-id-note"), undefined);
+  assert.equal(find(form.tree, "settlement-pay-via-upi-button"), undefined);
+});
+
+test("flag off: the form without the People-only note prop is unchanged (no note)", () => {
+  const env = loadPeopleSettleForm({ profiles: {} });
+  const peopleForm = env.open(formProps(env).props);
+  assert.ok(find(peopleForm.tree, "settlement-no-upi-id-note"), "People flow shows it");
+  // Every other caller (group screen, Settle up, flag-off) omits the prop.
+  const { noPayeeUpiIdNote, ...otherCallerProps } = peopleForm.props;
+  assert.equal(typeof noPayeeUpiIdNote, "string");
+  const flagOff = env.mount(otherCallerProps);
+  assert.equal(find(flagOff.tree, "settlement-no-upi-id-note"), undefined);
+  assert.equal(find(flagOff.tree, "settlement-pay-via-upi-button"), undefined);
+  assert.ok(find(flagOff.tree, "settlement-save-button"));
+  // And no flag-off caller passes it.
+  for (const file of ["App.tsx", "screens/GroupDetailsScreen.tsx"]) {
+    const full = path.join(__dirname, "..", file);
+    if (existsSync(full)) assert.doesNotMatch(readFileSync(full, "utf8"), /noPayeeUpiIdNote/, file);
+  }
+});

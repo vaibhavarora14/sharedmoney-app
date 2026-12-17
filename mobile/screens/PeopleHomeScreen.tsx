@@ -8,13 +8,21 @@ import {
   Portal,
   Surface,
   Text,
+  TouchableRipple,
   useTheme,
 } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
 import { PersonStatusChip } from "../components/PersonStatusChip";
+import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
 import { CreateGroupScreen } from "./CreateGroupScreen";
+import {
+  PeopleSettleForm,
+  usePayeeUpiId,
+  usePeopleRecordSettlement,
+  type SettlementSaveInput,
+} from "./PeopleSettleForm";
 import type { Group } from "../types";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { darkTheme, lightTheme } from "../theme";
@@ -28,6 +36,7 @@ import {
   denseCardSurface,
 } from "../utils/denseListTokens";
 import { peopleBalancesByCurrency, type PersonBalances } from "../utils/peopleBalances";
+import { peopleCardPay, peopleCardPayCandidate, type PeopleCardPay } from "../utils/peopleCardPay";
 import {
   directionWords,
   formatPeopleAmount,
@@ -59,6 +68,10 @@ export const BALANCE_CARD_COLORS = {
   owe: darkTheme.colors.secondary,
   settleBackground: "#FFFFFF",
   settleInk: lightTheme.colors.onSurface,
+  /** "Pay {first}": outlined, secondary to the filled Settle up. */
+  payBorder: darkTheme.colors.onSurfaceVariant,
+  payInk: "#FFFFFF",
+  payRipple: "rgba(255, 255, 255, 0.16)",
 } as const;
 
 export type PeopleHomeViewProps = {
@@ -80,6 +93,14 @@ export type PeopleHomeViewProps = {
   listBottomPadding?: number;
   /** When set (people_home Person screen, slice 5), a row opens the person instead of a group. */
   onOpenPerson?: (person: PersonBalances) => void;
+  /**
+   * Slice 10: the balance card's "Pay {first}" for the one INR debt whose payee
+   * has a UPI ID (see `peopleCardPay`). Null or absent: no Pay button.
+   */
+  cardPay?: PeopleCardPay | null;
+  /** Needed to open the settle form from the card's Pay. */
+  currentUserId?: string | null;
+  onRecordSettlement?: (data: SettlementSaveInput) => Promise<void>;
 };
 
 /** Avatar size on a person row; the divider starts after it. */
@@ -88,9 +109,13 @@ const PERSON_AVATAR_SIZE = DENSE_AVATAR_SIZE + 8;
 function BalanceCard({
   summary,
   onSettleUp,
+  pay,
+  onPay,
 }: {
   summary: PeopleHomeSummary;
   onSettleUp: () => void;
+  pay?: PeopleCardPay | null;
+  onPay?: () => void;
 }) {
   const theme = useTheme();
   const primary = summary.primary;
@@ -192,6 +217,26 @@ function BalanceCard({
           </View>
         ) : null}
       </View>
+      {pay && onPay ? (
+        // Its own full-width row under the figures, so it fits at 320 px and
+        // at large text without squeezing Settle up or the amount.
+        <TouchableRipple
+          testID="people-card-pay"
+          accessibilityRole="button"
+          accessibilityLabel={pay.accessibilityLabel}
+          accessibilityHint={pay.accessibilityHint}
+          rippleColor={BALANCE_CARD_COLORS.payRipple}
+          onPress={onPay}
+          style={[styles.cardPay, { borderColor: BALANCE_CARD_COLORS.payBorder }]}
+        >
+          <View style={styles.cardPayInner}>
+            <Icon source="cellphone-arrow-down" size={18} color={BALANCE_CARD_COLORS.payInk} />
+            <Text variant="labelLarge" style={[styles.cardPayLabel, { color: BALANCE_CARD_COLORS.payInk }]}>
+              {pay.label}
+            </Text>
+          </View>
+        </TouchableRipple>
+      ) : null}
     </View>
   );
 }
@@ -449,12 +494,18 @@ export function PeopleHomeView({
   onOpenGroup,
   listBottomPadding = floatingNavListClearance(),
   onOpenPerson,
+  cardPay,
+  currentUserId,
+  onRecordSettlement,
 }: PeopleHomeViewProps) {
   const theme = useTheme();
   const rowsSurface = denseCardSurface(theme);
   const { fontScale } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const [chooser, setChooser] = useState<PersonBalances | null>(null);
+  // The card's Pay: the one line it opened the settle form for.
+  const [paying, setPaying] = useState<PeopleCardPay | null>(null);
+  const canPay = Boolean(cardPay && currentUserId && onRecordSettlement);
   const summary = useMemo(
     () => peopleHomeSummary(people, preferredCurrency),
     [people, preferredCurrency],
@@ -534,7 +585,12 @@ export function PeopleHomeView({
   } else {
     body = (
       <>
-        <BalanceCard summary={summary} onSettleUp={onSettleUp} />
+        <BalanceCard
+          summary={summary}
+          onSettleUp={onSettleUp}
+          pay={canPay ? cardPay : null}
+          onPay={cardPay ? () => setPaying(cardPay) : undefined}
+        />
         {renderSection(
           `Needs you · ${sections.needsYou.length}`,
           sections.needsYou,
@@ -612,6 +668,15 @@ export function PeopleHomeView({
           </Dialog.Actions>
         </Dialog>
       </Portal>
+      {paying && currentUserId && onRecordSettlement ? (
+        <PeopleSettleForm
+          line={paying.tab.line}
+          name={paying.person.displayName}
+          currentUserId={currentUserId}
+          onRecordSettlement={onRecordSettlement}
+          onClose={() => setPaying(null)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -636,6 +701,7 @@ type PeopleHomeScreenProps = Omit<
 
 /** People home (people_home flag): one row per person across active groups, per currency. */
 export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenProps) {
+  const { user } = useAuth();
   const settlements = usePeopleSettlements();
   const { data: groups } = useGroups();
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -643,6 +709,13 @@ export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenPr
     () => peopleBalancesByCurrency(settlements.people, { groups }),
     [settlements.people, groups],
   );
+  // Slice 10: one INR debt to an account holder → look up their UPI ID (only theirs).
+  const payCandidate = useMemo(
+    () => peopleCardPayCandidate(people, { groups: groups ?? [] }),
+    [people, groups],
+  );
+  const payeeUpiId = usePayeeUpiId(payCandidate?.tab ?? null);
+  const recordSettlement = usePeopleRecordSettlement();
   const hasActiveGroups = hasActivePeopleGroups(groups);
   return (
     <>
@@ -653,6 +726,9 @@ export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenPr
         loading={settlements.isLoading}
         refreshFailed={Boolean(settlements.error)}
         hasActiveGroups={hasActiveGroups}
+        cardPay={peopleCardPay(payCandidate, payeeUpiId)}
+        currentUserId={user?.id ?? null}
+        onRecordSettlement={recordSettlement}
         onRetry={() => {
           void settlements.refetch();
         }}
@@ -724,6 +800,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   settleLabel: {
+    fontWeight: "700",
+  },
+  cardPay: {
+    alignSelf: "stretch",
+    minHeight: 48,
+    borderRadius: 24,
+    borderWidth: 1,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  cardPayInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  /** Wraps (never truncates) at large text or with a long first name. */
+  cardPayLabel: {
+    flexShrink: 1,
+    textAlign: "center",
     fontWeight: "700",
   },
   bar: {
