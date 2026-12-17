@@ -89,6 +89,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
   }
   return {
     theme,
+    load: file => load(path.join(__dirname, '..', file)),
     render(file, name, props = {}) {
       stateIndex = 0;
       return expand(React.createElement(load(path.join(__dirname, '..', file))[name], props));
@@ -149,6 +150,14 @@ for (const variant of VARIANTS) {
     assert.ok(byTestId(tree, 'fast-path-email'));
     assert.ok(byTestId(tree, 'fast-path-phone'));
     assert.ok(byTestId(tree, 'fast-path-kept-draft'));
+    assert.match(text(byTestId(tree, 'fast-path-kept-draft')), /^Not saved yet/);
+    assert.doesNotMatch(text(tree), /Waiting to sync/);
+    // Known people with an account read "Has the app"; others "Name only".
+    const all = h.render('components/SplitFastPath.tsx', 'WhosInStep', whosInProps());
+    assert.equal(byTestId(all, 'fast-path-known-u:dev').props.accessibilityLabel, 'Dev Kumar, Has the app');
+    assert.equal(byTestId(all, 'fast-path-known-p:p-meera').props.accessibilityLabel, 'Meera, Name only');
+    assert.match(text(byTestId(all, 'fast-path-known-u:dev')), /Has the app/);
+    assert.match(text(byTestId(all, 'fast-path-known-p:p-meera')), /Name only/);
     assert.deepEqual(unlabelledControls(tree), []);
     // Narrow screens use 16 px side padding; known rows wrap to two lines with large text.
     const scroll = nodes(tree).find(n => n.type === 'ScrollView');
@@ -179,7 +188,16 @@ for (const variant of VARIANTS) {
 test('The bill: payer defaults to you and Save says why it is off', () => {
   const h = harness();
   let tree = h.render('components/SplitFastPath.tsx', 'BillStep', billProps({ amount: '' }));
-  assert.equal(byTestId(tree, 'fast-path-payer-me').props.accessibilityState.selected, true);
+  // Radios expose checked (web reads selected on a radio as unchecked).
+  assert.deepEqual(byTestId(tree, 'fast-path-payer-me').props.accessibilityState, { checked: true });
+  assert.deepEqual(byTestId(tree, 'fast-path-payer-u:dev').props.accessibilityState, { checked: false });
+  tree = h.render('components/SplitFastPath.tsx', 'BillStep', billProps({ currencyOpen: true }));
+  assert.deepEqual(byTestId(tree, 'fast-path-currency-INR').props.accessibilityState, { checked: true });
+  assert.deepEqual(byTestId(tree, 'fast-path-currency-USD').props.accessibilityState, { checked: false });
+  for (const n of nodes(tree).filter(n => n.props?.accessibilityRole === 'radio')) {
+    assert.equal('selected' in n.props.accessibilityState, false, n.props.testID);
+  }
+  tree = h.render('components/SplitFastPath.tsx', 'BillStep', billProps({ amount: '' }));
   assert.equal(byTestId(tree, 'fast-path-save').props.disabled, true);
   assert.match(text(byTestId(tree, 'fast-path-save')), /Type an amount to save/);
   assert.ok(byTestId(tree, 'fast-path-share-hint'));
@@ -217,7 +235,9 @@ test('offline (31) and save failed (33) keep the bill and offer Try again and Pi
   assert.match(text(offline), /Waiting/);
   const failed = h.render('components/SplitFastPath.tsx', 'FastPathSaveProblem', { ...props, kind: 'failed' });
   assert.match(text(failed), /Couldn't save Dinner/);
-  assert.match(text(failed), /kept on this phone as a draft/);
+  assert.match(text(failed), /SharedMoney couldn't save it\. The bill is kept on this phone as a draft, so nothing is lost\./);
+  assert.doesNotMatch(text(failed), /didn't respond/);
+  assert.doesNotMatch(text(offline), /couldn't save it/);
   for (const tree of [offline, failed]) {
     assert.ok(byTestId(tree, 'fast-path-retry'));
     assert.ok(byTestId(tree, 'fast-path-pick-group'));
@@ -247,7 +267,8 @@ test('Saved: "Keep them as a group" only for one-off ledgers, never for a direct
 });
 
 test('Who\'s in: typing a second same-name person shows the inline block', () => {
-  const h = harness({ extraOverrides: { '../hooks/useBillSplit': { useBillSplitPeople: () => ({ data: known }) } } });
+  const directoryOptions = [];
+  const h = harness({ extraOverrides: { '../hooks/useBillSplit': { useBillSplitPeople: (options) => { directoryOptions.push(options); return { data: known }; } } } });
   const props = { viewerUserId: 'me', defaultCurrency: 'INR', storage: {}, openLedger: noop, createExpense: noop, onClose: noop, onSaved: noop, onPickGroup: noop };
   const render = () => h.render('screens/SplitFastPathScreen.tsx', 'SplitFastPathScreen', props);
   let tree = render();
@@ -255,6 +276,7 @@ test('Who\'s in: typing a second same-name person shows the inline block', () =>
   assert.ok(byTestId(tree, 'fast-path-known-u:dev'));
   assert.ok(byTestId(tree, 'fast-path-known-p:p-meera'));
   assert.equal(byTestId(tree, 'fast-path-known-u:me'), undefined);
+  assert.deepEqual(directoryOptions[0], { withAccounts: true }, 'the fast path asks for account ids');
   byTestId(tree, 'fast-path-search').props.onChangeText('Asha');
   tree = render();
   byTestId(tree, 'fast-path-add-typed').props.onPress();
@@ -264,7 +286,7 @@ test('Who\'s in: typing a second same-name person shows the inline block', () =>
   tree = render();
   byTestId(tree, 'fast-path-add-typed').props.onPress();
   tree = render();
-  assert.match(text(byTestId(tree, 'fast-path-people-error')), /There's already a Asha with no email or phone/);
+  assert.match(text(byTestId(tree, 'fast-path-people-error')), /You already have someone called Asha with no email or phone\. Add a last initial, like Asha K\./);
   assert.equal(nodes(tree).filter(n => /^fast-path-chip-t:/.test(n.props?.testID ?? '')).length, 1);
 });
 
@@ -280,6 +302,20 @@ test('Who\'s in → The bill with nobody else lands on the solo guard, Add who s
   byTestId(tree, 'fast-path-save').props.onPress();
   tree = render();
   assert.ok(byTestId(tree, 'fast-path-whos-in'));
+});
+
+test('known people: only the fast path asks the directory for account ids; the old request is unchanged', () => {
+  const h = harness({ extraOverrides: {
+    '@tanstack/react-query': { useQuery: options => options },
+    '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me' } }) },
+    '../supabase': { supabase: {} },
+    '../utils/api': { fetchWithAuth: async () => ({}) },
+  } });
+  const hook = h.load('hooks/useBillSplit.ts');
+  assert.equal(hook.billSplitPeoplePath(false), '/participants?directory=true');
+  assert.equal(hook.billSplitPeoplePath(true), '/participants?directory=true&with_accounts=1');
+  assert.deepEqual(hook.useBillSplitPeople().queryKey, ['bill-split-known-people', 'me'], 'old Split once flow keeps its request and cache');
+  assert.deepEqual(hook.useBillSplitPeople({ withAccounts: true }).queryKey, ['bill-split-known-people', 'me', 'with-accounts']);
 });
 
 // --- Flag off: Split still opens the old expense form -----------------------

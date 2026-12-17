@@ -95,7 +95,7 @@ export function duplicatePersonError(
   if (!clash) return null;
   const shown = cleanName(clash.name);
   if (!candidate.email && !candidate.phone) {
-    return `There's already a ${shown} with no email or phone. Add a last initial, like ${shown} K., or add their email or phone.`;
+    return `You already have someone called ${shown} with no email or phone. Add a last initial, like ${shown} K., or add their email or phone.`;
   }
   return `${shown} is already on this bill.`;
 }

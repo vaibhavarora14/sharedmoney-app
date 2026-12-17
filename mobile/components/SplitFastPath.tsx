@@ -125,7 +125,7 @@ export function KeptDraftCard({
       style={[styles.card, { backgroundColor: theme.colors.surfaceVariant }]}
     >
       <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-        Waiting to sync
+        Not saved yet
       </Text>
       <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
         {draft.title} · {draft.detail}
@@ -491,7 +491,7 @@ export function BillStep(props: BillStepProps) {
                 key={item.code}
                 testID={`fast-path-currency-${item.code}`}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: item.code === props.currency }}
+                accessibilityState={{ checked: item.code === props.currency }}
                 accessibilityLabel={`${item.name}, ${item.code}`}
                 onPress={() => props.onPickCurrency(item.code)}
                 style={styles.row}
@@ -528,7 +528,7 @@ export function BillStep(props: BillStepProps) {
                     key={person.key}
                     testID={`fast-path-payer-${person.key}`}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: chosen }}
+                    accessibilityState={{ checked: chosen }}
                     accessibilityLabel={person.key === VIEWER_KEY ? "You paid" : `${person.name} paid`}
                     onPress={() => props.onPayerChange(person.key)}
                     style={[
@@ -647,7 +647,7 @@ export function FastPathSaveProblem(props: SaveProblemProps) {
           <Text variant="bodyMedium" style={{ color: theme.colors.onErrorContainer }}>
             {offline
               ? "This bill is saved on this phone. Tap Try again when you're back online."
-              : "SharedMoney didn't respond. The bill is kept on this phone as a draft, so nothing is lost."}
+              : "SharedMoney couldn't save it. The bill is kept on this phone as a draft, so nothing is lost."}
           </Text>
         </View>
         <View

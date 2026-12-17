@@ -40,7 +40,7 @@ Deno.test("same-name block: two typed people with the same name and no contact a
   const error = duplicatePersonError(people, { name: " asha " });
   assertEquals(
     error,
-    "There's already a Asha with no email or phone. Add a last initial, like Asha K., or add their email or phone.",
+    "You already have someone called Asha with no email or phone. Add a last initial, like Asha K., or add their email or phone.",
   );
   // A last initial, an email or a phone tells them apart.
   assertEquals(duplicatePersonError(people, { name: "Asha K." }), null);
