@@ -12,13 +12,17 @@ SELECT plan(44);
 -- O owner, K Kabir, R Riya, X outsider, G guest.
 INSERT INTO auth.users (id, email)
 VALUES
-  ('11111111-1111-4111-8111-111111111111', 'owner@example.com'),
-  ('22222222-2222-4222-8222-222222222222', 'kabir@example.com'),
-  ('33333333-3333-4333-8333-333333333333', 'riya@example.com'),
-  ('44444444-4444-4444-8444-444444444444', 'outsider@example.com');
+  ('e1111111-1111-4111-8111-111111111111', 'owner@example.com'),
+  ('e2222222-2222-4222-8222-222222222222', 'kabir@example.com'),
+  ('e3333333-3333-4333-8333-333333333333', 'riya@example.com'),
+  ('e4444444-4444-4444-8444-444444444444', 'outsider@example.com');
 
-INSERT INTO auth.users (id, email, is_anonymous)
-VALUES ('55555555-5555-4555-8555-555555555555', NULL, true);
+-- Guests are created as normal rows and then marked anonymous (inserting an
+-- anonymous row needs a guest-start ticket).
+INSERT INTO auth.users (id, email)
+VALUES ('e5555555-5555-4555-8555-555555555555', NULL);
+UPDATE auth.users SET is_anonymous = true
+WHERE id = 'e5555555-5555-4555-8555-555555555555';
 
 -- ---------------------------------------------------------------------------
 -- Shape and privileges
@@ -66,7 +70,7 @@ SELECT ok(
 -- Flag off
 -- ---------------------------------------------------------------------------
 
-SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
+SELECT set_config('request.jwt.claim.sub', 'e1111111-1111-4111-8111-111111111111', true);
 SELECT set_config('request.jwt.claim.role', 'authenticated', true);
 
 SET LOCAL ROLE authenticated;
@@ -77,7 +81,7 @@ SELECT throws_ok(
   'create_oneoff_group is off while the flag is off'
 );
 SELECT throws_ok(
-  $$SELECT public.promote_oneoff_group('99999999-9999-4999-8999-999999999999', 'Trip')$$,
+  $$SELECT public.promote_oneoff_group('e9999999-9999-4999-8999-999999999999', 'Trip')$$,
   'P0001',
   'One-off bills are not available yet',
   'promote_oneoff_group is off while the flag is off'
@@ -98,13 +102,13 @@ SELECT throws_ok(
 -- Create and reuse
 -- ---------------------------------------------------------------------------
 
-SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
+SELECT set_config('request.jwt.claim.sub', 'e1111111-1111-4111-8111-111111111111', true);
 
 SET LOCAL ROLE authenticated;
 SELECT set_config(
   'test.g1_result',
   public.create_oneoff_group(
-    '[{"user_id": "22222222-2222-4222-8222-222222222222", "name": "Kabir Shah", "email": "kabir@example.com"},
+    '[{"user_id": "e2222222-2222-4222-8222-222222222222", "name": "Kabir Shah", "email": "kabir@example.com"},
       {"name": "Asha"},
       {"name": "Dev  Rao"}]'::jsonb
   )::text,
@@ -132,13 +136,13 @@ SELECT is(
     WHERE group_id = current_setting('test.g1')::uuid
       AND status = 'active'
   ),
-  ARRAY['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'],
+  ARRAY['e1111111-1111-4111-8111-111111111111', 'e2222222-2222-4222-8222-222222222222'],
   'the caller and the account are active members'
 );
 
 SELECT is(
   (
-    SELECT array_agg(full_name ORDER BY full_name)
+    SELECT array_agg(full_name::text ORDER BY full_name)
     FROM public.participants
     WHERE group_id = current_setting('test.g1')::uuid
       AND user_id IS NULL
@@ -159,14 +163,14 @@ SELECT is(
     FROM public.oneoff_group_keys
     WHERE group_id = current_setting('test.g1')::uuid
   ),
-  '11111111-1111-4111-8111-111111111111 / 4',
+  'e1111111-1111-4111-8111-111111111111 / 4',
   'a roster with name-only people is scoped to the caller'
 );
 
 SET LOCAL ROLE authenticated;
 SELECT is(
   public.create_oneoff_group(
-    '[{"name": "  dev rao "}, {"name": "ASHA"}, {"user_id": "22222222-2222-4222-8222-222222222222"}]'::jsonb
+    '[{"name": "  dev rao "}, {"name": "ASHA"}, {"user_id": "e2222222-2222-4222-8222-222222222222"}]'::jsonb
   ),
   jsonb_build_object('group_id', current_setting('test.g1')::uuid, 'created', false),
   'the same roster in another order, case and spacing reuses the ledger'
@@ -174,7 +178,7 @@ SELECT is(
 
 SELECT isnt(
   public.create_oneoff_group(
-    '[{"user_id": "22222222-2222-4222-8222-222222222222"}, {"name": "Asha"}, {"name": "Meera"}]'::jsonb
+    '[{"user_id": "e2222222-2222-4222-8222-222222222222"}, {"name": "Asha"}, {"name": "Meera"}]'::jsonb
   ) ->> 'group_id',
   current_setting('test.g1'),
   'a different roster opens a different ledger'
@@ -188,7 +192,7 @@ SELECT throws_ok(
 );
 
 SELECT throws_ok(
-  $$SELECT public.create_oneoff_group('[{"user_id": "11111111-1111-4111-8111-111111111111"}, {"name": "Asha"}]'::jsonb)$$,
+  $$SELECT public.create_oneoff_group('[{"user_id": "e1111111-1111-4111-8111-111111111111"}, {"name": "Asha"}]'::jsonb)$$,
   'P0001',
   'Pick someone else',
   'the caller cannot add themselves'
@@ -197,12 +201,12 @@ RESET ROLE;
 
 -- Kabir lists the same people (the owner, Asha, Dev Rao): with name-only
 -- people the key is scoped to the caller, so Kabir gets his own ledger.
-SELECT set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+SELECT set_config('request.jwt.claim.sub', 'e2222222-2222-4222-8222-222222222222', true);
 SET LOCAL ROLE authenticated;
 SELECT set_config(
   'test.gk_result',
   public.create_oneoff_group(
-    '[{"user_id": "11111111-1111-4111-8111-111111111111", "email": "owner@example.com"},
+    '[{"user_id": "e1111111-1111-4111-8111-111111111111", "email": "owner@example.com"},
       {"name": "Asha"},
       {"name": "Dev Rao"}]'::jsonb
   )::text,
@@ -217,13 +221,13 @@ SELECT ok(
 );
 
 -- Accounts only: one ledger whoever opens it.
-SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
+SELECT set_config('request.jwt.claim.sub', 'e1111111-1111-4111-8111-111111111111', true);
 SET LOCAL ROLE authenticated;
 SELECT set_config(
   'test.g3',
   public.create_oneoff_group(
-    '[{"user_id": "22222222-2222-4222-8222-222222222222", "email": "kabir@example.com"},
-      {"user_id": "33333333-3333-4333-8333-333333333333", "email": "riya@example.com"}]'::jsonb
+    '[{"user_id": "e2222222-2222-4222-8222-222222222222", "email": "kabir@example.com"},
+      {"user_id": "e3333333-3333-4333-8333-333333333333", "email": "riya@example.com"}]'::jsonb
   ) ->> 'group_id',
   true
 );
@@ -235,11 +239,11 @@ SELECT is(
   'an all-accounts roster is not scoped to an owner'
 );
 
-SELECT set_config('request.jwt.claim.sub', '22222222-2222-4222-8222-222222222222', true);
+SELECT set_config('request.jwt.claim.sub', 'e2222222-2222-4222-8222-222222222222', true);
 SET LOCAL ROLE authenticated;
 SELECT is(
   public.create_oneoff_group(
-    '[{"user_id": "33333333-3333-4333-8333-333333333333"}, {"user_id": "11111111-1111-4111-8111-111111111111"}]'::jsonb
+    '[{"user_id": "e3333333-3333-4333-8333-333333333333"}, {"user_id": "e1111111-1111-4111-8111-111111111111"}]'::jsonb
   ),
   jsonb_build_object('group_id', current_setting('test.g3')::uuid, 'created', false),
   'another member opening the same accounts reuses the ledger'
@@ -250,7 +254,7 @@ RESET ROLE;
 -- Who can promote or reuse
 -- ---------------------------------------------------------------------------
 
-SELECT set_config('request.jwt.claim.sub', '44444444-4444-4444-8444-444444444444', true);
+SELECT set_config('request.jwt.claim.sub', 'e4444444-4444-4444-8444-444444444444', true);
 SET LOCAL ROLE authenticated;
 SELECT throws_ok(
   format('SELECT public.promote_oneoff_group(%L, %L)', current_setting('test.g3'), 'Flat'),
@@ -263,9 +267,9 @@ RESET ROLE;
 UPDATE public.group_members
 SET status = 'left'
 WHERE group_id = current_setting('test.g3')::uuid
-  AND user_id = '33333333-3333-4333-8333-333333333333';
+  AND user_id = 'e3333333-3333-4333-8333-333333333333';
 
-SELECT set_config('request.jwt.claim.sub', '33333333-3333-4333-8333-333333333333', true);
+SELECT set_config('request.jwt.claim.sub', 'e3333333-3333-4333-8333-333333333333', true);
 SET LOCAL ROLE authenticated;
 SELECT throws_ok(
   format('SELECT public.promote_oneoff_group(%L, %L)', current_setting('test.g3'), 'Flat'),
@@ -278,7 +282,7 @@ SELECT ok(
     SELECT (r ->> 'created')::boolean AND (r ->> 'group_id') <> current_setting('test.g3')
     FROM (
       SELECT public.create_oneoff_group(
-        '[{"user_id": "11111111-1111-4111-8111-111111111111"}, {"user_id": "22222222-2222-4222-8222-222222222222"}]'::jsonb
+        '[{"user_id": "e1111111-1111-4111-8111-111111111111"}, {"user_id": "e2222222-2222-4222-8222-222222222222"}]'::jsonb
       ) AS r
     ) AS created
   ),
@@ -286,7 +290,7 @@ SELECT ok(
 );
 RESET ROLE;
 
-SELECT set_config('request.jwt.claim.sub', '11111111-1111-4111-8111-111111111111', true);
+SELECT set_config('request.jwt.claim.sub', 'e1111111-1111-4111-8111-111111111111', true);
 SET LOCAL ROLE authenticated;
 SELECT throws_ok(
   format('UPDATE public.groups SET kind = %L WHERE id = %L', 'standard', current_setting('test.g3')),
@@ -334,9 +338,9 @@ RESET ROLE;
 
 INSERT INTO public.groups (id, name, created_by, kind)
 VALUES (
-  '66666666-6666-4666-8666-666666666666',
+  'e6666666-6666-4666-8666-666666666666',
   'Goa trip',
-  '11111111-1111-4111-8111-111111111111',
+  'e1111111-1111-4111-8111-111111111111',
   'standard'
 );
 
@@ -349,13 +353,13 @@ SELECT set_config(
 RESET ROLE;
 
 SELECT throws_ok(
-  $$UPDATE public.groups SET kind = 'oneoff' WHERE id = '66666666-6666-4666-8666-666666666666'$$,
+  $$UPDATE public.groups SET kind = 'oneoff' WHERE id = 'e6666666-6666-4666-8666-666666666666'$$,
   'P0001',
   'group kind cannot change',
   'a standard group cannot become a one-off ledger'
 );
 SELECT throws_ok(
-  $$UPDATE public.groups SET kind = 'direct' WHERE id = '66666666-6666-4666-8666-666666666666'$$,
+  $$UPDATE public.groups SET kind = 'direct' WHERE id = 'e6666666-6666-4666-8666-666666666666'$$,
   'P0001',
   'group kind cannot change',
   'a standard group cannot become a direct ledger'
@@ -378,7 +382,7 @@ BEGIN
   SET CONSTRAINTS oneoff_group_requires_key IMMEDIATE;
   BEGIN
     INSERT INTO public.groups (name, created_by, kind)
-    VALUES ('Nope', '11111111-1111-4111-8111-111111111111', 'oneoff');
+    VALUES ('Nope', 'e1111111-1111-4111-8111-111111111111', 'oneoff');
     RAISE EXCEPTION 'oneoff insert was allowed';
   EXCEPTION
     WHEN OTHERS THEN
@@ -400,10 +404,10 @@ CREATE TEMP TABLE test_pids AS
 SELECT
   (SELECT id FROM public.participants
    WHERE group_id = current_setting('test.g1')::uuid
-     AND user_id = '11111111-1111-4111-8111-111111111111') AS owner_pid,
+     AND user_id = 'e1111111-1111-4111-8111-111111111111') AS owner_pid,
   (SELECT id FROM public.participants
    WHERE group_id = current_setting('test.g1')::uuid
-     AND user_id = '22222222-2222-4222-8222-222222222222') AS kabir_pid,
+     AND user_id = 'e2222222-2222-4222-8222-222222222222') AS kabir_pid,
   (SELECT id FROM public.participants
    WHERE group_id = current_setting('test.g1')::uuid
      AND user_id IS NULL AND full_name = 'Asha') AS asha_pid,
@@ -417,7 +421,7 @@ INSERT INTO public.transactions
    paid_by_participant_id)
 SELECT
   300, 'Dinner', '2026-12-10', 'expense',
-  '11111111-1111-4111-8111-111111111111',
+  'e1111111-1111-4111-8111-111111111111',
   current_setting('test.g1')::uuid, 'INR',
   owner_pid
 FROM test_pids;
@@ -433,7 +437,7 @@ INSERT INTO public.transactions
    paid_by_participant_id)
 SELECT
   90, 'Cab', '2026-12-11', 'expense',
-  '22222222-2222-4222-8222-222222222222',
+  'e2222222-2222-4222-8222-222222222222',
   current_setting('test.g1')::uuid, 'INR',
   kabir_pid
 FROM test_pids;
@@ -455,7 +459,7 @@ INSERT INTO public.settlements
 SELECT
   current_setting('test.g1')::uuid,
   dev_pid, owner_pid, 50, 'INR',
-  '11111111-1111-4111-8111-111111111111'
+  'e1111111-1111-4111-8111-111111111111'
 FROM test_pids;
 
 -- Fire deferred triggers before the snapshot, then restore deferred mode.
@@ -566,7 +570,7 @@ SELECT ok(
     SELECT (r ->> 'created')::boolean AND (r ->> 'group_id') <> current_setting('test.g1')
     FROM (
       SELECT public.create_oneoff_group(
-        '[{"user_id": "22222222-2222-4222-8222-222222222222"}, {"name": "Asha"}, {"name": "Dev Rao"}]'::jsonb
+        '[{"user_id": "e2222222-2222-4222-8222-222222222222"}, {"name": "Asha"}, {"name": "Dev Rao"}]'::jsonb
       ) AS r
     ) AS created
   ),
@@ -578,19 +582,19 @@ RESET ROLE;
 -- Guest group cap: one-off ledgers are hidden, like direct ledgers
 -- ---------------------------------------------------------------------------
 
-SELECT set_config('request.jwt.claim.sub', '55555555-5555-4555-8555-555555555555', true);
+SELECT set_config('request.jwt.claim.sub', 'e5555555-5555-4555-8555-555555555555', true);
 SELECT set_config(
   'request.jwt.claims',
-  '{"sub": "55555555-5555-4555-8555-555555555555", "role": "authenticated", "is_anonymous": true}',
+  '{"sub": "e5555555-5555-4555-8555-555555555555", "role": "authenticated", "is_anonymous": true}',
   true
 );
 
 INSERT INTO public.groups (name, created_by, kind)
-SELECT 'Guest group ' || n, '55555555-5555-4555-8555-555555555555', 'standard'
+SELECT 'Guest group ' || n, 'e5555555-5555-4555-8555-555555555555', 'standard'
 FROM generate_series(1, 5) AS n;
 
 SELECT throws_ok(
-  $$INSERT INTO public.groups (name, created_by, kind) VALUES ('Sixth', '55555555-5555-4555-8555-555555555555', 'standard')$$,
+  $$INSERT INTO public.groups (name, created_by, kind) VALUES ('Sixth', 'e5555555-5555-4555-8555-555555555555', 'standard')$$,
   'P0001',
   'GUEST_GROUP_CAP',
   'a guest with five groups cannot add a sixth'

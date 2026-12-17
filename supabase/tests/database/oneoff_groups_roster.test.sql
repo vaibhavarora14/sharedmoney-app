@@ -22,11 +22,19 @@ VALUES
   ('a6666666-6666-4666-8666-666666666666', 'blocked@example.com'),
   ('a7777777-7777-4777-8777-777777777777', 'perm@example.com');
 
-INSERT INTO auth.users (id, email, is_anonymous)
+-- Guests are created as normal rows and then marked anonymous (inserting an
+-- anonymous row needs a guest-start ticket).
+INSERT INTO auth.users (id, email)
 VALUES
-  ('b1111111-1111-4111-8111-111111111111', NULL, true),
-  ('b2222222-2222-4222-8222-222222222222', NULL, true),
-  ('b3333333-3333-4333-8333-333333333333', 'guest@example.com', true);
+  ('b1111111-1111-4111-8111-111111111111', NULL),
+  ('b2222222-2222-4222-8222-222222222222', NULL),
+  ('b3333333-3333-4333-8333-333333333333', 'guest@example.com');
+UPDATE auth.users SET is_anonymous = true
+WHERE id IN (
+  'b1111111-1111-4111-8111-111111111111',
+  'b2222222-2222-4222-8222-222222222222',
+  'b3333333-3333-4333-8333-333333333333'
+);
 
 INSERT INTO public.user_blocks (blocker_id, blocked_user_id)
 VALUES ('a1111111-1111-4111-8111-111111111111', 'a6666666-6666-4666-8666-666666666666');
