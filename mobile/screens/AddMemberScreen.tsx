@@ -76,6 +76,14 @@ interface AddMemberScreenProps {
     sourceParticipantId?: string;
   }) => Promise<unknown>;
   onDismiss: () => void;
+  /**
+   * Opened from the expense form's solo-bill guard ("Add who shared it").
+   * Leads with Create new person and only offers Choose existing person when
+   * there is someone to pick. A successful add closes the sheet so the bill
+   * shows the person selected, and a phone invite waits for a separate,
+   * labelled Share invite tap before the share sheet opens.
+   */
+  soloGuardEntry?: boolean;
 }
 
 type SheetMode = "chooser" | "create" | "existing";
@@ -94,8 +102,11 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
   groupName,
   onAddMember,
   onDismiss,
+  soloGuardEntry = false,
 }) => {
   const [mode, setMode] = useState<SheetMode>("chooser");
+  // Solo-guard entry only: a phone invite that is ready to share.
+  const [readyInviteUrl, setReadyInviteUrl] = useState<string | null>(null);
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
@@ -140,8 +151,11 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
   const { data: existingPeople, isLoading: existingPeopleLoading } =
     useExistingPeople(
       groupId,
-      visible && mode === "existing",
+      visible && (mode === "existing" || soloGuardEntry),
     );
+  // From the solo guard, never lead with an empty list.
+  const showChooseExisting = !soloGuardEntry ||
+    (!existingPeopleLoading && existingPeople.length > 0);
 
   const filteredPeople = useMemo(
     () => filterAndSortExistingPeople(existingPeople, search),
@@ -199,6 +213,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
     setShowCountryPicker(false);
     setSearch("");
     setInviteLink(null);
+    setReadyInviteUrl(null);
     setFocusedField(null);
     onDismiss();
   };
@@ -306,6 +321,20 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
         ? (result as { token?: string | null }).token
         : null;
 
+      if (normalizedPhone && inviteToken && soloGuardEntry) {
+        // Nothing opens or sends until the user taps Share invite.
+        setFocusedField(null);
+        Keyboard.dismiss();
+        setReadyInviteUrl(getInviteLinkUrl(inviteToken));
+        return;
+      }
+
+      if (soloGuardEntry && !normalizedPhone) {
+        // The bill behind this sheet shows them selected; that is the confirmation.
+        handleDismiss();
+        return;
+      }
+
       if (normalizedPhone && inviteToken) {
         await sharePhoneInviteLink(getInviteLinkUrl(inviteToken));
         Alert.alert("Invitation ready", "Share it by SMS or WhatsApp.", [
@@ -330,6 +359,10 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
     setLoading(true);
     try {
       await onAddMember({ sourceParticipantId: person.id });
+      if (soloGuardEntry) {
+        handleDismiss();
+        return;
+      }
       const addedLabel = existingPersonLabel(person) || person.email ||
         "This person";
       Alert.alert("Added", `${addedLabel} was added to this group.`, [
@@ -337,6 +370,21 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
       ]);
     } catch (error) {
       showErrorAlert(error, signOut, "Error adding person");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleShareReadyInvite = async () => {
+    if (!readyInviteUrl) return;
+    setLoading(true);
+    try {
+      await sharePhoneInviteLink(readyInviteUrl);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "";
+      if (!/abort|cancel/i.test(message)) {
+        showErrorAlert(err, signOut, "Error sharing invite link");
+      }
     } finally {
       setLoading(false);
     }
@@ -632,16 +680,50 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
                   />
                 </View>
                 <Appbar.Header style={styles.header}>
-                  {mode === "create" && (
+                  {mode === "create" && !readyInviteUrl && (
                     <Appbar.BackAction onPress={showChooser} />
                   )}
                   <Appbar.Content
-                    title="Add people"
+                    title={readyInviteUrl ? "Invitation ready" : "Add people"}
                     titleStyle={styles.title}
                   />
                   <Appbar.Action icon="close" onPress={handleDismiss} />
                 </Appbar.Header>
-                {mode === "chooser"
+                {readyInviteUrl
+                  ? (
+                    <View style={styles.chooserContent} testID="add-member-invite-ready">
+                      <Text
+                        style={[styles.subtitle, {
+                          color: theme.colors.onSurfaceVariant,
+                        }]}
+                      >
+                        They join this group after they accept. Share the
+                        invite when you are ready.
+                      </Text>
+                      <Button
+                        mode="contained"
+                        icon="share-variant"
+                        onPress={handleShareReadyInvite}
+                        disabled={loading}
+                        loading={loading}
+                        style={styles.addButton}
+                        testID="add-member-share-invite-button"
+                      >
+                        Share invite
+                      </Button>
+                      <Button
+                        mode="text"
+                        onPress={handleDismiss}
+                        disabled={loading}
+                        style={styles.inviteReadyDone}
+                        contentStyle={styles.inviteReadyDoneContent}
+                        testID="add-member-invite-done-button"
+                      >
+                        Done
+                      </Button>
+                    </View>
+                  )
+                  : mode === "chooser"
                   ? (
                     <View style={styles.chooserContent}>
                       <Text
@@ -649,22 +731,53 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
                           color: theme.colors.onSurfaceVariant,
                         }]}
                       >
-                        Pick someone you’ve shared a group with, or create
-                        someone new.
+                        {showChooseExisting
+                          ? "Pick someone you’ve shared a group with, or create someone new."
+                          : "Add who shared it. A name is enough."}
                       </Text>
-                      <ChoiceCard
-                        icon="account-group"
-                        title="Choose existing person"
-                        description="Name and email only"
-                        primary
-                        onPress={() => setMode("existing")}
-                      />
-                      <ChoiceCard
-                        icon="account-plus"
-                        title="Create new person"
-                        description="Add someone new to this group"
-                        onPress={() => setMode("create")}
-                      />
+                      {soloGuardEntry
+                        ? (
+                          <>
+                            <ChoiceCard
+                              icon="account-plus"
+                              title="Create new person"
+                              description="Add someone new to this group"
+                              primary
+                              onPress={() => setMode("create")}
+                              testID="add-member-create-choice"
+                            />
+                            {showChooseExisting
+                              ? (
+                                <ChoiceCard
+                                  icon="account-group"
+                                  title="Choose existing person"
+                                  description="Name and email only"
+                                  onPress={() => setMode("existing")}
+                                  testID="add-member-existing-choice"
+                                />
+                              )
+                              : null}
+                          </>
+                        )
+                        : (
+                          <>
+                            <ChoiceCard
+                              icon="account-group"
+                              title="Choose existing person"
+                              description="Name and email only"
+                              primary
+                              onPress={() => setMode("existing")}
+                              testID="add-member-existing-choice"
+                            />
+                            <ChoiceCard
+                              icon="account-plus"
+                              title="Create new person"
+                              description="Add someone new to this group"
+                              onPress={() => setMode("create")}
+                              testID="add-member-create-choice"
+                            />
+                          </>
+                        )}
                       <View style={styles.dividerRow}>
                         <Divider style={styles.dividerLine} />
                         <Text
@@ -888,12 +1001,14 @@ function ChoiceCard({
   description,
   primary = false,
   onPress,
+  testID,
 }: {
   icon: string;
   title: string;
   description: string;
   primary?: boolean;
   onPress: () => void;
+  testID?: string;
 }) {
   const theme = useTheme();
   return (
@@ -906,6 +1021,7 @@ function ChoiceCard({
       ]}
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${description}`}
+      testID={testID}
     >
       <View
         style={[styles.choiceIcon, {
@@ -982,6 +1098,8 @@ const styles = StyleSheet.create({
   },
   dividerLine: { flex: 1 },
   linkHint: { textAlign: "center", marginTop: 10, fontSize: 12 },
+  inviteReadyDone: { marginTop: 8 },
+  inviteReadyDoneContent: { minHeight: 48 },
   formColumn: { flex: 1, minHeight: 0 },
   formScroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
   formContentWithFooter: { paddingBottom: 12 },

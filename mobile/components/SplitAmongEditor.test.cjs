@@ -1196,3 +1196,16 @@ test("first-run-expense preview seeds a solo Goa trip group without Alex or Sam"
   assert.equal(authProvider.props.value.user.id, "first-run-preview-viewer");
   assert.equal(authProvider.props.value.session, null);
 });
+
+test("save tags intentional_solo only when the solo-guard choice passes it", async () => {
+  for (const [arg, expected] of [
+    [undefined, { split_type: "equal" }],
+    [true, { split_type: "equal", intentional_solo: true }],
+    [false, { split_type: "equal", intentional_solo: false }],
+  ]) {
+    const form = createForm({ amount: "500", currency: "INR", splitAmong: ["a"], paidBy: "a", availableParticipants: groupPeople });
+    await form.render().handleSave(arg);
+    assert.equal(form.saved.length, 1);
+    assert.deepEqual(form.saved[0].analytics, expected);
+  }
+});

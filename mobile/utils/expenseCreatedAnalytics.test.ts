@@ -40,3 +40,33 @@ Deno.test("missing payer stays unknown and arbitrary split metadata isn't sent",
     { split_type: "unknown" },
   );
 });
+
+const FORBIDDEN_KEYS = /amount|total|price|name|email|phone|description|participant|payer_id|user/i;
+
+Deno.test("solo guard: intentional_solo is sent with no amounts or names", () => {
+  const expense = {
+    payers: [{ participant_id: "person-me", amount: 900, email: "me@example.com", full_name: "Mira" }],
+    paid_by_participant_id: "person-me",
+    paid_by: "user-me",
+    // Extra fields a saved row carries; none may leak into the payload.
+    amount: 900,
+    description: "Dinner",
+  };
+  for (const intentionalSolo of [true, false]) {
+    const details = buildExpenseCreatedDetails(expense, "equal", {}, intentionalSolo);
+    assertEquals(details, { payer_count: 1, split_type: "equal", intentional_solo: intentionalSolo });
+    for (const [key, value] of Object.entries(details)) {
+      assertEquals(FORBIDDEN_KEYS.test(key), false, `unexpected key ${key}`);
+      assertEquals(value === 900 || value === "Mira" || value === "Dinner", false);
+    }
+  }
+});
+
+Deno.test("solo guard: intentional_solo is left out unless it is a boolean (flag off)", () => {
+  for (const value of [undefined, null, "true", 1]) {
+    assertEquals(
+      "intentional_solo" in buildExpenseCreatedDetails({ paid_by: "user-me" }, "equal", {}, value),
+      false,
+    );
+  }
+});
