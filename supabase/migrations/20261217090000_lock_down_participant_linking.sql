@@ -29,8 +29,53 @@
 -- 3. The participants UPDATE policy now requires an active member (or the
 --    group creator), matching requireCanManageParticipants in the edge
 --    function and the existing group_members UPDATE policy.
+-- 4. current_user_can_link_group_participants(group) is the single caller rule
+--    for linking: an ACTIVE group_members row for auth.uid() (no group-creator
+--    fallback) and not a guest. connect_group_participant uses it, and the
+--    phone-invite link path in the group-members/invitations edge functions
+--    calls it with the caller's token before accepting the invitation and
+--    before its service-role write. (is_user_active_group_member, used there
+--    before, returns true for a creator who has left the group.)
+-- 5. get_or_create_participant and sync_participant_state are SECURITY DEFINER
+--    with no caller check, and `authenticated` could still execute them via
+--    /rpc, which reached the same "link any account / placeholder" hole. No
+--    client, edge-function or test code calls them as a client role (only
+--    seed.sql and SECURITY DEFINER functions/triggers, which run as the
+--    owner), so EXECUTE is revoked from PUBLIC, anon and authenticated.
 
 BEGIN;
+
+-- ---------------------------------------------------------------------------
+-- 0. Shared caller rule for linking a participant to an account
+-- ---------------------------------------------------------------------------
+
+-- SECURITY DEFINER so the group_members lookup does not depend on RLS. It only
+-- answers for auth.uid() itself, so it reveals nothing about other users.
+CREATE OR REPLACE FUNCTION public.current_user_can_link_group_participants(
+  p_group_id UUID
+)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT auth.uid() IS NOT NULL
+    AND NOT public.current_user_is_guest()
+    AND EXISTS (
+      SELECT 1
+      FROM public.group_members gm
+      WHERE gm.group_id = p_group_id
+        AND gm.user_id = auth.uid()
+        AND gm.status = 'active'
+    );
+$$;
+
+REVOKE ALL ON FUNCTION public.current_user_can_link_group_participants(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.current_user_can_link_group_participants(UUID) TO authenticated, service_role;
+
+COMMENT ON FUNCTION public.current_user_can_link_group_participants(UUID) IS
+  'True when the calling user is an active (status = active), non-guest member of the group. Group creators who left are not included. Used by connect_group_participant and the phone-invite link path.';
 
 -- ---------------------------------------------------------------------------
 -- 1. connect_group_participant: caller check + pinned search_path
@@ -68,15 +113,7 @@ BEGIN
   -- active, non-guest member of the participant's group.
   IF v_jwt_role IS DISTINCT FROM 'service_role'
      AND (v_caller IS NOT NULL OR v_jwt_role IS NOT NULL) THEN
-    IF v_caller IS NULL
-       OR public.current_user_is_guest()
-       OR NOT EXISTS (
-         SELECT 1
-         FROM public.group_members gm
-         WHERE gm.group_id = v_participant.group_id
-           AND gm.user_id = v_caller
-           AND gm.status = 'active'
-       ) THEN
+    IF NOT public.current_user_can_link_group_participants(v_participant.group_id) THEN
       RAISE EXCEPTION 'Permission denied: you must be an active member of this group to connect people'
         USING ERRCODE = '42501';
     END IF;
@@ -185,5 +222,12 @@ CREATE POLICY "Active members can update participants in their groups"
   TO authenticated
   USING (public.is_user_active_group_member(group_id, auth.uid()))
   WITH CHECK (public.is_user_active_group_member(group_id, auth.uid()));
+
+-- ---------------------------------------------------------------------------
+-- 4. Unchecked SECURITY DEFINER participant writers: server-only
+-- ---------------------------------------------------------------------------
+
+REVOKE ALL ON FUNCTION public.get_or_create_participant(UUID, UUID, VARCHAR) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.sync_participant_state(UUID, UUID, TEXT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 
 COMMIT;
