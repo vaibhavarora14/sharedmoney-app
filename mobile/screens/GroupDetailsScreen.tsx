@@ -242,6 +242,7 @@ import { TransactionDetailScreen } from "./TransactionDetailScreen";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { hydrateGroupOpenCache, rememberGroupOpen, seedGroupOpenQueries } from "../utils/groupOpenCache";
 import { emailLocalPart } from "../utils/memberDisplayName";
+import { groupDetailsTitle } from "../utils/groupDetailsTitle";
 
 type GroupDetailsListRow =
   | { kind: "section"; key: string; label: string }
@@ -269,6 +270,11 @@ interface GroupDetailsScreenProps {
   groupRefreshTrigger?: number; // When this changes, refresh group data
   onStatsPress?: (mode: GroupStatsMode) => void;
   initialListMode?: "transactions" | "activity";
+  /**
+   * Opened from the people_home Activity tab: title History with the group
+   * name (as the group page does) so the screen keeps its context.
+   */
+  historyTitleShowsGroup?: boolean;
   highlightedTransactionId?: number | null;
   onHighlightedTransactionShown?: (transactionId: number) => void;
   captureHardwareBack?: boolean;
@@ -295,6 +301,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   groupRefreshTrigger,
   onStatsPress,
   initialListMode = "transactions",
+  historyTitleShowsGroup = false,
   highlightedTransactionId = null,
   onHighlightedTransactionShown,
   captureHardwareBack = true,
@@ -2538,7 +2545,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           testID="back-button"
         />
         <Appbar.Content
-          title={showMembers ? "People" : listMode === "activity" ? "History" : group.kind === "direct" ? `Direct · ${group.name}` : group.name}
+          title={groupDetailsTitle({ showMembers, listMode, historyTitleShowsGroup, group })}
           titleStyle={{ fontWeight: "bold" }}
         />
         {/* Group options — back, name, one overflow. */}

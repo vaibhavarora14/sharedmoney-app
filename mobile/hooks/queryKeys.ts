@@ -13,6 +13,9 @@ export const queryKeys = {
   groupStats: (groupId: string) => ["groupStats", groupId] as const,
   balances: (groupId: string) => ["balances", groupId] as const,
   activity: (groupId: string) => ["activity", groupId] as const,
+  /** Cross-group Activity tab; invalidate the root wherever a group's activity is invalidated. */
+  myActivityRoot: ["myActivity"] as const,
+  myActivity: (userId: string | null, kind: string) => ["myActivity", userId, kind] as const,
   invitations: (groupId: string) => ["invitations", groupId] as const,
   settlements: (groupId: string) => ["settlements", groupId] as const,
   participants: (groupId: string) => ["participants", groupId] as const,

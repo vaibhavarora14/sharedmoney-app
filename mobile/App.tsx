@@ -185,7 +185,7 @@ import {
   subscribeToReceivedNotifications,
 } from "./services/pushNotifications";
 import { darkTheme, lightTheme } from "./theme";
-import { Group, GroupWithMembers } from "./types";
+import { Group, GroupWithMembers, MyActivityKind } from "./types";
 import { getDefaultCurrency } from "./utils/currency";
 import { isTransactionNotificationsEnabled } from "./utils/featureFlags";
 import {
@@ -434,6 +434,9 @@ function AppContent() {
   const [peopleTab, setPeopleTab] = useState<PeopleShellTab>("people");
   // Person screen (slice 5): the person a People row opened, by selector key.
   const [personRoute, setPersonRoute] = useState<{ key: string; name: string } | null>(null);
+  // Activity tab filter and scroll survive opening a group and coming back.
+  const [activityKind, setActivityKind] = useState<MyActivityKind>("all");
+  const activityScrollOffsetRef = React.useRef(0);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
   // Measured floating nav height; the shell tabs pad their lists by it + 16.
   const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
@@ -534,6 +537,8 @@ function AppContent() {
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [pendingSettleGroupId, setPendingSettleGroupId] = useState<string | null>(null);
   const [groupInitialListMode, setGroupInitialListMode] = useState<"transactions" | "activity">("transactions");
+  // Set only when the people_home Activity tab opens a group: History is titled with the group name.
+  const [groupHistoryTitleShowsGroup, setGroupHistoryTitleShowsGroup] = useState(false);
   const [highlightedTransactionId, setHighlightedTransactionId] = useState<number | null>(null);
   /** Wall-clock start for group_details_ready (set at tap / deep-link intent). */
   const [groupDetailsOpenStartedAtMs, setGroupDetailsOpenStartedAtMs] = useState<
@@ -718,6 +723,7 @@ function AppContent() {
       setEditingTransaction(null);
       setStatsContext(null);
       setGroupInitialListMode(initialMode);
+      setGroupHistoryTitleShowsGroup(false);
       setHighlightedTransactionId(initialMode === "transactions" ? transactionId : null);
       setGroupDetailsOpenStartedAtMs(Date.now());
       setSelectedGroup(group);
@@ -764,6 +770,7 @@ function AppContent() {
         setEditingTransaction(null);
         setStatsContext(null);
         setGroupInitialListMode(initialMode);
+        setGroupHistoryTitleShowsGroup(false);
         setHighlightedTransactionId(initialMode === "transactions" ? transactionId : null);
         setGroupDetailsOpenStartedAtMs(Date.now());
         setSelectedGroup(group);
@@ -1505,6 +1512,7 @@ function AppContent() {
     setFirstRun({ userId: currentUserId, phase: "expense" });
     setSelectedGroup(createdGroup);
     setGroupInitialListMode("transactions");
+    setGroupHistoryTitleShowsGroup(false);
     setHighlightedTransactionId(null);
     setStatsContext(null);
     setEditingTransaction(null);
@@ -1561,6 +1569,7 @@ function AppContent() {
       setTimeout(() => {
         setSelectedGroup(createdGroup);
         setGroupInitialListMode("transactions");
+        setGroupHistoryTitleShowsGroup(false);
         setHighlightedTransactionId(null);
         setStatsContext(null);
         setCurrentRoute("group-details");
@@ -1640,6 +1649,7 @@ function AppContent() {
     );
     setSelectedGroup(group);
     setGroupInitialListMode("transactions");
+    setGroupHistoryTitleShowsGroup(false);
     setHighlightedTransactionId(null);
     setCurrentRoute("group-details");
     setStatsContext(null);
@@ -2472,6 +2482,7 @@ function AppContent() {
                 setCurrentRoute("group-stats");
               }}
               initialListMode={groupInitialListMode}
+              historyTitleShowsGroup={groupHistoryTitleShowsGroup}
               highlightedTransactionId={highlightedTransactionId}
               onHighlightedTransactionShown={handleTransactionHighlightShown}
             />
@@ -2621,8 +2632,27 @@ function AppContent() {
           <PeopleActivityScreen
             headerRight={peopleHeaderRight}
             listBottomPadding={shellListPadding}
-            onOpenGroups={() => selectPeopleTab("groups")}
-            onOpenNotifications={notificationsInHeader ? openNotifications : undefined}
+            kind={activityKind}
+            onKindChange={(kind) => {
+              activityScrollOffsetRef.current = 0;
+              setActivityKind(kind);
+            }}
+            initialScrollOffset={activityScrollOffsetRef.current}
+            onScrollOffsetChange={(offset) => {
+              activityScrollOffsetRef.current = offset;
+            }}
+            onSplitPress={openGlobalExpense}
+            onOpenGroupActivity={(groupId) => {
+              const group = homeGroups.find((item) => item.id === groupId);
+              // A stale list falls back to the Groups tab instead of a dead tap.
+              if (!group) {
+                selectPeopleTab("groups");
+                return;
+              }
+              handleGroupPress(group);
+              setGroupInitialListMode("activity");
+              setGroupHistoryTitleShowsGroup(true);
+            }}
           />
         ) : (
           <GroupsListScreen
