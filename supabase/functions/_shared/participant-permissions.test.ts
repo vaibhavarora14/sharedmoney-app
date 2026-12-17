@@ -5,6 +5,7 @@ import {
   type MembershipLookup,
   type PermissionClient,
   type PlaceholderDelete,
+  reuseAccountAllowed,
 } from "./participant-permissions.ts";
 
 function assertEquals(actual: unknown, expected: unknown, message?: string) {
@@ -254,4 +255,108 @@ Deno.test("add existing account: an insert error stops before connect", async ()
     calls.some((call) => call.kind === "rpc" && call.fn === "connect_group_participant"),
     false,
   );
+});
+
+Deno.test("add existing account: a refused account stops before the placeholder insert", async () => {
+  const calls: Call[] = [];
+  let accountChecks = 0;
+  const result = await addExistingAccountParticipant(
+    addClient({ check: { data: true, error: null } }, calls),
+    {
+      ...input,
+      accountAllowed: () => {
+        accountChecks += 1;
+        return Promise.resolve(false);
+      },
+    },
+  );
+  assertEquals(result, { ok: false, reason: "account_refused" });
+  assertEquals(accountChecks, 1);
+  assertEquals(calls.map((call) => call.kind === "rpc" ? call.fn : call.kind), [
+    "current_user_can_link_group_participants",
+  ]);
+});
+
+Deno.test("add existing account: the account rule runs only after the caller passes", async () => {
+  const calls: Call[] = [];
+  let accountChecks = 0;
+  const result = await addExistingAccountParticipant(
+    addClient({ check: { data: false, error: null } }, calls),
+    {
+      ...input,
+      accountAllowed: () => {
+        accountChecks += 1;
+        return Promise.resolve(false);
+      },
+    },
+  );
+  assertEquals(result, { ok: false, reason: "not_allowed" });
+  assertEquals(accountChecks, 0, "no account lookup for a refused caller");
+});
+
+Deno.test("add existing account: an allowed account inserts and connects", async () => {
+  const calls: Call[] = [];
+  const result = await addExistingAccountParticipant(
+    addClient({
+      check: { data: true, error: null },
+      insert: { data: { id: "placeholder-1" }, error: null },
+      connect: { data: "canonical-1", error: null },
+    }, calls),
+    { ...input, accountAllowed: () => Promise.resolve(true) },
+  );
+  assertEquals(result, { ok: true, participantId: "canonical-1" });
+});
+
+function lookups(opts: {
+  guest?: boolean | Error;
+  blocked?: boolean | Error;
+}, seen: string[] = []) {
+  return {
+    isGuestAccount(userId: string) {
+      seen.push(`guest:${userId}`);
+      return opts.guest instanceof Error
+        ? Promise.reject(opts.guest)
+        : Promise.resolve(opts.guest ?? false);
+    },
+    isMutuallyBlocked(viewer: string, target: string) {
+      seen.push(`block:${viewer}:${target}`);
+      return opts.blocked instanceof Error
+        ? Promise.reject(opts.blocked)
+        : Promise.resolve(opts.blocked ?? false);
+    },
+  };
+}
+
+Deno.test("reuseAccountAllowed: a plain account is allowed", async () => {
+  const seen: string[] = [];
+  assertEquals(await reuseAccountAllowed(lookups({}, seen), "caller-1", "account-2"), true);
+  assertEquals(seen, ["guest:account-2", "block:caller-1:account-2"]);
+});
+
+Deno.test("reuseAccountAllowed: a guest account is refused", async () => {
+  assertEquals(await reuseAccountAllowed(lookups({ guest: true }), "caller-1", "account-2"), false);
+});
+
+Deno.test("reuseAccountAllowed: a block in either direction is refused", async () => {
+  assertEquals(await reuseAccountAllowed(lookups({ blocked: true }), "caller-1", "account-2"), false);
+});
+
+Deno.test("reuseAccountAllowed: a failed lookup is a refusal, not an error", async () => {
+  assertEquals(
+    await reuseAccountAllowed(lookups({ blocked: new Error("Failed to look up user_blocks") }), "caller-1", "account-2"),
+    false,
+  );
+});
+
+Deno.test("reuseAccountAllowed: an account that no longer exists is a refusal", async () => {
+  const seen: string[] = [];
+  assertEquals(
+    await reuseAccountAllowed(
+      lookups({ guest: new Error("Failed to look up account: User not found") }, seen),
+      "caller-1",
+      "deleted-account",
+    ),
+    false,
+  );
+  assertEquals(seen, ["guest:deleted-account"]);
 });
