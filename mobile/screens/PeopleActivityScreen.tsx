@@ -8,9 +8,10 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { Appbar, Button, Icon, Text, useTheme, type MD3Theme } from "react-native-paper";
+import { Button, Icon, Text, useTheme, type MD3Theme } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { ShellHeader } from "../components/ShellHeaderTitle";
 import { useAuth } from "../contexts/AuthContext";
 import { useMyActivity } from "../hooks/useMyActivity";
 import type { MyActivityItem, MyActivityKind } from "../types";
@@ -481,10 +482,9 @@ export function PeopleActivityView({
 
   return (
     <View testID="people-activity" style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
-        <Appbar.Content title="Activity" titleStyle={styles.title} />
+      <ShellHeader title="Activity" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
         {headerRight}
-      </Appbar.Header>
+      </ShellHeader>
       <FlatList
         ref={listRef}
         testID="activity-list"
@@ -586,9 +586,6 @@ export function PeopleActivityScreen({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  title: {
-    fontWeight: "bold",
   },
   listContent: {
     paddingHorizontal: 16,

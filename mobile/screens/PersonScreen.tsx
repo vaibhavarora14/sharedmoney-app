@@ -555,6 +555,7 @@ export function PersonView({
                 surfaceColor={theme.colors.background}
                 label={`${status.chip} · ${status.detail}`}
                 accessibilityLabel={`${status.chip}, ${status.detail}`}
+                wrap
               />
             ) : null}
             {claimedAs ? (

@@ -4,6 +4,7 @@ import { Text, useTheme } from "react-native-paper";
 import type { DensePerson } from "../utils/denseListPeople";
 import { dedupeDenseStackPeople } from "../utils/denseListPeople";
 import {
+  AVATAR_INITIALS_MAX_FONT_SCALE,
   DENSE_STACK_AVATAR_SIZE,
   DENSE_STACK_OVERLAP,
   DENSE_STACK_RING,
@@ -83,8 +84,10 @@ export const AvatarStack: React.FC<AvatarStackProps> = ({
             },
           ]}
         >
+          {/* Decorative like the faces (the stack is hidden from screen readers); fits the circle. */}
           <Text
             variant="labelSmall"
+            maxFontSizeMultiplier={AVATAR_INITIALS_MAX_FONT_SCALE}
             style={{ color: chip.ink, fontWeight: "700" }}
           >
             {`+${extra}`}

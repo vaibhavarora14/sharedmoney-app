@@ -4,6 +4,9 @@ import { Avatar, useTheme } from "react-native-paper";
 import { useAuth } from "../contexts/AuthContext";
 import { useProfile } from "../hooks/useProfile";
 import { personInitials } from "../utils/personInitials";
+import { AVATAR_INITIALS_MAX_FONT_SCALE } from "../utils/denseListTokens";
+
+const PROFILE_AVATAR_SIZE = 40;
 
 interface ProfileAvatarButtonProps {
   onPress: () => void;
@@ -25,11 +28,14 @@ export const ProfileAvatarButton: React.FC<ProfileAvatarButtonProps> = ({ onPres
       hitSlop={4}
       style={styles.target}
     >
+      {/* Initials stay inside the circle at large text; the button is read as "Profile and settings". */}
       <Avatar.Text
-        size={40}
+        size={PROFILE_AVATAR_SIZE}
         label={initials}
         color={theme.colors.onPrimaryContainer}
         style={{ backgroundColor: theme.colors.primaryContainer }}
+        labelStyle={{ lineHeight: PROFILE_AVATAR_SIZE }}
+        maxFontSizeMultiplier={AVATAR_INITIALS_MAX_FONT_SCALE}
       />
     </Pressable>
   );

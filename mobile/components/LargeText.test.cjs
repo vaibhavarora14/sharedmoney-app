@@ -204,6 +204,84 @@ test('bottom navigation grows with its labels and notification badge instead of 
   assert.equal(flatten(badge.props.style).minHeight, 16);
 });
 
+// Explicit exceptions to "meaningful labels are never capped". Each is listed
+// with its reason and asserted below; nothing else may set maxFontSizeMultiplier
+// (checked across all app source by the next test).
+const LARGE_TEXT_CAP_EXCEPTIONS = [
+  {
+    file: 'components/FloatingNavBar.tsx',
+    // Bar items follow the platform tab-bar convention: UITabBar does not grow
+    // with Dynamic Type; long-press shows the item in the large content viewer
+    // (accessibilityShowsLargeContentViewer). The People-first floating nav stays
+    // one row; its tab and Split labels stop at 1.3x, the badge (a count that is
+    // also spoken) at 1.5x. Spoken labels are unchanged. (#724: three wrapped
+    // rows covered half the screen at the largest size.)
+    capped: { People: 1.3, Groups: 1.3, Activity: 1.3, Split: 1.3, 3: 1.5 },
+    values: ['FLOATING_NAV_BADGE_MAX_FONT_SCALE', 'layout.labelMaxFontScale'],
+  },
+  // Avatar initials are decorative duplicates of a name that is shown (and
+  // spoken) next to them; they are sized from their fixed circle (#724 F4).
+  ...['components/AvatarStack.tsx', 'components/PersonAvatar.tsx', 'components/ProfileAvatarButton.tsx'].map(file => ({
+    file,
+    values: ['AVATAR_INITIALS_MAX_FONT_SCALE'],
+  })),
+];
+
+test('no source outside the documented exceptions sets maxFontSizeMultiplier', () => {
+  const root = path.join(__dirname, '..');
+  const skip = new Set(['node_modules', 'ios', 'android', '.expo', 'dist', 'build', 'coverage']);
+  const found = {};
+  (function walk(dir) {
+    for (const entry of require('node:fs').readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || skip.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!/\.(tsx?|jsx?)$/.test(entry.name) || /\.test\.|\.d\.ts$/.test(entry.name)) continue;
+      // JSX attribute or style/object key; not a mention in a comment or a string list.
+      const values = [...readFileSync(full, 'utf8').matchAll(/\bmaxFontSizeMultiplier\s*(?:=\s*\{([^}]*)\}|:\s*([^,}\n]+))/g)]
+        .map(m => (m[1] ?? m[2]).trim());
+      if (values.length) found[path.relative(root, full).split(path.sep).join('/')] = values;
+    }
+  })(root);
+  const allowed = Object.fromEntries(LARGE_TEXT_CAP_EXCEPTIONS.map(e => [e.file, e.values]));
+  assert.deepEqual(Object.keys(found).sort(), Object.keys(allowed).sort(), 'only the listed files set a cap');
+  for (const [file, values] of Object.entries(found)) {
+    for (const value of values) assert.ok(allowed[file].includes(value), `${file}: unexpected cap ${value}`);
+  }
+});
+
+test('documented exception: the floating nav bar caps its item labels like a platform tab bar', () => {
+  const [exception] = LARGE_TEXT_CAP_EXCEPTIONS;
+  const tree = harness(3.1).render(exception.file, 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+  });
+  const texts = nodes(tree).filter(n => n.type === 'Text');
+  assert.deepEqual(
+    Object.fromEntries(texts.map(n => [text(n), n.props.maxFontSizeMultiplier])),
+    exception.capped,
+    'only the listed bar labels are capped, at the listed scales',
+  );
+  for (const label of texts) {
+    assert.equal(label.props.numberOfLines, undefined);
+    assert.notEqual(label.props.allowFontScaling, false);
+  }
+  for (const key of ['people', 'groups', 'activity']) {
+    const tab = nodes(tree).find(n => n.props?.testID === `nav-tab-${key}`);
+    assert.equal(tab.props.accessibilityShowsLargeContentViewer, true, 'large content viewer replaces growth');
+    assert.ok(tab.props.accessibilityLargeContentTitle);
+  }
+  const split = nodes(tree).find(n => n.props?.testID === 'nav-split');
+  assert.equal(split.props.accessibilityShowsLargeContentViewer, true);
+  assert.equal(split.props.accessibilityLabel, 'Split a bill');
+  // At default text nothing in the bar is capped.
+  const normal = harness(1).render(exception.file, 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+  });
+  for (const label of nodes(normal).filter(n => n.type === 'Text')) {
+    assert.equal(label.props.maxFontSizeMultiplier, undefined);
+  }
+});
+
 test('group rows retain compact normal layout and reflow enlarged title, description and status', () => {
   for (const fontScale of [1, 2]) {
     const app = harness(fontScale);

@@ -1,6 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Icon, Surface, Text, useTheme } from "react-native-paper";
+import { LARGE_TEXT_LAYOUT_MIN_FONT_SCALE } from "../utils/largeTextLayout";
 
 export type PeopleShellTab = "people" | "groups" | "activity";
 
@@ -15,7 +16,7 @@ export const PEOPLE_SHELL_TABS: ReadonlyArray<{
   { key: "activity", label: "Activity", icon: "clock-outline", activeIcon: "clock" },
 ];
 
-/** Bar height at default text: 8 top + 64 Split + 12 bottom. Large text can grow it; App measures it. */
+/** Bar height at default text: 8 top + 64 Split + 12 bottom. Capped labels keep it one row; App still measures it. */
 export const FLOATING_NAV_HEIGHT = 84;
 /** Space between the last list row and the top of the floating bar. */
 export const FLOATING_NAV_LIST_GAP = 16;
@@ -43,10 +44,76 @@ export function floatingNavTabLabel(label: string, count: number): string {
 /** Ring around the badge, in the pill's surface colour, so it stands off the selected tab. */
 export const FLOATING_NAV_BADGE_RING = 2;
 
-/** Narrow phones (320 px) and large text drop the Split label; the button keeps its name for screen readers. */
+/** Default text: narrow phones (320 px) drop the Split label; the button keeps its name for screen readers. Large text: see floatingNavLayout. */
 export function floatingNavCompact(width: number, fontScale: number): boolean {
-  return width < 360 || fontScale >= 1.3;
+  return width < 360 || fontScale >= FLOATING_NAV_LARGE_TEXT_FONT_SCALE;
 }
+
+/**
+ * Large text follows the platform tab-bar convention: UITabBar does not grow
+ * with Dynamic Type; a long-press shows the item in the large content viewer.
+ * So from fontScale 1.3 the bar stays ONE row: tab and Split labels scale
+ * with the user's setting only up to this cap and the tabs stay three equal
+ * slots. The tab labels always show (Android has no large content viewer);
+ * where room runs out the Split button drops its word first, as at default
+ * text. Spoken labels are unchanged. (Before, three wrapped rows covered half
+ * the People screen.)
+ */
+export const FLOATING_NAV_LARGE_TEXT_FONT_SCALE = LARGE_TEXT_LAYOUT_MIN_FONT_SCALE;
+export const FLOATING_NAV_LABEL_MAX_FONT_SCALE = 1.3;
+
+/*
+ * Width arithmetic at the 1.3 cap (pt; SF Pro / Roboto, rounded up):
+ *  - Fixed: 12 + 12 container padding + 8 gap + 2×4 pill padding + 1 border = 41.
+ *  - Split with its word: 2×20 padding + 24 icon + 6 gap + "Split" (titleMedium
+ *    16 bold ≈ 36 at 1×, ≈ 47 at 1.3) = 117 → 120. Icon-only Split: 64.
+ *  - Tab with its label: widest word "Activity" (labelMedium 12, 0.5 tracking,
+ *    bold when selected ≈ 48.5 at 1×, ≈ 63 at 1.3) + 2×2 tab padding = 67.
+ *    The tabs share the pill equally, so each gets (width − 41 − Split) / 3.
+ *  - 402 pt wide (iPhone 17): (402 − 41 − 120) / 3 = 80 ≥ 72 (67 rounded up),
+ *    so all three labels fit one row next to "Split".
+ *  - Narrower than 377 pt (41 + 120 + 3 × 72) Split shows its "+" only:
+ *    at 320 pt (320 − 41 − 64) / 3 ≈ 71.7 ≥ 67, so the three whole labels
+ *    still fit, each on one line.
+ *  - Only below 306 pt (41 + 64 + 3 × 67) would a label no longer fit its
+ *    slot; there (no current phone) the tabs fall back to the icon only.
+ */
+export const FLOATING_NAV_FIXED_WIDTH = 41;
+export const FLOATING_NAV_SPLIT_WITH_WORD_WIDTH = 120;
+export const FLOATING_NAV_SPLIT_ICON_WIDTH = 64;
+/** Slot that leaves room to spare for the widest tab label beside the "Split" word. */
+export const FLOATING_NAV_TAB_LABEL_SLOT = 72;
+/** Narrowest tab slot that still holds the widest label ("Activity", bold) on one line. */
+export const FLOATING_NAV_TAB_LABEL_MIN_SLOT = 67;
+
+export interface FloatingNavLayout {
+  /** Caps tab and Split labels (large text only). */
+  labelMaxFontScale: number | undefined;
+  showTabLabels: boolean;
+  showSplitWord: boolean;
+}
+
+export function floatingNavLayout(width: number, fontScale: number): FloatingNavLayout {
+  if (fontScale < FLOATING_NAV_LARGE_TEXT_FONT_SCALE) {
+    // Default text: unchanged (labels always shown, the "Split" word from 360 pt).
+    return { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: !floatingNavCompact(width, fontScale) };
+  }
+  // The Split word goes first; the tab labels stay as long as each equal slot
+  // holds the widest label whole.
+  const showSplitWord =
+    width - FLOATING_NAV_FIXED_WIDTH - FLOATING_NAV_SPLIT_WITH_WORD_WIDTH >= 3 * FLOATING_NAV_TAB_LABEL_SLOT;
+  const splitWidth = showSplitWord ? FLOATING_NAV_SPLIT_WITH_WORD_WIDTH : FLOATING_NAV_SPLIT_ICON_WIDTH;
+  const tabSlot = (width - FLOATING_NAV_FIXED_WIDTH - splitWidth) / 3;
+  const showTabLabels = tabSlot >= FLOATING_NAV_TAB_LABEL_MIN_SLOT;
+  return { labelMaxFontScale: FLOATING_NAV_LABEL_MAX_FONT_SCALE, showTabLabels, showSplitWord };
+}
+
+/**
+ * The badge repeats the count that the tab's spoken label and the People
+ * screen's "Needs you" header already give, so it may stop growing here and
+ * stay a badge instead of covering the tab.
+ */
+export const FLOATING_NAV_BADGE_MAX_FONT_SCALE = 1.5;
 
 interface FloatingNavBarProps {
   /** Highlighted tab, or null on screens outside the three tabs (Profile, Settle up). */
@@ -88,7 +155,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
 }) => {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const compact = floatingNavCompact(width, fontScale);
+  const layout = floatingNavLayout(width, fontScale);
   const pillBackground = theme.dark
     ? theme.colors.elevation?.level2 ?? theme.colors.surface
     : theme.colors.surface;
@@ -110,7 +177,11 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
           { backgroundColor: pillBackground, borderColor: theme.colors.outlineVariant },
         ]}
       >
-        <View style={styles.tabs} accessibilityRole="tablist">
+        <View
+          testID="floating-nav-tabs"
+          style={styles.tabs}
+          accessibilityRole="tablist"
+        >
           {PEOPLE_SHELL_TABS.map((tab) => {
             const active = tab.key === activeTab;
             const ink = active ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant;
@@ -122,6 +193,9 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                 accessibilityRole="tab"
                 accessibilityLabel={floatingNavTabLabel(tab.label, badge)}
                 accessibilityState={{ selected: active, disabled }}
+                // iOS: long-press shows the tab name enlarged, Apple's pattern for bar items.
+                accessibilityShowsLargeContentViewer
+                accessibilityLargeContentTitle={tab.label}
                 disabled={disabled}
                 onPress={() => onTabPress(tab.key)}
                 style={[
@@ -130,7 +204,14 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                 ]}
               >
                 <View>
-                  <Icon source={active ? tab.activeIcon : tab.icon} size={22} color={ink} />
+                  {/* Bar icons keep their size (as iOS tab bars do): a font-scaled glyph
+                      vanished at the largest text, and the badge is placed on it. */}
+                  <Icon
+                    source={active ? tab.activeIcon : tab.icon}
+                    size={22}
+                    color={ink}
+                    allowFontScaling={false}
+                  />
                   {badge > 0 ? (
                     <View
                       testID={`nav-tab-${tab.key}-badge`}
@@ -141,18 +222,24 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                       accessibilityElementsHidden
                       importantForAccessibility="no-hide-descendants"
                     >
-                      <Text style={[styles.badgeText, { color: theme.colors.onPrimary }]}>
+                      <Text
+                        maxFontSizeMultiplier={FLOATING_NAV_BADGE_MAX_FONT_SCALE}
+                        style={[styles.badgeText, { color: theme.colors.onPrimary }]}
+                      >
                         {floatingNavBadgeText(badge)}
                       </Text>
                     </View>
                   ) : null}
                 </View>
-                <Text
-                  variant="labelMedium"
-                  style={[styles.tabLabel, { color: ink, fontWeight: active ? "700" : "500" }]}
-                >
-                  {tab.label}
-                </Text>
+                {layout.showTabLabels ? (
+                  <Text
+                    variant="labelMedium"
+                    maxFontSizeMultiplier={layout.labelMaxFontScale}
+                    style={[styles.tabLabel, { color: ink, fontWeight: active ? "700" : "500" }]}
+                  >
+                    {tab.label}
+                  </Text>
+                ) : null}
               </Pressable>
             );
           })}
@@ -164,23 +251,27 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Split a bill"
           accessibilityState={{ disabled }}
+          accessibilityShowsLargeContentViewer
+          accessibilityLargeContentTitle="Split"
           disabled={disabled}
           onPress={onSplitPress}
           style={[
             styles.split,
-            compact ? styles.splitCompact : null,
+            layout.showSplitWord ? null : styles.splitCompact,
             { backgroundColor: theme.colors.primary },
           ]}
         >
-          <Icon source="plus" size={24} color={theme.colors.onPrimary} />
-          {compact ? null : (
+          {/* Fixed size so the "+" always shows, even where the "Split" word is dropped. */}
+          <Icon source="plus" size={24} color={theme.colors.onPrimary} allowFontScaling={false} />
+          {layout.showSplitWord ? (
             <Text
               variant="titleMedium"
+              maxFontSizeMultiplier={layout.labelMaxFontScale}
               style={[styles.splitLabel, { color: theme.colors.onPrimary }]}
             >
               Split
             </Text>
-          )}
+          ) : null}
         </Pressable>
       ) : null}
     </View>
@@ -232,6 +323,7 @@ const styles = StyleSheet.create({
   tabs: {
     flexDirection: "row",
   },
+  // Three equal tabs at every text size (one row; see FLOATING_NAV_LABEL_MAX_FONT_SCALE).
   tab: {
     flex: 1,
     minWidth: 0,

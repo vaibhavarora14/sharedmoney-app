@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
-  Appbar,
   Button,
   Dialog,
   Icon,
@@ -13,6 +12,7 @@ import {
 } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { ShellHeader } from "../components/ShellHeaderTitle";
 import { PersonStatusChip } from "../components/PersonStatusChip";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
@@ -104,6 +104,13 @@ export type PeopleHomeViewProps = {
   onRecordSettlement?: (data: SettlementSaveInput) => Promise<void>;
 };
 
+/**
+ * Smallest the hero amount may shrink to (of its scaled size) so it stays on one
+ * line. At the largest text size 0.3 of displaySmall is still about body-text size,
+ * so a long amount on a narrow phone shrinks instead of ending in "…".
+ */
+export const PEOPLE_HERO_MIN_FONT_SCALE = 0.3;
+
 /** Avatar size on a person row; the divider starts after it. */
 const PERSON_AVATAR_SIZE = DENSE_AVATAR_SIZE + 8;
 
@@ -161,6 +168,12 @@ function BalanceCard({
             <Text
               testID="people-balance-net"
               variant="displaySmall"
+              // An amount must never split mid-number ("₹1,4" / "50"): keep it on one
+              // line and let it shrink to fit the card. Text still scales with the
+              // user's setting first, so it stays large at the biggest sizes.
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={PEOPLE_HERO_MIN_FONT_SCALE}
               style={[styles.cardNumber, { color: BALANCE_CARD_COLORS.number }]}
             >
               {netText}
@@ -344,7 +357,11 @@ function PersonRow({
                 >
                   {person.groups[0].groupName}
                   {expandedText && moreGroups ? (
-                    <Text variant="bodyMedium" testID={`person-groups-more-${person.key}`}>
+                    <Text
+                      variant="bodyMedium"
+                      testID={`person-groups-more-${person.key}`}
+                      style={{ color: theme.colors.onSurfaceVariant }}
+                    >
                       {moreGroups}
                     </Text>
                   ) : null}
@@ -608,10 +625,9 @@ export function PeopleHomeView({
 
   return (
     <View testID="people-home" style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
-        <Appbar.Content title="People" titleStyle={styles.title} />
+      <ShellHeader title="People" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
         {headerRight}
-      </Appbar.Header>
+      </ShellHeader>
       {refreshFailed ? (
         <Text
           variant="bodySmall"
@@ -750,9 +766,6 @@ export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenPr
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  title: {
-    fontWeight: "bold",
   },
   statusLine: {
     paddingHorizontal: 16,

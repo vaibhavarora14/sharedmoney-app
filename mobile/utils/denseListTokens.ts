@@ -86,6 +86,13 @@ export function avatarInitialsFontSize(size: number): number {
   return Math.max(9, Math.round(size * 0.3));
 }
 
+/**
+ * Avatar initials are sized from the circle and do not grow with the system
+ * text size: at the largest sizes they overflowed the circle ("K.."). They are
+ * decorative; the person's name is always shown and read next to them.
+ */
+export const AVATAR_INITIALS_MAX_FONT_SCALE = 1;
+
 export function denseCardSurface(theme: {
   dark: boolean;
   colors: {
