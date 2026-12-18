@@ -1,5 +1,7 @@
 import { assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import {
+  directActivityShort,
+  directActivitySubtitle,
   formatGroupRecencyLine,
   groupRecencyLine,
   groupsWithoutRecency,
@@ -59,4 +61,21 @@ Deno.test("groupsWithoutRecency still strips last_activity for callers that need
   ]);
   assertEquals(stored, [{ id: "g", name: "Goa trip" }]);
   assertEquals(Object.prototype.hasOwnProperty.call(stored[0], "last_activity"), false);
+});
+
+Deno.test("direct row short activity (#744): the note alone, or actor and verb, plus the time", () => {
+  const edited = activity({ actor: "You", action: "edited", subject: null, at: "2026-11-13T03:59:30.000Z" });
+  assertEquals(directActivitySubtitle(edited, NOW), "You edited an expense · now");
+  assertEquals(directActivityShort(edited, NOW), { what: "You edited", when: "now" });
+
+  const settled = activity({ actor: "Rohan", action: "settled", subject: "You" });
+  assertEquals(directActivitySubtitle(settled, NOW), "Rohan settled with You · 2h");
+  assertEquals(directActivityShort(settled, NOW), { what: "Rohan settled", when: "2h" });
+
+  const note = activity({ action: "added", subject: "Dinner", detail: "Dinner at the market" });
+  assertEquals(directActivitySubtitle(note, NOW), "Dinner at the market · 2h");
+  assertEquals(directActivityShort(note, NOW), { what: "Dinner at the market", when: "2h" });
+
+  assertEquals(directActivityShort(null, NOW), null);
+  assertEquals(directActivityShort(undefined, NOW), null);
 });

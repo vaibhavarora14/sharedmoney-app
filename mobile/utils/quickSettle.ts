@@ -1,5 +1,5 @@
 import type { Group, GroupBalance, GroupLastActivity } from "../types";
-import { directActivitySubtitle } from "./groupRecency";
+import { directActivityShort, directActivitySubtitle } from "./groupRecency";
 import type { RateBook } from "./currencyMerge";
 import {
   personSettleActionLabel,
@@ -283,6 +283,11 @@ export type DirectHomeRow = {
   name: string;
   count: number;
   subtitle: string | null;
+  /**
+   * Short pieces of `subtitle` for the narrow row ("You edited", "now"), so the
+   * visible subline can fit 320 px (#744). `subtitle` stays the full text.
+   */
+  activityShort?: { what: string; when: string } | null;
   amount: number | null;
   currency: string | null;
   tone: DirectBalanceTone;
@@ -333,6 +338,7 @@ export function buildDirectHomeRows(input: {
         name,
         ...balance,
         subtitle: directActivitySubtitle(group.last_activity, now),
+        activityShort: directActivityShort(group.last_activity, now),
       };
     })
     .filter((row) => row.tone !== "even");
@@ -348,6 +354,7 @@ export function buildDirectHomeRows(input: {
       name: row.name,
       count: 1,
       subtitle: row.subtitle,
+      activityShort: row.activityShort,
       amount: row.amount,
       currency: row.currency,
       tone: row.tone,
