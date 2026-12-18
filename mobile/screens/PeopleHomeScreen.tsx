@@ -27,6 +27,7 @@ import type { Group } from "../types";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { darkTheme, lightTheme } from "../theme";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
+import { BALANCE_ROW_LAYOUT } from "../utils/balanceRowLayout";
 import {
   DENSE_AVATAR_SIZE,
   DENSE_AVATAR_TITLE_GAP,
@@ -866,25 +867,10 @@ const styles = StyleSheet.create({
     marginLeft: DENSE_CARD_PADDING_H + PERSON_AVATAR_SIZE + DENSE_AVATAR_TITLE_GAP,
   },
   /** Name, groups and amounts, then the status line across the full width. */
-  rowMain: {
-    flex: 1,
-    minWidth: 0,
-  },
-  rowBody: {
-    minWidth: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  rowBodyStacked: {
-    flexDirection: "column",
-    alignItems: "flex-start",
-  },
-  rowText: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
+  rowMain: BALANCE_ROW_LAYOUT.rowMain,
+  rowBody: BALANCE_ROW_LAYOUT.rowBody,
+  rowBodyStacked: BALANCE_ROW_LAYOUT.rowBodyStacked,
+  rowText: BALANCE_ROW_LAYOUT.rowText,
   rowName: {
     fontWeight: "600",
   },
@@ -901,26 +887,15 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   /** Large text: the text column takes the full row width (the chip line too). */
-  rowTextStacked: {
-    alignSelf: "stretch",
-  },
+  rowTextStacked: BALANCE_ROW_LAYOUT.rowTextStacked,
   /** Status chip on its own line, so it never squeezes the name or amount. */
   rowStatus: {
     flexDirection: "row",
     marginTop: 2,
   },
-  rowAmounts: {
-    alignItems: "flex-end",
-    flexShrink: 0,
-    maxWidth: "50%",
-  },
-  rowAmountsStacked: {
-    alignItems: "flex-start",
-    maxWidth: undefined,
-  },
-  rowAmount: {
-    fontWeight: "700",
-  },
+  rowAmounts: BALANCE_ROW_LAYOUT.rowAmounts,
+  rowAmountsStacked: BALANCE_ROW_LAYOUT.rowAmountsStacked,
+  rowAmount: BALANCE_ROW_LAYOUT.rowAmount,
   loading: {
     gap: 12,
   },

@@ -63,6 +63,7 @@ function loadSettlementFormScreen(theme = { colors: { primary: "#1F5EFF", primar
         Pressable: "Pressable",
         Modal: "Modal",
         Platform: { OS: "ios" },
+        useWindowDimensions: () => ({ width: 393, height: 852, fontScale: 1 }),
         KeyboardAvoidingView: "KeyboardAvoidingView",
         Alert: {
           alert: (...args) => {

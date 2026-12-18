@@ -1430,3 +1430,157 @@ test('the shared settle hand-off is used by the People card and the Person scree
   // PeopleHomeScreen itself is only rendered behind people_home (covered above); no new App wiring.
   assert.equal((app.match(/<PeopleHomeScreen\b/g) ?? []).length, 1);
 });
+
+// --- #717: Groups list direct rows at 320 px (flag off) ----------------------
+
+const DIRECT_ROWS = [
+  {
+    kind: 'person', groupIds: ['d-rohan'], title: 'Direct · Rohan Verma', name: 'Rohan Verma',
+    count: 1, subtitle: 'Last bill 3 days ago at the Saturday market', amount: -1234.5, currency: 'INR', tone: 'owe',
+  },
+  {
+    kind: 'grouped', groupIds: ['d1', 'd2', 'd3', 'd4'], title: 'Direct · 4 people', name: '',
+    count: 4, subtitle: null, amount: 12345, currency: 'INR', tone: 'owed',
+  },
+];
+
+function directRowsHarness(env = {}, rows = DIRECT_ROWS) {
+  const quickSettle = harness().load('utils/quickSettle.ts');
+  return groupsHarness({
+    ...env,
+    overrides: {
+      '../utils/quickSettle': {
+        ...quickSettle,
+        buildDirectHomeRows: () => rows,
+      },
+      '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
+    },
+  });
+}
+
+test('#717 flag off at 320 px: direct titles wrap to 2 lines, sublines stay on one', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  for (const id of ['d-rohan', 'd1']) {
+    const title = byTestId(tree, `direct-row-title-${id}`);
+    const subline = byTestId(tree, `direct-row-subline-${id}`);
+    assert.equal(title.props.numberOfLines, 2, `${id} title wraps to 2 lines like the group cards`);
+    assert.equal(title.props.ellipsizeMode, 'tail');
+    assert.equal(subline.props.numberOfLines, 1, `${id} subline is one line, not a wrapping column`);
+    assert.equal(subline.props.ellipsizeMode, 'tail');
+  }
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'You owe · Last bill 3 days ago at the Saturday market');
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d1')), "You're owed", 'the grouped row keeps its subline words');
+  // The name column keeps the width the amount does not use; the amount is capped at half the row.
+  const body = byTestId(tree, 'direct-row-body-d1');
+  const [textColumn] = React.Children.toArray(body.props.children);
+  assert.equal(flatten(textColumn.props.style).flex, 1);
+  assert.equal(flatten(textColumn.props.style).minWidth, 0);
+  const amounts = flatten(byTestId(tree, 'direct-row-amounts-d1').props.style);
+  assert.equal(amounts.flexShrink, 0);
+  assert.equal(amounts.maxWidth, '50%');
+  assert.equal(flatten(body.props.style).flexDirection, 'row');
+});
+
+test('#717 flag off: the right side is only the bold amount, like the group cards', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  for (const [id, amount] of [['d-rohan', '₹1,234.50'], ['d1', '₹12,345']]) {
+    const texts = nodes(byTestId(tree, `direct-row-amounts-${id}`)).filter(n => n.type === 'Text');
+    assert.deepEqual(texts.map(text), [amount], `${id}: no "You owe"/"You're owed" label over the amount`);
+    const style = flatten(texts[0].props.style);
+    assert.equal(texts[0].props.variant, 'titleSmall');
+    assert.equal(style.fontWeight, '700');
+    assert.equal(style.textAlign, 'right');
+    assert.ok(style.color, 'coloured by direction');
+  }
+  assert.equal(byTestId(tree, 'direct-row-label-d1'), undefined, 'no separate label Text');
+  assert.notEqual(
+    flatten(byTestId(tree, 'direct-row-amount-d1').props.style).color,
+    flatten(byTestId(tree, 'direct-row-amount-d-rohan').props.style).color,
+    'owed and owe use different colours',
+  );
+  // Screen readers still hear the whole phrase once (label unchanged from main).
+  assert.match(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, /^Direct · 4 people, You're owed ₹12,345$/);
+  assert.match(byTestId(tree, 'direct-row-d-rohan').props.accessibilityLabel, /^Direct · Rohan Verma, Last bill 3 days ago at the Saturday market, You owe ₹1,234\.50$/);
+});
+
+test('#717 every direct row with an amount says owe/owed in words, not colour alone', () => {
+  const rows = [
+    { kind: 'person', groupIds: ['d-act-owe'], title: 'Direct · Rohan', name: 'Rohan', count: 1, subtitle: 'Dinner · 2d ago', amount: -500, currency: 'INR', tone: 'owe' },
+    { kind: 'person', groupIds: ['d-act-owed'], title: 'Direct · Meera', name: 'Meera', count: 1, subtitle: 'Cab · today', amount: 250, currency: 'INR', tone: 'owed' },
+    { kind: 'person', groupIds: ['d-dir'], title: 'Direct · Kabir', name: 'Kabir', count: 1, subtitle: "You're owed", amount: 90, currency: 'INR', tone: 'owed' },
+    { kind: 'person', groupIds: ['d-none'], title: 'Direct · Ira', name: 'Ira', count: 1, subtitle: null, amount: -40, currency: 'INR', tone: 'owe' },
+    { kind: 'grouped', groupIds: ['d7', 'd8'], title: 'Direct · 2 people', name: '', count: 2, subtitle: null, amount: -75, currency: 'INR', tone: 'owe' },
+  ];
+  for (const env of [{ width: 320 }, { width: 393 }]) {
+    const tree = directRowsHarness(env, rows).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+    for (const row of rows) {
+      const id = row.groupIds[0];
+      assert.match(text(byTestId(tree, `direct-row-subline-${id}`)), /^(You owe|You're owed)( · |$)/, `${id}: direction leads the subline`);
+    }
+    // Activity rows: "<direction> · <activity>".
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-act-owe')), 'You owe · Dinner · 2d ago');
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-act-owed')), "You're owed · Cab · today");
+    // Subline already is the direction: not repeated.
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-dir')), "You're owed");
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-none')), 'You owe');
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d7')), 'You owe');
+    // Right side stays the bare amount.
+    assert.equal(text(byTestId(tree, 'direct-row-amount-d-act-owe')), '₹500');
+    // Labels unchanged from main: the direction appears once, in the words.
+    assert.equal(byTestId(tree, 'direct-row-d-act-owe').props.accessibilityLabel, 'Direct · Rohan, Dinner · 2d ago, You owe ₹500');
+    assert.equal(byTestId(tree, 'direct-row-d-dir').props.accessibilityLabel, "Direct · Kabir, You're owed, You're owed ₹90");
+    assert.equal(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, 'Direct · 2 people, You owe ₹75');
+  }
+});
+
+test('#717 flag off: rows without an amount show no word twice', () => {
+  const rows = [
+    { kind: 'person', groupIds: ['d-mix'], title: 'Direct · Asha', name: 'Asha', count: 1, subtitle: 'Last bill today', amount: null, currency: null, tone: 'mixed' },
+    { kind: 'grouped', groupIds: ['d5', 'd6'], title: 'Direct · 2 people', name: '', count: 2, subtitle: null, amount: null, currency: null, tone: 'mixed' },
+  ];
+  const tree = directRowsHarness({ width: 320 }, rows).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  // Subline already says "Mixed": the right side stays empty, like a settled group card.
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d5')), 'Mixed');
+  assert.equal(byTestId(tree, 'direct-row-amounts-d5'), undefined);
+  // Subline is activity text: the word shows on the right, muted.
+  const mixed = byTestId(tree, 'direct-row-amount-d-mix');
+  assert.equal(text(mixed), 'Mixed');
+  assert.equal(flatten(mixed.props.style).fontWeight, '700');
+  assert.match(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, /, Mixed$/);
+});
+
+test('#717 flag off at large text: amounts move below the name instead of breaking a word', () => {
+  const tree = directRowsHarness({ width: 320, fontScale: 2 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  const body = flatten(byTestId(tree, 'direct-row-body-d1').props.style);
+  assert.equal(body.flexDirection, 'column');
+  const amounts = flatten(byTestId(tree, 'direct-row-amounts-d1').props.style);
+  assert.equal(amounts.alignItems, 'flex-start');
+  assert.equal(amounts.maxWidth, undefined, 'full width below the name');
+  assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
+  assert.equal(flatten(byTestId(tree, 'direct-row-amount-d1').props.style).textAlign, 'left');
+  // Like GroupDenseCard: no title line limit at large text.
+  for (const id of ['d-rohan', 'd1']) {
+    assert.equal(byTestId(tree, `direct-row-title-${id}`).props.numberOfLines, undefined, `${id} title is not cut at large text`);
+  }
+});
+
+test('#717 direct rows use the same column rules as the People rows', () => {
+  for (const env of [{ width: 320 }, { width: 320, fontScale: 2 }]) {
+    const groupsTree = directRowsHarness(env).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+    const peopleTree = harness(env).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+    const direct = flatten(byTestId(groupsTree, 'direct-row-amounts-d1').props.style);
+    const people = flatten(byTestId(peopleTree, 'person-amounts-user:priya').props.style);
+    assert.deepEqual(direct, people, `amount column, fontScale ${env.fontScale ?? 1}`);
+  }
+  // People rows render as before: the shared layout carries the same values.
+  const { BALANCE_ROW_LAYOUT } = harness().load('utils/balanceRowLayout.ts');
+  assert.deepEqual(BALANCE_ROW_LAYOUT.rowAmounts, { alignItems: 'flex-end', flexShrink: 0, maxWidth: '50%' });
+  assert.deepEqual(BALANCE_ROW_LAYOUT.rowText, { flex: 1, minWidth: 0, gap: 2 });
+});
+
+test('#717 the grouped direct row with the flag on gets the same fix (shared row)', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true }));
+  assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
+  assert.equal(byTestId(tree, 'direct-row-title-d1').props.numberOfLines, 2);
+  assert.deepEqual(nodes(byTestId(tree, 'direct-row-amounts-d1')).filter(n => n.type === 'Text').map(text), ['₹12,345']);
+});

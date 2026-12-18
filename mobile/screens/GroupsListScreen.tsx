@@ -74,6 +74,7 @@ import {
 } from "../utils/denseListTokens";
 import { recordSentryListCounts } from "../utils/sentryTelemetry";
 import { balanceAmountColor, groupListBalanceWords } from "../utils/balanceRowLabels";
+import { BALANCE_ROW_LAYOUT } from "../utils/balanceRowLayout";
 import { countGroupsWithViewerBalance, homeBothPartsMutedLine, homeDirectionParts, homePosition, viewerOverallBalances, type HomePosition } from "../utils/homePosition";
 import { groupRecencyLine } from "../utils/groupRecency";
 import { groupsListStatusLine } from "../utils/groupsListStatus";
@@ -923,10 +924,34 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       formatShareCurrency(Math.abs(row.amount), row.currency),
                     );
                   const subline = directRowSubline(row.tone);
+                  const sublineText = row.subtitle || subline;
+                  // Same cut-off as groupListBalanceWords, so the amount shows
+                  // exactly when `words` carries one.
+                  const hasAmount = row.tone !== "mixed"
+                    && row.amount != null
+                    && Boolean(row.currency)
+                    && Math.abs(signed) > 0.01;
+                  // With an amount the subline must still say who owes whom in
+                  // words, not by colour alone (WCAG 1.4.1). Activity sublines
+                  // ("Dinner · 2d ago") get the direction first, so it survives
+                  // the one-line tail ellipsis at 320 px.
+                  const visibleSubline = hasAmount
+                    && row.subtitle
+                    && !row.subtitle.startsWith(subline)
+                    ? `${subline} · ${row.subtitle}`
+                    : sublineText;
+                  // Like the group cards: the right side is only the amount. With
+                  // no amount (Even / Mixed) it stays empty when the subline
+                  // already says so; otherwise the word shows in the muted colour.
+                  const rightText = hasAmount
+                    ? formatShareCurrency(Math.abs(row.amount ?? 0), row.currency as string)
+                    : sublineText === subline ? "" : words;
                   const group = row.kind === "person"
                     ? groups.find((item) => item.id === row.groupIds[0])
                     : undefined;
-                  const amountColor = balanceAmountColor(signed, theme.colors, { dark: theme.dark });
+                  const rightColor = hasAmount
+                    ? balanceAmountColor(signed, theme.colors, { dark: theme.dark })
+                    : theme.colors.onSurfaceVariant;
                   const person = fallbackDensePerson(
                     row.groupIds[0] || row.title,
                     row.name || row.title,
@@ -949,22 +974,59 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                           size={DENSE_AVATAR_SIZE}
                         />
                       </DenseAvatarSlot>
-                      <View style={styles.groupInfo}>
-                        <Text variant="titleMedium" style={[styles.groupName, { color: theme.colors.onSurface }]} numberOfLines={1}>
-                          {row.title}
-                        </Text>
-                        <Text
-                          variant="bodySmall"
-                          style={{
-                            color: theme.colors.onSurfaceVariant,
-                            marginTop: DENSE_TITLE_SUBLINE_GAP,
-                            lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
-                          }}
+                      {/*
+                        Reads like the group cards above it (#717): the subline
+                        carries the direction, the right side is only the bold
+                        amount, and the title wraps to 2 lines. The name column
+                        keeps the width the amount does not use (amount capped at
+                        half the row), and at large text the amount moves below
+                        the name instead of breaking a word.
+                      */}
+                      <View style={BALANCE_ROW_LAYOUT.rowMain}>
+                        <View
+                          testID={`direct-row-body-${row.groupIds[0]}`}
+                          style={[BALANCE_ROW_LAYOUT.rowBody, expandedText ? BALANCE_ROW_LAYOUT.rowBodyStacked : null]}
                         >
-                          {row.subtitle || subline}
-                        </Text>
+                          <View style={[BALANCE_ROW_LAYOUT.rowText, styles.directRowText, expandedText ? BALANCE_ROW_LAYOUT.rowTextStacked : null]}>
+                            <Text
+                              variant="titleMedium"
+                              testID={`direct-row-title-${row.groupIds[0]}`}
+                              style={[styles.groupName, { color: theme.colors.onSurface }]}
+                              numberOfLines={expandedText ? undefined : 2}
+                              ellipsizeMode="tail"
+                            >
+                              {row.title}
+                            </Text>
+                            <Text
+                              variant="bodySmall"
+                              testID={`direct-row-subline-${row.groupIds[0]}`}
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                              style={{
+                                color: theme.colors.onSurfaceVariant,
+                                marginTop: DENSE_TITLE_SUBLINE_GAP,
+                                lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
+                              }}
+                            >
+                              {visibleSubline}
+                            </Text>
+                          </View>
+                          {rightText ? (
+                            <View
+                              testID={`direct-row-amounts-${row.groupIds[0]}`}
+                              style={[BALANCE_ROW_LAYOUT.rowAmounts, expandedText ? BALANCE_ROW_LAYOUT.rowAmountsStacked : null]}
+                            >
+                              <Text
+                                variant="titleSmall"
+                                testID={`direct-row-amount-${row.groupIds[0]}`}
+                                style={{ color: rightColor, fontWeight: "700", textAlign: expandedText ? "left" : "right" }}
+                              >
+                                {rightText}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
                       </View>
-                      <Text variant="titleSmall" style={{ color: amountColor, fontWeight: "700" }}>{words}</Text>
                     </DenseListCard>
                   );
                 })}
@@ -1480,6 +1542,11 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 8,
     minWidth: 0,
+  },
+  // Direct rows: title-to-subline spacing comes from the subline margin only,
+  // same as the group cards.
+  directRowText: {
+    gap: 0,
   },
   // Give enlarged text the row width instead of competing with the balance.
   groupTouchableExpanded: {
