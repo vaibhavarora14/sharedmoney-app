@@ -12,7 +12,6 @@ type LucideIcon = ComponentType<LucideProps>;
 export type PlatformDestination = {
   platform: Platform;
   label: string;
-  status: string;
   href: string;
   ariaLabel: string;
 };
@@ -58,21 +57,18 @@ export const platformDestinations: PlatformDestination[] = [
   {
     platform: "android",
     label: "Get the Android app",
-    status: "Android | Available now",
     href: "https://play.google.com/store/apps/details?id=com.vaibhavarora.sharemoney&pcampaignid=web_share",
     ariaLabel: "Download SharedMoney for Android from Google Play",
   },
   {
     platform: "ios",
     label: "Get the iOS app",
-    status: "iOS | Available now",
     href: "https://apps.apple.com/app/id6755923591",
     ariaLabel: "Download SharedMoney for iOS from the App Store",
   },
   {
     platform: "web",
     label: "Open web app",
-    status: "Web | Open now",
     href: "https://sharedmoney.app/app",
     ariaLabel: "Open the SharedMoney web app",
   },
