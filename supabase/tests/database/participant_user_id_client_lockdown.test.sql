@@ -3,7 +3,8 @@
 -- prevent_client_participant_user_id_change refuses (42501, exact message)
 -- a client INSERT that sets user_id and a client UPDATE that changes it, for
 -- an active member, a guest who is an active member, and a group creator who
--- has left (whom the participants RLS policies still let through, see #675).
+-- has left (since #675 the participants UPDATE policy no longer matches their
+-- rows, so that update changes nothing; the INSERT is refused by the trigger).
 -- Trusted paths keep working: connect_group_participant by an active member,
 -- service_role, direct DB sessions, and SECURITY DEFINER triggers fired by a
 -- client write (an owner adding a member creates the member's participant).
@@ -97,19 +98,20 @@ SELECT throws_ok(
 );
 RESET ROLE;
 
--- 5. Creator who left (still passes the UPDATE policy via the creator
---    fallback in is_user_active_group_member, so the trigger is what refuses).
+-- 5. Creator who left: is_user_active_group_member is false for them (#675),
+--    so the UPDATE policy matches no row and nothing changes (checked below).
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a6000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
-SELECT throws_ok(
-  $$UPDATE public.participants
-    SET user_id = 'a6000000-0000-4000-8000-000000000005'
-    WHERE id = 'c6000000-0000-4000-8000-000000000001'$$,
-  '42501',
-  'Permission denied: participants.user_id can only be changed by the server (connect the person instead)',
-  'a creator who left cannot set participants.user_id'
+SELECT is_empty(
+  $$SELECT id FROM public.participants
+    WHERE id = 'c6000000-0000-4000-8000-000000000001'
+      AND public.is_user_active_group_member(group_id, auth.uid())$$,
+  'a creator who left cannot set participants.user_id (the UPDATE policy matches no row)'
 );
+UPDATE public.participants
+SET user_id = 'a6000000-0000-4000-8000-000000000005'
+WHERE id = 'c6000000-0000-4000-8000-000000000001';
 RESET ROLE;
 SELECT set_config('request.jwt.claims', '', true);
 

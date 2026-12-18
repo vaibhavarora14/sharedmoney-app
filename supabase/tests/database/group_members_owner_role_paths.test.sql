@@ -1,9 +1,10 @@
 -- Role choice follows the same owner rule on every path.
 --
 -- * add_group_member (the checked add path): only an active owner adds
---   someone with a role other than 'member'. A group creator whose row is
---   'member' or has left can still add someone as 'member', and cannot choose
---   another role on add or update.
+--   someone, and only an active owner chooses a role other than 'member'.
+--   Being the group creator gives no extra rights (#675): a creator whose
+--   row is 'member' or has left cannot add anyone, and cannot choose another
+--   role on add or update.
 -- * connect_group_participant: an active member who is not an owner links
 --   the account as 'member' whatever p_role says; an active owner and
 --   service_role keep the chosen role; an existing owner row stays owner.
@@ -63,6 +64,19 @@ INSERT INTO public.participants (id, group_id, type, role, full_name) VALUES
    'b8000000-0000-4000-8000-000000000001', 'member', 'member', 'Ravi'),
   ('c8000000-0000-4000-8000-000000000003',
    'b8000000-0000-4000-8000-000000000001', 'member', 'member', 'Meera');
+
+-- Runs one statement as the current role and returns the affected row count
+-- (RLS hides rows the caller may not change, so a refusal is 0 rows).
+CREATE FUNCTION pg_temp.rows_affected(p_sql TEXT) RETURNS INTEGER
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_count INTEGER;
+BEGIN
+  EXECUTE p_sql;
+  GET DIAGNOSTICS v_count = ROW_COUNT;
+  RETURN v_count;
+END;
+$$;
 
 CREATE TEMP VIEW gm_paths_state AS
 SELECT group_id::text AS group_id, user_id::text AS user_id,
@@ -140,23 +154,22 @@ SELECT throws_ok(
   'only active owners choose roles: a creator who left cannot add someone as owner'
 );
 
--- 6
-SELECT throws_ok(
-  $$UPDATE public.group_members SET role = 'owner'
+-- 6. A creator who left is not an active member (#675), so the UPDATE
+--    policies match no row.
+SELECT is(
+  pg_temp.rows_affected($$UPDATE public.group_members SET role = 'owner'
     WHERE group_id = 'b8000000-0000-4000-8000-000000000002'
-      AND user_id = 'a8000000-0000-4000-8000-000000000004'$$,
-  '42501',
-  'Permission denied: only an active group owner can change member roles',
+      AND user_id = 'a8000000-0000-4000-8000-000000000004'$$),
+  0,
   'only active owners choose roles: a creator who left cannot make a member owner'
 );
 
 -- 7
-SELECT throws_ok(
-  $$UPDATE public.group_members SET status = 'active', left_at = NULL
+SELECT is(
+  pg_temp.rows_affected($$UPDATE public.group_members SET status = 'active', left_at = NULL
     WHERE group_id = 'b8000000-0000-4000-8000-000000000002'
-      AND user_id = 'a8000000-0000-4000-8000-000000000003'$$,
-  '42501',
-  'new row violates row-level security policy for table "group_members"',
+      AND user_id = 'a8000000-0000-4000-8000-000000000003'$$),
+  0,
   'only active owners choose roles: a creator who left cannot return with the owner role'
 );
 
@@ -174,28 +187,33 @@ SELECT results_eq(
 );
 
 -- ---------------------------------------------------------------------------
--- Adding someone as 'member' stays open to the same callers as before
+-- Adding someone as 'member': active owners only; being the creator does not
+-- count (#675)
 -- ---------------------------------------------------------------------------
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims',
   '{"sub":"a8000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
 -- 9
-SELECT lives_ok(
+SELECT throws_ok(
   $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000001',
            'a8000000-0000-4000-8000-000000000005', 'member',
            p_contact_email => 'new-paths@example.com')$$,
-  'a creator with a member row can still add someone as member'
+  '42501',
+  'Permission denied: only group owners can add members',
+  'a creator with a member row cannot add someone (not an owner)'
 );
 
 SELECT set_config('request.jwt.claims',
   '{"sub":"a8000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
 -- 10
-SELECT lives_ok(
+SELECT throws_ok(
   $$SELECT public.add_group_member('b8000000-0000-4000-8000-000000000002',
            'a8000000-0000-4000-8000-000000000005', 'member',
            p_contact_email => 'new-paths@example.com')$$,
-  'a creator who left can still add someone as member'
+  '42501',
+  'Permission denied: only group owners can add members',
+  'a creator who left cannot add someone'
 );
 
 -- 11. An active member who is neither owner nor creator cannot add anyone.
@@ -228,10 +246,8 @@ SELECT results_eq(
                       'a8000000-0000-4000-8000-00000000000a')
     ORDER BY group_id, user_id$$,
   $$VALUES
-    ('b8000000-0000-4000-8000-000000000001', 'a8000000-0000-4000-8000-000000000005', 'member/active'),
-    ('b8000000-0000-4000-8000-000000000001', 'a8000000-0000-4000-8000-00000000000a', 'owner/active'),
-    ('b8000000-0000-4000-8000-000000000002', 'a8000000-0000-4000-8000-000000000005', 'member/active')$$,
-  'allowed inserts wrote the expected rows and roles'
+    ('b8000000-0000-4000-8000-000000000001', 'a8000000-0000-4000-8000-00000000000a', 'owner/active')$$,
+  'only the active owner''s insert wrote a row, with the chosen role'
 );
 
 -- ---------------------------------------------------------------------------
