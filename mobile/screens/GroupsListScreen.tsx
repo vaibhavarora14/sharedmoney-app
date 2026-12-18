@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import {
   ActivityIndicator,
-  Appbar,
   Button,
   Icon,
   Text,
@@ -25,7 +24,7 @@ import { GroupBalanceBadge } from "../components/GroupBalanceBadge";
 import { GroupDenseCard } from "../components/GroupDenseCard";
 import { SettledFoldRow } from "../components/SettledFoldRow";
 import { PersonAvatar } from "../components/PersonAvatar";
-import { shellHeaderStyle, shellHeaderTitle } from "../components/ShellHeaderTitle";
+import { ShellHeader } from "../components/ShellHeaderTitle";
 import { NotificationBell } from "../components/NotificationBell";
 import { useAuth } from "../contexts/AuthContext";
 import { useGuestFlags } from "../hooks/useGuestFlags";
@@ -765,8 +764,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     <View
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      <Appbar.Header style={shellHeaderStyle(theme.colors.background)}>
-        <Appbar.Content title={shellHeaderTitle("Groups", theme.colors.onSurface)} />
+      <ShellHeader title="Groups" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
         {isGuest && !(peopleShell && guestDeviceSnack) ? <GuestSaveChip onPress={openGuestSave} /> : null}
         {notificationsEnabled && !isGuest ? (
           <NotificationBell
@@ -775,7 +773,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
           />
         ) : null}
         {headerAccessory}
-      </Appbar.Header>
+      </ShellHeader>
 
       {listStatus ? (
         <Text
@@ -1405,9 +1403,7 @@ export function GroupsHomeSkeleton() {
   const theme = useTheme();
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={shellHeaderStyle(theme.colors.background)}>
-        <Appbar.Content title={shellHeaderTitle("Groups", theme.colors.onSurface)} />
-      </Appbar.Header>
+      <ShellHeader title="Groups" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface} />
       <View style={styles.scrollContent} testID="groups-loading-placeholders">
         <View testID="home-position-placeholder" style={styles.positionBlock}>
           <View style={[styles.numberPlaceholder, { backgroundColor: theme.colors.surfaceVariant }]} />

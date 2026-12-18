@@ -140,7 +140,14 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
                 adjustsFontSizeToFit={oneWordName || undefined}
                 minimumFontScale={oneWordName ? GROUP_NAME_MIN_FONT_SCALE : undefined}
                 ellipsizeMode="tail"
-                style={[styles.title, { color: theme.colors.onSurface }]}
+                // One-word name: the full row width, so iOS shrink-to-fit has a
+                // definite width (card body row → expandedColumn flex 1 →
+                // expandedInfo stretch → titleRow → 100%); NEW / dot wrap below.
+                style={[
+                  styles.title,
+                  oneWordName ? styles.titleFullWidth : null,
+                  { color: theme.colors.onSurface },
+                ]}
               >
                 {group.name}
               </Text>
@@ -264,6 +271,9 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     letterSpacing: -0.2,
     lineHeight: DENSE_TITLE_LINE_HEIGHT,
+  },
+  titleFullWidth: {
+    width: "100%",
   },
   newBadge: {
     fontWeight: "700",

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import {
-  Appbar,
   Button,
   Dialog,
   Icon,
@@ -13,7 +12,7 @@ import {
 } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
-import { shellHeaderStyle, shellHeaderTitle } from "../components/ShellHeaderTitle";
+import { ShellHeader } from "../components/ShellHeaderTitle";
 import { PersonStatusChip } from "../components/PersonStatusChip";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroups } from "../hooks/useGroups";
@@ -107,9 +106,10 @@ export type PeopleHomeViewProps = {
 
 /**
  * Smallest the hero amount may shrink to (of its scaled size) so it stays on one
- * line. At the largest text size 0.4 of displaySmall is still well above body text.
+ * line. At the largest text size 0.3 of displaySmall is still about body-text size,
+ * so a long amount on a narrow phone shrinks instead of ending in "…".
  */
-export const PEOPLE_HERO_MIN_FONT_SCALE = 0.4;
+export const PEOPLE_HERO_MIN_FONT_SCALE = 0.3;
 
 /** Avatar size on a person row; the divider starts after it. */
 const PERSON_AVATAR_SIZE = DENSE_AVATAR_SIZE + 8;
@@ -625,10 +625,9 @@ export function PeopleHomeView({
 
   return (
     <View testID="people-home" style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={shellHeaderStyle(theme.colors.background)}>
-        <Appbar.Content title={shellHeaderTitle("People", theme.colors.onSurface)} />
+      <ShellHeader title="People" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
         {headerRight}
-      </Appbar.Header>
+      </ShellHeader>
       {refreshFailed ? (
         <Text
           variant="bodySmall"

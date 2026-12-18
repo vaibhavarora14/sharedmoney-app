@@ -221,22 +221,25 @@ test('floating nav sits in the layout by default and floats only when asked (tab
   }), 'nav-split'), undefined, 'no Split without a handler');
 });
 
-test('floating nav at 320 px and at 200% text keeps every label and an icon-only Split with its name', () => {
+test('floating nav at 320 px and at 200% text keeps every label; Split keeps its name (word where it fits)', () => {
   for (const options of [{ width: 320 }, { fontScale: 2 }]) {
     const app = harness(options);
     const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
       activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
     });
     const split = byTestId(tree, 'nav-split');
-    assert.equal(text(split), '', 'compact Split drops the visible word');
+    // 320 px at default text drops the word (as before); 393 px at 200% has room
+    // for the capped word (see floatingNavLayout).
+    assert.equal(text(split), options.width === 320 ? '' : 'Split');
     assert.equal(split.props.accessibilityLabel, 'Split a bill');
-    assert.ok(flatten(split.props.style).width >= 48);
+    const splitStyle = flatten(split.props.style);
+    assert.ok((splitStyle.width ?? splitStyle.minWidth) >= 48);
     for (const label of nodes(tree).filter(n => n.type === 'Text')) {
       assert.equal(label.props.numberOfLines, undefined, 'labels wrap instead of clipping');
       assert.notEqual(label.props.allowFontScaling, false);
       assert.equal(flatten(label.props.style).height, undefined);
     }
-    assert.deepEqual(nodes(tree).filter(n => n.type === 'Text').map(text), ['People', 'Groups', 'Activity']);
+    assert.deepEqual(nodes(byTestId(tree, 'floating-nav-tabs')).filter(n => n.type === 'Text').map(text), ['People', 'Groups', 'Activity']);
   }
   const wide = harness({ width: 393 }).render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
     activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
@@ -358,7 +361,15 @@ test('People home at large text stacks rows and never clamps names or amounts', 
   // The hero amount is the other exception: one line that shrinks to fit, so it
   // never splits mid-number ("₹1,4" / "50"); asserted below.
   const isHeroAmount = n => n.props?.testID === 'people-balance-net';
-  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n) && !isHeroAmount(n))) {
+  // The one-word large title ("People") is one line that shrinks to fit in its
+  // full-width row, so it never breaks mid-word (#724); asserted here and in the
+  // #724 shell header test.
+  const isShellTitle = n => n.props?.testID === 'shell-header-title';
+  const shellTitle = nodes(tree).find(isShellTitle);
+  assert.equal(text(shellTitle), 'People');
+  assert.equal(shellTitle.props.adjustsFontSizeToFit, true);
+  assert.equal(shellTitle.props.maxFontSizeMultiplier, undefined);
+  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n) && !isHeroAmount(n) && !isShellTitle(n))) {
     assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
     assert.notEqual(label.props.allowFontScaling, false);
     assert.equal(flatten(label.props.style).height, undefined);
@@ -1595,46 +1606,82 @@ test('#717 the grouped direct row with the flag on gets the same fix (shared row
 
 // --- Largest text size (#724) ----------------------------------------------
 
-test('#724 floating nav at the largest text: whole-word tabs that wrap, visible icons, badge and a named Split', () => {
-  const app = harness({ fontScale: 3.1 });
-  const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
-    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
-  });
-  const tabs = byTestId(tree, 'floating-nav-tabs');
-  assert.equal(flatten(tabs.props.style).flexWrap, 'wrap', 'tabs move to a new row instead of squeezing a word');
-  for (const [key, label] of [['people', 'People'], ['groups', 'Groups'], ['activity', 'Activity']]) {
-    const tab = byTestId(tree, `nav-tab-${key}`);
-    const style = flatten(tab.props.style);
-    assert.equal(style.flex, undefined, 'not three equal slots');
-    assert.notEqual(style.minWidth, 0, 'a tab is never narrower than its word');
-    assert.equal(style.flexGrow, 1);
-    assert.equal(tab.props.accessibilityShowsLargeContentViewer, true, 'iOS large content viewer');
-    assert.equal(tab.props.accessibilityLargeContentTitle, label);
-    const word = nodes(tab).find(n => n.type === 'Text' && text(n) === label);
-    assert.equal(word.props.numberOfLines, undefined);
-    assert.equal(word.props.maxFontSizeMultiplier, undefined, 'the label is never capped');
-    assert.notEqual(word.props.allowFontScaling, false);
-    const icon = nodes(tab).find(n => n.type === 'Icon');
-    assert.equal(icon.props.allowFontScaling, false, 'the bar icon keeps its size so it stays visible');
+test('#724 floating nav at the largest text stays ONE row (tab-bar convention): capped labels, icons, badge, named Split', () => {
+  const { FLOATING_NAV_LABEL_MAX_FONT_SCALE, FLOATING_NAV_BADGE_MAX_FONT_SCALE, floatingNavLayout } = harness().load('components/FloatingNavBar.tsx');
+  assert.equal(FLOATING_NAV_LABEL_MAX_FONT_SCALE, 1.3);
+  // The width arithmetic in FloatingNavBar.tsx, as cases.
+  assert.deepEqual(floatingNavLayout(402, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: true });
+  assert.deepEqual(floatingNavLayout(393, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: true });
+  assert.deepEqual(floatingNavLayout(375, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: false });
+  assert.deepEqual(floatingNavLayout(320, 3.1), { labelMaxFontScale: 1.3, showTabLabels: false, showSplitWord: true });
+  assert.deepEqual(floatingNavLayout(393, 1), { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: true });
+  assert.deepEqual(floatingNavLayout(320, 1), { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: false });
+
+  for (const width of [402, 320]) {
+    const app = harness({ width, fontScale: 3.1 });
+    const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+    });
+    const tabsStyle = flatten(byTestId(tree, 'floating-nav-tabs').props.style);
+    assert.equal(tabsStyle.flexDirection, 'row');
+    assert.equal(tabsStyle.flexWrap, undefined, `${width}: one row, never stacked rows`);
+    const capped = [];
+    for (const [key, label] of [['people', 'People'], ['groups', 'Groups'], ['activity', 'Activity']]) {
+      const tab = byTestId(tree, `nav-tab-${key}`);
+      const style = flatten(tab.props.style);
+      assert.equal(style.flex, 1, 'three equal slots');
+      assert.ok(style.minHeight >= 48);
+      assert.equal(tab.props.accessibilityShowsLargeContentViewer, true, 'iOS large content viewer');
+      assert.equal(tab.props.accessibilityLargeContentTitle, label);
+      const icon = nodes(tab).find(n => n.type === 'Icon');
+      assert.equal(icon.props.allowFontScaling, false, 'the bar icon keeps its size');
+      const word = nodes(tab).find(n => n.type === 'Text' && text(n) === label);
+      if (width === 402) {
+        assert.ok(word, `${label} shown at 402`);
+        assert.equal(word.props.numberOfLines, undefined);
+        assert.notEqual(word.props.allowFontScaling, false);
+        assert.equal(word.props.maxFontSizeMultiplier, FLOATING_NAV_LABEL_MAX_FONT_SCALE);
+        capped.push(word);
+      } else {
+        assert.equal(word, undefined, `${label}: icon-only below 360 pt`);
+      }
+    }
+    assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 3 need you', 'spoken label unchanged');
+    assert.equal(byTestId(tree, 'nav-tab-groups').props.accessibilityLabel, 'Groups');
+    const badge = byTestId(tree, 'nav-tab-people-badge');
+    assert.ok(badge, 'badge rendered');
+    assert.equal(text(badge), '3');
+    const badgeText = nodes(badge).find(n => n.type === 'Text');
+    assert.equal(badgeText.props.maxFontSizeMultiplier, FLOATING_NAV_BADGE_MAX_FONT_SCALE);
+    const split = byTestId(tree, 'nav-split');
+    assert.equal(split.props.accessibilityLabel, 'Split a bill');
+    assert.equal(split.props.accessibilityShowsLargeContentViewer, true);
+    assert.equal(split.props.accessibilityLargeContentTitle, 'Split');
+    const plus = nodes(split).find(n => n.type === 'Icon');
+    assert.equal(plus.props.source, 'plus');
+    assert.equal(plus.props.allowFontScaling, false);
+    // Both widths have room for the capped "Split" word, so the button never
+    // relies on the icon glyph alone.
+    const splitWord = nodes(split).find(n => n.type === 'Text');
+    assert.equal(text(splitWord), 'Split');
+    assert.equal(splitWord.props.maxFontSizeMultiplier, FLOATING_NAV_LABEL_MAX_FONT_SCALE);
+    capped.push(splitWord, badgeText);
+    // Caps only on the tab and Split labels (plus the existing badge cap).
+    const cappedTexts = capped.map(text);
+    for (const node of nodes(tree).filter(n => n.type === 'Text')) {
+      if (!cappedTexts.includes(text(node))) assert.equal(node.props.maxFontSizeMultiplier, undefined, text(node));
+    }
+    assert.deepEqual(
+      nodes(tree).filter(n => n.type === 'Text' && n.props.maxFontSizeMultiplier !== undefined).map(text).sort(),
+      [...cappedTexts].sort(),
+    );
   }
-  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 3 need you', 'spoken label unchanged');
-  const badge = byTestId(tree, 'nav-tab-people-badge');
-  assert.ok(badge, 'badge rendered');
-  assert.equal(text(badge), '3');
-  assert.ok(nodes(badge).find(n => n.type === 'Text').props.maxFontSizeMultiplier > 1, 'badge still grows, within reason');
-  const split = byTestId(tree, 'nav-split');
-  assert.equal(split.props.accessibilityLabel, 'Split a bill');
-  assert.equal(split.props.accessibilityShowsLargeContentViewer, true);
-  assert.equal(split.props.accessibilityLargeContentTitle, 'Split');
-  const plus = nodes(split).find(n => n.type === 'Icon');
-  assert.equal(plus.props.source, 'plus');
-  assert.equal(plus.props.allowFontScaling, false, 'the "+" always shows (it was an empty blue circle)');
-  // Default text keeps three equal tabs.
+  // Default text: three equal tabs, uncapped labels, as before.
   const normal = harness().render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
     activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
   });
   assert.equal(flatten(byTestId(normal, 'nav-tab-people').props.style).flex, 1);
-  assert.equal(flatten(byTestId(normal, 'floating-nav-tabs').props.style).flexWrap, undefined);
+  for (const node of nodes(normal).filter(n => n.type === 'Text')) assert.equal(node.props.maxFontSizeMultiplier, undefined);
 });
 
 test('#724 People hero amount stays on one line and shrinks to fit at the largest text', () => {
@@ -1645,7 +1692,7 @@ test('#724 People hero amount stays on one line and shrinks to fit at the larges
   assert.equal(hero.props.adjustsFontSizeToFit, true);
   const { PEOPLE_HERO_MIN_FONT_SCALE } = app.load('screens/PeopleHomeScreen.tsx');
   assert.equal(hero.props.minimumFontScale, PEOPLE_HERO_MIN_FONT_SCALE);
-  assert.ok(PEOPLE_HERO_MIN_FONT_SCALE >= 0.3 && PEOPLE_HERO_MIN_FONT_SCALE < 1);
+  assert.equal(PEOPLE_HERO_MIN_FONT_SCALE, 0.3, 'about body-text size at the largest setting; long amounts shrink, not "…"');
   assert.equal(hero.props.maxFontSizeMultiplier, undefined, 'scales with the user setting first');
   assert.notEqual(hero.props.allowFontScaling, false);
 });
@@ -1660,11 +1707,11 @@ test('#724 "+N" on the People row group line uses the group line colour at large
   assert.equal(flatten(name.props.style).color, app.theme.colors.onSurfaceVariant, 'same as the line it continues');
 });
 
-test('#724 shell header: the bar grows with its title and a one-word title stays whole', () => {
+test('#724 shell header: at large text the title gets its own full-width row below the actions (iOS large title)', () => {
   const app = harness({ fontScale: 3.1 });
-  const { shellHeaderStyle, shellHeaderTitle, SHELL_HEADER_MIN_HEIGHT } = app.load('components/ShellHeaderTitle.tsx');
+  const { shellHeaderStyle, shellHeaderTitle, SHELL_HEADER_MIN_HEIGHT, SHELL_HEADER_LARGE_TITLE_INSET } = app.load('components/ShellHeaderTitle.tsx');
   const bar = shellHeaderStyle('#fff');
-  assert.equal(bar.height, 'auto', 'not Paper\'s fixed 64, which clipped the title and the avatar');
+  assert.equal(bar.height, 'auto', 'not Paper\'s fixed 64, which clipped the avatar');
   assert.equal(bar.minHeight, SHELL_HEADER_MIN_HEIGHT);
   for (const word of ['People', 'Groups', 'Activity']) {
     const title = shellHeaderTitle(word, '#000');
@@ -1673,16 +1720,62 @@ test('#724 shell header: the bar grows with its title and a one-word title stays
     assert.equal(title.props.numberOfLines, 1, 'a single word never wraps mid-word');
     assert.equal(title.props.adjustsFontSizeToFit, true, 'it shrinks only as far as needed');
     assert.ok(title.props.minimumFontScale >= 0.5);
-    assert.equal(title.props.maxFontSizeMultiplier, undefined);
+    assert.equal(title.props.maxFontSizeMultiplier, undefined, 'scales with the user setting');
+    assert.notEqual(title.props.allowFontScaling, false);
   }
   const twoWords = shellHeaderTitle('Former groups', '#000');
   assert.equal(twoWords.props.numberOfLines, undefined, 'several words wrap between words');
   assert.notEqual(twoWords.props.adjustsFontSizeToFit, true);
-  // The People header uses it.
+
+  // People: the bar holds only the actions; the title row sits right below it.
   const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-  const header = nodes(tree).find(n => n.type === 'Appbar.Header');
+  const kids = React.Children.toArray(byTestId(tree, 'people-home').props.children)
+    .flatMap(k => (k.type === React.Fragment ? React.Children.toArray(k.props.children) : [k]));
+  const headerIndex = kids.findIndex(n => n.type === 'Appbar.Header');
+  const header = kids[headerIndex];
   assert.equal(flatten(header.props.style).height, 'auto');
-  assert.equal(text(nodes(tree).find(n => n.type === 'Appbar.Content').props.title), 'People');
+  assert.equal(nodes(header).some(n => n.type === 'Appbar.Content'), false, 'no title inside the bar (it drew nothing on iOS)');
+  assert.equal(nodes(header).some(n => n.props?.accessibilityRole === 'header'), false);
+  const spacer = React.Children.toArray(header.props.children)[0];
+  assert.equal(flatten(spacer.props.style).flex, 1, 'actions stay at the right edge');
+  const row = kids[headerIndex + 1];
+  assert.equal(row.props.testID, 'shell-header-large-title');
+  const rowStyle = flatten(row.props.style);
+  assert.equal(rowStyle.alignSelf, 'stretch', 'definite width: the screen column, minus the insets');
+  assert.equal(rowStyle.paddingHorizontal, SHELL_HEADER_LARGE_TITLE_INSET);
+  assert.equal(rowStyle.backgroundColor, app.theme.colors.background);
+  const title = byTestId(row, 'shell-header-title');
+  assert.equal(text(title), 'People');
+  assert.equal(title.props.accessibilityRole, 'header');
+  assert.equal(flatten(title.props.style).color, app.theme.colors.onSurface);
+
+  // Activity with a bell action, rendered directly.
+  const activity = app.render('components/ShellHeaderTitle.tsx', 'ShellHeader', {
+    title: 'Activity', backgroundColor: '#fff', titleColor: '#111', children: React.createElement('Bell'),
+  });
+  const parts = React.Children.toArray(activity.props.children);
+  assert.equal(parts[0].type, 'Appbar.Header');
+  assert.ok(nodes(parts[0]).some(n => n.type === 'Bell'));
+  assert.equal(text(byTestId(parts[1], 'shell-header-title')), 'Activity');
+
+  // Default text (and just under 1.3): exactly Paper's bar with the string title, as before.
+  for (const fontScale of [1, 1.29]) {
+    const normal = harness({ fontScale }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+    const bar1 = nodes(normal).find(n => n.type === 'Appbar.Header');
+    assert.deepEqual(flatten(bar1.props.style), { backgroundColor: app.theme.colors.background });
+    const content = nodes(bar1).find(n => n.type === 'Appbar.Content');
+    assert.equal(content.props.title, 'People');
+    assert.deepEqual(content.props.titleStyle, { fontWeight: 'bold' });
+    assert.equal(byTestId(normal, 'shell-header-large-title'), undefined);
+  }
+
+  // Groups (both header sites) and Activity use the same header, no bespoke app bar.
+  const source = file => readFileSync(path.join(__dirname, '..', file), 'utf8');
+  for (const file of ['screens/GroupsListScreen.tsx', 'screens/PeopleActivityScreen.tsx', 'screens/PeopleHomeScreen.tsx']) {
+    assert.equal(/Appbar\.(Header|Content)/.test(source(file)), false, `${file} uses ShellHeader`);
+  }
+  assert.equal((source('screens/GroupsListScreen.tsx').match(/<ShellHeader title="Groups"/g) || []).length, 2);
+  assert.match(source('screens/PeopleActivityScreen.tsx'), /<ShellHeader title="Activity"/);
 });
 
 test('#724 avatars: initials are decorative, hidden from screen readers and fit the circle', () => {
@@ -1744,6 +1837,8 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   assert.equal(oneTitle.props.adjustsFontSizeToFit, true);
   assert.equal(oneTitle.props.minimumFontScale, 0.5);
   assert.equal(oneTitle.props.maxFontSizeMultiplier, undefined, 'still scales with the user text size first');
+  assert.equal(flatten(oneTitle.props.style).width, '100%', 'definite width for iOS shrink-to-fit (the full name row)');
+  assert.equal(flatten(title.props.style).width, undefined, 'multi-word names keep their content width');
   // Empty-group button follows the name to the card padding at large text.
   const emptyBig = denseCardHarness({ kind: 'even' }, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
     ...props, expandedText: true, onAddFirstBill: () => {},

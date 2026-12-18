@@ -463,6 +463,7 @@ test("#704: at the largest text the primary label wraps, keeps its spoken label,
   const style = primary.props.style({ pressed: false })[0];
   assert.ok(style.minHeight >= 48, "at least a 48 pt target");
   assert.equal(style.height, undefined, "grows with the label, never a fixed height");
+  assert.equal(style.overflow, "hidden", "the Android ripple stays inside the rounded corners");
   const ripple = primary.props.android_ripple;
   assert.equal(ripple?.color, "#DCE1FF", "Android press ripple uses the primaryContainer theme token");
   assert.equal(primary.props.style({ pressed: true })[1].opacity, 0.85, "pressed state kept alongside the ripple");

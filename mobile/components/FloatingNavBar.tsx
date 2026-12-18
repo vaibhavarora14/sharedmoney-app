@@ -15,7 +15,7 @@ export const PEOPLE_SHELL_TABS: ReadonlyArray<{
   { key: "activity", label: "Activity", icon: "clock-outline", activeIcon: "clock" },
 ];
 
-/** Bar height at default text: 8 top + 64 Split + 12 bottom. Large text can grow it; App measures it. */
+/** Bar height at default text: 8 top + 64 Split + 12 bottom. Capped labels keep it one row; App still measures it. */
 export const FLOATING_NAV_HEIGHT = 84;
 /** Space between the last list row and the top of the floating bar. */
 export const FLOATING_NAV_LIST_GAP = 16;
@@ -43,18 +43,59 @@ export function floatingNavTabLabel(label: string, count: number): string {
 /** Ring around the badge, in the pill's surface colour, so it stands off the selected tab. */
 export const FLOATING_NAV_BADGE_RING = 2;
 
-/** Narrow phones (320 px) and large text drop the Split label; the button keeps its name for screen readers. */
+/** Default text: narrow phones (320 px) drop the Split label; the button keeps its name for screen readers. Large text: see floatingNavLayout. */
 export function floatingNavCompact(width: number, fontScale: number): boolean {
   return width < 360 || fontScale >= 1.3;
 }
 
 /**
- * Large text: each tab is as wide as its whole word and the tabs wrap onto a
- * second row when they no longer fit side by side, so a label never breaks
- * inside a word ("Peo/ple"). Default text keeps three equal tabs.
+ * Large text follows the platform tab-bar convention: UITabBar does not grow
+ * with Dynamic Type; a long-press shows the item in the large content viewer.
+ * So from fontScale 1.3 the bar stays ONE row: tab and Split labels scale
+ * with the user's setting only up to this cap, the tabs stay three equal
+ * slots, and on narrow screens the tabs show the icon only. Spoken labels are
+ * unchanged. (Before, three wrapped rows covered half the People screen.)
  */
-export function floatingNavWrapTabs(fontScale: number): boolean {
-  return fontScale >= 1.3;
+export const FLOATING_NAV_LARGE_TEXT_FONT_SCALE = 1.3;
+export const FLOATING_NAV_LABEL_MAX_FONT_SCALE = 1.3;
+
+/*
+ * Width arithmetic at the 1.3 cap (pt; SF Pro / Roboto, rounded up):
+ *  - Fixed: 12 + 12 container padding + 8 gap + 2×4 pill padding + 1 border = 41.
+ *  - Split with its word: 2×20 padding + 24 icon + 6 gap + "Split" (titleMedium
+ *    16 bold ≈ 36 at 1×, ≈ 47 at 1.3) = 117 → 120. Icon-only Split: 64.
+ *  - Tab with its label: widest word "Activity" (labelMedium 12, 0.5 tracking,
+ *    bold when selected ≈ 48.5 at 1×, ≈ 63 at 1.3) + 2×2 tab padding = 67 → 72.
+ *    Icon-only tab: the 48 pt touch target.
+ *  - 402 pt wide (iPhone 17): 402 − 41 − 120 = 241 ≥ 3 × 72 = 216, so all three
+ *    labels fit one row next to "Split" with 25 pt to spare.
+ *  - Below 360 pt the tabs go icon-only: 320 − 41 − 120 = 159 ≥ 3 × 48 = 144,
+ *    so "Split" still fits there. Between 360 and 377 pt (labels + "Split"
+ *    need 41 + 120 + 216 = 377) Split shows its "+" instead.
+ */
+export const FLOATING_NAV_FIXED_WIDTH = 41;
+export const FLOATING_NAV_SPLIT_WITH_WORD_WIDTH = 120;
+export const FLOATING_NAV_TAB_LABEL_SLOT = 72;
+export const FLOATING_NAV_TAB_ICON_SLOT = 48;
+/** Narrower than this, large-text tabs show the icon only. */
+export const FLOATING_NAV_ICON_ONLY_BELOW_WIDTH = 360;
+
+export interface FloatingNavLayout {
+  /** Caps tab and Split labels (large text only). */
+  labelMaxFontScale: number | undefined;
+  showTabLabels: boolean;
+  showSplitWord: boolean;
+}
+
+export function floatingNavLayout(width: number, fontScale: number): FloatingNavLayout {
+  if (fontScale < FLOATING_NAV_LARGE_TEXT_FONT_SCALE) {
+    // Default text: unchanged (labels always shown, the "Split" word from 360 pt).
+    return { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: !floatingNavCompact(width, fontScale) };
+  }
+  const showTabLabels = width >= FLOATING_NAV_ICON_ONLY_BELOW_WIDTH;
+  const tabSlot = showTabLabels ? FLOATING_NAV_TAB_LABEL_SLOT : FLOATING_NAV_TAB_ICON_SLOT;
+  const showSplitWord = width - FLOATING_NAV_FIXED_WIDTH - FLOATING_NAV_SPLIT_WITH_WORD_WIDTH >= 3 * tabSlot;
+  return { labelMaxFontScale: FLOATING_NAV_LABEL_MAX_FONT_SCALE, showTabLabels, showSplitWord };
 }
 
 /**
@@ -104,8 +145,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
 }) => {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const compact = floatingNavCompact(width, fontScale);
-  const wrapTabs = floatingNavWrapTabs(fontScale);
+  const layout = floatingNavLayout(width, fontScale);
   const pillBackground = theme.dark
     ? theme.colors.elevation?.level2 ?? theme.colors.surface
     : theme.colors.surface;
@@ -129,7 +169,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
       >
         <View
           testID="floating-nav-tabs"
-          style={[styles.tabs, wrapTabs ? styles.tabsWrap : null]}
+          style={styles.tabs}
           accessibilityRole="tablist"
         >
           {PEOPLE_SHELL_TABS.map((tab) => {
@@ -150,7 +190,6 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                 onPress={() => onTabPress(tab.key)}
                 style={[
                   styles.tab,
-                  wrapTabs ? styles.tabWrap : styles.tabEqual,
                   active ? { backgroundColor: theme.colors.primaryContainer } : null,
                 ]}
               >
@@ -182,12 +221,15 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                     </View>
                   ) : null}
                 </View>
-                <Text
-                  variant="labelMedium"
-                  style={[styles.tabLabel, { color: ink, fontWeight: active ? "700" : "500" }]}
-                >
-                  {tab.label}
-                </Text>
+                {layout.showTabLabels ? (
+                  <Text
+                    variant="labelMedium"
+                    maxFontSizeMultiplier={layout.labelMaxFontScale}
+                    style={[styles.tabLabel, { color: ink, fontWeight: active ? "700" : "500" }]}
+                  >
+                    {tab.label}
+                  </Text>
+                ) : null}
               </Pressable>
             );
           })}
@@ -205,20 +247,21 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
           onPress={onSplitPress}
           style={[
             styles.split,
-            compact ? styles.splitCompact : null,
+            layout.showSplitWord ? null : styles.splitCompact,
             { backgroundColor: theme.colors.primary },
           ]}
         >
           {/* Fixed size so the "+" always shows, even where the "Split" word is dropped. */}
           <Icon source="plus" size={24} color={theme.colors.onPrimary} allowFontScaling={false} />
-          {compact ? null : (
+          {layout.showSplitWord ? (
             <Text
               variant="titleMedium"
+              maxFontSizeMultiplier={layout.labelMaxFontScale}
               style={[styles.splitLabel, { color: theme.colors.onPrimary }]}
             >
               Split
             </Text>
-          )}
+          ) : null}
         </Pressable>
       ) : null}
     </View>
@@ -270,29 +313,16 @@ const styles = StyleSheet.create({
   tabs: {
     flexDirection: "row",
   },
-  tabsWrap: {
-    flexWrap: "wrap",
-  },
+  // Three equal tabs at every text size (one row; see FLOATING_NAV_LABEL_MAX_FONT_SCALE).
   tab: {
+    flex: 1,
+    minWidth: 0,
     minHeight: 56,
     borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 6,
     paddingHorizontal: 2,
-  },
-  // Default text: three equal tabs.
-  tabEqual: {
-    flex: 1,
-    minWidth: 0,
-  },
-  // Large text: as wide as its whole word (flex-basis auto), growing to share
-  // spare room; the row wraps instead of squeezing a word. It shrinks only if
-  // one word is wider than the whole pill.
-  tabWrap: {
-    flexGrow: 1,
-    flexShrink: 1,
-    paddingHorizontal: 12,
   },
   tabLabel: {
     marginTop: 2,

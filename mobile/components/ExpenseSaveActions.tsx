@@ -136,6 +136,8 @@ const styles = StyleSheet.create({
     alignSelf: "stretch",
     minHeight: SOLO_ADD_PEOPLE_MIN_HEIGHT,
     borderRadius: 24,
+    // Keeps the Android ripple inside the rounded corners.
+    overflow: "hidden",
     paddingHorizontal: 24,
     paddingVertical: 10,
     alignItems: "center",
