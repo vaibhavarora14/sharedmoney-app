@@ -189,6 +189,8 @@ export type ClaimLinkHistoryInvitation = {
   target_participant_id?: string | null;
   /** Missing on older servers. */
   claimed_person_name?: string | null;
+  /** User id of the account that used the link. Missing on older servers. */
+  accepted_by?: string | null;
 };
 
 export type ClaimLinkHistoryPerson = {
@@ -254,7 +256,9 @@ function usedLinkTime(invitation: ClaimLinkHistoryInvitation): number | null {
  *   joined as <name>" (or "... with a link for one person" when the server
  *   has no name for it);
  * - not_me: the person still has no account and is not former, so the link
- *   was redeemed as a normal join and the person is still waiting.
+ *   was redeemed as a normal join and the person hasn't joined yet. The
+ *   joiner's first name comes from `accepted_by` in `accountNames`, else
+ *   "Someone".
  * Null for pending, cancelled and expired links, links older than 7 days,
  * other invitations, and people who are gone or former. When `invitations`
  * holds more than one used link for the same person, only the latest one gets
@@ -297,7 +301,7 @@ export function claimLinkHistoryRow(
       ?? "Someone";
     const when = claimLinkShortDate(invitation.accepted_at as string);
     const title = claimed ? `${who} joined as ${claimed}` : `${who} joined with a link for one person`;
-    const subtitle = when ? `Joined ${when}` : "Joined";
+    const subtitle = when ?? "Joined";
     return {
       kind: "claimed",
       participantId: person.id,
@@ -314,15 +318,17 @@ export function claimLinkHistoryRow(
     && other.status === "pending"
     && !(timeOf(other.expires_at) <= now)
   );
+  const acceptedBy = typeof invitation.accepted_by === "string" ? invitation.accepted_by : null;
+  const joiner = (acceptedBy ? safeFirstName(options.accountNames?.[acceptedBy]) : null) ?? "Someone";
   const title = `Link for ${first} was used`;
-  const subtitle = `Someone else joined as themselves · ${first} is still waiting`;
+  const subtitle = `${joiner} joined as themselves · ${first} hasn't joined yet`;
   return {
     kind: "not_me",
     participantId: person.id,
     firstName: first,
     title,
     subtitle,
-    accessibilityLabel: `${title}. Someone else joined as themselves. ${first} is still waiting`,
+    accessibilityLabel: `${title}. ${joiner} joined as themselves. ${first} hasn't joined yet`,
     canOfferNewLink: !pending,
     newLinkLabel: "Send a new link",
     newLinkAccessibilityLabel: `Send ${first} a new link`,

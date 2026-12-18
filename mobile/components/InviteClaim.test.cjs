@@ -749,7 +749,7 @@ function usedLinks(now = Date.now()) {
   const ahead = new Date(now + 3 * DAY).toISOString();
   return {
     claimed: { id: 'inv-ravi', group_id: 'g', token: 't1', status: 'accepted', expires_at: ahead, accepted_at: ago(1), max_uses: 1, uses_count: 1, target_participant_id: 'p-ravi', claimed_person_name: 'Ravi Kumar' },
-    notMe: { id: 'inv-dev', group_id: 'g', token: 't2', status: 'accepted', expires_at: ahead, accepted_at: ago(2), max_uses: 1, uses_count: 1, target_participant_id: 'p-dev', claimed_person_name: null },
+    notMe: { id: 'inv-dev', group_id: 'g', token: 't2', status: 'accepted', expires_at: ahead, accepted_at: ago(2), max_uses: 1, uses_count: 1, target_participant_id: 'p-dev', claimed_person_name: null, accepted_by: 'u-charlie' },
     pending: { id: 'inv-mira', group_id: 'g', token: 't3', status: 'pending', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' },
   };
 }
@@ -768,7 +768,7 @@ function invitationsList({ width, fontScale, dark, history = true, sendLink, all
     onCancel() {},
     participants: USED_PEOPLE,
     historyInvitations: history ? invitations : undefined,
-    accountNames: history ? { 'u-bob': 'Bob Sharma', [YOU]: 'You' } : undefined,
+    accountNames: history ? { 'u-bob': 'Bob Sharma', 'u-charlie': 'Charlie Brown', [YOU]: 'You' } : undefined,
     sendLink: sendLink === null ? undefined : { ...SEND_LINK, onSend: person => sent.push(person.id), ...sendLink },
   });
   return { app, tree, sent };
@@ -777,15 +777,17 @@ function invitationsList({ width, fontScale, dark, history = true, sendLink, all
 test('used links: claimed and "Not me" rows with labels; the pending row is unchanged', () => {
   const { app, tree, sent } = invitationsList();
   const claimed = byTestId(tree, 'invitation-history-inv-ravi');
-  assert.match(text(claimed), /^Bob joined as RaviJoined \d{1,2} [A-Z][a-z]{2}$/);
+  assert.match(text(claimed), /^Bob joined as Ravi\d{1,2} [A-Z][a-z]{2}$/);
   const claimedRow = nodes(claimed).find(n => n.props?.accessible);
-  assert.match(claimedRow.props.accessibilityLabel, /^Bob joined as Ravi\. Joined \d{1,2} [A-Z][a-z]{2}$/);
+  assert.match(claimedRow.props.accessibilityLabel, /^Bob joined as Ravi\. \d{1,2} [A-Z][a-z]{2}$/);
   assert.equal(byType(claimed, 'Avatar.Icon')[0].props.icon, 'check');
   assert.equal(byType(claimed, 'Avatar.Icon')[0].props.color, app.theme.colors.onSurfaceVariant);
 
   const notMe = byTestId(tree, 'invitation-history-inv-dev');
   assert.match(text(notMe), /Link for Dev was used/);
-  assert.match(text(notMe), /Someone else joined as themselves · Dev is still waiting/);
+  assert.match(text(notMe), /Charlie joined as themselves · Dev hasn't joined yet/);
+  const notMeRow = nodes(notMe).find(n => n.props?.accessible);
+  assert.equal(notMeRow.props.accessibilityLabel, "Link for Dev was used. Charlie joined as themselves. Dev hasn't joined yet");
   const button = byTestId(tree, 'invitation-history-send-inv-dev');
   assert.equal(text(button), 'Send a new link');
   assert.equal(button.props.accessibilityLabel, 'Send Dev a new link');
@@ -798,6 +800,30 @@ test('used links: claimed and "Not me" rows with labels; the pending row is unch
   assert.equal(cancels[0].props.accessibilityLabel, 'Cancel the link for Mira');
   assert.match(text(tree), /Link for MiraSingle use · expires /);
   assert.doesNotMatch(text(tree), /@|\+91|₹/);
+});
+
+test('used links: "Someone" joined when accepted_by is absent, unknown or not a safe name', () => {
+  const links = usedLinks();
+  const { accepted_by: _, ...older } = links.notMe;
+  for (const notMe of [older, { ...links.notMe, accepted_by: 'u-unknown' }]) {
+    const { tree } = invitationsList({ all: [notMe] });
+    assert.match(text(byTestId(tree, 'invitation-history-inv-dev')), /Someone joined as themselves · Dev hasn't joined yet/);
+  }
+  for (const unsafe of ['charlie@example.test', '+91 98765 43210']) {
+    const app = harness({});
+    const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+      invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+      participants: USED_PEOPLE,
+      historyInvitations: [links.notMe],
+      accountNames: { 'u-charlie': unsafe },
+      sendLink: { ...SEND_LINK, onSend() {} },
+    });
+    const row = byTestId(tree, 'invitation-history-inv-dev');
+    assert.match(text(row), /Someone joined as themselves · Dev hasn't joined yet/);
+    assert.doesNotMatch(text(row), /@|\+91|98765/);
+    const label = nodes(row).find(n => n.props?.accessible).props.accessibilityLabel;
+    assert.equal(label, "Link for Dev was used. Someone joined as themselves. Dev hasn't joined yet");
+  }
 });
 
 test('used links: no "Send a new link" when a newer link is pending or the viewer may not send one', () => {

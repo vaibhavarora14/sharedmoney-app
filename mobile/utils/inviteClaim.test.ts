@@ -300,8 +300,8 @@ Deno.test("claimLinkHistoryRow: claimed link with a stored name", () => {
     kind: "claimed",
     participantId: "p-ravi",
     title: "Bob joined as Ravi",
-    subtitle: `Joined ${shortDate(claimedLink.accepted_at)}`,
-    accessibilityLabel: `Bob joined as Ravi. Joined ${shortDate(claimedLink.accepted_at)}`,
+    subtitle: `${shortDate(claimedLink.accepted_at)}`,
+    accessibilityLabel: `Bob joined as Ravi. ${shortDate(claimedLink.accepted_at)}`,
   });
 });
 
@@ -327,7 +327,8 @@ Deno.test("claimLinkHistoryRow: Not me with and without a newer pending link", (
   const row = claimLinkHistoryRow(notMeLink, H_PEOPLE, H_NOW, { invitations: [notMeLink] });
   assert(row && row.kind === "not_me");
   assertEquals(row.title, "Link for Dev was used");
-  assertEquals(row.subtitle, "Someone else joined as themselves · Dev is still waiting");
+  assertEquals(row.subtitle, "Someone joined as themselves · Dev hasn't joined yet");
+  assertEquals(row.accessibilityLabel, "Link for Dev was used. Someone joined as themselves. Dev hasn't joined yet");
   assertEquals(row.canOfferNewLink, true);
   assertEquals(row.newLinkLabel, "Send a new link");
   assertEquals(row.newLinkAccessibilityLabel, "Send Dev a new link");
@@ -343,6 +344,44 @@ Deno.test("claimLinkHistoryRow: Not me with and without a newer pending link", (
   assertEquals(withStale.canOfferNewLink, true);
   // Only status "accepted" counts as used: a pending link stays a pending row, even with no uses left.
   assertStrictEquals(claimLinkHistoryRow({ ...notMeLink, status: "pending" }, H_PEOPLE, H_NOW), null);
+});
+
+Deno.test("claimLinkHistoryRow: Not me names who used the link from accepted_by", () => {
+  const used = { ...notMeLink, accepted_by: "u-charlie" };
+  const names = { "u-charlie": "Charlie Brown", "u-bob": "Bob Sharma" };
+  const row = claimLinkHistoryRow(used, H_PEOPLE, H_NOW, { accountNames: names });
+  assert(row && row.kind === "not_me");
+  assertEquals(row.title, "Link for Dev was used");
+  assertEquals(row.subtitle, "Charlie joined as themselves · Dev hasn't joined yet");
+  assertEquals(row.accessibilityLabel, "Link for Dev was used. Charlie joined as themselves. Dev hasn't joined yet");
+  assertEquals(row.newLinkLabel, "Send a new link");
+
+  // Fallback "Someone": accepted_by absent (older server), null, unknown, or no accountNames.
+  const someone = "Someone joined as themselves · Dev hasn't joined yet";
+  for (const [link, opts] of [
+    [notMeLink, { accountNames: names }],
+    [{ ...notMeLink, accepted_by: null }, { accountNames: names }],
+    [{ ...notMeLink, accepted_by: "u-unknown" }, { accountNames: names }],
+    [used, {}],
+    [{ ...used, accepted_by: "" }, { accountNames: { "": "Charlie" } }],
+  ] as const) {
+    assertEquals(claimLinkHistoryRow(link, H_PEOPLE, H_NOW, opts)?.subtitle, someone);
+  }
+
+  // An email-like or phone-like account name is never shown as the joiner.
+  for (const value of ["charlie@example.test", "+91 98765 43210", "9876543210", "   ", null]) {
+    const masked = claimLinkHistoryRow(used, H_PEOPLE, H_NOW, { accountNames: { "u-charlie": value } });
+    assert(masked && masked.kind === "not_me");
+    assertEquals(masked.subtitle, someone, String(value));
+    assertEquals(masked.accessibilityLabel, "Link for Dev was used. Someone joined as themselves. Dev hasn't joined yet");
+    assert(!/@|\d{5,}/.test(`${masked.title} ${masked.subtitle} ${masked.accessibilityLabel}`));
+  }
+});
+
+Deno.test("claimLinkHistoryRow: claimed subtitle is the date alone", () => {
+  const row = claimLinkHistoryRow({ ...claimedLink, accepted_at: "2026-12-18T09:00:00Z" }, H_PEOPLE, Date.parse("2026-12-18T12:00:00Z"));
+  assertEquals(row?.subtitle, "18 Dec");
+  assertEquals(row?.accessibilityLabel, "Bob joined as Ravi. 18 Dec");
 });
 
 Deno.test("claimLinkHistoryRow: exact 7-day boundary", () => {

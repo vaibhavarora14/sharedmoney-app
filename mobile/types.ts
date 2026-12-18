@@ -158,6 +158,8 @@ export interface GroupInvitation {
    * otherwise; missing from older servers.
    */
   claimed_person_name?: string | null;
+  /** User id of the account that used the invite; missing from older servers. */
+  accepted_by?: string | null;
 }
 
 export type RecurringCadence = "weekly" | "monthly" | "yearly";
