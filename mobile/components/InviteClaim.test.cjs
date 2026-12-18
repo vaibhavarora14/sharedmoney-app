@@ -1072,3 +1072,102 @@ test('Person screen "Joined as" at 320 px, 200% text and dark mode', () => {
     assert.equal(flatten(line.props.style).color, app.theme.colors.onSurfaceVariant);
   }
 });
+
+// --- #741: Group → People rows at 320 px -------------------------------------
+
+test('#741 pending link row: the text column shrinks and the cancel button keeps its slot inside the card padding', () => {
+  for (const width of [320, 393]) {
+    const app = harness({ width });
+    const ahead = new Date(Date.now() + 3 * DAY).toISOString();
+    const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+      invitations: [{ id: 'inv-mira', group_id: 'g', token: 't', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' }],
+      loading: false,
+      canManageInvites: true,
+      cancellingInvitationId: null,
+      onCancel() {},
+      participants: [{ id: 'p-mira', full_name: 'Mira Krishnamurthy-Raghunathan' }],
+    });
+    // The row fills the card body (a row) and may shrink below its content width.
+    const row = flatten(byTestId(tree, 'invitation-row-inv-mira').props.style);
+    assert.equal(row.flex, 1, `${width}: row takes the card width`);
+    assert.equal(row.minWidth, 0, `${width}: row may shrink below its content`);
+    assert.equal(row.flexDirection, 'row');
+    const column = flatten(byTestId(tree, 'invitation-text-inv-mira').props.style);
+    assert.equal(column.flex, 1);
+    assert.equal(column.minWidth, 0, `${width}: text column shrinks instead of pushing the button out`);
+    assert.equal(column.flexShrink, 1);
+    // Title: one line. Subtitle: up to two, so "expires 25 Dec" is never cut away.
+    for (const [id, lines] of [['invitation-title-inv-mira', 1], ['invitation-subtitle-inv-mira', 2]]) {
+      const node = byTestId(tree, id);
+      assert.equal(node.props.numberOfLines, lines, `${width}: ${id} has at most ${lines} line(s)`);
+      assert.equal(node.props.ellipsizeMode, 'tail');
+      assert.equal(node.props.accessibilityLabel, text(node), `${id}: full text for screen readers`);
+    }
+    assert.equal(text(byTestId(tree, 'invitation-title-inv-mira')), 'Link for Mira');
+    assert.match(text(byTestId(tree, 'invitation-subtitle-inv-mira')), /^Single use · expires /);
+    // The cancel button is still there, same size, in a slot that never shrinks.
+    const slot = flatten(byTestId(tree, 'invitation-cancel-slot-inv-mira').props.style);
+    assert.deepEqual([slot.width, slot.height], [40, 40]);
+    const cancel = byTestId(tree, 'invitation-cancel-inv-mira');
+    assert.equal(cancel.type, 'IconButton');
+    assert.equal(cancel.props.accessibilityLabel, 'Cancel the link for Mira');
+    assert.deepEqual([flatten(cancel.props.style).width, flatten(cancel.props.style).height, flatten(cancel.props.style).margin], [40, 40, 0]);
+    const rowChildren = React.Children.toArray(byTestId(tree, 'invitation-row-inv-mira').props.children);
+    const right = rowChildren[rowChildren.length - 1];
+    assert.equal(flatten(right.props.style).flexShrink, 0, 'the actions column never shrinks');
+  }
+  // The card body keeps its normal right padding around the row.
+  const card = harness().render('components/DenseListCard.tsx', 'DenseListCard', { children: 'row' });
+  const body = nodes(card).find(n => n.props?.children === 'row' && flatten(n.props.style).paddingHorizontal !== undefined);
+  assert.equal(flatten(body.props.style).paddingHorizontal, 16);
+  assert.equal(flatten(body.props.style).flexDirection, 'row');
+});
+
+test('#741 member email: one line with an ellipsis, full email for screen readers', () => {
+  const app = harness({ width: 320 });
+  const tree = app.render('components/MembersList.tsx', 'MembersList', {
+    people: [
+      { id: 'p-you', user_id: YOU, full_name: 'You', type: 'member', email: null },
+      { id: 'p-charlie', user_id: 'u-charlie', full_name: 'Charlie', type: 'member', email: 'charlie.longname@test.com' },
+    ],
+    currentUserId: YOU,
+    canManageMembers: true,
+    removingMemberId: null,
+    onRemove() {},
+  });
+  const detail = byTestId(tree, 'member-detail-p-charlie');
+  assert.equal(text(detail), 'charlie.longname@test.com', 'the whole address is the text; only the display truncates');
+  assert.equal(detail.props.numberOfLines, 1);
+  assert.equal(detail.props.ellipsizeMode, 'tail');
+  assert.equal(detail.props.accessibilityLabel, 'charlie.longname@test.com');
+  // Delete stays visible and unchanged.
+  const remove = byType(tree, 'IconButton').find(n => n.props.icon === 'delete-outline');
+  assert.ok(remove, 'trash action still shows');
+  assert.deepEqual([flatten(remove.props.style).width, flatten(remove.props.style).height], [40, 40]);
+});
+
+test('#741 member joined date: one line, no year when it is this year, full date for screen readers', () => {
+  const app = harness({ width: 320 });
+  const year = new Date().getFullYear();
+  const thisYear = new Date(year, 5, 18, 12).toISOString();
+  const lastYear = new Date(year - 1, 5, 18, 12).toISOString();
+  const tree = app.render('components/MembersList.tsx', 'MembersList', {
+    people: [
+      { id: 'p-new', user_id: 'u-new', full_name: 'Neha', type: 'member', email: null, joined_at: thisYear },
+      { id: 'p-old', user_id: 'u-old', full_name: 'Omar', type: 'member', email: null, joined_at: lastYear },
+      { id: 'p-bad', user_id: 'u-bad', full_name: 'Bad', type: 'member', email: null, joined_at: 'not a date' },
+    ],
+    currentUserId: YOU,
+    canManageMembers: false,
+    removingMemberId: null,
+    onRemove() {},
+  });
+  const fresh = byTestId(tree, 'member-detail-p-new');
+  assert.equal(text(fresh), 'Joined Jun 18');
+  assert.equal(fresh.props.numberOfLines, 1);
+  assert.equal(fresh.props.accessibilityLabel, `Joined Jun 18, ${year}`);
+  const old = byTestId(tree, 'member-detail-p-old');
+  assert.equal(text(old), `Joined Jun 18, ${year - 1}`);
+  assert.equal(old.props.accessibilityLabel, `Joined Jun 18, ${year - 1}`);
+  assert.equal(byTestId(tree, 'member-detail-p-bad'), undefined, 'no "Joined Invalid Date"');
+});

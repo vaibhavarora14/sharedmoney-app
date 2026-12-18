@@ -4,13 +4,20 @@ export const styles = StyleSheet.create({
   memberCardRemoving: {
     opacity: 0.7,
   },
+  // DenseListCard's body is a row: take the width the card gives and let the
+  // text column shrink, so the cancel button keeps the card's right padding
+  // at 320 px (#741).
   memberContent: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
   },
   memberLeft: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     marginRight: 8,
   },
   memberRight: {

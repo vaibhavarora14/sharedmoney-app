@@ -116,6 +116,23 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
           marginRight: 16,
           flexShrink: 0,
         };
+        const title = invitation.email ||
+          invitation.phone ||
+          named?.title ||
+          (() => {
+            const remaining = Math.max(
+              (invitation.max_uses ?? 1) - (invitation.uses_count ?? 0),
+              0
+            );
+            return `Invite link (${remaining} ${
+              remaining === 1 ? "use" : "uses"
+            } left)`;
+          })();
+        const subtitle = named
+          ? named.subtitle
+          : isExpired
+            ? "Expired"
+            : `Expires ${formatDate(invitation.expires_at)}`;
         const foreground = identified
           ? theme.colors.onSurfaceVariant
           : theme.colors.onPrimaryContainer;
@@ -128,7 +145,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
               isExpired ? { opacity: 0.6 } : null,
             ]}
           >
-            <View style={styles.memberContent}>
+            <View style={styles.memberContent} testID={`invitation-row-${invitation.id}`}>
               {mark.kind === "initials" ? (
                 <PersonAvatar
                   name={invitation.email || mark.label}
@@ -143,44 +160,39 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                   color={foreground}
                 />
               )}
-              <View style={styles.memberLeft}>
+              <View style={styles.memberLeft} testID={`invitation-text-${invitation.id}`}>
+                {/* At 320 px (#741) the title keeps one line and the subtitle up to two,
+                    so the expiry stays readable; the full text stays the label. */}
                 <Text
                   variant="titleMedium"
+                  testID={`invitation-title-${invitation.id}`}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  accessibilityLabel={title}
                   style={[
                     styles.memberName,
                     isCancelling && { opacity: 0.6 },
                   ]}
                 >
-                  {invitation.email ||
-                    invitation.phone ||
-                    named?.title ||
-                    (() => {
-                      const remaining = Math.max(
-                        (invitation.max_uses ?? 1) - (invitation.uses_count ?? 0),
-                        0
-                      );
-                      return `Invite link (${remaining} ${
-                        remaining === 1 ? "use" : "uses"
-                      } left)`;
-                    })()}
+                  {title}
                 </Text>
                 <Text
                   variant="bodyMedium"
+                  testID={`invitation-subtitle-${invitation.id}`}
+                  numberOfLines={2}
+                  ellipsizeMode="tail"
+                  accessibilityLabel={subtitle}
                   style={{
                     color: theme.colors.onSurfaceVariant,
                     opacity: isCancelling ? 0.6 : 1,
                   }}
                 >
-                  {named
-                    ? named.subtitle
-                    : isExpired
-                      ? "Expired"
-                      : `Expires ${formatDate(invitation.expires_at)}`}
+                  {subtitle}
                 </Text>
               </View>
               <View style={styles.memberRight}>
                 {canManageInvites ? (
-                  <View style={styles.actionSlot}>
+                  <View style={styles.actionSlot} testID={`invitation-cancel-slot-${invitation.id}`}>
                     {isCancelling ? (
                       <ActivityIndicator
                         size="small"
@@ -192,6 +204,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                         size={24}
                         iconColor={named ? theme.colors.onSurfaceVariant : theme.colors.error}
                         accessibilityLabel={named ? `Cancel the link for ${named.firstName}` : "Cancel invitation"}
+                        testID={`invitation-cancel-${invitation.id}`}
                         onPress={() => onCancel(invitation.id)}
                         style={styles.removeMemberButton}
                         disabled={cancellingInvitationId !== null}

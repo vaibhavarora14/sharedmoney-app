@@ -95,6 +95,12 @@ import { getDefaultCurrency } from "../utils/currency";
 import { homeSettleGroups, type HomeSettleGroupPlan } from "../utils/homeSettleGroups";
 import { buildDirectHomeRows, directPeopleForHome, type DirectBalanceTone } from "../utils/quickSettle";
 import {
+  directSublineMaxChars,
+  fitDirectRowSubline,
+  splitDirectActivity,
+} from "../utils/directRowSubline";
+import { WEB_MAX_WIDTH } from "../constants/layout";
+import {
   paymentInvolvement,
   settlementInputFromPayment,
   settlePayMethodNote,
@@ -323,7 +329,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const [settledGroupsExpanded, setSettledGroupsExpanded] = useState<boolean>(false);
   const [seenGroupIds, setSeenGroupIds] = useState<Set<string> | null>(null);
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const queryClient = useQueryClient();
   const { signOut, user } = useAuth();
@@ -929,21 +935,37 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                     && row.amount != null
                     && Boolean(row.currency)
                     && Math.abs(signed) > 0.01;
-                  // With an amount the subline must still say who owes whom in
-                  // words, not by colour alone (WCAG 1.4.1). Activity sublines
-                  // ("Dinner · 2d ago") get the direction first, so it survives
-                  // the one-line tail ellipsis at 320 px.
-                  const visibleSubline = hasAmount
-                    && row.subtitle
-                    && !row.subtitle.startsWith(subline)
-                    ? `${subline} · ${row.subtitle}`
-                    : sublineText;
                   // Like the group cards: the right side is only the amount. With
                   // no amount (Even / Mixed) it stays empty when the subline
                   // already says so; otherwise the word shows in the muted colour.
                   const rightText = hasAmount
                     ? formatShareCurrency(Math.abs(row.amount ?? 0), row.currency as string)
                     : sublineText === subline ? "" : words;
+                  // With an amount the subline must still say who owes whom in
+                  // words, not by colour alone (WCAG 1.4.1). Activity sublines
+                  // ("Dinner · 2d ago") get the direction first, so it survives
+                  // the one-line tail ellipsis at 320 px.
+                  // #744: a short activity that fits ("You edited · now"),
+                  // or none ("You're owed · now"), never "You e…". The
+                  // accessibility label below keeps the full subtitle.
+                  const visibleSubline = hasAmount
+                    && row.subtitle
+                    && !row.subtitle.startsWith(subline)
+                    ? (() => {
+                      const pieces = row.activityShort ?? splitDirectActivity(row.subtitle);
+                      return fitDirectRowSubline({
+                        direction: subline,
+                        what: pieces?.what ?? null,
+                        when: pieces?.when ?? null,
+                        maxChars: directSublineMaxChars({
+                          rowWidth: Platform.OS === "web" ? Math.min(windowWidth, WEB_MAX_WIDTH) : windowWidth,
+                          fontScale,
+                          amountText: rightText,
+                          stacked: expandedText,
+                        }),
+                      });
+                    })()
+                    : sublineText;
                   const group = row.kind === "person"
                     ? groups.find((item) => item.id === row.groupIds[0])
                     : undefined;

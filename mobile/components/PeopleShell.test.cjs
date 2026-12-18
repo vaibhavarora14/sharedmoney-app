@@ -1474,7 +1474,9 @@ test('#717 flag off at 320 px: direct titles wrap to 2 lines, sublines stay on o
     assert.equal(subline.props.numberOfLines, 1, `${id} subline is one line, not a wrapping column`);
     assert.equal(subline.props.ellipsizeMode, 'tail');
   }
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'You owe · Last bill 3 days ago at the Saturday market');
+  // #744: at 320 px a long activity with no time no longer tails off into a
+  // few letters; only the direction shows. The label keeps the whole subtitle.
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'You owe');
   assert.equal(text(byTestId(tree, 'direct-row-subline-d1')), "You're owed", 'the grouped row keeps its subline words');
   // The name column keeps the width the amount does not use; the amount is capped at half the row.
   const body = byTestId(tree, 'direct-row-body-d1');
@@ -1762,4 +1764,52 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   });
   assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.numberOfLines, 2, 'default size unchanged for one word');
   assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.adjustsFontSizeToFit, undefined);
+});
+
+// --- #744: direct-row activity readable at 320 px ----------------------------
+
+const ACTIVITY_ROWS = [
+  {
+    kind: 'person', groupIds: ['d-edit'], title: 'Direct · Rohan Verma', name: 'Rohan Verma', count: 1,
+    subtitle: 'You edited an expense · now', activityShort: { what: 'You edited', when: 'now' },
+    amount: 1234.5, currency: 'INR', tone: 'owed',
+  },
+  {
+    kind: 'person', groupIds: ['d-note'], title: 'Direct · Meera', name: 'Meera', count: 1,
+    subtitle: 'Dinner at the Saturday market · 2d', activityShort: { what: 'Dinner at the Saturday market', when: '2d' },
+    amount: -500, currency: 'INR', tone: 'owe',
+  },
+];
+
+test('#744 direct row subline at 320 and 393 px: direction first, short activity or none, never a few letters', () => {
+  const expected = {
+    320: { 'd-edit': "You're owed · now", 'd-note': 'You owe · 2d' },
+    393: { 'd-edit': "You're owed · You edited · now", 'd-note': 'You owe · Dinner at the… · 2d' },
+  };
+  for (const peopleShell of [false, true]) {
+    for (const width of [320, 393]) {
+      const tree = directRowsHarness({ width }, ACTIVITY_ROWS)
+        .render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps(peopleShell ? { peopleShell: true } : {}));
+      for (const row of ACTIVITY_ROWS) {
+        const id = row.groupIds[0];
+        const subline = byTestId(tree, `direct-row-subline-${id}`);
+        const visible = text(subline);
+        assert.equal(visible, expected[width][id], `${width}px${peopleShell ? ' (people_home)' : ''}: ${id}`);
+        assert.match(visible, /^(You owe|You're owed)( · |$)/, 'the direction leads');
+        // Any shortened activity keeps at least 12 characters before its ellipsis.
+        for (const piece of visible.split(' · ')) {
+          if (piece.endsWith('…')) assert.ok(piece.length - 1 >= 12, `"${piece}" is long enough to read`);
+        }
+        // Still one line with the tail ellipsis as a backstop.
+        assert.equal(subline.props.numberOfLines, 1);
+        assert.equal(subline.props.ellipsizeMode, 'tail');
+      }
+      // Screen readers get the full subtitle, unchanged.
+      assert.equal(byTestId(tree, 'direct-row-d-edit').props.accessibilityLabel, "Direct · Rohan Verma, You edited an expense · now, You're owed ₹1,234.50");
+      assert.equal(byTestId(tree, 'direct-row-d-note').props.accessibilityLabel, 'Direct · Meera, Dinner at the Saturday market · 2d, You owe ₹500');
+      // The amount column is unchanged.
+      assert.equal(text(byTestId(tree, 'direct-row-amount-d-edit')), '₹1,234.50');
+      assert.equal(text(byTestId(tree, 'direct-row-amount-d-note')), '₹500');
+    }
+  }
 });

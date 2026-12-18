@@ -229,6 +229,7 @@ Deno.test("direct people are one row each up to three, then one grouped row", ()
   });
   assertEquals(one.map((row) => row.title), ["Direct · Kabir"]);
   assertEquals(one[0]?.subtitle, "Movie tickets · now");
+  assertEquals(one[0]?.activityShort, { what: "Movie tickets", when: "now" });
   assertEquals(directPeopleForHome(one), { count: 1, name: "Kabir" });
 
   const four = buildDirectHomeRows({
