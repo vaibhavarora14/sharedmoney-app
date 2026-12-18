@@ -12,6 +12,7 @@ import {
     Pressable,
     ScrollView,
     StyleSheet,
+    type TextStyle,
     View,
     useWindowDimensions,
 } from "react-native";
@@ -87,6 +88,29 @@ import {
 import { emailLocalPart } from "../utils/memberDisplayName";
 
 type UpiPhase = "idle" | "awaiting_return" | "confirm";
+
+/**
+ * #730: the desktop QR UPI ID as one string. On web a `<wbr>` right before
+ * "@" is the only line-break opportunity; it adds no characters, so selecting
+ * and copying still gives the exact ID. Other platforms get the plain ID.
+ */
+export function upiIdWithBreakBeforeHandle(upiId: string, os: string): React.ReactNode {
+  if (os !== "web") return upiId;
+  const parts = splitUpiIdAtHandle(upiId);
+  if (parts.length < 2) return upiId;
+  return [parts[0], React.createElement("wbr", { key: "wbr" }), parts[1]];
+}
+
+/**
+ * Web only: no breaks inside the local part or the handle (react-native-web's
+ * Text default is `word-wrap: break-word`), so a part too long for the line
+ * overflows instead of splitting mid-string.
+ */
+const upiIdKeepPartsWholeWebStyle = {
+  wordWrap: "normal",
+  overflowWrap: "normal",
+  wordBreak: "keep-all",
+} as unknown as TextStyle;
 
 interface SettlementFormScreenProps {
   visible: boolean;
@@ -1597,20 +1621,18 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                     >
                       UPI ID
                     </Text>
-                    {/* #730: the ID only ever breaks before "@", never inside a part. */}
-                    <View style={styles.upiIdParts} testID="settlement-upi-id-value">
-                      {splitUpiIdAtHandle(payeeUpiId).map((part, index) => (
-                        <Text
-                          key={index}
-                          variant="titleMedium"
-                          selectable
-                          style={[styles.upiIdPart, { color: theme.colors.onSurface }]}
-                          testID={`settlement-upi-id-part-${index}`}
-                        >
-                          {part}
-                        </Text>
-                      ))}
-                    </View>
+                    {/* #730: one selectable string; on web it only ever breaks before "@". */}
+                    <Text
+                      variant="titleMedium"
+                      selectable
+                      style={[
+                        { color: theme.colors.onSurface },
+                        Platform.OS === "web" ? upiIdKeepPartsWholeWebStyle : null,
+                      ]}
+                      testID="settlement-upi-id-value"
+                    >
+                      {upiIdWithBreakBeforeHandle(payeeUpiId, Platform.OS)}
+                    </Text>
                     <Button
                       mode="outlined"
                       compact
@@ -2048,11 +2070,6 @@ const styles = StyleSheet.create({
   upiDesktopCopyStacked: {
     alignSelf: "stretch",
     gap: 2,
-  },
-  /** Local part and "@handle" are separate pieces; the line breaks only between them. */
-  upiIdParts: {
-    flexDirection: "row",
-    flexWrap: "wrap",
   },
   /** A piece longer than the whole line still wraps rather than overflowing the card. */
   upiIdPart: {

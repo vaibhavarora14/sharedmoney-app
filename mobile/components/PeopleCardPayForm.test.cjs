@@ -109,7 +109,7 @@ function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "a
   }
 
   const { PeopleSettleForm } = load(path.join(__dirname, "../screens/PeopleSettleForm.tsx"));
-  const { SettlementFormScreen } = load(path.join(__dirname, "../screens/SettlementFormScreen.tsx"));
+  const { SettlementFormScreen, upiIdWithBreakBeforeHandle } = load(path.join(__dirname, "../screens/SettlementFormScreen.tsx"));
   const { clubPersonSettlements } = load(path.join(__dirname, "../utils/peopleSettlements.ts"));
   const { createPreviewRateBook } = load(path.join(__dirname, "../utils/previewRates.ts"));
 
@@ -134,7 +134,7 @@ function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "a
     assert.equal(element.type, SettlementFormScreen, "the existing settle form, not a new one");
     return mount(element.props);
   }
-  return { open, mount, opened, appStateListeners, lookups, clubPersonSettlements, createPreviewRateBook };
+  return { open, mount, opened, appStateListeners, lookups, clubPersonSettlements, createPreviewRateBook, upiIdWithBreakBeforeHandle };
 }
 
 function nodes(tree) {
@@ -307,8 +307,8 @@ test("flag off: the form without the People-only note prop is unchanged (no note
 const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
 
 // The desktop-web QR surface (preview kind settle-desktop-qr) for a long UPI ID.
-function desktopQrForm({ width, fontScale = 1, upiId = "rohan.v@okaxis" } = {}) {
-  const env = loadPeopleSettleForm({ profiles: { "u-rohan": upiId }, width, fontScale });
+function desktopQrForm({ width, fontScale = 1, upiId = "rohan.v@okaxis", platform = "android" } = {}) {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": upiId }, width, fontScale, platform });
   const base = env.open(formProps(env).props);
   return env.mount({ ...base.props, previewPayeeUpiId: upiId, previewForceDesktopWeb: true });
 }
@@ -326,16 +326,52 @@ test("#730 QR surface: stacks the QR above the UPI ID below 360 px, beside it at
   assert.equal(flatten(find(big.tree, "settlement-upi-desktop-copy").props.style).flexDirection, "column");
 });
 
-test("#730 QR surface: the UPI ID is two unbreakable pieces split before \"@\"", () => {
-  const form = desktopQrForm({ width: 320 });
-  const id = find(form.tree, "settlement-upi-id-value");
-  assert.equal(flatten(id.props.style).flexWrap, "wrap", "the only wrap point is between the pieces");
-  const parts = nodes(id).filter(n => n.type === "Text");
-  assert.deepEqual(parts.map(text), ["rohan.v", "@okaxis"]);
-  assert.equal(parts.map(text).join(""), "rohan.v@okaxis", "the ID itself is unchanged");
-  for (const part of parts) assert.equal(part.props.selectable, true);
+// Children of a node in order, strings and elements alike.
+const kids = node => React.Children.toArray(node.props.children);
+
+test("#730 QR surface (web): one selectable Text, exact ID, a <wbr> only before \"@\"", () => {
+  for (const upiId of ["rohan.v@okaxis", "rohan.verma.long@okaxis", "maya@okhdfc"]) {
+    const form = desktopQrForm({ width: 320, upiId, platform: "web" });
+    const id = find(form.tree, "settlement-upi-id-value");
+    assert.equal(id.type, "Text", "a single Text, not a row of pieces");
+    assert.equal(nodes(id).filter(n => n.type === "Text").length, 1, "no nested Text pieces");
+    assert.equal(text(id), upiId, "text content is exactly the ID, nothing added");
+    assert.doesNotMatch(text(id), /[\u200B-\u200D\u2060\uFEFF\u00AD\u00A0\n]/, "no invisible characters");
+    assert.equal(id.props.selectable, true);
+    assert.equal(id.props.variant, "titleMedium");
+    const at = upiId.indexOf("@");
+    const wbr = k => typeof k === "object" && k.type === "wbr";
+    assert.equal(kids(id).filter(wbr).length, 1, `${upiId}: one <wbr>`);
+    assert.deepEqual(kids(id).map(k => (wbr(k) ? "<wbr>" : k)), [upiId.slice(0, at), "<wbr>", upiId.slice(at)], `${upiId}: <wbr> right before "@"`);
+    const style = flatten(id.props.style);
+    assert.equal(style.color, "#17202A", "theme onSurface colour");
+    assert.equal(style.wordBreak, "keep-all", "no break inside a part");
+    assert.equal(style.overflowWrap, "normal");
+    assert.equal(style.wordWrap, "normal", "overrides react-native-web's break-word");
+  }
   // Copy still copies the whole ID.
-  assert.ok(find(form.tree, "settlement-upi-copy-button"));
+  assert.ok(find(desktopQrForm({ width: 320, platform: "web" }).tree, "settlement-upi-copy-button"));
+});
+
+test("#730 QR surface (native): plain ID, no <wbr>, no web-only style", () => {
+  const form = desktopQrForm({ width: 320, platform: "android" });
+  const id = find(form.tree, "settlement-upi-id-value");
+  assert.equal(id.type, "Text");
+  assert.deepEqual(kids(id), ["rohan.v@okaxis"]);
+  assert.equal(id.props.selectable, true);
+  assert.equal(id.props.variant, "titleMedium");
+  assert.equal(flatten(id.props.style).wordBreak, undefined);
+});
+
+test("#730 QR ID helper: an ID with no usable \"@\" comes back unchanged, no <wbr>", () => {
+  // The screen only shows valid IDs (one "@"), so check the helper directly.
+  const { upiIdWithBreakBeforeHandle } = loadPeopleSettleForm();
+  for (const upiId of ["9876543210", "rohan@", "@okaxis"]) {
+    for (const os of ["web", "android", "ios"]) {
+      assert.equal(upiIdWithBreakBeforeHandle(upiId, os), upiId, `${os} ${upiId}`);
+    }
+  }
+  assert.equal(upiIdWithBreakBeforeHandle("maya@okhdfc", "ios"), "maya@okhdfc");
 });
 
 test("#731 QR surface: Record settlement is the filled primary button, like the no-UPI form", () => {
@@ -382,6 +418,12 @@ test("#730 Pay via UPI payee line: same words, the ID breaks only before \"@\"",
   assert.equal(flatten(line.props.style).flexWrap, "wrap");
   const pieces = nodes(line).filter(n => n.type === "Text").map(text);
   assert.deepEqual(pieces.slice(1), ["rohan.verma1990", "@okaxis"]);
-  assert.equal(pieces.join("").replace(/ /g, " "), line.props.accessibilityLabel, "wording unchanged");
+  const joined = pieces.join("");
+  assert.equal((joined.match(/\u00A0/g) || []).length, 1, "one no-break space after the dot, nothing else added");
+  assert.doesNotMatch(joined, /[\u200B-\u200D\u2060\uFEFF\u00AD\n]/, "no invisible characters");
+  assert.equal(joined.replace(/\u00A0/g, " "), line.props.accessibilityLabel, "wording unchanged");
+  // The label is main's visible wording, character for character.
+  assert.equal(line.props.accessibilityLabel, `${pieces[0].replace(/\u00A0$/, " ")}rohan.verma1990@okaxis`);
+  assert.doesNotMatch(line.props.accessibilityLabel, /\u00A0/, "the screen reader gets the plain space");
   assert.match(line.props.accessibilityLabel, /^To Rohan.* · rohan\.verma1990@okaxis$/);
 });
