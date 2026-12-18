@@ -931,6 +931,15 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                     && row.amount != null
                     && Boolean(row.currency)
                     && Math.abs(signed) > 0.01;
+                  // With an amount the subline must still say who owes whom in
+                  // words, not by colour alone (WCAG 1.4.1). Activity sublines
+                  // ("Dinner · 2d ago") get the direction first, so it survives
+                  // the one-line tail ellipsis at 320 px.
+                  const visibleSubline = hasAmount
+                    && row.subtitle
+                    && !row.subtitle.startsWith(subline)
+                    ? `${subline} · ${row.subtitle}`
+                    : sublineText;
                   // Like the group cards: the right side is only the amount. With
                   // no amount (Even / Mixed) it stays empty when the subline
                   // already says so; otherwise the word shows in the muted colour.
@@ -983,7 +992,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                               variant="titleMedium"
                               testID={`direct-row-title-${row.groupIds[0]}`}
                               style={[styles.groupName, { color: theme.colors.onSurface }]}
-                              numberOfLines={2}
+                              numberOfLines={expandedText ? undefined : 2}
                               ellipsizeMode="tail"
                             >
                               {row.title}
@@ -999,7 +1008,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                                 lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
                               }}
                             >
-                              {sublineText}
+                              {visibleSubline}
                             </Text>
                           </View>
                           {rightText ? (

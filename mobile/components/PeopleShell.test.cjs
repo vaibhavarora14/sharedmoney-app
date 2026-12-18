@@ -1468,7 +1468,7 @@ test('#717 flag off at 320 px: direct titles wrap to 2 lines, sublines stay on o
     assert.equal(subline.props.numberOfLines, 1, `${id} subline is one line, not a wrapping column`);
     assert.equal(subline.props.ellipsizeMode, 'tail');
   }
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'Last bill 3 days ago at the Saturday market');
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'You owe · Last bill 3 days ago at the Saturday market');
   assert.equal(text(byTestId(tree, 'direct-row-subline-d1')), "You're owed", 'the grouped row keeps its subline words');
   // The name column keeps the width the amount does not use; the amount is capped at half the row.
   const body = byTestId(tree, 'direct-row-body-d1');
@@ -1503,6 +1503,36 @@ test('#717 flag off: the right side is only the bold amount, like the group card
   assert.match(byTestId(tree, 'direct-row-d-rohan').props.accessibilityLabel, /^Direct · Rohan Verma, Last bill 3 days ago at the Saturday market, You owe ₹1,234\.50$/);
 });
 
+test('#717 every direct row with an amount says owe/owed in words, not colour alone', () => {
+  const rows = [
+    { kind: 'person', groupIds: ['d-act-owe'], title: 'Direct · Rohan', name: 'Rohan', count: 1, subtitle: 'Dinner · 2d ago', amount: -500, currency: 'INR', tone: 'owe' },
+    { kind: 'person', groupIds: ['d-act-owed'], title: 'Direct · Meera', name: 'Meera', count: 1, subtitle: 'Cab · today', amount: 250, currency: 'INR', tone: 'owed' },
+    { kind: 'person', groupIds: ['d-dir'], title: 'Direct · Kabir', name: 'Kabir', count: 1, subtitle: "You're owed", amount: 90, currency: 'INR', tone: 'owed' },
+    { kind: 'person', groupIds: ['d-none'], title: 'Direct · Ira', name: 'Ira', count: 1, subtitle: null, amount: -40, currency: 'INR', tone: 'owe' },
+    { kind: 'grouped', groupIds: ['d7', 'd8'], title: 'Direct · 2 people', name: '', count: 2, subtitle: null, amount: -75, currency: 'INR', tone: 'owe' },
+  ];
+  for (const env of [{ width: 320 }, { width: 393 }]) {
+    const tree = directRowsHarness(env, rows).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+    for (const row of rows) {
+      const id = row.groupIds[0];
+      assert.match(text(byTestId(tree, `direct-row-subline-${id}`)), /^(You owe|You're owed)( · |$)/, `${id}: direction leads the subline`);
+    }
+    // Activity rows: "<direction> · <activity>".
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-act-owe')), 'You owe · Dinner · 2d ago');
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-act-owed')), "You're owed · Cab · today");
+    // Subline already is the direction: not repeated.
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-dir')), "You're owed");
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d-none')), 'You owe');
+    assert.equal(text(byTestId(tree, 'direct-row-subline-d7')), 'You owe');
+    // Right side stays the bare amount.
+    assert.equal(text(byTestId(tree, 'direct-row-amount-d-act-owe')), '₹500');
+    // Labels unchanged from main: the direction appears once, in the words.
+    assert.equal(byTestId(tree, 'direct-row-d-act-owe').props.accessibilityLabel, 'Direct · Rohan, Dinner · 2d ago, You owe ₹500');
+    assert.equal(byTestId(tree, 'direct-row-d-dir').props.accessibilityLabel, "Direct · Kabir, You're owed, You're owed ₹90");
+    assert.equal(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, 'Direct · 2 people, You owe ₹75');
+  }
+});
+
 test('#717 flag off: rows without an amount show no word twice', () => {
   const rows = [
     { kind: 'person', groupIds: ['d-mix'], title: 'Direct · Asha', name: 'Asha', count: 1, subtitle: 'Last bill today', amount: null, currency: null, tone: 'mixed' },
@@ -1528,6 +1558,10 @@ test('#717 flag off at large text: amounts move below the name instead of breaki
   assert.equal(amounts.maxWidth, undefined, 'full width below the name');
   assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
   assert.equal(flatten(byTestId(tree, 'direct-row-amount-d1').props.style).textAlign, 'left');
+  // Like GroupDenseCard: no title line limit at large text.
+  for (const id of ['d-rohan', 'd1']) {
+    assert.equal(byTestId(tree, `direct-row-title-${id}`).props.numberOfLines, undefined, `${id} title is not cut at large text`);
+  }
 });
 
 test('#717 direct rows use the same column rules as the People rows', () => {
