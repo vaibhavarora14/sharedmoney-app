@@ -9,7 +9,7 @@ import {
   useTheme,
 } from "react-native-paper";
 import { Participant } from "../types";
-import { formatDate } from "../utils/date";
+import { formatDate, formatShortDate } from "../utils/date";
 import {
   canSendClaimLinkToParticipant,
   claimLinkCopy,
@@ -114,6 +114,9 @@ export const MembersList: React.FC<MembersListProps> = ({
       });
       const dateLabel = person.joined_at || person.created_at;
       const contactDetail = person.email || person.phone || "";
+      // #741: at 320 px "Joined Dec 18, 2026" wrapped; drop the year when it
+      // is this year on screen, and keep the full date for screen readers.
+      const shortJoined = !contactDetail ? formatShortDate(dateLabel) : null;
       return {
         person,
         personName: isCurrentUser ? "You" : personName,
@@ -128,8 +131,9 @@ export const MembersList: React.FC<MembersListProps> = ({
         canEditContact: actions.canEditContact,
         canBlock: actions.canBlock,
         canSendLink,
-        detail: contactDetail ||
-          (dateLabel ? `Joined ${formatDate(dateLabel)}` : ""),
+        detail: contactDetail || (shortJoined ? `Joined ${shortJoined}` : ""),
+        detailAccessibilityLabel: contactDetail ||
+          (shortJoined && dateLabel ? `Joined ${formatDate(dateLabel)}` : ""),
       };
     });
   }, [
@@ -182,6 +186,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           canBlock,
           canSendLink,
           detail,
+          detailAccessibilityLabel,
         } = row;
 
         return (
@@ -226,7 +231,15 @@ export const MembersList: React.FC<MembersListProps> = ({
                   </Text>
                 </View>
                 {detail ? (
+                  // #741: one line at 320 px. An email no longer breaks
+                  // mid-address; it ends in "…" (tail: react-native-web only
+                  // does tail, and the start of the address names the person).
+                  // Screen readers get the full email / full date.
                   <Text
+                    testID={`member-detail-${person.id}`}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    accessibilityLabel={detailAccessibilityLabel || detail}
                     variant="bodyMedium"
                     style={{
                       color: theme.colors.onSurfaceVariant,

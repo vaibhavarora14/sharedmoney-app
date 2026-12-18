@@ -80,6 +80,25 @@ export function directActivitySubtitle(
   return formatGroupRecencyLine(activity, now);
 }
 
+/**
+ * Short form of {@link directActivitySubtitle} for a narrow Direct row (#744):
+ * the note on its own ("Dinner"), or the actor and verb ("You edited",
+ * "Rohan settled") without the object, plus the relative time. The row's
+ * accessibility label keeps the full subtitle.
+ */
+export function directActivityShort(
+  activity: GroupLastActivity | null | undefined,
+  now: Date,
+): { what: string; when: string } | null {
+  if (!activity) return null;
+  const when = formatRelative(activity.at, now);
+  const note = activity.detail?.trim()
+    || (activity.action !== "settled" ? activity.subject?.trim() : "")
+    || "";
+  if (note) return { what: note, when };
+  return { what: `${activity.actor} ${activity.action}`, when };
+}
+
 export function groupRecencyLine(
   group: { last_activity?: GroupLastActivity | null; created_at?: string },
   now: Date,
