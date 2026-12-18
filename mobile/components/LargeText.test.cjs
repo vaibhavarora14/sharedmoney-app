@@ -205,7 +205,8 @@ test('bottom navigation grows with its labels and notification badge instead of 
 });
 
 // Explicit exceptions to "meaningful labels are never capped". Each is listed
-// with its reason and asserted below; nothing else may set maxFontSizeMultiplier.
+// with its reason and asserted below; nothing else may set maxFontSizeMultiplier
+// (checked across all app source by the next test).
 const LARGE_TEXT_CAP_EXCEPTIONS = [
   {
     file: 'components/FloatingNavBar.tsx',
@@ -216,8 +217,38 @@ const LARGE_TEXT_CAP_EXCEPTIONS = [
     // also spoken) at 1.5x. Spoken labels are unchanged. (#724: three wrapped
     // rows covered half the screen at the largest size.)
     capped: { People: 1.3, Groups: 1.3, Activity: 1.3, Split: 1.3, 3: 1.5 },
+    values: ['FLOATING_NAV_BADGE_MAX_FONT_SCALE', 'layout.labelMaxFontScale'],
   },
+  // Avatar initials are decorative duplicates of a name that is shown (and
+  // spoken) next to them; they are sized from their fixed circle (#724 F4).
+  ...['components/AvatarStack.tsx', 'components/PersonAvatar.tsx', 'components/ProfileAvatarButton.tsx'].map(file => ({
+    file,
+    values: ['AVATAR_INITIALS_MAX_FONT_SCALE'],
+  })),
 ];
+
+test('no source outside the documented exceptions sets maxFontSizeMultiplier', () => {
+  const root = path.join(__dirname, '..');
+  const skip = new Set(['node_modules', 'ios', 'android', '.expo', 'dist', 'build', 'coverage']);
+  const found = {};
+  (function walk(dir) {
+    for (const entry of require('node:fs').readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.') || skip.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { walk(full); continue; }
+      if (!/\.(tsx?|jsx?)$/.test(entry.name) || /\.test\.|\.d\.ts$/.test(entry.name)) continue;
+      // JSX attribute or style/object key; not a mention in a comment or a string list.
+      const values = [...readFileSync(full, 'utf8').matchAll(/\bmaxFontSizeMultiplier\s*(?:=\s*\{([^}]*)\}|:\s*([^,}\n]+))/g)]
+        .map(m => (m[1] ?? m[2]).trim());
+      if (values.length) found[path.relative(root, full).split(path.sep).join('/')] = values;
+    }
+  })(root);
+  const allowed = Object.fromEntries(LARGE_TEXT_CAP_EXCEPTIONS.map(e => [e.file, e.values]));
+  assert.deepEqual(Object.keys(found).sort(), Object.keys(allowed).sort(), 'only the listed files set a cap');
+  for (const [file, values] of Object.entries(found)) {
+    for (const value of values) assert.ok(allowed[file].includes(value), `${file}: unexpected cap ${value}`);
+  }
+});
 
 test('documented exception: the floating nav bar caps its item labels like a platform tab bar', () => {
   const [exception] = LARGE_TEXT_CAP_EXCEPTIONS;

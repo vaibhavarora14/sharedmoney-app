@@ -52,9 +52,11 @@ export function floatingNavCompact(width: number, fontScale: number): boolean {
  * Large text follows the platform tab-bar convention: UITabBar does not grow
  * with Dynamic Type; a long-press shows the item in the large content viewer.
  * So from fontScale 1.3 the bar stays ONE row: tab and Split labels scale
- * with the user's setting only up to this cap, the tabs stay three equal
- * slots, and on narrow screens the tabs show the icon only. Spoken labels are
- * unchanged. (Before, three wrapped rows covered half the People screen.)
+ * with the user's setting only up to this cap and the tabs stay three equal
+ * slots. The tab labels always show (Android has no large content viewer);
+ * where room runs out the Split button drops its word first, as at default
+ * text. Spoken labels are unchanged. (Before, three wrapped rows covered half
+ * the People screen.)
  */
 export const FLOATING_NAV_LARGE_TEXT_FONT_SCALE = 1.3;
 export const FLOATING_NAV_LABEL_MAX_FONT_SCALE = 1.3;
@@ -65,20 +67,23 @@ export const FLOATING_NAV_LABEL_MAX_FONT_SCALE = 1.3;
  *  - Split with its word: 2×20 padding + 24 icon + 6 gap + "Split" (titleMedium
  *    16 bold ≈ 36 at 1×, ≈ 47 at 1.3) = 117 → 120. Icon-only Split: 64.
  *  - Tab with its label: widest word "Activity" (labelMedium 12, 0.5 tracking,
- *    bold when selected ≈ 48.5 at 1×, ≈ 63 at 1.3) + 2×2 tab padding = 67 → 72.
- *    Icon-only tab: the 48 pt touch target.
- *  - 402 pt wide (iPhone 17): 402 − 41 − 120 = 241 ≥ 3 × 72 = 216, so all three
- *    labels fit one row next to "Split" with 25 pt to spare.
- *  - Below 360 pt the tabs go icon-only: 320 − 41 − 120 = 159 ≥ 3 × 48 = 144,
- *    so "Split" still fits there. Between 360 and 377 pt (labels + "Split"
- *    need 41 + 120 + 216 = 377) Split shows its "+" instead.
+ *    bold when selected ≈ 48.5 at 1×, ≈ 63 at 1.3) + 2×2 tab padding = 67.
+ *    The tabs share the pill equally, so each gets (width − 41 − Split) / 3.
+ *  - 402 pt wide (iPhone 17): (402 − 41 − 120) / 3 = 80 ≥ 72 (67 rounded up),
+ *    so all three labels fit one row next to "Split".
+ *  - Narrower than 377 pt (41 + 120 + 3 × 72) Split shows its "+" only:
+ *    at 320 pt (320 − 41 − 64) / 3 ≈ 71.7 ≥ 67, so the three whole labels
+ *    still fit, each on one line.
+ *  - Only below 306 pt (41 + 64 + 3 × 67) would a label no longer fit its
+ *    slot; there (no current phone) the tabs fall back to the icon only.
  */
 export const FLOATING_NAV_FIXED_WIDTH = 41;
 export const FLOATING_NAV_SPLIT_WITH_WORD_WIDTH = 120;
+export const FLOATING_NAV_SPLIT_ICON_WIDTH = 64;
+/** Slot that leaves room to spare for the widest tab label beside the "Split" word. */
 export const FLOATING_NAV_TAB_LABEL_SLOT = 72;
-export const FLOATING_NAV_TAB_ICON_SLOT = 48;
-/** Narrower than this, large-text tabs show the icon only. */
-export const FLOATING_NAV_ICON_ONLY_BELOW_WIDTH = 360;
+/** Narrowest tab slot that still holds the widest label ("Activity", bold) on one line. */
+export const FLOATING_NAV_TAB_LABEL_MIN_SLOT = 67;
 
 export interface FloatingNavLayout {
   /** Caps tab and Split labels (large text only). */
@@ -92,9 +97,13 @@ export function floatingNavLayout(width: number, fontScale: number): FloatingNav
     // Default text: unchanged (labels always shown, the "Split" word from 360 pt).
     return { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: !floatingNavCompact(width, fontScale) };
   }
-  const showTabLabels = width >= FLOATING_NAV_ICON_ONLY_BELOW_WIDTH;
-  const tabSlot = showTabLabels ? FLOATING_NAV_TAB_LABEL_SLOT : FLOATING_NAV_TAB_ICON_SLOT;
-  const showSplitWord = width - FLOATING_NAV_FIXED_WIDTH - FLOATING_NAV_SPLIT_WITH_WORD_WIDTH >= 3 * tabSlot;
+  // The Split word goes first; the tab labels stay as long as each equal slot
+  // holds the widest label whole.
+  const showSplitWord =
+    width - FLOATING_NAV_FIXED_WIDTH - FLOATING_NAV_SPLIT_WITH_WORD_WIDTH >= 3 * FLOATING_NAV_TAB_LABEL_SLOT;
+  const splitWidth = showSplitWord ? FLOATING_NAV_SPLIT_WITH_WORD_WIDTH : FLOATING_NAV_SPLIT_ICON_WIDTH;
+  const tabSlot = (width - FLOATING_NAV_FIXED_WIDTH - splitWidth) / 3;
+  const showTabLabels = tabSlot >= FLOATING_NAV_TAB_LABEL_MIN_SLOT;
   return { labelMaxFontScale: FLOATING_NAV_LABEL_MAX_FONT_SCALE, showTabLabels, showSplitWord };
 }
 

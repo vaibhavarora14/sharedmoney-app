@@ -1613,12 +1613,18 @@ test('#724 floating nav at the largest text stays ONE row (tab-bar convention): 
   assert.deepEqual(floatingNavLayout(402, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: true });
   assert.deepEqual(floatingNavLayout(393, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: true });
   assert.deepEqual(floatingNavLayout(375, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: false });
-  assert.deepEqual(floatingNavLayout(320, 3.1), { labelMaxFontScale: 1.3, showTabLabels: false, showSplitWord: true });
+  // Review B1: below 360 pt the tabs keep their labels (Android has no large
+  // content viewer); the Split word is dropped instead, as at default text.
+  assert.deepEqual(floatingNavLayout(359, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: false });
+  assert.deepEqual(floatingNavLayout(320, 3.1), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: false });
+  assert.deepEqual(floatingNavLayout(320, 1.3), { labelMaxFontScale: 1.3, showTabLabels: true, showSplitWord: false });
+  // Only narrower than any current phone does a whole label no longer fit its slot.
+  assert.deepEqual(floatingNavLayout(305, 3.1), { labelMaxFontScale: 1.3, showTabLabels: false, showSplitWord: false });
   assert.deepEqual(floatingNavLayout(393, 1), { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: true });
   assert.deepEqual(floatingNavLayout(320, 1), { labelMaxFontScale: undefined, showTabLabels: true, showSplitWord: false });
 
-  for (const width of [402, 320]) {
-    const app = harness({ width, fontScale: 3.1 });
+  for (const [width, fontScale] of [[402, 3.1], [320, 3.1], [320, 1.3]]) {
+    const app = harness({ width, fontScale });
     const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
       activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
     });
@@ -1636,16 +1642,17 @@ test('#724 floating nav at the largest text stays ONE row (tab-bar convention): 
       const icon = nodes(tab).find(n => n.type === 'Icon');
       assert.equal(icon.props.allowFontScaling, false, 'the bar icon keeps its size');
       const word = nodes(tab).find(n => n.type === 'Text' && text(n) === label);
-      if (width === 402) {
-        assert.ok(word, `${label} shown at 402`);
-        assert.equal(word.props.numberOfLines, undefined);
-        assert.notEqual(word.props.allowFontScaling, false);
-        assert.equal(word.props.maxFontSizeMultiplier, FLOATING_NAV_LABEL_MAX_FONT_SCALE);
-        capped.push(word);
-      } else {
-        assert.equal(word, undefined, `${label}: icon-only below 360 pt`);
-      }
+      assert.ok(word, `${label} shown at ${width} pt x ${fontScale}`);
+      assert.equal(word.props.numberOfLines, undefined);
+      assert.notEqual(word.props.allowFontScaling, false);
+      assert.equal(word.props.maxFontSizeMultiplier, FLOATING_NAV_LABEL_MAX_FONT_SCALE, 'capped at 1.3, so it fits its slot whole');
+      capped.push(word);
     }
+    assert.deepEqual(
+      nodes(byTestId(tree, 'floating-nav-tabs')).filter(n => n.type === 'Text' && n.props.variant === 'labelMedium').map(text),
+      ['People', 'Groups', 'Activity'],
+      `${width} pt x ${fontScale}: all three labels`,
+    );
     assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 3 need you', 'spoken label unchanged');
     assert.equal(byTestId(tree, 'nav-tab-groups').props.accessibilityLabel, 'Groups');
     const badge = byTestId(tree, 'nav-tab-people-badge');
@@ -1660,12 +1667,18 @@ test('#724 floating nav at the largest text stays ONE row (tab-bar convention): 
     const plus = nodes(split).find(n => n.type === 'Icon');
     assert.equal(plus.props.source, 'plus');
     assert.equal(plus.props.allowFontScaling, false);
-    // Both widths have room for the capped "Split" word, so the button never
-    // relies on the icon glyph alone.
     const splitWord = nodes(split).find(n => n.type === 'Text');
-    assert.equal(text(splitWord), 'Split');
-    assert.equal(splitWord.props.maxFontSizeMultiplier, FLOATING_NAV_LABEL_MAX_FONT_SCALE);
-    capped.push(splitWord, badgeText);
+    if (width === 402) {
+      // Room for the capped "Split" word beside the three labels.
+      assert.equal(text(splitWord), 'Split');
+      assert.equal(splitWord.props.maxFontSizeMultiplier, FLOATING_NAV_LABEL_MAX_FONT_SCALE);
+      capped.push(splitWord);
+    } else {
+      // 320 pt: Split drops its word (icon only, as at default text) and keeps its spoken name.
+      assert.equal(splitWord, undefined, `${width} pt x ${fontScale}: Split is icon-only`);
+      assert.equal(flatten(split.props.style).width, 64, 'a 64 pt round button');
+    }
+    capped.push(badgeText);
     // Caps only on the tab and Split labels (plus the existing badge cap).
     const cappedTexts = capped.map(text);
     for (const node of nodes(tree).filter(n => n.type === 'Text')) {
@@ -1842,10 +1855,13 @@ test('#724 group card at large text: the amount moves under the name, so the nam
     assert.equal(t.props.maxFontSizeMultiplier, undefined, `${name}: still scales with the user text size first`);
     assert.equal(t.props.accessibilityLabel, name);
     assert.equal(t.props.accessibilityRole, undefined, 'role unchanged');
-    assert.equal(typeof t.props.onTextLayout, 'function', 'reads the laid-out lines');
+    assert.equal(t.props.onTextLayout, undefined, 'r5 device: onTextLayout never shrank it; measured instead');
+    assert.equal(typeof t.props.onLayout, 'function', 'reads its own width');
     assert.equal(flatten(t.props.style).width, '100%', 'width does not depend on the font size it shrinks');
-    assert.equal(flatten(t.props.style).fontSize, undefined, 'full user-scaled size until a word is split');
-    assert.notEqual(flatten(t.props.style).opacity, 0, 'visible on first render');
+    assert.equal(flatten(t.props.style).fontSize, undefined, 'full user-scaled size until measured');
+    const box = byTestId(tree, 'whole-words-measure');
+    assert.ok(box, `${name}: words measured off-layout`);
+    assert.deepEqual(nodes(box).filter(n => n.type === 'Text').map(text), name.split(' '));
   }
   // Empty-group button follows the name to the card padding at large text.
   const emptyBig = denseCardHarness({ kind: 'even' }, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
@@ -1870,38 +1886,103 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.onTextLayout, undefined, 'default size path unchanged');
 });
 
-test('#724 F7 WholeWordsText: steps down while a word is split, hides only the pending pass, resets on width or text size', () => {
+test('#724 F7 WholeWordsText (r5): measures the widest word off-layout and shrinks once so it fits whole', () => {
   const name = 'Koramangala Flat 4B Household';
   const { GROUP_NAME_MIN_FONT_SCALE } = denseCardHarness({ kind: 'even' }).load('components/GroupDenseCard.tsx');
-  const app = harness({ fontScale: 3.1 });
   assert.equal(GROUP_NAME_MIN_FONT_SCALE, 0.5);
-  const props = { variant: 'titleMedium', testID: 'n', minimumScale: 0.5, style: { fontSize: 16, lineHeight: 24 }, children: name };
-  const draw = () => byTestId(app.render('components/WholeWordsText.tsx', 'WholeWordsText', props), 'n');
-  const layout = (t, width) => t.props.onLayout({ nativeEvent: { layout: { width, height: 0, x: 0, y: 0 } } });
-  const lines = (t, ls) => t.props.onTextLayout({ nativeEvent: { lines: ls.map(l => ({ text: l })) } });
-  let t = draw();
+  const setup = (fontScale = 3.1) => {
+    const app = harness({ fontScale });
+    const props = { variant: 'titleMedium', testID: 'n', minimumScale: 0.5, style: { fontSize: 16, lineHeight: 24, letterSpacing: -0.2, color: '#000', flexShrink: 1 }, children: name };
+    const draw = (over = {}) => app.render('components/WholeWordsText.tsx', 'WholeWordsText', Object.assign(props, over));
+    return { app, props, draw };
+  };
+  const shown = tree => byTestId(tree, 'n');
+  const words = tree => nodes(byTestId(tree, 'whole-words-measure')).filter(n => n.type === 'Text');
+  const layout = (node, width) => node.props.onLayout({ nativeEvent: { layout: { width, height: 0, x: 0, y: 0 } } });
+  const measureAll = (tree, widthOf) => { for (const w of words(tree)) layout(w, widthOf(text(w))); };
+
+  const { draw } = setup();
+  let tree = draw();
+  let t = shown(tree);
   assert.equal(text(t), name);
-  assert.equal(t.props.numberOfLines, undefined);
+  assert.equal(t.props.numberOfLines, undefined, 'wraps between words, no line limit');
+  assert.equal(t.props.accessibilityLabel, name, 'full name spoken');
+  assert.equal(flatten(t.props.style).opacity, 0, 'hidden for the one measuring pass');
+  // The measurements: one hidden, unconstrained Text per word, same font setup.
+  const box = byTestId(tree, 'whole-words-measure');
+  const boxStyle = flatten(box.props.style);
+  assert.equal(boxStyle.position, 'absolute');
+  assert.ok(boxStyle.width >= 10000, 'never constrains a word');
+  assert.equal(boxStyle.opacity, 0);
+  assert.equal(box.props.pointerEvents, 'none');
+  assert.equal(box.props.importantForAccessibility, 'no-hide-descendants');
+  assert.equal(box.props.accessibilityElementsHidden, true);
+  assert.deepEqual(words(tree).map(text), ['Koramangala', 'Flat', '4B', 'Household']);
+  for (const w of words(tree)) {
+    assert.equal(w.props.variant, 'titleMedium');
+    assert.equal(flatten(w.props.style).fontSize, 16);
+    assert.equal(flatten(w.props.style).letterSpacing, -0.2);
+    assert.equal(flatten(w.props.style).color, undefined, 'only the font keys');
+    assert.equal(w.props.numberOfLines, undefined);
+  }
+  // r5 device case: "Koramangala" (400) is wider than the 330 pt name column.
   layout(t, 330);
-  t = draw();
-  lines(t, ['Koramangal', 'a Flat 4B ', 'Household']);
-  t = draw();
-  assert.equal(flatten(t.props.style).fontSize, 16 * 0.9);
-  assert.equal(flatten(t.props.style).lineHeight, 24 * 0.9);
-  assert.equal(flatten(t.props.style).opacity, 0, 'hidden while the pass is pending');
-  assert.equal(t.props.accessibilityLabel, name, 'full name spoken at any size');
-  lines(t, ['Koramangala ', 'Flat 4B ', 'Household']);
-  t = draw();
-  assert.equal(flatten(t.props.style).fontSize, 16 * 0.9, 'keeps the first size with whole words');
-  assert.notEqual(flatten(t.props.style).opacity, 0, 'shown once settled');
-  // Floor: never below half, no endless loop.
-  for (let i = 0; i < 10; i += 1) { lines(t, ['Koraman', 'gala']); t = draw(); }
-  assert.equal(flatten(t.props.style).fontSize, 16 * 0.5);
-  assert.notEqual(flatten(t.props.style).opacity, 0, 'at the floor it settles visible (a word may still break)');
-  // Width change starts again at the full size.
-  layout(t, 300);
-  t = draw();
-  assert.equal(flatten(t.props.style).fontSize, 16);
+  measureAll(tree, w => (w === 'Koramangala' ? 400 : 100));
+  tree = draw();
+  t = shown(tree);
+  const scale = Math.floor((330 / 400) * 0.98 * 1000) / 1000;
+  assert.equal(flatten(t.props.style).fontSize, 16 * scale, 'one pass straight to the fitting size');
+  assert.equal(flatten(t.props.style).lineHeight, 24 * scale);
+  assert.equal(flatten(t.props.style).letterSpacing, -0.2 * scale, 'width stays proportional');
+  assert.notEqual(flatten(t.props.style).opacity, 0, 'shown once measured');
+  // Height changes from the shrink do not measure again.
+  layout(t, 330.2);
+  assert.equal(flatten(shown(draw()).props.style).fontSize, 16 * scale);
+  // A wider column needs no shrink: full user size.
+  layout(t, 420);
+  tree = draw();
+  assert.equal(flatten(shown(tree).props.style).fontSize, 16, 'the given size, unshrunk');
+  assert.equal(flatten(shown(tree).props.style).lineHeight, 24);
+  assert.notEqual(flatten(shown(tree).props.style).opacity, 0);
+  // Floor: never below half.
+  layout(t, 100);
+  assert.equal(flatten(shown(draw()).props.style).fontSize, 16 * 0.5);
+
+  // New text: the new words are measured (cached ones kept), hidden until then.
+  const fresh = setup();
+  tree = fresh.draw();
+  layout(shown(tree), 330);
+  measureAll(tree, w => (w === 'Koramangala' ? 400 : 100));
+  tree = fresh.draw({ children: 'Koramangala Indiranagar' });
+  assert.equal(flatten(shown(tree).props.style).opacity, 0, 'Indiranagar not measured yet');
+  for (const w of words(tree)) if (text(w) === 'Indiranagar') layout(w, 360);
+  tree = fresh.draw();
+  assert.equal(flatten(shown(tree).props.style).fontSize, 16 * Math.floor((330 / 400) * 0.98 * 1000) / 1000);
+
+  // Text size change: each measurement is remounted (new key), so it reports again.
+  const a = setup(3.1).draw();
+  const b = setup(2).draw();
+  assert.notEqual(words(a)[0].key, words(b)[0].key);
+});
+
+test('#724 F7 WholeWordsText never stays hidden when a measurement never arrives', () => {
+  const app = harness({ fontScale: 3.1, effects: true });
+  const realSetTimeout = global.setTimeout;
+  const timers = [];
+  global.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+  try {
+    const props = { variant: 'titleMedium', testID: 'n', children: 'Koramangala' };
+    let t = byTestId(app.render('components/WholeWordsText.tsx', 'WholeWordsText', props), 'n');
+    assert.equal(flatten(t.props.style).opacity, 0);
+    const { WHOLE_WORDS_SETTLE_TIMEOUT_MS } = app.load('components/WholeWordsText.tsx');
+    assert.ok(timers.some(x => x.ms === WHOLE_WORDS_SETTLE_TIMEOUT_MS));
+    timers.find(x => x.ms === WHOLE_WORDS_SETTLE_TIMEOUT_MS).fn();
+    t = byTestId(app.render('components/WholeWordsText.tsx', 'WholeWordsText', props), 'n');
+    assert.notEqual(flatten(t.props.style).opacity, 0, 'shown at the user size after the timeout');
+    assert.equal(flatten(t.props.style).fontSize, undefined);
+  } finally {
+    global.setTimeout = realSetTimeout;
+  }
 });
 
 // --- #744: direct-row activity readable at 320 px ----------------------------

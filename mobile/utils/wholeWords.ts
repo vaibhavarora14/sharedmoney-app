@@ -1,71 +1,63 @@
-// Pure helpers for WholeWordsText: detect a line break inside a word from the
-// laid-out lines (onTextLayout) and decide the next font scale.
+// Pure helpers for WholeWordsText: which pieces of a text must stay whole on
+// one line, and the font scale at which the widest of them fits the width.
 
-/** Each shrink pass takes 10% of the user-scaled size off. */
-export const WHOLE_WORDS_STEP = 0.1;
 /** Never smaller than half the user-scaled size; at the floor a word may still break. */
 export const WHOLE_WORDS_MIN_SCALE = 0.5;
+/** Shrink 2% further than the exact ratio, to absorb pixel rounding and hinting. */
+export const WHOLE_WORDS_FIT_MARGIN = 0.02;
 
-const SPACE = /\s/u;
 /** Characters a line may legitimately break after inside a run of letters. */
 const BREAK_AFTER = /[-‐-―/]/u;
-/** Scripts written without spaces (CJK, kana, Thai): any break between them is fine. */
-const NO_SPACE_SCRIPT = /[฀-๿぀-ヿ㐀-鿿가-힯豈-﫿]/u;
+/** Scripts written without spaces (CJK, kana, Thai): lines may break between any two characters. */
+const NO_SPACE_SCRIPT = /[฀-๿぀-ヿ㐀-鿿가-힯豈-﫿]/u;
 
 /**
- * True when the text was broken inside a word: some line ends where the
- * source has no whitespace (or hyphen/dash/slash) on either side of the break.
- * Lines are located in the source in order, so trailing whitespace that a
- * platform includes or drops in a line's text does not matter. Lines that
- * can't be found in the source (ellipsis, transformed text) return false:
- * only a break we can prove is inside a word counts.
+ * The distinct pieces of `text` that must never break across lines: the
+ * words between whitespace, split again after a hyphen, dash or slash (a line
+ * may break there). Pieces in scripts written without spaces are left out,
+ * since a line may break between their characters.
  */
-export function hasSplitWord(source: string, lines: readonly string[]): boolean {
-  if (lines.length < 2) return false;
-  let cursor = 0;
-  for (let i = 0; i < lines.length - 1; i += 1) {
-    const piece = lines[i].trim();
-    if (!piece) continue;
-    const at = source.indexOf(piece, cursor);
-    if (at < 0) return false;
-    const end = at + piece.length;
-    cursor = end;
-    const before = source[end - 1];
-    // Next code point after the break (keeps surrogate pairs such as emoji whole).
-    const after = String.fromCodePoint(source.codePointAt(end) ?? 32);
-    if (end >= source.length || SPACE.test(after)) continue;
-    if (BREAK_AFTER.test(before)) continue;
-    if (NO_SPACE_SCRIPT.test(before) || NO_SPACE_SCRIPT.test(after)) continue;
-    return true;
+export function wholeWordsTokens(text: string): string[] {
+  const out = new Set<string>();
+  for (const word of text.split(/\s+/u)) {
+    let piece = "";
+    for (const char of word) {
+      piece += char;
+      if (BREAK_AFTER.test(char)) {
+        if (!NO_SPACE_SCRIPT.test(piece)) out.add(piece);
+        piece = "";
+      }
+    }
+    if (piece && !NO_SPACE_SCRIPT.test(piece)) out.add(piece);
   }
-  return false;
-}
-
-export interface WholeWordsStep {
-  /** Font scale to render next (1 = the user's text size). */
-  scale: number;
-  /** No further pass: words are whole, or the floor is reached. */
-  settled: boolean;
-  /** Settled at the floor with a word still split. */
-  atFloor: boolean;
+  return [...out];
 }
 
 /**
- * Next shrink step after a layout at `scale`. Strictly decreasing until the
- * floor, so it ends after at most (1 - floor) / step + 1 passes.
+ * Font scale (1 = the user's text size) at which every piece fits on one line:
+ * min(1, available / widest), less the margin, floored at `floor` and rounded
+ * down to 0.001. `null` while the available width or any piece's width is not
+ * known yet. Piece widths are measured at scale 1; text width is proportional
+ * to font size (WholeWordsText scales letter spacing with it).
  */
-export function nextWholeWordsScale(
-  scale: number,
-  split: boolean,
-  { step = WHOLE_WORDS_STEP, floor = WHOLE_WORDS_MIN_SCALE }: { step?: number; floor?: number } = {},
-): WholeWordsStep {
-  if (!split) return { scale, settled: true, atFloor: false };
-  if (scale <= floor + 1e-6) return { scale: floor, settled: true, atFloor: true };
-  const next = Math.max(floor, Math.round((scale - step) * 1000) / 1000);
-  return { scale: next, settled: false, atFloor: false };
+export function wholeWordsFitScale(
+  available: number,
+  widths: ReadonlyArray<number | undefined>,
+  { floor = WHOLE_WORDS_MIN_SCALE, margin = WHOLE_WORDS_FIT_MARGIN }: { floor?: number; margin?: number } = {},
+): number | null {
+  if (widths.length === 0) return 1;
+  if (!(available > 0)) return null;
+  let widest = 0;
+  for (const width of widths) {
+    if (width === undefined || !Number.isFinite(width)) return null;
+    widest = Math.max(widest, width);
+  }
+  if (widest <= available) return 1;
+  const scale = Math.floor((available / widest) * (1 - margin) * 1000) / 1000;
+  return Math.max(floor, Math.min(1, scale));
 }
 
-/** Any change of text, width or the user's text size starts again at full size. */
-export function wholeWordsResetKey(text: string, width: number, fontScale: number): string {
-  return `${Math.round(width)}|${fontScale}|${text}`;
+/** Measurements belong to one font setup: a new text size, variant or font style measures again. */
+export function wholeWordsMeasureKey(fontScale: number, variant: string | undefined, fontStyle: object): string {
+  return `${fontScale}|${variant ?? ""}|${JSON.stringify(fontStyle)}`;
 }

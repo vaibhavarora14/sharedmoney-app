@@ -1,82 +1,68 @@
 import { assert, assertEquals } from "https://deno.land/std@0.208.0/assert/mod.ts";
 import {
-  hasSplitWord,
-  nextWholeWordsScale,
-  wholeWordsResetKey,
+  wholeWordsFitScale,
+  wholeWordsMeasureKey,
+  wholeWordsTokens,
+  WHOLE_WORDS_FIT_MARGIN,
   WHOLE_WORDS_MIN_SCALE,
-  WHOLE_WORDS_STEP,
 } from "./wholeWords.ts";
 
 const NAME = "Koramangala Flat 4B Household";
 
-Deno.test("hasSplitWord: device case, a word of a multi-word name broken inside", () => {
-  assertEquals(hasSplitWord(NAME, ["Koramangal", "a Flat 4B ", "Household"]), true);
+Deno.test("wholeWordsTokens: words between any whitespace, each once", () => {
+  assertEquals(wholeWordsTokens(NAME), ["Koramangala", "Flat", "4B", "Household"]);
+  assertEquals(wholeWordsTokens("  Flat   4B\nFlat\tHousehold "), ["Flat", "4B", "Household"]);
+  assertEquals(wholeWordsTokens("Koramangala"), ["Koramangala"]);
+  assertEquals(wholeWordsTokens(""), []);
+  assertEquals(wholeWordsTokens("   "), []);
 });
 
-Deno.test("hasSplitWord: single long word broken inside", () => {
-  assertEquals(hasSplitWord("Koramangala", ["Koraman", "gala"]), true);
-  assertEquals(hasSplitWord("Koramangala", ["Koramangala"]), false, "one line is never split");
+Deno.test("wholeWordsTokens: a line may break after a hyphen, dash or slash", () => {
+  assertEquals(wholeWordsTokens("Rao-Iyer family"), ["Rao-", "Iyer", "family"]);
+  assertEquals(wholeWordsTokens("Goa—Pune trip"), ["Goa—", "Pune", "trip"]);
+  assertEquals(wholeWordsTokens("Flat/office"), ["Flat/", "office"]);
 });
 
-Deno.test("hasSplitWord: clean wraps between words, with or without trailing space", () => {
-  assertEquals(hasSplitWord(NAME, ["Koramangala ", "Flat 4B ", "Household"]), false);
-  assertEquals(hasSplitWord(NAME, ["Koramangala", "Flat 4B", "Household"]), false, "platform dropped trailing spaces");
+Deno.test("wholeWordsTokens: emoji and ₹ amounts stay whole", () => {
+  assertEquals(wholeWordsTokens("Goa 🏖️ trip"), ["Goa", "🏖️", "trip"]);
+  assertEquals(wholeWordsTokens("Rent ₹1,450"), ["Rent", "₹1,450"]);
 });
 
-Deno.test("hasSplitWord: multiple spaces between words", () => {
-  assertEquals(hasSplitWord("Flat   4B  Household", ["Flat   ", "4B  ", "Household"]), false);
-  assertEquals(hasSplitWord("Flat   4B  Household", ["Flat   4B  House", "hold"]), true);
+Deno.test("wholeWordsTokens: scripts written without spaces may break anywhere, so they are not measured", () => {
+  assertEquals(wholeWordsTokens("東京旅行の仲間"), []);
+  assertEquals(wholeWordsTokens("東京 trip"), ["trip"]);
 });
 
-Deno.test("hasSplitWord: break after a hyphen, dash or slash is a clean wrap", () => {
-  assertEquals(hasSplitWord("Rao-Iyer family", ["Rao-", "Iyer family"]), false);
-  assertEquals(hasSplitWord("Goa—Pune trip", ["Goa—", "Pune trip"]), false);
-  assertEquals(hasSplitWord("Flat/office", ["Flat/", "office"]), false);
-  assertEquals(hasSplitWord("Rao-Iyer family", ["Rao-Iy", "er family"]), true);
+Deno.test("wholeWordsFitScale: unknown until the width and every word are measured", () => {
+  assertEquals(wholeWordsFitScale(0, [100]), null);
+  assertEquals(wholeWordsFitScale(330, [100, undefined]), null);
+  assertEquals(wholeWordsFitScale(330, []), 1, "nothing to keep whole");
+  assertEquals(wholeWordsFitScale(0, []), 1);
 });
 
-Deno.test("hasSplitWord: emoji and ₹ symbols", () => {
-  assertEquals(hasSplitWord("Goa 🏖️ trip", ["Goa 🏖️ ", "trip"]), false);
-  assertEquals(hasSplitWord("🏖️🍕 club", ["🏖️🍕 ", "club"]), false);
-  assertEquals(hasSplitWord("Rent ₹1,450 split", ["Rent ₹1,4", "50 split"]), true);
-  assertEquals(hasSplitWord("Rent ₹1,450 split", ["Rent ", "₹1,450 ", "split"]), false);
+Deno.test("wholeWordsFitScale: full size when the widest word fits", () => {
+  assertEquals(wholeWordsFitScale(330, [120, 330, 80]), 1);
 });
 
-Deno.test("hasSplitWord: lines not found in the source never count as split", () => {
-  assertEquals(hasSplitWord("Koramangala", ["Koram…", "gala"]), false);
+Deno.test("wholeWordsFitScale: r5 device case shrinks once, 2% under the exact ratio", () => {
+  assertEquals(WHOLE_WORDS_FIT_MARGIN, 0.02);
+  // "Koramangala" 400 wide in a 330 column.
+  const scale = wholeWordsFitScale(330, [400, 120, 70, 330]);
+  assertEquals(scale, Math.floor((330 / 400) * 0.98 * 1000) / 1000);
+  assert(scale !== null && 400 * scale <= 330, "the widest word fits after the shrink");
+  assert(scale !== null && 400 * scale >= 330 * 0.97, "and is not shrunk more than it must");
 });
 
-Deno.test("hasSplitWord: scripts without spaces may break between characters", () => {
-  assertEquals(hasSplitWord("東京旅行の仲間", ["東京旅行", "の仲間"]), false);
-});
-
-Deno.test("nextWholeWordsScale: steps 10% per pass down to the floor, then settles", () => {
-  assertEquals(WHOLE_WORDS_STEP, 0.1);
+Deno.test("wholeWordsFitScale: floored at the minimum (a word may still break there)", () => {
   assertEquals(WHOLE_WORDS_MIN_SCALE, 0.5);
-  const seen: number[] = [];
-  let step = { scale: 1, settled: false, atFloor: false };
-  for (let i = 0; i < 20 && !step.settled; i += 1) {
-    step = nextWholeWordsScale(step.scale, true);
-    seen.push(step.scale);
-  }
-  assertEquals(seen, [0.9, 0.8, 0.7, 0.6, 0.5, 0.5]);
-  assert(step.settled && step.atFloor, "a word still split at the floor is accepted, no endless loop");
+  assertEquals(wholeWordsFitScale(100, [400]), 0.5);
+  assertEquals(wholeWordsFitScale(100, [400], { floor: 0.6 }), 0.6);
 });
 
-Deno.test("nextWholeWordsScale: no split keeps the size and settles", () => {
-  assertEquals(nextWholeWordsScale(1, false), { scale: 1, settled: true, atFloor: false });
-  assertEquals(nextWholeWordsScale(0.7, false), { scale: 0.7, settled: true, atFloor: false });
-});
-
-Deno.test("nextWholeWordsScale: custom floor is respected", () => {
-  assertEquals(nextWholeWordsScale(0.65, true, { floor: 0.6 }).scale, 0.6);
-  assertEquals(nextWholeWordsScale(0.6, true, { floor: 0.6 }), { scale: 0.6, settled: true, atFloor: true });
-});
-
-Deno.test("wholeWordsResetKey: text, width or text size change resets; sub-point width jitter does not", () => {
-  const base = wholeWordsResetKey(NAME, 330, 3.1);
-  assertEquals(wholeWordsResetKey(NAME, 330.2, 3.1), base);
-  assert(wholeWordsResetKey(NAME, 300, 3.1) !== base);
-  assert(wholeWordsResetKey(NAME, 330, 2) !== base);
-  assert(wholeWordsResetKey("Flat 4B", 330, 3.1) !== base);
+Deno.test("wholeWordsMeasureKey: a new text size, variant or font measures again", () => {
+  const base = wholeWordsMeasureKey(3.1, "titleMedium", { fontSize: 16 });
+  assertEquals(wholeWordsMeasureKey(3.1, "titleMedium", { fontSize: 16 }), base);
+  assert(wholeWordsMeasureKey(2, "titleMedium", { fontSize: 16 }) !== base);
+  assert(wholeWordsMeasureKey(3.1, "titleLarge", { fontSize: 16 }) !== base);
+  assert(wholeWordsMeasureKey(3.1, "titleMedium", { fontSize: 18 }) !== base);
 });
