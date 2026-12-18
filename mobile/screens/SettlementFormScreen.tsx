@@ -90,7 +90,7 @@ import { emailLocalPart } from "../utils/memberDisplayName";
 type UpiPhase = "idle" | "awaiting_return" | "confirm";
 
 /**
- * #730: the desktop QR UPI ID as one string. On web a `<wbr>` right before
+ * #730: a UPI ID (QR surface, web payee line) as one string. On web a `<wbr>` right before
  * "@" is the only line-break opportunity; it adds no characters, so selecting
  * and copying still gives the exact ID. Other platforms get the plain ID.
  */
@@ -1508,9 +1508,26 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                     >
                       {UPI_ID_COPIED_LABEL}
                     </Text>
+                  ) : Platform.OS === "web" ? (
+                    // #730 on web: one Text so screen readers read one item
+                    // (react-native-web ignores `accessible` on a View). Text is
+                    // exactly formatPayeeUpiLine; inside the ID the only break
+                    // is the <wbr> before "@".
+                    <Text
+                      variant="bodySmall"
+                      style={[
+                        styles.payeeUpiLine,
+                        { color: theme.colors.onSurface, opacity: 0.82 },
+                        upiIdKeepPartsWholeWebStyle,
+                      ]}
+                      testID="settlement-payee-upi-line"
+                    >
+                      {formatPayeeUpiLine(payeeDisplayName, "")}
+                      {upiIdWithBreakBeforeHandle(payeeUpiId, Platform.OS)}
+                    </Text>
                   ) : (
-                    // #730: same words as formatPayeeUpiLine; the ID only ever
-                    // breaks before "@" (large text on a narrow phone).
+                    // #730 on native: same words as formatPayeeUpiLine; the ID
+                    // only breaks before "@" (large text on a narrow phone).
                     <View
                       style={styles.payeeUpiLineRow}
                       testID="settlement-payee-upi-line"
@@ -2071,7 +2088,10 @@ const styles = StyleSheet.create({
     alignSelf: "stretch",
     gap: 2,
   },
-  /** A piece longer than the whole line still wraps rather than overflowing the card. */
+  /**
+   * Native payee line pieces may shrink to the row width. A single piece wider
+   * than the whole line can still break inside itself (extreme IDs only).
+   */
   upiIdPart: {
     flexShrink: 1,
     minWidth: 0,

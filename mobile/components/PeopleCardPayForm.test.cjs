@@ -112,6 +112,7 @@ function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "a
   const { SettlementFormScreen, upiIdWithBreakBeforeHandle } = load(path.join(__dirname, "../screens/SettlementFormScreen.tsx"));
   const { clubPersonSettlements } = load(path.join(__dirname, "../utils/peopleSettlements.ts"));
   const { createPreviewRateBook } = load(path.join(__dirname, "../utils/previewRates.ts"));
+  const { formatPayeeUpiLine } = load(path.join(__dirname, "../utils/upi.ts"));
 
   // Mount the real screen with the given props and re-render on demand.
   function mount(screenProps) {
@@ -134,7 +135,7 @@ function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "a
     assert.equal(element.type, SettlementFormScreen, "the existing settle form, not a new one");
     return mount(element.props);
   }
-  return { open, mount, opened, appStateListeners, lookups, clubPersonSettlements, createPreviewRateBook, upiIdWithBreakBeforeHandle };
+  return { open, mount, opened, appStateListeners, lookups, clubPersonSettlements, createPreviewRateBook, upiIdWithBreakBeforeHandle, formatPayeeUpiLine };
 }
 
 function nodes(tree) {
@@ -426,4 +427,32 @@ test("#730 Pay via UPI payee line: same words, the ID breaks only before \"@\"",
   assert.equal(line.props.accessibilityLabel, `${pieces[0].replace(/\u00A0$/, " ")}rohan.verma1990@okaxis`);
   assert.doesNotMatch(line.props.accessibilityLabel, /\u00A0/, "the screen reader gets the plain space");
   assert.match(line.props.accessibilityLabel, /^To Rohan.* · rohan\.verma1990@okaxis$/);
+});
+
+test("#730 Pay via UPI payee line (web): one Text read as one item, exact wording, <wbr> only before \"@\"", () => {
+  for (const upiId of ["rohan.verma1990@okaxis", "maya@okhdfc"]) {
+    const env = loadPeopleSettleForm({ profiles: { "u-rohan": upiId }, width: 320, platform: "web" });
+    const form = env.open(formProps(env).props);
+    const line = find(form.tree, "settlement-payee-upi-line");
+    assert.equal(line.type, "Text", "a single Text, not a View of pieces");
+    assert.equal(nodes(line).filter(n => n.type === "Text").length, 1, "no nested Text pieces");
+    assert.equal(find(form.tree, "settlement-payee-upi-line-part-0"), undefined);
+    const expected = env.formatPayeeUpiLine("Rohan Mehta", upiId);
+    assert.equal(text(line), expected, "text content is exactly formatPayeeUpiLine");
+    assert.match(text(line), /^To Rohan Mehta · /);
+    assert.doesNotMatch(text(line), /[ ​-‍⁠﻿­\n]/, "no no-break space or invisible characters");
+    const wbr = k => typeof k === "object" && k.type === "wbr";
+    const flat = kids(line).map(k => (wbr(k) ? "<wbr>" : k)).join("|");
+    assert.equal(kids(line).filter(wbr).length, 1, `${upiId}: one <wbr>`);
+    const at = upiId.indexOf("@");
+    assert.ok(flat.endsWith(`${upiId.slice(0, at)}|<wbr>|${upiId.slice(at)}`), `${upiId}: <wbr> right before "@" (${flat})`);
+    assert.equal(line.props.selectable, undefined, "not selectable, as on main");
+    assert.equal(line.props.variant, "bodySmall");
+    const style = flatten(line.props.style);
+    assert.equal(style.color, "#17202A");
+    assert.equal(style.opacity, 0.82);
+    assert.equal(style.wordBreak, "keep-all", "no break inside the ID parts");
+    assert.equal(style.overflowWrap, "normal");
+    assert.equal(style.wordWrap, "normal");
+  }
 });
