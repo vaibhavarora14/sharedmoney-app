@@ -27,8 +27,10 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 /** A store with manual timers and a PostHog stand-in answered by hand. */
-function harness(opts: { saved?: string } = {}) {
-  const { storage, data } = memoryStorage(opts.saved ? { [REMOTE_FLAG_CACHE_KEY]: opts.saved } : {});
+function harness(opts: { saved?: string; storage?: RemoteFlagStorage } = {}) {
+  const memory = memoryStorage(opts.saved ? { [REMOTE_FLAG_CACHE_KEY]: opts.saved } : {});
+  const { data } = memory;
+  const storage = opts.storage ?? memory.storage;
   const timers: { fn: () => void; ms: number; done: boolean }[] = [];
   const asked: (string | null)[] = [];
   const answers: ((values: RemoteFlagValues | null) => void)[] = [];
@@ -175,6 +177,8 @@ Deno.test("a broken or foreign saved file is ignored, and unknown keys are dropp
   broken.store.ensure("user-a");
   await tick();
   assertEquals(broken.store.snapshot("user-a").ready, false);
+  broken.runTimers();
+  assertEquals(broken.store.snapshot("user-a"), { ready: true, values: {}, source: "default" }, "still settles to off");
 
   const odd = harness({
     saved: JSON.stringify({ last: "user:user-a", users: { "user:user-a": { flags: { people_home: "yes", solo_guard: true, other: true }, at: 1 } } }),
@@ -196,4 +200,44 @@ Deno.test("keeps only the most recent accounts on the device", async () => {
   assertEquals(slots.length, REMOTE_FLAG_CACHE_LIMIT);
   assertEquals(slots.includes("user:new"), true);
   assertEquals(slots.includes("user:old-0"), false, "the oldest is dropped");
+});
+
+Deno.test("a late signed-out answer never replaces the account used for next launch's guess", async () => {
+  // First render runs before sign-in is restored, so the signed-out slot is asked too.
+  const h = harness();
+  h.store.ensure(null);
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.asked, [null, "user-a"]);
+  h.answers[1](ON); // the account answers first
+  await tick();
+  h.answers[0](OFF); // the signed-out request answers later
+  await tick();
+  await h.store.flushWrites();
+  assertEquals(h.savedFile().last, "user:user-a");
+
+  const next = harness({ saved: JSON.stringify(h.savedFile()) });
+  await next.store.hydrate();
+  assertEquals(next.store.predicted("people_home"), true, "next launch guesses the new layout");
+});
+
+Deno.test("storage that fails to read or write: still decides, never hangs", async () => {
+  const failing: RemoteFlagStorage = {
+    getItem: () => Promise.reject(new Error("read failed")),
+    setItem: () => Promise.reject(new Error("write failed")),
+  };
+  const h = harness({ storage: failing });
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.store.snapshot("user-a").ready, false);
+  h.answers[0](ON);
+  await tick();
+  assertEquals(h.store.snapshot("user-a"), { ready: true, values: ON, source: "remote" });
+  await h.store.flushWrites(); // a failed write is swallowed
+
+  const slow = harness({ storage: { getItem: () => new Promise(() => {}), setItem: () => Promise.resolve() } });
+  slow.store.ensure("user-a");
+  await tick();
+  slow.runTimers();
+  assertEquals(slow.store.snapshot("user-a"), { ready: true, values: {}, source: "default" }, "a read that never returns falls back at the timeout");
 });

@@ -89,19 +89,6 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     ...hooks,
   };
   const cache = new Map();
-  let store = null;
-  // The app's flag store over a PostHog stand-in that answers invite_claim only.
-  function flagStore() {
-    if (store) return store;
-    const { createRemoteFlagStore } = load(path.join(__dirname, '../utils/remoteFlagStore.ts'));
-    const { REMOTE_FLAG_WAIT_MS: waitMs } = load(path.join(__dirname, '../utils/remoteFlags.ts'));
-    store = createRemoteFlagStore({
-      storage: { getItem: async () => null, setItem: async () => {} },
-      fetchFlags: () => Promise.resolve(evaluate('invite_claim')).then(enabled => ({ invite_claim: enabled === true }), () => null),
-      waitMs,
-    });
-    return store;
-  }
   function load(filename) {
     if (cache.has(filename)) return cache.get(filename);
     const module = { exports: {} };
