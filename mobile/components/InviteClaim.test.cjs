@@ -1096,9 +1096,10 @@ test('#741 pending link row: the text column shrinks and the cancel button keeps
     assert.equal(column.flex, 1);
     assert.equal(column.minWidth, 0, `${width}: text column shrinks instead of pushing the button out`);
     assert.equal(column.flexShrink, 1);
-    for (const id of ['invitation-title-inv-mira', 'invitation-subtitle-inv-mira']) {
+    // Title: one line. Subtitle: up to two, so "expires 25 Dec" is never cut away.
+    for (const [id, lines] of [['invitation-title-inv-mira', 1], ['invitation-subtitle-inv-mira', 2]]) {
       const node = byTestId(tree, id);
-      assert.equal(node.props.numberOfLines, 1, `${width}: ${id} is one line`);
+      assert.equal(node.props.numberOfLines, lines, `${width}: ${id} has at most ${lines} line(s)`);
       assert.equal(node.props.ellipsizeMode, 'tail');
       assert.equal(node.props.accessibilityLabel, text(node), `${id}: full text for screen readers`);
     }

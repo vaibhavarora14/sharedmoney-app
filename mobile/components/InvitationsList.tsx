@@ -161,7 +161,8 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                 />
               )}
               <View style={styles.memberLeft} testID={`invitation-text-${invitation.id}`}>
-                {/* One line each at 320 px (#741); the full text stays the label. */}
+                {/* At 320 px (#741) the title keeps one line and the subtitle up to two,
+                    so the expiry stays readable; the full text stays the label. */}
                 <Text
                   variant="titleMedium"
                   testID={`invitation-title-${invitation.id}`}
@@ -178,7 +179,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                 <Text
                   variant="bodyMedium"
                   testID={`invitation-subtitle-${invitation.id}`}
-                  numberOfLines={1}
+                  numberOfLines={2}
                   ellipsizeMode="tail"
                   accessibilityLabel={subtitle}
                   style={{
