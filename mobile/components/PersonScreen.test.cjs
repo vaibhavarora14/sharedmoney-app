@@ -50,6 +50,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     '../components/SendClaimLinkSheet': { SendClaimLinkSheet: 'SendClaimLinkSheet' },
     '../hooks/useRemoteFlag': { useRemoteFlag: () => false },
     '../hooks/useParticipants': { useParticipants: () => ({ data: [] }) },
+    '../hooks/useGroupInvitations': { useGroupInvitations: () => ({ data: [] }) },
     './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },
     './SettlementFormScreen': { SettlementFormScreen: 'SettlementFormScreen' },
     '../utils/errorHandling': { showErrorAlert: () => {} },
