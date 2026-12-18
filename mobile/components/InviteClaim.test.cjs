@@ -1096,13 +1096,14 @@ test('#741 pending link row: the text column shrinks and the cancel button keeps
     assert.equal(column.flex, 1);
     assert.equal(column.minWidth, 0, `${width}: text column shrinks instead of pushing the button out`);
     assert.equal(column.flexShrink, 1);
-    // Title: one line. Subtitle: up to two, so "expires 25 Dec" is never cut away.
-    for (const [id, lines] of [['invitation-title-inv-mira', 1], ['invitation-subtitle-inv-mira', 2]]) {
-      const node = byTestId(tree, id);
-      assert.equal(node.props.numberOfLines, lines, `${width}: ${id} has at most ${lines} line(s)`);
-      assert.equal(node.props.ellipsizeMode, 'tail');
-      assert.equal(node.props.accessibilityLabel, text(node), `${id}: full text for screen readers`);
-    }
+    // Title: one line. Subtitle: separate pieces (#749), each up to two lines
+    // when stacked, so "expires 25 Dec" is never cut away.
+    const title = byTestId(tree, 'invitation-title-inv-mira');
+    assert.equal(title.props.numberOfLines, 1, `${width}: title has one line`);
+    assert.equal(title.props.ellipsizeMode, 'tail');
+    assert.equal(title.props.accessibilityLabel, text(title), 'title: full text for screen readers');
+    const subtitle = byTestId(tree, 'invitation-subtitle-inv-mira');
+    assert.equal(subtitle.props.accessibilityLabel, text(subtitle), 'subtitle: full text for screen readers');
     assert.equal(text(byTestId(tree, 'invitation-title-inv-mira')), 'Link for Mira');
     assert.match(text(byTestId(tree, 'invitation-subtitle-inv-mira')), /^Single use · expires /);
     // The cancel button is still there, same size, in a slot that never shrinks.
@@ -1163,11 +1164,181 @@ test('#741 member joined date: one line, no year when it is this year, full date
     onRemove() {},
   });
   const fresh = byTestId(tree, 'member-detail-p-new');
-  assert.equal(text(fresh), 'Joined Jun 18');
+  assert.equal(text(fresh), 'Joined 18 Jun');
   assert.equal(fresh.props.numberOfLines, 1);
-  assert.equal(fresh.props.accessibilityLabel, `Joined Jun 18, ${year}`);
+  assert.equal(fresh.props.accessibilityLabel, `Joined 18 Jun ${year}`);
   const old = byTestId(tree, 'member-detail-p-old');
-  assert.equal(text(old), `Joined Jun 18, ${year - 1}`);
-  assert.equal(old.props.accessibilityLabel, `Joined Jun 18, ${year - 1}`);
+  assert.equal(text(old), `Joined 18 Jun ${year - 1}`);
+  assert.equal(old.props.accessibilityLabel, `Joined 18 Jun ${year - 1}`);
   assert.equal(byTestId(tree, 'member-detail-p-bad'), undefined, 'no "Joined Invalid Date"');
+});
+
+// --- #749: People screen polish ---------------------------------------------
+
+test('#749 trash buttons are named "Remove <name> from the group"; the removing spinner says "Removing <name>"', () => {
+  for (const width of [320, 393]) {
+    const app = harness({ width });
+    const people = [
+      { id: 'p-you', user_id: YOU, full_name: 'You', type: 'member', email: null },
+      { id: 'p-dev', user_id: null, full_name: 'Dev', type: 'member', email: null },
+      { id: 'p-asha', user_id: null, full_name: 'Asha Rao', type: 'member', email: null },
+    ];
+    const removed = [];
+    const tree = app.render('components/MembersList.tsx', 'MembersList', {
+      people,
+      currentUserId: YOU,
+      canManageMembers: true,
+      removingMemberId: null,
+      onRemove: person => removed.push(person.id),
+    });
+    const trash = byType(tree, 'IconButton').filter(n => n.props.icon === 'delete-outline');
+    assert.deepEqual(trash.map(n => n.props.accessibilityLabel), ['Remove Dev from the group', 'Remove Asha Rao from the group']);
+    for (const button of trash) {
+      assert.equal(button.props.accessibilityRole, 'button');
+      assert.equal(button.props.disabled, false);
+      assert.deepEqual([flatten(button.props.style).width, flatten(button.props.style).height], [40, 40], 'hit size unchanged');
+      button.props.onPress();
+    }
+    assert.deepEqual(removed, ['p-dev', 'p-asha'], 'handlers unchanged');
+
+    const removing = app.render('components/MembersList.tsx', 'MembersList', {
+      people,
+      currentUserId: YOU,
+      canManageMembers: true,
+      removingMemberId: 'p-dev',
+      onRemove() {},
+    });
+    const spinner = byType(removing, 'ActivityIndicator').find(n => n.props.accessibilityLabel === 'Removing Dev');
+    assert.ok(spinner, `${width}: the removing state is named`);
+    assert.equal(spinner.props.accessible, true);
+    const others = byType(removing, 'IconButton').filter(n => n.props.icon === 'delete-outline');
+    assert.deepEqual(others.map(n => [n.props.accessibilityLabel, n.props.disabled]), [['Remove Asha Rao from the group', true]]);
+  }
+  const { removeLabel, removingLabel } = harness().load('components/MembersList.tsx');
+  assert.equal(removeLabel('  '), 'Remove this person from the group');
+  assert.equal(removeLabel(null), 'Remove this person from the group');
+  assert.equal(removingLabel(''), 'Removing this person');
+});
+
+// Rough text widths for bodyMedium (14 px): 6.5 px a character, times the font scale.
+const measure = (value, fontScale = 1) => value.length * 6.5 * fontScale;
+// Text column of a pending link row: screen padding 2×16, card padding 2×16,
+// avatar 40 + 16, column margin 8, cancel slot 40.
+const subtitleColumn = width => width - 32 - 32 - 56 - 8 - 40;
+
+/** Renders, reports onLayout widths for the subtitle and its pieces, renders again. */
+function laidOutSubtitle(width, fontScale = 1, id = 'inv-mira') {
+  const app = harness({ width, fontScale });
+  const ahead = new Date(new Date().getFullYear(), 11, 25, 12).getTime() > Date.now()
+    ? new Date(new Date().getFullYear(), 11, 25, 12).toISOString()
+    : new Date(Date.now() + 3 * DAY).toISOString();
+  const props = {
+    invitations: [{ id, group_id: 'g', token: 't', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' }],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: [{ id: 'p-mira', full_name: 'Mira' }],
+  };
+  const render = () => app.render('components/InvitationsList.tsx', 'InvitationsList', props);
+  for (let pass = 0; pass < 3; pass += 1) {
+    const subtitle = byTestId(render(), `invitation-subtitle-${id}`);
+    subtitle.props.onLayout({ nativeEvent: { layout: { width: subtitleColumn(width) } } });
+    for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+      node.props.onLayout({ nativeEvent: { layout: { width: Math.min(measure(text(node), fontScale), subtitleColumn(width)) } } });
+    }
+  }
+  return byTestId(render(), `invitation-subtitle-${id}`);
+}
+
+/** The lines the subtitle draws: one row of runs, or one run per line. */
+function subtitleLines(subtitle) {
+  const runs = nodes(subtitle).filter(n => n !== subtitle && n.type === 'Text');
+  if (flatten(subtitle.props.style).flexDirection === 'row') return [runs.map(text)];
+  return runs.map(run => [text(run)]);
+}
+
+test('#749 pending link subtitle never starts or ends a line with the "·" (320 and 393 px, 100% and 200% text)', () => {
+  const cases = [
+    [393, 1, 'one line'],
+    [320, 1, 'stacked'],
+    [393, 2, 'stacked'],
+    [320, 2, 'stacked'],
+  ];
+  for (const [width, fontScale, expected] of cases) {
+    const subtitle = laidOutSubtitle(width, fontScale);
+    const label = `${width} px at ${fontScale * 100}%`;
+    assert.match(subtitle.props.accessibilityLabel, /^Single use · expires \d{1,2} [A-Z][a-z]{2}$/, `${label}: full text for screen readers`);
+    assert.equal(subtitle.props.accessible, true);
+    const lines = subtitleLines(subtitle);
+    for (const line of lines) {
+      assert.notEqual(line[0].trim(), '·', `${label}: no line starts with the separator`);
+      assert.notEqual(line[line.length - 1].trim(), '·', `${label}: no line ends with the separator`);
+      assert.ok(!/^\s*·|·\s*$/.test(line.join('')), `${label}: "${line.join('')}" has no "·" at an edge`);
+    }
+    if (expected === 'one line') {
+      // Same look as today: one line reading "Single use · expires 25 Dec".
+      assert.equal(lines.length, 1, label);
+      assert.equal(lines[0].join(''), subtitle.props.accessibilityLabel);
+      assert.equal(flatten(subtitle.props.style).flexWrap, 'wrap');
+      const width1 = measure('Single use') + measure(' · ') + measure(subtitle.props.accessibilityLabel.replace('Single use · ', ''));
+      assert.ok(width1 <= subtitleColumn(width), `${label}: one line only when it fits`);
+    } else {
+      assert.deepEqual(lines.map(line => line.join('')), subtitle.props.accessibilityLabel.split(' · '), `${label}: one piece per line`);
+      assert.equal(nodes(subtitle).filter(n => text(n) === ' · ' && n.type === 'Text').length, 0, `${label}: no separator drawn`);
+    }
+  }
+});
+
+test('#749 piecesFitOnOneLine: unknown widths keep one line; too wide (or only just fitting) stacks', () => {
+  const { piecesFitOnOneLine } = harness().load('components/SeparatedPieces.tsx');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, undefined), true);
+  assert.equal(piecesFitOnOneLine([65, undefined], 19.5, 152), true);
+  assert.equal(piecesFitOnOneLine([65, 91], undefined, 152), true);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 225), true);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 152), false);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 175.5), false, 'within 1 px of the edge stacks');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 176.5), true);
+  assert.equal(piecesFitOnOneLine([65], 19.5, 30), false);
+});
+
+test('#749 People screen dates are day first: "Joined 18 Dec", "expires 25 Dec", "Expires 25 Dec"', () => {
+  const app = harness({ width: 320 });
+  const now = new Date();
+  const year = now.getFullYear();
+  const joined = new Date(year, 0, 8, 12).toISOString();
+  const ahead = new Date(Date.now() + 3 * DAY);
+  ahead.setHours(12, 0, 0, 0);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const aheadShort = `${ahead.getDate()} ${months[ahead.getMonth()]}${ahead.getFullYear() === year ? '' : ` ${ahead.getFullYear()}`}`;
+  const members = app.render('components/MembersList.tsx', 'MembersList', {
+    people: [{ id: 'p-neha', user_id: 'u-neha', full_name: 'Neha', type: 'member', email: null, joined_at: joined }],
+    currentUserId: YOU,
+    canManageMembers: false,
+    removingMemberId: null,
+    onRemove() {},
+  });
+  const detail = byTestId(members, 'member-detail-p-neha');
+  assert.equal(text(detail), 'Joined 8 Jan');
+  assert.equal(detail.props.accessibilityLabel, `Joined 8 Jan ${year}`);
+
+  const links = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: [
+      { id: 'inv-named', group_id: 'g', token: 't1', expires_at: ahead.toISOString(), max_uses: 1, uses_count: 0, target_participant_id: 'p-dev' },
+      { id: 'inv-plain', group_id: 'g', token: 't2', expires_at: ahead.toISOString(), max_uses: 5, uses_count: 2 },
+    ],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: [{ id: 'p-dev', full_name: 'Dev' }],
+  });
+  const named = byTestId(links, 'invitation-subtitle-inv-named');
+  assert.equal(text(named), `Single use · expires ${ahead.getDate()} ${months[ahead.getMonth()]}`);
+  const plain = byTestId(links, 'invitation-subtitle-inv-plain');
+  assert.equal(text(plain), `Expires ${aheadShort}`);
+  assert.equal(plain.props.accessibilityLabel, `Expires ${ahead.getDate()} ${months[ahead.getMonth()]} ${ahead.getFullYear()}`);
+  for (const value of [text(detail), text(named), text(plain)]) {
+    assert.ok(!/[A-Z][a-z]{2} \d{1,2}\b/.test(value), `"${value}" is not month first`);
+  }
 });

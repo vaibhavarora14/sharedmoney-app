@@ -246,7 +246,20 @@ Deno.test("pending invitations: a link for one person is named, with a short exp
   assertEquals(claimLinkShortDate("not a date"), null);
   assertEquals(
     claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now),
-    { title: "Link for Ravi", subtitle: "Single use · expires 24 Dec", firstName: "Ravi" },
+    {
+      title: "Link for Ravi",
+      subtitle: "Single use · expires 24 Dec",
+      subtitleParts: ["Single use", "expires 24 Dec"],
+      firstName: "Ravi",
+    },
+  );
+  assertEquals(
+    claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now + 8 * 86_400_000)?.subtitleParts,
+    ["Single use", "expired"],
+  );
+  assertEquals(
+    claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: "not a date" }, participants, now)?.subtitleParts,
+    ["Single use"],
   );
   assertEquals(
     claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now + 8 * 86_400_000)?.subtitle,
@@ -398,6 +411,7 @@ Deno.test("claimLinkHistoryRow: pending, cancelled, expired, old, untargeted and
   assertEquals(claimLinkInvitationRow({ ...pending, expires_at: "2026-12-24T10:00:00Z" }, H_PEOPLE, H_NOW), {
     title: "Link for Bob",
     subtitle: "Single use · expires 24 Dec",
+    subtitleParts: ["Single use", "expires 24 Dec"],
     firstName: "Bob",
   });
   for (const status of ["cancelled", "expired"]) {
