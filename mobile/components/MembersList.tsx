@@ -13,6 +13,8 @@ import { formatDayMonthYear, formatShortDate } from "../utils/date";
 import {
   canSendClaimLinkToParticipant,
   claimLinkCopy,
+  claimedMemberRow,
+  type ClaimLinkHistoryInvitation,
 } from "../utils/inviteClaim";
 import {
   DENSE_AVATAR_SIZE,
@@ -56,6 +58,14 @@ interface MembersListProps {
     groupName: string;
     onSend: (participant: Participant) => void;
   };
+  /**
+   * #742: the group's invitations (already loaded for the People page). A
+   * member who claimed a named person is titled with their account name and
+   * shows "Joined as <name>". Absent = rows as before (guests, hidden ledgers).
+   */
+  claimInvitations?: ReadonlyArray<ClaimLinkHistoryInvitation>;
+  /** Account names by user id, from the group's members. */
+  accountNames?: Readonly<Record<string, string | null | undefined>>;
 }
 
 export const MembersList: React.FC<MembersListProps> = ({
@@ -70,6 +80,8 @@ export const MembersList: React.FC<MembersListProps> = ({
   onEditContact,
   onBlock,
   sendLink,
+  claimInvitations,
+  accountNames,
 }) => {
   const theme = useTheme();
   const surface = denseCardSurface(theme);
@@ -119,6 +131,32 @@ export const MembersList: React.FC<MembersListProps> = ({
       // #749: day first ("Joined 18 Dec"), like the link rows on this screen.
       const shortJoined = !contactDetail ? formatShortDate(dateLabel) : null;
       const fullJoined = shortJoined ? formatDayMonthYear(dateLabel) : null;
+      const claimed = claimInvitations && accountNames && person.user_id
+        ? claimedMemberRow(claimInvitations, person, accountNames[person.user_id])
+        : null;
+      if (claimed) {
+        const title = isCurrentUser ? "You" : claimed.title;
+        return {
+          person,
+          personName: title,
+          isCurrentUser,
+          isActive,
+          canRemove,
+          isRemoving,
+          isWorking,
+          hasMenuActions,
+          canInvite: actions.canInvite,
+          canConnect: actions.canConnect,
+          canEditContact: actions.canEditContact,
+          canBlock: actions.canBlock,
+          canSendLink,
+          detail: claimed.detail,
+          detailAccessibilityLabel: claimed.detail,
+          rowAccessibilityLabel: isCurrentUser
+            ? claimed.accessibilityLabel.replace(claimed.title, "You")
+            : claimed.accessibilityLabel,
+        };
+      }
       return {
         person,
         personName: isCurrentUser ? "You" : personName,
@@ -136,6 +174,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         detail: contactDetail || (shortJoined ? `Joined ${shortJoined}` : ""),
         detailAccessibilityLabel: contactDetail ||
           (fullJoined ? `Joined ${fullJoined}` : ""),
+        rowAccessibilityLabel: null as string | null,
       };
     });
   }, [
@@ -146,6 +185,8 @@ export const MembersList: React.FC<MembersListProps> = ({
     workingParticipantId,
     onBlock,
     sendLink,
+    claimInvitations,
+    accountNames,
   ]);
 
   const reserveRemove = rows.some((row) => row.canRemove || row.isRemoving);
@@ -189,6 +230,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           canSendLink,
           detail,
           detailAccessibilityLabel,
+          rowAccessibilityLabel,
         } = row;
 
         return (
@@ -219,9 +261,18 @@ export const MembersList: React.FC<MembersListProps> = ({
                 personKey={person.id}
                 style={{ opacity: isActive ? 1 : 0.7 }}
               />
-              <View style={styles.memberLeft}>
+              <View
+                style={styles.memberLeft}
+                testID={`member-left-${person.id}`}
+                // A claimed member reads as one stop carrying both names.
+                accessible={rowAccessibilityLabel ? true : undefined}
+                accessibilityLabel={rowAccessibilityLabel
+                  ? `${rowAccessibilityLabel}${!isActive ? ", former" : ""}`
+                  : undefined}
+              >
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <Text
+                    testID={`member-name-${person.id}`}
                     variant="titleMedium"
                     style={[
                       styles.memberName,

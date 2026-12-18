@@ -1,16 +1,13 @@
 /**
- * Group screen app bar title. "History" stays as it is everywhere except the
- * Activity tab, which asks for the group name so a row tap keeps
- * its context.
+ * Group screen app bar title: the group name on the group page, or the name
+ * of the sub-page (People, Group settings) while one is open.
  */
 export function groupDetailsTitle(input: {
   showMembers: boolean;
-  listMode: "transactions" | "activity";
-  historyTitleShowsGroup?: boolean;
+  showSettings?: boolean;
   group: { name: string; kind?: string | null };
 }): string {
   if (input.showMembers) return "People";
-  const groupTitle = input.group.kind === "direct" ? `Direct · ${input.group.name}` : input.group.name;
-  if (input.listMode === "activity") return input.historyTitleShowsGroup ? groupTitle : "History";
-  return groupTitle;
+  if (input.showSettings) return "Group settings";
+  return input.group.kind === "direct" ? `Direct · ${input.group.name}` : input.group.name;
 }

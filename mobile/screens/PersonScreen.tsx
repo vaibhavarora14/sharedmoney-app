@@ -34,6 +34,7 @@ import { openSettleRemind } from "../utils/openSettleRemind";
 import { peopleBalancesByCurrency, type PersonBalances } from "../utils/peopleBalances";
 import { formatPeopleAmount, personNameLayout } from "../utils/peopleHome";
 import type { GroupSettlementLine } from "../utils/peopleSettlements";
+import type { Settlement, Transaction } from "../types";
 import {
   personBalanceTabs,
   personHistoryDays,
@@ -90,6 +91,8 @@ export type PersonViewProps = {
   now?: Date;
   onBack: () => void;
   onOpenGroup: (groupId: string) => void;
+  /** Opens a history row's bill or payment. Absent = rows are not pressable. */
+  onOpenHistoryLine?: (line: PersonHistoryLine) => void;
   onRecordSettlement: (data: SettlementSaveInput) => Promise<void>;
   onRemind: (line: GroupSettlementLine) => void;
   /**
@@ -287,16 +290,25 @@ function HeroCard({
   );
 }
 
-function HistoryRow({ line }: { line: PersonHistoryLine }) {
+function HistoryRow({ line, onPress }: { line: PersonHistoryLine; onPress?: (line: PersonHistoryLine) => void }) {
   const theme = useTheme();
   const color = balanceAmountColor(line.tone === "receive" ? 1 : -1, theme.colors, { dark: theme.dark });
   const isBill = line.kind === "bill";
+  // A plain Pressable (not a gesture-only touchable) so web clicks and
+  // keyboard activation open the bill too.
   return (
-    <View
+    <Pressable
       testID={`person-history-${line.id}`}
       accessible
+      accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={line.accessibilityLabel}
-      style={[styles.historyRow, { backgroundColor: theme.colors.elevation.level1 }]}
+      accessibilityHint={onPress ? (isBill ? "Opens the bill" : "Opens the payment") : undefined}
+      disabled={!onPress}
+      onPress={onPress ? () => onPress(line) : undefined}
+      style={({ pressed }) => [
+        styles.historyRow,
+        { backgroundColor: pressed && onPress ? theme.colors.surfaceVariant : theme.colors.elevation.level1 },
+      ]}
     >
       <View style={[styles.historyIcon, { backgroundColor: theme.colors.surfaceVariant }]}>
         <Icon
@@ -344,7 +356,7 @@ function HistoryRow({ line }: { line: PersonHistoryLine }) {
           </>
         )}
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -364,6 +376,7 @@ export function PersonView({
   now,
   onBack,
   onOpenGroup,
+  onOpenHistoryLine,
   onRecordSettlement,
   onRemind,
   sendLink,
@@ -496,7 +509,7 @@ export function PersonView({
               {day.label.toUpperCase()}
             </Text>
             <View style={styles.list}>
-              {day.lines.map((line) => <HistoryRow key={line.id} line={line} />)}
+              {day.lines.map((line) => <HistoryRow key={line.id} line={line} onPress={onOpenHistoryLine} />)}
             </View>
           </View>
         ))}
@@ -593,10 +606,33 @@ export type PersonScreenProps = {
   fallbackName?: string;
   onBack: () => void;
   onOpenGroup: (groupId: string) => void;
+  /** Opens a bill or payment from the history; back returns here. */
+  onOpenBill?: (groupId: string, detail: PersonOpenBill) => void;
 };
 
+/** What a history row opens; the row's object rides along as a snapshot. */
+export type PersonOpenBill =
+  | { kind: "expense"; id: number; snapshot: Transaction | null }
+  | { kind: "payment"; id: string; snapshot: Settlement | null };
+
+/** Maps a history row (`bill:<id>` / `payment:<id>`) to the bill or payment it shows. */
+export function personHistoryOpenTarget(
+  line: Pick<PersonHistoryLine, "kind" | "id">,
+  transactions: readonly Transaction[],
+  settlements: readonly Settlement[],
+): PersonOpenBill | null {
+  if (line.kind === "bill") {
+    const id = Number(line.id.slice("bill:".length));
+    if (!Number.isFinite(id)) return null;
+    return { kind: "expense", id, snapshot: transactions.find((tx) => tx.id === id) ?? null };
+  }
+  const id = line.id.slice("payment:".length);
+  if (!id) return null;
+  return { kind: "payment", id, snapshot: settlements.find((settlement) => settlement.id === id) ?? null };
+}
+
 /** Person screen (slice 5): balances and history with one person. */
-export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: PersonScreenProps) {
+export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup, onOpenBill }: PersonScreenProps) {
   const { user, signOut } = useAuth();
   const settlements = usePeopleSettlements();
   const { data: groups } = useGroups();
@@ -714,6 +750,12 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
       currentUserId={user?.id ?? null}
       onBack={onBack}
       onOpenGroup={onOpenGroup}
+      onOpenHistoryLine={tab && onOpenBill
+        ? (line) => {
+          const target = personHistoryOpenTarget(line, transactions.data, groupSettlements.data.settlements);
+          if (target) onOpenBill(tab.groupId, target);
+        }
+        : undefined}
       onRecordSettlement={recordSettlement}
       onRemind={(line) => {
         const message = personRemindMessage(line, getGroupLinkUrl(line.groupId));
