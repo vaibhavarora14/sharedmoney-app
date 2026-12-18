@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const React = require('react');
 
-// One-off bill fast path (redesign slice 8, split_fast_path flag): Who's in,
+// One-off bill fast path (redesign slice 8): Who's in,
 // The bill, offline/save failed and the Saved notice. Real components run with
 // native views as opaque strings; nested function components are expanded.
 
@@ -467,20 +467,11 @@ test('known people: only the fast path asks the directory for account ids; the o
   assert.deepEqual(hook.useBillSplitPeople({ withAccounts: true }).queryKey, ['bill-split-known-people', 'me', 'with-accounts']);
 });
 
-// --- Flag off: Split still opens the old expense form -----------------------
+// --- App.tsx: Split opens the fast path -------------------------------------
 
 function appSource() {
   const file = path.join(__dirname, '..', 'App.tsx');
   return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-}
-
-function guardedByFlag(node, source) {
-  for (let current = node; current.parent; current = current.parent) {
-    const parent = current.parent;
-    if (ts.isIfStatement(parent) && parent.thenStatement === current && /\bpeopleHome\b/.test(parent.expression.getText(source))) return true;
-    if (ts.isConditionalExpression(parent) && parent.whenTrue === current && /^peopleHome\b/.test(parent.condition.getText(source))) return true;
-  }
-  return false;
 }
 
 function declaration(source, name) {
@@ -493,41 +484,29 @@ function declaration(source, name) {
   return found;
 }
 
-test('flag off: Split opens the old expense form, the fast path needs people_home AND split_fast_path', () => {
+test('Split opens the fast path only with the oneoff_groups server switch on; no PostHog flag decides it', () => {
   const source = appSource();
   const text = source.getFullText();
-  assert.match(text, /const splitFastPath = useRemoteFlag\("split_fast_path"\);/);
-  assert.match(text, /useState<"form" \| "fast">\("form"\)/, 'the form is the default');
+  assert.doesNotMatch(text, /split_fast_path/);
+  assert.doesNotMatch(text, /\bsplitFastPath\b/);
+  // Read at shell mount (before any tap), off while loading or after an error.
+  assert.match(text, /const oneoffGroupsOn = useServerSwitch\(ONEOFF_GROUPS_SWITCH\);/);
   const open = declaration(source, 'openGlobalExpense').getText(source);
-  assert.match(open, /setGlobalExpenseMode\(peopleHome && splitFastPath \? "fast" : "form"\)/);
-  // No other way into "fast": every other mode change goes back to the form.
+  assert.match(open, /setGlobalExpenseMode\(globalExpenseModeFor\(oneoffGroupsOn\)\)/);
+  // Only Split can enter "fast": every other mode change goes back to the form.
   const modeSets = [...text.matchAll(/setGlobalExpenseMode\((.*?)\);/g)].map(m => m[1]);
-  assert.deepEqual(modeSets.filter(arg => arg !== '"form"'), ['peopleHome && splitFastPath ? "fast" : "form"']);
+  assert.deepEqual(modeSets.filter(arg => arg !== '"form"'), ['globalExpenseModeFor(oneoffGroupsOn)']);
 
   const form = declaration(source, 'peopleShellExpenseForm');
   const formText = form.getText(source);
   assert.match(formText, /globalExpenseMode === "fast" && currentUserId \? \(\s*<SplitFastPathScreen/);
-  // The old form keeps its props; the carried draft is only set by the fast path.
+  // "Pick a group instead" opens the form with the carried draft.
   assert.match(formText, /<TransactionFormScreen\s+onSave=\{handleSaveGlobalTransaction\}[\s\S]*onDismiss=\{closeGlobalExpense\}\s+initialDraft=\{fastPathFallback \?\? undefined\}\s*\/>/);
   assert.equal((text.match(/setFastPathFallback\(prefill\)/g) || []).length, 1);
   assert.ok(formText.includes('setFastPathFallback(prefill)'));
-
-  // New screens appear only in the expense form helper or behind people_home.
-  const uses = [];
-  (function visit(node) {
-    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node))
-      && ['SplitFastPathScreen', 'FastPathSavedNotice'].includes(node.tagName.getText(source))) uses.push(node);
-    ts.forEachChild(node, visit);
-  })(source);
-  assert.equal(uses.length, 2);
-  for (const use of uses) {
-    let inForm = false;
-    for (let current = use; current; current = current.parent) if (current === form) inForm = true;
-    assert.ok(inForm || guardedByFlag(use, source), use.tagName.getText(source));
-  }
 });
 
-test('flag off: the expense form ignores a missing initialDraft', () => {
+test('the expense form ignores a missing initialDraft', () => {
   const file = path.join(__dirname, '..', 'screens', 'TransactionFormScreen.tsx');
   const text = readFileSync(file, 'utf8');
   assert.match(text, /setDescription\(carried\?\.description \?\? ""\);/);
@@ -542,7 +521,7 @@ test('Pick a group instead: the form sends the draft id, and the app saves throu
   assert.match(formTextSrc, /!transaction && initialDraftRef\.current\?\.clientRequestId\s*\?\s*\{ client_request_id: initialDraftRef\.current\.clientRequestId \}\s*:\s*\{\}/);
   const source = appSource();
   const save = declaration(source, 'handleSaveGlobalTransaction').getText(source);
-  // Flag off (no fallback draft): the same single create as before.
+  // No fallback draft: a single create.
   assert.match(save, /if \(!fastPathFallback\) \{\s*const saved = await createTx\.mutate\(payload\);/);
   assert.match(save, /saveFastPathFallback\(\s*payload,\s*fastPathFallback\.clientRequestId,/);
   const close = declaration(source, 'closeGlobalExpense').getText(source);

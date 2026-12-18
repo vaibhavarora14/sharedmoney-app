@@ -14,7 +14,7 @@ import {
 } from "../utils/splitFastPath";
 
 /**
- * One-off bill fast path (split_fast_path flag), screens 03 Who's in, 04/05/07
+ * One-off bill fast path, screens 03 Who's in, 04/05/07
  * The bill, 31 offline, 33 save failed and 10 saved. Presentational only: the
  * container (SplitFastPathScreen) owns state and saving.
  */

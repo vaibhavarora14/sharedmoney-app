@@ -1,5 +1,5 @@
 /**
- * Row layout shared by the People rows (people_home) and the Groups list
+ * Row layout shared by the People rows and the Groups list
  * direct rows (#717): the name column always keeps the width the amounts do
  * not use, the amounts sit in a column capped at half the row, and at large
  * text the amounts move below the name instead of squeezing it. Plain objects

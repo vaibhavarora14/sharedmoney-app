@@ -252,7 +252,7 @@ export function InviteLinkNoticeView({
 
 /**
  * Mounted once in the app shell: shows the join step or the generic link
- * screen over any route. Renders nothing unless the invite_claim flow asks.
+ * screen over any route. Renders nothing unless the invite claim flow asks.
  */
 export function InviteClaimHost() {
   const [state, setState] = useState<InviteClaimPromptState>(inviteClaimPrompt.get());

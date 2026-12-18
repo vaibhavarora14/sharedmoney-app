@@ -1,6 +1,6 @@
 /**
- * The People flow's hand-off to the existing settle form (people_home flag,
- * redesign slices 5 and 10). The Person screen's Record / Remind / Pay and the
+ * The People flow's hand-off to the existing settle form (redesign slices 5
+ * and 10). The Person screen's Record / Remind / Pay and the
  * People home balance card's "Pay {first}" both open the form through here,
  * for one group and one currency, so they never drift apart.
  *

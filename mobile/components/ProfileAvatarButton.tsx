@@ -12,7 +12,7 @@ interface ProfileAvatarButtonProps {
   onPress: () => void;
 }
 
-/** Your avatar in the header; opens Profile and settings (people_home shell). */
+/** Your avatar in the header; opens Profile and settings (people shell). */
 export const ProfileAvatarButton: React.FC<ProfileAvatarButtonProps> = ({ onPress }) => {
   const theme = useTheme();
   const { user } = useAuth();

@@ -4,7 +4,7 @@ import { Icon, Text, useTheme } from "react-native-paper";
 import { SOLO_GUARD_COPY, soloNoticeColors } from "../utils/soloGuard";
 
 /**
- * "Only you are on this bill" (solo_guard flag). Sits in the Split among card,
+ * "Only you are on this bill". Sits in the Split among card,
  * under the You chip. One accessibility stop, announced once when it appears:
  * a polite live region on Android and web, a queued announcement on iOS.
  */

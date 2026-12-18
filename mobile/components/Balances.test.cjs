@@ -31,7 +31,6 @@ function components(preferences = {}, theme = { colors: {} }, dimensions = { wid
       if (id === "./Skeleton") return { Skeleton: "Skeleton", SkeletonGroup: "SkeletonGroup" };
       if (id === "@expo/vector-icons/MaterialCommunityIcons") return "Icon";
       if (id === "../hooks/useCurrencyPreferences") return { useCurrencyPreferences: () => ({ rateBook: {}, ...preferences }) };
-      if (["./UnifiedBalanceHero", "./UnifyPromptCard"].includes(id)) return { [id.slice(2)]: id.slice(2) };
       if (id.startsWith(".")) {
         const resolved = path.resolve(path.dirname(filename), id);
         const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
@@ -197,7 +196,6 @@ test("dashboard unification renders compact viewer-involved rows in the settleme
   assert.match(text(byId(tree, "group-position-number")), /\$25/);
   assert.match(text(byId(tree, "group-position-label")), /You're owed/);
   assert.doesNotMatch(text(tree), /Rates ›/);
-  assert.equal(nodes(tree).some(node => node.type === "UnifiedBalanceHero"), false);
 });
 
 test("dashboard unification preserves original-currency missing-rate leftovers without false settled", () => {

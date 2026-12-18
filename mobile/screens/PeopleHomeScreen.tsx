@@ -92,7 +92,7 @@ export type PeopleHomeViewProps = {
   onOpenGroup: (groupId: string) => void;
   /** Space under the last row so it scrolls clear of the floating nav (nav height + 16). */
   listBottomPadding?: number;
-  /** When set (people_home Person screen, slice 5), a row opens the person instead of a group. */
+  /** When set (Person screen, slice 5), a row opens the person instead of a group. */
   onOpenPerson?: (person: PersonBalances) => void;
   /**
    * Slice 10: the balance card's "Pay {first}" for the one INR debt whose payee
@@ -716,7 +716,7 @@ type PeopleHomeScreenProps = Omit<
   onCreateGroup: (groupData: { name: string; description?: string }) => Promise<void>;
 };
 
-/** People home (people_home flag): one row per person across active groups, per currency. */
+/** People home: one row per person across active groups, per currency. */
 export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenProps) {
   const { user } = useAuth();
   const settlements = usePeopleSettlements();

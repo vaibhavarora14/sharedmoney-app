@@ -11,9 +11,8 @@ interface UpdateContext {
 /**
  * Describe the allocation without sending identities or monetary amounts.
  *
- * `intentionalSolo` is set only while the `solo_guard` flag is on: true when
- * the user chose "It's just mine", false for any other save. Anything that is
- * not a boolean is left out, so the event is unchanged with the flag off.
+ * `intentionalSolo`: true when the user chose "It's just mine", false for any
+ * other save of a new group bill. Anything that is not a boolean is left out.
  */
 export function buildExpenseCreatedDetails(
   expense: ExpensePayers,

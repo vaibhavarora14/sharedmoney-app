@@ -47,7 +47,8 @@ import { GroupDefaultSplitSheet } from "../components/GroupDefaultSplitSheet";
 import { RecurringDueBanners, RecurringTemplatesSheet } from "../components/RecurringTemplatesSheet";
 import { BalanceShareLinkSheet } from "../components/BalanceShareLinkSheet";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
-import { useRemoteFlag } from "../hooks/useRemoteFlag";
+import { useServerSwitch } from "../hooks/useServerSwitch";
+import { INVITE_CLAIM_SWITCH } from "../utils/serverSwitch";
 import { GroupExportSheet } from "../components/GroupExportSheet";
 import { SettlementCurrencySheet } from "../components/SettlementCurrencySheet";
 import { InvitationsList } from "../components/InvitationsList";
@@ -274,7 +275,7 @@ interface GroupDetailsScreenProps {
   onStatsPress?: (mode: GroupStatsMode) => void;
   initialListMode?: "transactions" | "activity";
   /**
-   * Opened from the people_home Activity tab: title History with the group
+   * Opened from the Activity tab: title History with the group
    * name (as the group page does) so the screen keeps its context.
    */
   historyTitleShowsGroup?: boolean;
@@ -438,7 +439,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
   const { session, signOut, user } = useAuth();
   const guest = isGuestUser(user);
-  const inviteClaim = useRemoteFlag("invite_claim");
+  const inviteClaimOn = useServerSwitch(INVITE_CLAIM_SWITCH);
   const [claimLinkTarget, setClaimLinkTarget] = useState<SendClaimLinkTarget | null>(null);
   const queryClient = useQueryClient();
   const seededGroupRef = React.useRef<string | null>(null);
@@ -1911,8 +1912,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const canManageMembers = isActiveMember;
   const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
-  // invite_claim: one stable object, so the members list rows aren't rebuilt every render.
-  const memberSendLink = useMemo(() => (inviteClaim
+  // One stable object, so the members list rows aren't rebuilt every render.
+  // Absent (no "Send <name> a link") while the `invite_claim` server switch is off.
+  const memberSendLink = useMemo(() => (inviteClaimOn
     ? {
       viewerIsGuest: guest,
       viewerIsActiveMember: canManageMembers,
@@ -1925,8 +1927,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         groupName: group.name,
       }),
     }
-    : undefined), [inviteClaim, guest, canManageMembers, group.kind, group.name, group.id]);
-  // Account (profile) names by user id for used-link rows (invite_claim): a
+    : undefined), [inviteClaimOn, guest, canManageMembers, group.kind, group.name, group.id]);
+  // Account (profile) names by user id for used-link rows: a
   // claimed person row keeps the claimed name.
   const memberAccountNames = useMemo(() => Object.fromEntries(
     (group.members ?? []).map((member) => [member.user_id, member.full_name ?? null]),
@@ -2869,10 +2871,10 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               )}
               cancellingInvitationId={cancellingInvitationId}
               onCancel={handleCancelInvitation}
-              participants={inviteClaim ? participants : undefined}
-              historyInvitations={inviteClaim && !guest ? invitations : undefined}
+              participants={participants}
+              historyInvitations={!guest ? invitations : undefined}
               sendLink={memberSendLink}
-              accountNames={inviteClaim && !guest ? memberAccountNames : undefined}
+              accountNames={!guest ? memberAccountNames : undefined}
             />
             {canManageMembers && (
               <Button
@@ -3155,7 +3157,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                     item={row.item}
                     members={group.members || []}
                     participants={participants}
-                    showOwnFace={inviteClaim}
+                    showOwnFace
                     highlightedTransactionId={visibleHighlightedTransactionId}
                     onHighlightedInteraction={clearVisibleTransactionHighlight}
                     onOpenExpense={(transaction) => setDetailItem({ kind: "expense", transaction })}
@@ -3509,14 +3511,12 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         }}
       />
 
-      {inviteClaim ? (
-        <SendClaimLinkSheet
-          target={claimLinkTarget}
-          userId={user?.id}
-          source="members_list"
-          onDismiss={() => setClaimLinkTarget(null)}
-        />
-      ) : null}
+      <SendClaimLinkSheet
+        target={claimLinkTarget}
+        userId={user?.id}
+        source="members_list"
+        onDismiss={() => setClaimLinkTarget(null)}
+      />
 
       <BalanceShareLinkSheet
         visible={showBalanceShareLinks}

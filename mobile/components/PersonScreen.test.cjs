@@ -5,9 +5,9 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const React = require('react');
 
-// Person screen (redesign slice 5, people_home flag): the People row hook-in,
+// Person screen (redesign slice 5): the People row hook-in,
 // the screen itself, its hand-off to the existing settle form, and the
-// flag-off contract in App.tsx. Same harness as PeopleShell.test.cjs.
+// App.tsx wiring. Same harness as PeopleShell.test.cjs.
 
 const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
 function nodes(tree) {
@@ -49,6 +49,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
     '../components/SendClaimLinkSheet': { SendClaimLinkSheet: 'SendClaimLinkSheet' },
     '../hooks/useRemoteFlag': { useRemoteFlag: () => false },
+    '../hooks/useServerSwitch': { useServerSwitch: () => false },
     '../hooks/useParticipants': { useParticipants: () => ({ data: [] }) },
     '../hooks/useGroupInvitations': { useGroupInvitations: () => ({ data: [] }) },
     './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },
@@ -229,7 +230,7 @@ function history(app) {
 
 // --- People row hook-in ---------------------------------------------------
 
-test('with the Person screen wired (flag on), a People row opens that person', () => {
+test('with the Person screen wired, a People row opens that person', () => {
   const app = harness();
   const opened = [];
   const groups = [];
@@ -249,7 +250,7 @@ test('with the Person screen wired (flag on), a People row opens that person', (
   assert.equal(nodes(tree).find(n => n.type === 'Dialog').props.visible, false);
 });
 
-test('without onOpenPerson (flag off path) a People row keeps the old group route', () => {
+test('without onOpenPerson a People row keeps the old group route', () => {
   const app = harness();
   const groups = [];
   const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', {
@@ -605,23 +606,14 @@ test('Person screen status uses the shared chip: icon plus text, readable in lig
   }
 });
 
-// --- App.tsx: flag off = today's navigation -------------------------------
+// --- App.tsx wiring ---------------------------------------------------------
 
 function appSource() {
   const file = path.join(__dirname, '../App.tsx');
   return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
-function guardedByFlag(node, source) {
-  for (let current = node; current.parent; current = current.parent) {
-    const parent = current.parent;
-    if (ts.isIfStatement(parent) && parent.thenStatement === current && /\bpeopleHome\b/.test(parent.expression.getText(source))) return true;
-    if (ts.isConditionalExpression(parent) && parent.whenTrue === current && /^peopleHome\b/.test(parent.condition.getText(source))) return true;
-  }
-  return false;
-}
-
-test('App.tsx reaches the Person screen only behind people_home', () => {
+test('App.tsx always wires the Person screen; no flag decides it', () => {
   const source = appSource();
   const uses = [];
   (function visit(node) {
@@ -631,11 +623,10 @@ test('App.tsx reaches the Person screen only behind people_home', () => {
     ts.forEachChild(node, visit);
   })(source);
   assert.equal(uses.length, 3, 'one screen, one row hook, one route change');
-  for (const node of uses) {
-    assert.ok(guardedByFlag(node, source), `${node.getText(source).slice(0, 50)} must sit behind peopleHome`);
-  }
   const full = source.getFullText();
-  assert.match(full, /if \(currentRoute === "person" && peopleHome && personRoute\) \{/);
+  assert.match(full, /if \(currentRoute === "person" && personRoute\) \{/);
+  assert.doesNotMatch(full, /(?<!utils\/)\bpeopleHome\b/);
+  assert.doesNotMatch(full, /people_home/);
 });
 
 // --- Design round 2 -------------------------------------------------------

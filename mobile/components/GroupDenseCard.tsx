@@ -40,7 +40,7 @@ interface GroupDenseCardProps {
   onPress: () => void;
   accessibilityExtra?: string;
   /**
-   * people_home shell (Design Q5): the group has no bills yet. The row reads
+   * People shell (Design Q5): the group has no bills yet. The row reads
    * "No bills yet" and shows an "Add the first bill" button under it.
    */
   onAddFirstBill?: () => void;

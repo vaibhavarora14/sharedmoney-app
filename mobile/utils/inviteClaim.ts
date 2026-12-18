@@ -5,8 +5,6 @@
  * - who gets the "Send <name> a link" entry point;
  * - the "Is that you?" join step's view model (allowed fields only);
  * - fixed copy for every server refusal. Server messages never reach the UI.
- *
- * Everything here is used only while the `invite_claim` flag is on.
  */
 import { isHiddenLedger } from "../../shared/groupKind";
 import type { InviteClaimPreview } from "./inviteHandoff";
@@ -20,7 +18,7 @@ import { personAccountStatus, type PersonAccountStatus } from "./personStatus";
 export const CLAIM_LINK_STATUSES: readonly PersonAccountStatus[] = ["name_only", "invited"];
 
 export type ClaimLinkVisibilityInput = {
-  /** The `invite_claim` client flag. */
+  /** The `invite_claim` server switch (off while loading or after an error). */
   enabled: boolean;
   /** The signed-in viewer is a guest (guests never see it). */
   viewerIsGuest: boolean;
@@ -263,7 +261,7 @@ function usedLinkTime(invitation: ClaimLinkHistoryInvitation): number | null {
 
 /**
  * Invitations-area row for a link made for one named person that was used in
- * the last 7 days (invite_claim on). Decided from the list data only:
+ * the last 7 days. Decided from the list data only:
  * - claimed: the link now points at a person with an account, so "<account>
  *   joined as <name>" (or "... with a link for one person" when the server
  *   has no name for it). When `accepted_by` names a different account, the
@@ -359,7 +357,7 @@ export function claimLinkHistoryRow(
 }
 
 /**
- * Person screen (invite_claim on): "Joined as Ravi · 18 Dec" for a person
+ * Person screen: "Joined as Ravi · 18 Dec" for a person
  * with an account who claimed a named person in this group with a link.
  * Null when no claimed link with a stored name points at them.
  */

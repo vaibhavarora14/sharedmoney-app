@@ -96,7 +96,6 @@ function harness(fontScale = 1) {
       GuestSaveChip: 'GuestSaveChip',
       GuestSnackbar: 'GuestSnackbar',
     },
-    '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
     '../hooks/useGuestFlags': { useGuestFlags: () => ({ cleanupEnabled: false }) },
     '../hooks/useProfile': { useProfile: () => ({ data: null }) },
     '../supabase': { supabase: { from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) } },
@@ -104,7 +103,6 @@ function harness(fontScale = 1) {
     './Skeleton': { Skeleton: 'Skeleton', SkeletonGroup: 'SkeletonGroup' },
     './SplitBillScreen': { SplitBillScreen: 'SplitBillScreen' },
     './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },
-    './ProfileIcon': { ProfileIcon: 'ProfileIcon' },
   };
   function load(filename) {
     const module = { exports: {} };
@@ -180,28 +178,6 @@ test('New group is a Groups-header text action with list clearance, not a FAB', 
   assert.equal(flatten(clearance.props.style).height, 32);
   action.props.onPress();
   assert.equal(nodes(render()).find(n => n.type === 'CreateGroupScreen').props.visible, true);
-});
-
-test('bottom navigation grows with its labels and notification badge instead of fixing their heights', () => {
-  const app = harness(2);
-  const tree = app.render('components/BottomNavBar.tsx', 'BottomNavBar', { currentRoute: 'groups', settlementsCount: 12 });
-  const content = tree.props.children;
-  const style = flatten(content.props.style);
-  assert.equal(style.height, undefined, '80dp is a minimum, not a ceiling');
-  assert.equal(style.minHeight, 80);
-  assert.equal(style.paddingVertical, undefined, 'padding belongs inside the touch targets, not around them');
-  for (const tab of React.Children.toArray(content.props.children)) {
-    assert.equal(flatten(tab.props.children.props.style).paddingVertical, 14, '32dp icon + 4dp gap + 16dp label + padding retains the ordinary 80dp nav');
-  }
-  for (const label of nodes(tree).filter(n => n.type === 'Text')) {
-    assert.equal(label.props.numberOfLines, undefined);
-    assert.notEqual(label.props.allowFontScaling, false);
-    assert.equal(label.props.maxFontSizeMultiplier, undefined);
-    assert.equal(flatten(label.props.style).height, undefined);
-  }
-  const badge = nodes(tree).find(n => n.props.testID === 'settlements-tab-badge');
-  assert.equal(flatten(badge.props.style).height, undefined);
-  assert.equal(flatten(badge.props.style).minHeight, 16);
 });
 
 // Explicit exceptions to "meaningful labels are never capped". Each is listed

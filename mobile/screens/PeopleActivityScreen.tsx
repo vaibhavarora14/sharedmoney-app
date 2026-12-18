@@ -539,7 +539,7 @@ type PeopleActivityScreenProps = Pick<
   onOpenGroupActivity: (groupId: string) => void;
 };
 
-/** Activity across every group the viewer is active in (people_home flag only). */
+/** Activity across every group the viewer is active in. */
 export function PeopleActivityScreen({
   kind,
   onKindChange,

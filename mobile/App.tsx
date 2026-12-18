@@ -30,7 +30,6 @@ import {
   useTheme,
 } from "react-native-paper";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { BottomNavBar } from "./components/BottomNavBar";
 import {
   FLOATING_NAV_HEIGHT,
   FloatingNavBar,
@@ -95,6 +94,8 @@ import {
   useRemoveMember,
 } from "./hooks/useGroupMutations";
 import { useDeferUntilIdle } from "./hooks/useDeferUntilIdle";
+import { useServerSwitch } from "./hooks/useServerSwitch";
+import { globalExpenseModeFor, ONEOFF_GROUPS_SWITCH } from "./utils/serverSwitch";
 import { fetchGroupDetails, useGroupDetails, useGroups } from "./hooks/useGroups";
 import { useProfile } from "./hooks/useProfile";
 import {
@@ -134,64 +135,17 @@ import {
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
-import { useRemoteFlag, useRemoteFlagState, useRemoteFlagsBoot } from "./hooks/useRemoteFlag";
 import { SplitBillScreen } from "./screens/SplitBillScreen";
-import {
-  GroupsPhase1PreviewScreen,
-  readGroupsPhase1Shot,
-} from "./screens/GroupsPhase1PreviewScreen";
-import {
-  GroupsPhase2PreviewScreen,
-  readGroupsPhase2Shot,
-} from "./screens/GroupsPhase2PreviewScreen";
-import {
-  GroupsPhase3PreviewScreen,
-  readGroupsPhase3Shot,
-} from "./screens/GroupsPhase3PreviewScreen";
-import {
-  QuickSettlePreviewScreen,
-  readQuickSettleShot,
-} from "./screens/QuickSettlePreviewScreen";
-import {
-  DefaultSplitPreviewScreen,
-  readDefaultSplitShot,
-} from "./screens/DefaultSplitPreviewScreen";
-import { FirstRunPreviewScreen } from "./screens/FirstRunPreviewScreen";
-import {
-  MultiPayerPreviewScreen,
-  readMultiPayerShot,
-} from "./screens/MultiPayerPreviewScreen";
-import {
-  GroupExportPreviewScreen,
-  readGroupExportShot,
-} from "./screens/GroupExportPreviewScreen";
 import { extractBillSplitToken } from "./utils/billSplit";
 import { NotificationDetailScreen } from "./screens/NotificationDetailScreen";
 import { NotificationsScreen } from "./screens/NotificationsScreen";
-import { CurrencyMergePreviewScreen } from "./screens/CurrencyMergePreviewScreen";
-import { HomePolishPreviewScreen } from "./screens/HomePolishPreviewScreen";
-import {
-  DenseCardsPreviewScreen,
-  readDenseCardsFrame,
-} from "./screens/DenseCardsPreviewScreen";
-import {
-  SettleUpPreviewScreen,
-  readSettleUpFrame,
-} from "./screens/SettleUpPreviewScreen";
-import {
-  BalanceBreakdownPreviewScreen,
-  readBalanceBreakdownShot,
-} from "./screens/BalanceBreakdownPreviewScreen";
-import { ProfileBootSkeleton, ProfileSetupScreen } from "./screens/ProfileSetupScreen";
+import { ProfileSetupScreen } from "./screens/ProfileSetupScreen";
 import { SplitwiseImportScreen } from "./screens/SplitwiseImportScreen";
 import { GuestSessionHost } from "./components/guest/GuestSessionHost";
 import { InvitePromptHost } from "./components/InvitePromptHost";
 import { InviteClaimHost } from "./components/InviteClaimScreen";
 import { TermsAcceptanceScreen } from "./screens/TermsAcceptanceScreen";
 import { GuestNameScreen } from "./screens/GuestNameScreen";
-import { GuestModePreviewScreen } from "./screens/GuestModePreviewScreen";
-import { InvitePromptPreviewScreen } from "./screens/InvitePromptPreviewScreen";
-import { TodayRefinedPreviewScreen } from "./screens/TodayRefinedPreviewScreen";
 import { TransactionFormScreen } from "./screens/TransactionFormScreen";
 import type { ExpenseSaveSummary } from "./utils/expenseSaveSummary";
 import {
@@ -360,11 +314,6 @@ const DEV_CRASH_PREVIEW_ID = "SM-7K3Q-92";
 
 /** Module-level so remounts during auth bootstrap don't drop the QA deep link. */
 let pendingDevBillPreview: "dead" | "offline" | null = null;
-let pendingDevGroupsPhase1 = false;
-let pendingDevGroupsPhase2 = false;
-let pendingDevGroupsPhase3 = false;
-let pendingDevDefaultSplit = false;
-let pendingDevFirstRun: FirstRunStep | null = null;
 let pendingDevCrashPreview: "first" | "repeat" | "copied" | null = null;
 let pendingDevForceCrash = false;
 
@@ -395,30 +344,6 @@ function applyDevPreview(kind: DevPreviewKind): boolean {
     pendingDevBillPreview = "offline";
     return true;
   }
-  if (kind === "groups-phase1") {
-    pendingDevGroupsPhase1 = true;
-    return true;
-  }
-  if (kind === "groups-phase2") {
-    pendingDevGroupsPhase2 = true;
-    return true;
-  }
-  if (kind === "groups-phase3") {
-    pendingDevGroupsPhase3 = true;
-    return true;
-  }
-  if (kind === "default-split") {
-    pendingDevDefaultSplit = true;
-    return true;
-  }
-  if (kind === "first-run") {
-    pendingDevFirstRun = "group";
-    return true;
-  }
-  if (kind === "first-run-expense") {
-    pendingDevFirstRun = "expense";
-    return true;
-  }
   return false;
 }
 
@@ -432,11 +357,6 @@ function AppContent() {
   const [devBillPreview, setDevBillPreview] = useState<"dead" | "offline" | null>(
     pendingDevBillPreview,
   );
-  const [devGroupsPhase1, setDevGroupsPhase1] = useState(pendingDevGroupsPhase1);
-  const [devGroupsPhase2, setDevGroupsPhase2] = useState(pendingDevGroupsPhase2);
-  const [devGroupsPhase3, setDevGroupsPhase3] = useState(pendingDevGroupsPhase3);
-  const [devDefaultSplit, setDevDefaultSplit] = useState(pendingDevDefaultSplit);
-  const [devFirstRun, setDevFirstRun] = useState(pendingDevFirstRun);
   const [devCrashPreview, setDevCrashPreview] = useState<
     null | "first" | "repeat" | "copied"
   >(pendingDevCrashPreview);
@@ -453,16 +373,6 @@ function AppContent() {
   } = useProfile();
   const initialRouteRef = React.useRef(readInitialRoute());
   const [currentRoute, setCurrentRoute] = useState<string>(initialRouteRef.current);
-  // People-first shell (people_home flag). Off means today's navigation, untouched.
-  const peopleHome = useRemoteFlag("people_home");
-  // Startup waits until this account's flags are decided (saved answer at
-  // once, else PostHog or a short wait), so the old shell never flashes first.
-  const flagsBoot = useRemoteFlagsBoot(session?.user?.id ?? null);
-  // Invite claims a name (slice 9). Off means today's invite redeem, untouched.
-  // A join link waits for this setting to load (a few seconds at most).
-  const inviteClaimSetting = useRemoteFlagState("invite_claim");
-  const inviteClaim = inviteClaimSetting.enabled;
-  const inviteClaimSettingPending = !inviteClaimSetting.resolved;
   // Names from the last "Is that you?" step, for the confirmation banner only.
   const inviteClaimNamesRef = React.useRef<{ person: string | null; group: string } | null>(null);
   // A claim that needs a real account already asked the guest to sign in.
@@ -474,10 +384,11 @@ function AppContent() {
   const [activityKind, setActivityKind] = useState<MyActivityKind>("all");
   const activityScrollOffsetRef = React.useRef(0);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
-  // One-off bill fast path (split_fast_path, only with people_home): Split opens
-  // Who's in → The bill instead of the expense form. Off means the form, untouched.
-  const splitFastPath = useRemoteFlag("split_fast_path");
+  // One-off bill fast path: Split opens Who's in → The bill; the expense form
+  // stays for "Pick a group instead".
   const [globalExpenseMode, setGlobalExpenseMode] = useState<"form" | "fast">("form");
+  // Read at shell mount, so the switch is known before the first Split tap.
+  const oneoffGroupsOn = useServerSwitch(ONEOFF_GROUPS_SWITCH);
   // "Pick a group instead": the fast path's bill carried into the expense form.
   const [fastPathFallback, setFastPathFallback] = useState<FastPathPrefill | null>(null);
   const [fastPathSaved, setFastPathSaved] = useState<FastPathSavedResult | null>(null);
@@ -574,15 +485,13 @@ function AppContent() {
   // The shell's People tab badge: the same "Needs you" count People home shows,
   // over the same rows (peopleTabBadgeCount reads peopleHomeSections).
   const peopleTabBadge = useMemo(
-    () => (peopleHome
-      ? peopleTabBadgeCount(peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups }))
-      : 0),
-    [peopleHome, peopleSettlements.people, homeGroups],
+    () => peopleTabBadgeCount(peopleBalancesByCurrency(peopleSettlements.people, { groups: homeGroups })),
+    [peopleSettlements.people, homeGroups],
   );
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [pendingSettleGroupId, setPendingSettleGroupId] = useState<string | null>(null);
   const [groupInitialListMode, setGroupInitialListMode] = useState<"transactions" | "activity">("transactions");
-  // Set only when the people_home Activity tab opens a group: History is titled with the group name.
+  // Set only when the Activity tab opens a group: History is titled with the group name.
   const [groupHistoryTitleShowsGroup, setGroupHistoryTitleShowsGroup] = useState(false);
   const [highlightedTransactionId, setHighlightedTransactionId] = useState<number | null>(null);
   /** Wall-clock start for group_details_ready (set at tap / deep-link intent). */
@@ -1015,12 +924,6 @@ function AppContent() {
         if (devPreview === "crash-copied") setDevCrashPreview("copied");
         if (devPreview === "bill-dead") setDevBillPreview("dead");
         if (devPreview === "bill-offline") setDevBillPreview("offline");
-        if (devPreview === "groups-phase1") setDevGroupsPhase1(true);
-        if (devPreview === "groups-phase2") setDevGroupsPhase2(true);
-        if (devPreview === "groups-phase3") setDevGroupsPhase3(true);
-        if (devPreview === "default-split") setDevDefaultSplit(true);
-        if (devPreview === "first-run") setDevFirstRun("group");
-        if (devPreview === "first-run-expense") setDevFirstRun("expense");
         return;
       }
       const billToken = extractBillSplitToken(url);
@@ -1136,56 +1039,49 @@ function AppContent() {
     // identity change/unmount invalidates the result, not a duplicate URL event.
     const isCurrent = () => inviteMountedRef.current && inviteAuthRef.current?.id === userId
       && inviteAuthRef.current?.is_anonymous === user?.is_anonymous;
-    // invite_claim on: the "Is that you?" step for a link made for one person.
-    // Off: none of these are passed and the invite is redeemed as before.
-    const claimStep = inviteClaim
-      ? {
-        claimEnabled: true,
-        getClaimPreview: getInviteClaimPreviewRPC,
-        askClaim: async (preview: Parameters<typeof inviteClaimViewModel>[0]) => {
-          inviteClaimNamesRef.current = { person: preview.person_name, group: preview.group_name };
-          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_SHOWN, {});
-          const answer = await inviteClaimPrompt.ask(inviteClaimViewModel(preview));
-          if (isCurrent()) {
-            if (answer === "not_me") captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_NOT_ME, {});
-            if (answer === "later") captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_LATER, {});
+    // The "Is that you?" step for a link made for one person.
+    const claimStep = {
+      getClaimPreview: getInviteClaimPreviewRPC,
+      askClaim: async (preview: Parameters<typeof inviteClaimViewModel>[0]) => {
+        inviteClaimNamesRef.current = { person: preview.person_name, group: preview.group_name };
+        captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_SHOWN, {});
+        const answer = await inviteClaimPrompt.ask(inviteClaimViewModel(preview));
+        if (isCurrent()) {
+          if (answer === "not_me") captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_NOT_ME, {});
+          if (answer === "later") captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIM_LATER, {});
+        }
+        return answer;
+      },
+      claim: async (token: string) => {
+        try {
+          return await claimInviteParticipantRPC(token);
+        } catch (error) {
+          if (inviteClaimRefusal(error).kind === "sign_in") {
+            inviteClaimSignInRef.current = true;
+            requestGuestSignIn(guestSignInCopy("join"));
           }
-          return answer;
-        },
-        claim: async (token: string) => {
-          try {
-            return await claimInviteParticipantRPC(token);
-          } catch (error) {
-            if (inviteClaimRefusal(error).kind === "sign_in") {
-              inviteClaimSignInRef.current = true;
-              requestGuestSignIn(guestSignInCopy("join"));
-            }
-            throw error;
-          }
-        },
-        onClaimed: (groupId: string) => {
-          inviteClaimPrompt.settle();
-          closeFirstRun();
-          groupsListRefetchRef.current?.();
-          setGroupRefreshTrigger((prev) => prev + 1);
-          // Status chip, members list and People home all read from these.
-          for (const queryKey of inviteClaimedQueryKeys(groupId)) {
-            void queryClientInstance.invalidateQueries({ queryKey });
-          }
-          const names = inviteClaimNamesRef.current;
-          setBanner({ type: "success", message: inviteClaimedMessage(names?.person, names?.group) });
-          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIMED, { group_id: groupId });
-          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.GROUP_JOINED,
-            buildGroupJoinedProperties({ groupId, joinMethod: "invite_link" }));
-          clearJoinPathFromWebUrl();
-        },
-      }
-      : {};
+          throw error;
+        }
+      },
+      onClaimed: (groupId: string) => {
+        inviteClaimPrompt.settle();
+        closeFirstRun();
+        groupsListRefetchRef.current?.();
+        setGroupRefreshTrigger((prev) => prev + 1);
+        // Status chip, members list and People home all read from these.
+        for (const queryKey of inviteClaimedQueryKeys(groupId)) {
+          void queryClientInstance.invalidateQueries({ queryKey });
+        }
+        const names = inviteClaimNamesRef.current;
+        setBanner({ type: "success", message: inviteClaimedMessage(names?.person, names?.group) });
+        captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_CLAIMED, { group_id: groupId });
+        captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.GROUP_JOINED,
+          buildGroupJoinedProperties({ groupId, joinMethod: "invite_link" }));
+        clearJoinPathFromWebUrl();
+      },
+    };
     void inviteHandoff.consume({
       ...claimStep,
-      // Wait for the feature setting before opening a join link. Nothing
-      // waits when no invite is saved.
-      claimSettingPending: inviteClaimSettingPending,
       ready: true,
       isGuest: user?.is_anonymous === true,
       isCurrent,
@@ -1196,7 +1092,7 @@ function AppContent() {
         if (!opened) throw new Error("Group unavailable");
       },
       onJoined: (status, groupId) => {
-        if (inviteClaim) inviteClaimPrompt.settle();
+        inviteClaimPrompt.settle();
         closeFirstRun();
         groupsListRefetchRef.current?.();
         setGroupRefreshTrigger((prev) => prev + 1);
@@ -1210,27 +1106,25 @@ function AppContent() {
         clearJoinPathFromWebUrl();
       },
       onFailure: (failure) => {
-        if (inviteClaim) {
-          inviteClaimPrompt.settle();
-          if (inviteClaimSignInRef.current) {
-            // The sign-in prompt is already up; the invite stays saved.
-            inviteClaimSignInRef.current = false;
-            captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
-              reason: failure.reason,
-            });
-            return;
-          }
+        inviteClaimPrompt.settle();
+        if (inviteClaimSignInRef.current) {
+          // The sign-in prompt is already up; the invite stays saved.
+          inviteClaimSignInRef.current = false;
+          captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
+            reason: failure.reason,
+          });
+          return;
         }
         closeFirstRun();
         setSelectedGroup(null);
         setStatsContext(null);
         setCurrentRoute("groups");
-        if (inviteClaim && (failure.reason === "expired" || failure.reason === "invalid")) {
+        if (failure.reason === "expired" || failure.reason === "invalid") {
           // One generic screen: expired, used, cancelled and unknown links look the same.
           inviteClaimPrompt.notice(INVITE_LINK_UNUSABLE);
-        } else if (inviteClaim && failure.reason === "not_claimable") {
+        } else if (failure.reason === "not_claimable") {
           inviteClaimPrompt.notice(inviteClaimRefusal("not_claimable"));
-        } else if (inviteClaim && failure.reason === "already_member") {
+        } else if (failure.reason === "already_member") {
           setBanner({ type: "error", message: inviteClaimRefusal("already_member").title });
         } else {
           setBanner({ type: "error", message: failure.message });
@@ -1245,11 +1139,10 @@ function AppContent() {
       // Storage failures contain no safe analytics payload. Keep the URL/intent.
       setBanner({ type: "error", message: "Couldn't save your invite. Open the invite link again to retry." });
     }).finally(() => {
-      if (inviteClaim) inviteClaimPrompt.settle();
+      inviteClaimPrompt.settle();
     });
   }, [session?.user?.id, user?.is_anonymous, hasAcceptedCurrentTerms,
-    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun, inviteClaim,
-    inviteClaimSettingPending]);
+    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
 
   // A new account or signing out never inherits an open "Is that you?" step.
   useEffect(() => () => {
@@ -1781,7 +1674,7 @@ function AppContent() {
     // Group details will be fetched via useGroupDetails hook
   };
 
-  // people_home Groups tab (Design Q5): "Add the first bill" opens the group's
+  // Groups tab (Design Q5): "Add the first bill" opens the group's
   // own add-expense form; back or save returns to the group.
   const openFirstBillForGroup = (group: Group) => {
     handleGroupPress(group);
@@ -1858,13 +1751,15 @@ function AppContent() {
     return saved;
   };
 
-  // people_home Split: the existing expense form in its "pick a group" mode.
+  // Split: the fast path (Who's in → The bill) while the `oneoff_groups` server
+  // switch is on; otherwise (off, still loading or failed) the expense form.
+  // "Pick a group instead" opens the form.
   const openGlobalExpense = () => {
     globalExpenseResultRef.current = null;
     fastPathAlreadySavedRef.current = null;
     setFastPathFallback(null);
     setFastPathSaved(null);
-    setGlobalExpenseMode(peopleHome && splitFastPath ? "fast" : "form");
+    setGlobalExpenseMode(globalExpenseModeFor(oneoffGroupsOn));
     setGlobalExpenseOpen(true);
   };
 
@@ -1924,8 +1819,8 @@ function AppContent() {
     setGlobalExpenseOpen(false);
     const alreadySaved = fastPathAlreadySavedRef.current;
     fastPathAlreadySavedRef.current = null;
-    // Only the people_home Split fast path sets this.
-    if (peopleHome && alreadySaved) {
+    // Only the Split fast path sets this.
+    if (alreadySaved) {
       handleFastPathSaved(alreadySaved);
       selectPeopleTab("people");
       return;
@@ -2047,186 +1942,6 @@ function AppContent() {
     </NotificationsPanel>
   ) : null;
 
-  const previewParam =
-    Platform.OS === "web" && typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("preview")
-      : null;
-  const showCurrencyMergePreview = previewParam === "currency-merge";
-  const showPeopleSettlementsPreview = previewParam === "people-settlements";
-  const showTodayRefinedPreview = previewParam === "today-refined";
-  const showHomePolishPreview = previewParam === "home-polish";
-  const showDenseCardsPreview = previewParam === "dense-cards";
-  const showSettleUpPreview = previewParam === "settle-up";
-  const showBalanceBreakdownPreview = previewParam === "balance-breakdown";
-  const showMultiPayerPreview = previewParam === "multi-payer";
-
-  if (showCurrencyMergePreview) {
-    return (
-      <>
-        <CurrencyMergePreviewScreen onBack={() => setCurrentRoute("groups")} />
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (showPeopleSettlementsPreview) {
-    return (
-      <>
-        <AllSettlementsScreen preview />
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (showTodayRefinedPreview) {
-    return (
-      <>
-        <TodayRefinedPreviewScreen />
-        <StatusBar style="dark" />
-      </>
-    );
-  }
-
-  if (showHomePolishPreview) {
-    return (
-      <>
-        <HomePolishPreviewScreen />
-        <StatusBar style="dark" />
-      </>
-    );
-  }
-
-  if (showDenseCardsPreview) {
-    const href = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : "";
-    const dark = /(?:colorScheme|theme)=dark/i.test(href);
-    return (
-      <>
-        <DenseCardsPreviewScreen frame={readDenseCardsFrame(href)} />
-        <StatusBar style={dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (showSettleUpPreview) {
-    const href = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : "";
-    const dark = /(?:colorScheme|theme)=dark/i.test(href);
-    return (
-      <>
-        <SettleUpPreviewScreen frame={readSettleUpFrame(href)} />
-        <StatusBar style={dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (__DEV__ && showMultiPayerPreview) {
-    const href = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : "";
-    const dark = /(?:colorScheme|theme)=dark/i.test(href);
-    return (
-      <>
-        <MultiPayerPreviewScreen shot={readMultiPayerShot(href)} />
-        <StatusBar style={dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (showBalanceBreakdownPreview) {
-    const href = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : "";
-    const dark = /[?&]theme=dark/.test(href);
-    return (
-      <>
-        <BalanceBreakdownPreviewScreen
-          shot={readBalanceBreakdownShot(href)}
-          dark={dark}
-        />
-        <StatusBar style={dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (__DEV__ && previewParam === "invite-prompt") {
-    return <InvitePromptPreviewScreen />;
-  }
-
-  if (__DEV__ && previewParam === "quick-settle") {
-    const href = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : "";
-    return (
-      <QuickSettlePreviewScreen
-        shot={readQuickSettleShot(href)}
-        dark={/[?&]theme=dark/.test(href)}
-      />
-    );
-  }
-
-  if (
-    previewParam === "guest-mode"
-    && (__DEV__ || process.env.EXPO_PUBLIC_GUEST_MODE === "true")
-  ) {
-    const frame = Platform.OS === "web" && typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("frame")
-      : null;
-    return <GuestModePreviewScreen frame={frame} />;
-  }
-
-  if (__DEV__ && previewParam === "groups-phase3") {
-    return (
-      <GroupsPhase3PreviewScreen
-        shot={readGroupsPhase3Shot(
-          Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-        )}
-      />
-    );
-  }
-
-  if (__DEV__ && previewParam === "groups-phase2") {
-    return (
-      <GroupsPhase2PreviewScreen
-        shot={readGroupsPhase2Shot(
-          Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-        )}
-      />
-    );
-  }
-
-  if (__DEV__ && previewParam === "group-export") {
-    const shot = readGroupExportShot(
-      Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-    );
-    return <GroupExportPreviewScreen key={`group-export-${shot}`} shot={shot} />;
-  }
-
-  if (
-    __DEV__ &&
-    (devFirstRun || previewParam === "first-run" || previewParam === "first-run-expense")
-  ) {
-    const step =
-      devFirstRun ?? (previewParam === "first-run-expense" ? "expense" : "group");
-    return (
-      <>
-        <FirstRunPreviewScreen key={`first-run-${step}`} step={step} />
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (__DEV__ && (previewParam === "default-split" || devDefaultSplit)) {
-    const shot = readDefaultSplitShot(
-      Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-    );
-    return (
-      <DefaultSplitPreviewScreen key={`default-split-${shot}`} shot={shot} />
-    );
-  }
-
-  if (__DEV__ && previewParam === "groups-phase1") {
-    return (
-      <GroupsPhase1PreviewScreen
-        shot={readGroupsPhase1Shot(
-          Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-        )}
-      />
-    );
-  }
-
   // Render-time throw so the root ErrorBoundary paints CrashErrorFallback.
   // Stripped from production builds via the __DEV__ gate (never ships).
   if (__DEV__ && devForceCrash) {
@@ -2261,33 +1976,6 @@ function AppContent() {
     clearJoinPathFromWebUrl();
   };
 
-  if (__DEV__ && devGroupsPhase3) {
-    const shot = readGroupsPhase3Shot(
-      Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-    );
-    return (
-      <GroupsPhase3PreviewScreen key={`groups-phase3-${shot}`} shot={shot} />
-    );
-  }
-
-  if (__DEV__ && devGroupsPhase2) {
-    const shot = readGroupsPhase2Shot(
-      Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-    );
-    return (
-      <GroupsPhase2PreviewScreen key={`groups-phase2-${shot}`} shot={shot} />
-    );
-  }
-
-  if (__DEV__ && devGroupsPhase1) {
-    const shot = readGroupsPhase1Shot(
-      Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : null,
-    );
-    return (
-      <GroupsPhase1PreviewScreen key={`groups-phase1-${shot}`} shot={shot} />
-    );
-  }
-
   // __DEV__ bill-link empty states for simulator screenshots (no network needed).
   if (__DEV__ && devBillPreview) {
     return (
@@ -2314,8 +2002,9 @@ function AppContent() {
     );
   }
 
-  // Groups keeps its skeleton through auth. A signed-in Profile URL paints the
-  // real screen instead, so the settings rows are not waiting on /groups.
+  // Bootstrapping shows a plain spinner, then the people shell or sign-in. A
+  // signed-in Profile URL paints the real screen instead, so the settings rows
+  // are not waiting on /groups.
   const startupChrome = resolveAppStartupChrome({
     route: currentRoute,
     authLoading: loading,
@@ -2325,38 +2014,8 @@ function AppContent() {
     profileFailed: !!profileError,
     needsTerms: !!profile && needsTermsAcceptance(profile),
     hasProfile: !!profile,
-    flagsPending: !!session && !flagsBoot.ready,
-    peopleShell: session && flagsBoot.ready ? peopleHome : flagsBoot.predictedPeopleHome,
   });
-  if (
-    startupChrome === "groups-skeleton" ||
-    startupChrome === "profile-skeleton" ||
-    startupChrome === "spinner"
-  ) {
-    if (startupChrome === "groups-skeleton") {
-      return (
-        <>
-          <GroupsHomeSkeleton />
-          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <BottomNavBar currentRoute="groups" onGroupsPress={() => {}}
-              onSettlementsPress={() => {}} onProfilePress={() => {}} onLogoutPress={() => {}} />
-          </View>
-          <StatusBar style={theme.dark ? "light" : "dark"} />
-        </>
-      );
-    }
-    if (startupChrome === "profile-skeleton") {
-      return (
-        <>
-          <ProfileBootSkeleton />
-          <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-            <BottomNavBar currentRoute="profile" onGroupsPress={() => {}}
-              onSettlementsPress={() => {}} onProfilePress={() => {}} onLogoutPress={() => {}} />
-          </View>
-          <StatusBar style={theme.dark ? "light" : "dark"} />
-        </>
-      );
-    }
+  if (startupChrome === "spinner") {
     return (
       <View
         style={[
@@ -2468,29 +2127,18 @@ function AppContent() {
     );
   }
 
-  // Show profile screen
-  if (currentRoute === "currency-merge-preview") {
-    return (
-      <>
-        <CurrencyMergePreviewScreen
-          onBack={() => setCurrentRoute("profile")}
-        />
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (currentRoute === "settlements" && peopleHome) {
+  // Settle up with everyone: a pushed screen.
+  if (currentRoute === "settlements") {
     return (
       <View style={styles.container}>
         {/* Pushed screen with a back arrow: no floating nav or Split (Design Q3). */}
-        <AllSettlementsScreen onOpenGroup={handleGroupPress} onBack={goToGroups} />
+        <AllSettlementsScreen onBack={goToGroups} />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </View>
     );
   }
 
-  if (currentRoute === "person" && peopleHome && personRoute) {
+  if (currentRoute === "person" && personRoute) {
     const openPersonGroup = (groupId: string) => {
       const group = homeGroups.find((item) => item.id === groupId);
       // A stale list falls back to the Groups tab instead of a dead tap.
@@ -2511,24 +2159,8 @@ function AppContent() {
     );
   }
 
-  if (currentRoute === "settlements") {
-    return (
-      <>
-        <AllSettlementsScreen onOpenGroup={handleGroupPress} />
-        <BottomNavBar
-          currentRoute={currentRoute}
-          onGroupsPress={goToGroups}
-          onSettlementsPress={goToSettlements}
-          onProfilePress={() => setCurrentRoute("profile")}
-          onLogoutPress={signOut}
-          settlementsCount={peopleSettlements.summary.personCount}
-        />
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </>
-    );
-  }
-
-  if (currentRoute === "profile" && peopleHome) {
+  // Show profile screen
+  if (currentRoute === "profile") {
     return (
       <View style={styles.container}>
         <ProfileSetupScreen
@@ -2537,38 +2169,11 @@ function AppContent() {
             setCurrentRoute("groups");
             setGroupRefreshTrigger((prev) => prev + 1);
           }}
-          onOpenCurrencyPreview={() => setCurrentRoute("currency-merge-preview")}
         />
         {renderPeopleShellNav(null)}
         {peopleShellExpenseForm}
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </View>
-    );
-  }
-
-  if (currentRoute === "profile") {
-    return (
-      <>
-        <ProfileSetupScreen
-          onComplete={() => {
-            refetchProfile();
-            setCurrentRoute("groups");
-            setGroupRefreshTrigger((prev) => prev + 1);
-          }}
-          onOpenCurrencyPreview={() => setCurrentRoute("currency-merge-preview")}
-        />
-        <BottomNavBar
-          currentRoute={currentRoute}
-          onGroupsPress={goToGroups}
-          onSettlementsPress={goToSettlements}
-          onProfilePress={() => {
-            setCurrentRoute("profile");
-          }}
-          onLogoutPress={signOut}
-          settlementsCount={peopleSettlements.summary.personCount}
-        />
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </>
     );
   }
 
@@ -2687,19 +2292,7 @@ function AppContent() {
               highlightedTransactionId={highlightedTransactionId}
               onHighlightedTransactionShown={handleTransactionHighlightShown}
             />
-            {peopleHome ? (
-              // Pushed screen with a back arrow: no floating nav or Split (Design Q3).
-              null
-            ) : (
-              <BottomNavBar
-                currentRoute="group-details"
-                onGroupsPress={goToGroups}
-                onSettlementsPress={goToSettlements}
-                onLogoutPress={signOut}
-                onProfilePress={() => setCurrentRoute("profile")}
-                settlementsCount={peopleSettlements.summary.personCount}
-              />
-            )}
+            {/* Pushed screen with a back arrow: no floating nav or Split (Design Q3). */}
             {showAddMember && selectedGroup && (
               <AddMemberScreen
                 visible={showAddMember}
@@ -2777,151 +2370,111 @@ function AppContent() {
       <>
         <GroupsHomeSkeleton />
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          {peopleHome ? (
-            renderPeopleShellNav(peopleTab, { split: false, disabled: true })
-          ) : (
-            <BottomNavBar
-              currentRoute="groups"
-              onGroupsPress={() => {}}
-              onSettlementsPress={() => {}}
-              onProfilePress={() => {}}
-              onLogoutPress={() => {}}
-            />
-          )}
+          {renderPeopleShellNav(peopleTab, { split: false, disabled: true })}
         </View>
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
   }
 
-  if (peopleHome) {
-    const notificationsInHeader = notificationFeatureEnabled && !isGuestUser(user);
-    // The nav floats over these tabs; each list pads by nav height + 16.
-    const shellListPadding = floatingNavListClearance(peopleNavHeight);
-    const peopleHeaderRight = (
-      <>
-        {notificationsInHeader ? (
-          <NotificationBell
-            unreadCount={notificationInbox.data?.unread_count ?? 0}
-            onPress={openNotifications}
-          />
-        ) : null}
-        {peopleShellHeaderRight}
-      </>
-    );
-    return (
-      <View style={styles.container}>
-        {peopleTab === "people" ? (
-          <PeopleHomeScreen
-            headerRight={peopleHeaderRight}
-            listBottomPadding={shellListPadding}
-            onSettleUp={goToSettlements}
-            onSplitPress={openGlobalExpense}
-            onCreateGroup={handleCreateGroup}
-            onOpenGroup={(groupId) => {
-              const group = homeGroups.find((item) => item.id === groupId);
-              // A stale list falls back to the Groups tab instead of a dead tap.
-              if (group) handleGroupPress(group);
-              else selectPeopleTab("groups");
-            }}
-            onOpenPerson={(person) => {
-              setPersonRoute({ key: person.key, name: person.displayName });
-              setCurrentRoute("person");
-            }}
-          />
-        ) : peopleTab === "activity" ? (
-          <PeopleActivityScreen
-            headerRight={peopleHeaderRight}
-            listBottomPadding={shellListPadding}
-            kind={activityKind}
-            onKindChange={(kind) => {
-              activityScrollOffsetRef.current = 0;
-              setActivityKind(kind);
-            }}
-            initialScrollOffset={activityScrollOffsetRef.current}
-            onScrollOffsetChange={(offset) => {
-              activityScrollOffsetRef.current = offset;
-            }}
-            onSplitPress={openGlobalExpense}
-            onOpenGroupActivity={(groupId) => {
-              const group = homeGroups.find((item) => item.id === groupId);
-              // A stale list falls back to the Groups tab instead of a dead tap.
-              if (!group) {
-                selectPeopleTab("groups");
-                return;
-              }
-              handleGroupPress(group);
-              setGroupInitialListMode("activity");
-              setGroupHistoryTitleShowsGroup(true);
-            }}
-          />
-        ) : (
-          <GroupsListScreen
-            onGroupPress={handleGroupPress}
-            onCreateGroup={handleCreateGroup}
-            onRefetchReady={(refetch: () => Promise<void>) => {
-              groupsListRefetchRef.current = refetch;
-            }}
-            refetchTrigger={groupRefreshTrigger}
-            onNotificationsPress={openNotifications}
-            homeLoadStartedAtMs={homeLoadClockRef.current.startedAtMs}
-            homeSawInitialLoading={sawHomeInitialLoadingRef.current}
-            headerAccessory={peopleShellHeaderRight}
-            peopleShell
-            listBottomPadding={shellListPadding}
-            onSettleUp={goToSettlements}
-            onAddFirstBill={openFirstBillForGroup}
-          />
-        )}
-        <InAppBanner notice={banner} onDismiss={dismissBanner} />
-        {desktopNotificationPanel}
-        {/* The empty People screen has its own Split button (02-people-empty). */}
-        {renderPeopleShellNav(peopleTab, {
-          split: !(peopleTab === "people" && homeGroupsSuccess && !hasActivePeopleGroups(homeGroups)),
-          overlay: true,
-        })}
-        {peopleShellExpenseForm}
-        {fastPathSaved && peopleTab === "people" ? (
-          <FastPathSavedNotice
-            message={fastPathSaved.message}
-            ledgerKind={fastPathSaved.ledger.kind}
-            autoName={fastPathSaved.autoName}
-            onKeep={(name) => keepFastPathAsGroup(fastPathSaved.ledger.groupId, name)}
-            onDismiss={() => setFastPathSaved(null)}
-            bottomInset={shellListPadding}
-          />
-        ) : null}
-        <StatusBar style={theme.dark ? "light" : "dark"} />
-      </View>
-    );
-  }
-
-  // Show groups list (with bottom nav)
-  return (
+  // The people shell: People, Activity and Groups tabs under the floating nav.
+  const notificationsInHeader = notificationFeatureEnabled && !isGuestUser(user);
+  // The nav floats over these tabs; each list pads by nav height + 16.
+  const shellListPadding = floatingNavListClearance(peopleNavHeight);
+  const peopleHeaderRight = (
     <>
-      <GroupsListScreen
-        onGroupPress={handleGroupPress}
-        onCreateGroup={handleCreateGroup}
-        onRefetchReady={(refetch: () => Promise<void>) => {
-          groupsListRefetchRef.current = refetch;
-        }}
-        refetchTrigger={groupRefreshTrigger}
-        onNotificationsPress={openNotifications}
-        homeLoadStartedAtMs={homeLoadClockRef.current.startedAtMs}
-        homeSawInitialLoading={sawHomeInitialLoadingRef.current}
-      />
+      {notificationsInHeader ? (
+        <NotificationBell
+          unreadCount={notificationInbox.data?.unread_count ?? 0}
+          onPress={openNotifications}
+        />
+      ) : null}
+      {peopleShellHeaderRight}
+    </>
+  );
+  return (
+    <View style={styles.container}>
+      {peopleTab === "people" ? (
+        <PeopleHomeScreen
+          headerRight={peopleHeaderRight}
+          listBottomPadding={shellListPadding}
+          onSettleUp={goToSettlements}
+          onSplitPress={openGlobalExpense}
+          onCreateGroup={handleCreateGroup}
+          onOpenGroup={(groupId) => {
+            const group = homeGroups.find((item) => item.id === groupId);
+            // A stale list falls back to the Groups tab instead of a dead tap.
+            if (group) handleGroupPress(group);
+            else selectPeopleTab("groups");
+          }}
+          onOpenPerson={(person) => {
+            setPersonRoute({ key: person.key, name: person.displayName });
+            setCurrentRoute("person");
+          }}
+        />
+      ) : peopleTab === "activity" ? (
+        <PeopleActivityScreen
+          headerRight={peopleHeaderRight}
+          listBottomPadding={shellListPadding}
+          kind={activityKind}
+          onKindChange={(kind) => {
+            activityScrollOffsetRef.current = 0;
+            setActivityKind(kind);
+          }}
+          initialScrollOffset={activityScrollOffsetRef.current}
+          onScrollOffsetChange={(offset) => {
+            activityScrollOffsetRef.current = offset;
+          }}
+          onSplitPress={openGlobalExpense}
+          onOpenGroupActivity={(groupId) => {
+            const group = homeGroups.find((item) => item.id === groupId);
+            // A stale list falls back to the Groups tab instead of a dead tap.
+            if (!group) {
+              selectPeopleTab("groups");
+              return;
+            }
+            handleGroupPress(group);
+            setGroupInitialListMode("activity");
+            setGroupHistoryTitleShowsGroup(true);
+          }}
+        />
+      ) : (
+        <GroupsListScreen
+          onGroupPress={handleGroupPress}
+          onCreateGroup={handleCreateGroup}
+          onRefetchReady={(refetch: () => Promise<void>) => {
+            groupsListRefetchRef.current = refetch;
+          }}
+          refetchTrigger={groupRefreshTrigger}
+          onNotificationsPress={openNotifications}
+          homeLoadStartedAtMs={homeLoadClockRef.current.startedAtMs}
+          homeSawInitialLoading={sawHomeInitialLoadingRef.current}
+          headerAccessory={peopleShellHeaderRight}
+          listBottomPadding={shellListPadding}
+          onSettleUp={goToSettlements}
+          onAddFirstBill={openFirstBillForGroup}
+        />
+      )}
       <InAppBanner notice={banner} onDismiss={dismissBanner} />
       {desktopNotificationPanel}
-      <BottomNavBar
-        currentRoute={currentRoute}
-        onGroupsPress={goToGroups}
-        onSettlementsPress={goToSettlements}
-        onProfilePress={() => setCurrentRoute("profile")}
-        onLogoutPress={signOut}
-        settlementsCount={peopleSettlements.summary.personCount}
-      />
+      {/* The empty People screen has its own Split button (02-people-empty). */}
+      {renderPeopleShellNav(peopleTab, {
+        split: !(peopleTab === "people" && homeGroupsSuccess && !hasActivePeopleGroups(homeGroups)),
+        overlay: true,
+      })}
+      {peopleShellExpenseForm}
+      {fastPathSaved && peopleTab === "people" ? (
+        <FastPathSavedNotice
+          message={fastPathSaved.message}
+          ledgerKind={fastPathSaved.ledger.kind}
+          autoName={fastPathSaved.autoName}
+          onKeep={(name) => keepFastPathAsGroup(fastPathSaved.ledger.groupId, name)}
+          onDismiss={() => setFastPathSaved(null)}
+          bottomInset={shellListPadding}
+        />
+      ) : null}
       <StatusBar style={theme.dark ? "light" : "dark"} />
-    </>
+    </View>
   );
 }
 

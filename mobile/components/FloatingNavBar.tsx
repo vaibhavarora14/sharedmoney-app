@@ -136,7 +136,7 @@ interface FloatingNavBarProps {
 }
 
 /**
- * People-first navigation (people_home flag): a floating pill with People,
+ * People-first navigation: a floating pill with People,
  * Groups and Activity, plus one Split button beside it.
  *
  * By default the bar sits in the layout below the screen. With `overlay` (the

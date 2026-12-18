@@ -65,24 +65,3 @@ export function useRemoteFlagState(key: RemoteFlagKey): RemoteFlagState {
   });
 }
 
-/**
- * Startup gate for the app shell. `ready` is true once the flags for
- * `sessionUserId` are decided (saved answer, PostHog answer, or the wait ran
- * out); it stays false while the flag account still differs from the
- * session's, so account B never sees account A's values.
- * `predictedPeopleHome` picks the loading screen before that: the saved
- * People home answer for this account (or, before sign-in is known, for
- * whoever used the app last); null when nothing is saved.
- */
-export function useRemoteFlagsBoot(sessionUserId: string | null): {
-  ready: boolean;
-  predictedPeopleHome: boolean | null;
-} {
-  const userId = useFlagUserId();
-  useStoreVersion(userId);
-  const ready = userId === sessionUserId && remoteFlagStore.snapshot(userId).ready;
-  const saved = sessionUserId
-    ? remoteFlagStore.savedValue(sessionUserId, "people_home")
-    : remoteFlagStore.predicted("people_home");
-  return { ready, predictedPeopleHome: remoteFlagOverride("people_home") ?? saved };
-}
