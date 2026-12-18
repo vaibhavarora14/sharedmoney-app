@@ -14,6 +14,7 @@ import { PersonAvatar } from "../components/PersonAvatar";
 import { PersonStatusChip } from "../components/PersonStatusChip";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
 import { useAuth } from "../contexts/AuthContext";
+import { useGroupInvitations } from "../hooks/useGroupInvitations";
 import { useGroups } from "../hooks/useGroups";
 import { useParticipants } from "../hooks/useParticipants";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
@@ -21,7 +22,8 @@ import { useSettlements } from "../hooks/useSettlements";
 import { useTransactions } from "../hooks/useTransactions";
 import { useRemoteFlag } from "../hooks/useRemoteFlag";
 import { isGuestUser } from "../utils/guestMode";
-import { canSendClaimLink, claimLinkCopy, claimLinkPersonIsFormer } from "../utils/inviteClaim";
+import { isHiddenLedger } from "../../shared/groupKind";
+import { canSendClaimLink, claimLinkCopy, claimLinkPersonIsFormer, claimedAsLine } from "../utils/inviteClaim";
 import { hasActiveSettlementMembership } from "../utils/settlementMembership";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
@@ -99,6 +101,11 @@ export type PersonViewProps = {
     hint: string;
     onPress: () => void;
   } | null;
+  /**
+   * invite_claim flag: "Joined as Ravi · 18 Dec" when this person claimed a
+   * named person in the group with a link. Absent = hidden.
+   */
+  claimedAs?: string | null;
 };
 
 function amountTone(direction: "pay" | "receive"): number {
@@ -359,6 +366,7 @@ export function PersonView({
   onRecordSettlement,
   onRemind,
   sendLink,
+  claimedAs,
 }: PersonViewProps) {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
@@ -549,6 +557,15 @@ export function PersonView({
                 accessibilityLabel={`${status.chip}, ${status.detail}`}
               />
             ) : null}
+            {claimedAs ? (
+              <Text
+                testID="person-claimed-as"
+                variant="bodySmall"
+                style={[styles.claimedAs, { color: theme.colors.onSurfaceVariant }]}
+              >
+                {claimedAs}
+              </Text>
+            ) : null}
           </View>
         </View>
         {body}
@@ -616,6 +633,22 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
     }
     : null;
   const sendLinkCopy = sendLinkTarget ? claimLinkCopy(sendLinkTarget.personName, sendLinkTarget.groupName) : null;
+
+  // "Joined as <name>": only with invite_claim on, for a person with an account,
+  // and only for viewers who already see the group's invitations list.
+  const claimedAsGroupId = inviteClaim
+    && tab
+    && sendLinkParticipantId
+    && accountUserId(tab.line.other) !== null
+    && !isGuestUser(user)
+    && !isHiddenLedger(tab.kind ?? null)
+    && (groups ?? []).some((group) => group.id === tab.groupId && hasActiveSettlementMembership(group))
+    ? tab.groupId
+    : null;
+  const claimedAsInvitations = useGroupInvitations(claimedAsGroupId, { enabled: claimedAsGroupId !== null });
+  const claimedAs = claimedAsGroupId
+    ? claimedAsLine(claimedAsInvitations.data, sendLinkParticipantId)
+    : null;
 
   const transactions = useTransactions(tab?.groupId ?? null, { enabled: Boolean(tab) });
   const groupSettlements = useSettlements(tab?.groupId ?? null, { enabled: Boolean(tab) });
@@ -694,6 +727,7 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
           onPress: () => setLinkTarget(sendLinkTarget),
         }
         : null}
+      claimedAs={claimedAs}
     />
     {inviteClaim ? (
       <SendClaimLinkSheet
@@ -719,6 +753,7 @@ const styles = StyleSheet.create({
   // In the column layout the avatar stays left, but the text column must take the
   // full row width so a long one-word name ellipsizes instead of running off-screen.
   identityTextStacked: { alignSelf: "stretch" },
+  claimedAs: { alignSelf: "stretch" },
   personName: { maxWidth: "100%" },
   chip: { borderRadius: 8, overflow: "hidden", paddingHorizontal: 8, paddingVertical: 3, alignSelf: "flex-start" },
   tabs: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },

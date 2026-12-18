@@ -170,6 +170,200 @@ export function claimLinkInvitationRow(
   return { title: `Link for ${first}`, subtitle, firstName: first };
 }
 
+// ---------------------------------------------------------------------------
+// Used links for one named person (#737)
+// ---------------------------------------------------------------------------
+
+/** Used links for one person stay in the invitations area for 7 days. */
+export const CLAIM_LINK_HISTORY_MS = 7 * 24 * 60 * 60 * 1000;
+
+export type ClaimLinkHistoryInvitation = {
+  id?: string;
+  status?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  expires_at?: string | null;
+  accepted_at?: string | null;
+  max_uses?: number | null;
+  uses_count?: number | null;
+  target_participant_id?: string | null;
+  /** Missing on older servers. */
+  claimed_person_name?: string | null;
+  /** User id of the account that used the link. Missing on older servers. */
+  accepted_by?: string | null;
+};
+
+export type ClaimLinkHistoryPerson = {
+  id: string;
+  full_name?: string | null;
+  user_id?: string | null;
+  type?: string | null;
+};
+
+export type ClaimLinkHistoryRow =
+  | {
+    kind: "claimed";
+    participantId: string;
+    title: string;
+    subtitle: string;
+    accessibilityLabel: string;
+  }
+  | {
+    kind: "not_me";
+    participantId: string;
+    /** The person's first name ("Dev"). */
+    firstName: string;
+    title: string;
+    subtitle: string;
+    accessibilityLabel: string;
+    /** No pending, unexpired link for the person exists (the viewer check is separate). */
+    canOfferNewLink: boolean;
+    newLinkLabel: string;
+    newLinkAccessibilityLabel: string;
+  };
+
+const EMAIL_LIKE = /@/;
+const PHONE_LIKE = /^\+?[0-9][0-9 ()-]{5,}$/;
+
+/** A first name that is never an email or a phone number. */
+function safeFirstName(name: string | null | undefined): string | null {
+  const trimmed = (name ?? "").trim();
+  if (!trimmed || EMAIL_LIKE.test(trimmed) || PHONE_LIKE.test(trimmed)) return null;
+  return firstName(trimmed);
+}
+
+function hasAccount(person: ClaimLinkHistoryPerson): boolean {
+  return typeof person.user_id === "string" && person.user_id.trim().length > 0;
+}
+
+function timeOf(iso: string | null | undefined): number {
+  const value = iso ? new Date(iso).getTime() : Number.NaN;
+  return Number.isFinite(value) ? value : Number.NaN;
+}
+
+/** A targeted link with status "accepted" and a usable accepted_at. */
+function usedLinkTime(invitation: ClaimLinkHistoryInvitation): number | null {
+  if (!invitation.target_participant_id || invitation.email || invitation.phone) return null;
+  if (invitation.status !== "accepted") return null;
+  const accepted = timeOf(invitation.accepted_at);
+  return Number.isNaN(accepted) ? null : accepted;
+}
+
+/**
+ * Invitations-area row for a link made for one named person that was used in
+ * the last 7 days (invite_claim on). Decided from the list data only:
+ * - claimed: the link now points at a person with an account, so "<account>
+ *   joined as <name>" (or "... with a link for one person" when the server
+ *   has no name for it). When `accepted_by` names a different account, the
+ *   link was a normal join by someone else, so no row;
+ * - not_me: the person still has no account and is not former, so the link
+ *   was redeemed as a normal join and the person hasn't joined yet. The
+ *   joiner's first name comes from `accepted_by` in `accountNames`, else
+ *   "Someone".
+ * Null for pending, cancelled and expired links, links older than 7 days,
+ * other invitations, and people who are gone or former. When `invitations`
+ * holds more than one used link for the same person, only the latest one gets
+ * a row (a claim keeps older used links pointing at the account).
+ *
+ * `accountNames` maps user ids to account (profile) names: after a claim the
+ * person row keeps the claimed name, so the row reads the account's own name
+ * from here. Without one, a name equal to the claimed name reads "Someone".
+ */
+export function claimLinkHistoryRow(
+  invitation: ClaimLinkHistoryInvitation,
+  participants: ReadonlyArray<ClaimLinkHistoryPerson> | null | undefined,
+  now: number,
+  options: {
+    invitations?: ReadonlyArray<ClaimLinkHistoryInvitation>;
+    accountNames?: Readonly<Record<string, string | null | undefined>>;
+  } = {},
+): ClaimLinkHistoryRow | null {
+  const invitations = options.invitations ?? [];
+  const accepted = usedLinkTime(invitation);
+  if (accepted === null || now - accepted > CLAIM_LINK_HISTORY_MS) return null;
+  const targetId = invitation.target_participant_id as string;
+  const newer = invitations.some((other) => {
+    if (other === invitation || other.target_participant_id !== targetId) return false;
+    if (invitation.id && other.id === invitation.id) return false;
+    const otherAccepted = usedLinkTime(other);
+    return otherAccepted !== null && otherAccepted > accepted;
+  });
+  if (newer) return null;
+
+  const person = (participants ?? []).find((entry) => entry.id === targetId);
+  if (!person || person.type === "former") return null;
+
+  if (hasAccount(person)) {
+    // Someone else used the link and joined as themselves; this person got an
+    // account another way later. Older functions omit accepted_by.
+    if (typeof invitation.accepted_by === "string" && invitation.accepted_by !== person.user_id) {
+      return null;
+    }
+    const claimed = safeFirstName(invitation.claimed_person_name);
+    const profileFirst = safeFirstName(options.accountNames?.[person.user_id as string]);
+    const rowFirst = safeFirstName(person.full_name);
+    const who = profileFirst
+      ?? (rowFirst && (!claimed || rowFirst.toLowerCase() !== claimed.toLowerCase()) ? rowFirst : null)
+      ?? "Someone";
+    const when = claimLinkShortDate(invitation.accepted_at as string);
+    const title = claimed ? `${who} joined as ${claimed}` : `${who} joined with a link for one person`;
+    const subtitle = when ?? "Joined";
+    return {
+      kind: "claimed",
+      participantId: person.id,
+      title,
+      subtitle,
+      accessibilityLabel: `${title}. ${subtitle}`,
+    };
+  }
+
+  const first = safeFirstName(person.full_name);
+  if (!first) return null;
+  const pending = invitations.some((other) =>
+    other.target_participant_id === targetId
+    && other.status === "pending"
+    && !(timeOf(other.expires_at) <= now)
+  );
+  const acceptedBy = typeof invitation.accepted_by === "string" ? invitation.accepted_by : null;
+  const joiner = (acceptedBy ? safeFirstName(options.accountNames?.[acceptedBy]) : null) ?? "Someone";
+  const title = `Link for ${first} was used`;
+  const subtitle = `${joiner} joined as themselves · ${first} hasn't joined yet`;
+  return {
+    kind: "not_me",
+    participantId: person.id,
+    firstName: first,
+    title,
+    subtitle,
+    accessibilityLabel: `${title}. ${joiner} joined as themselves. ${first} hasn't joined yet`,
+    canOfferNewLink: !pending,
+    newLinkLabel: "Send a new link",
+    newLinkAccessibilityLabel: `Send ${first} a new link`,
+  };
+}
+
+/**
+ * Person screen (invite_claim on): "Joined as Ravi · 18 Dec" for a person
+ * with an account who claimed a named person in this group with a link.
+ * Null when no claimed link with a stored name points at them.
+ */
+export function claimedAsLine(
+  invitations: ReadonlyArray<ClaimLinkHistoryInvitation> | null | undefined,
+  participantId: string | null | undefined,
+): string | null {
+  if (!participantId) return null;
+  let best: { name: string; at: number; iso: string } | null = null;
+  for (const invitation of invitations ?? []) {
+    if (invitation.target_participant_id !== participantId || invitation.status !== "accepted") continue;
+    const name = safeFirstName(invitation.claimed_person_name);
+    const at = timeOf(invitation.accepted_at);
+    if (!name || Number.isNaN(at)) continue;
+    if (!best || at > best.at) best = { name, at, iso: invitation.accepted_at as string };
+  }
+  if (!best) return null;
+  const when = claimLinkShortDate(best.iso);
+  return when ? `Joined as ${best.name} · ${when}` : `Joined as ${best.name}`;
+}
+
 /** Refusals from create_participant_invite_link, as fixed copy. */
 export type ClaimLinkRefusal = "not_allowed" | "not_claimable" | "invite_claim_disabled" | "unavailable";
 
