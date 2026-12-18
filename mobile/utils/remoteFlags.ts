@@ -64,8 +64,12 @@ export function resolveRemoteFlag(input: { envOverride: boolean | null; remoteEn
   return input.remoteEnabled === true;
 }
 
-/** How long a flag that gates a step may wait for PostHog before it counts as off. */
-export const REMOTE_FLAG_WAIT_MS = 4000;
+/**
+ * How long startup (and any step gated on a flag) waits for PostHog on a
+ * device with no saved answer for this account. After it, the saved or
+ * default (off) value is used for the rest of the session.
+ */
+export const REMOTE_FLAG_WAIT_MS = 1500;
 
 /** A flag plus whether its answer is known yet. */
 export type RemoteFlagState = { enabled: boolean; resolved: boolean };
@@ -95,11 +99,19 @@ export type RemoteFlagDeps = {
   distinctId: () => Promise<string>;
 };
 
-/** Ask PostHog `/flags` for one boolean flag. Never throws; any failure is false. */
-export async function fetchRemoteFlag(key: RemoteFlagKey, deps: RemoteFlagDeps): Promise<boolean> {
+/** Every flag's answer from one `/flags` request. Missing flags are off. */
+export type RemoteFlagValues = Partial<Record<RemoteFlagKey, boolean>>;
+
+/**
+ * Ask PostHog `/flags` once for every flag. Never throws. Returns null when
+ * the answer is unusable (network, non-2xx, bad JSON, evaluation errors), so
+ * callers can tell "PostHog said off" from "no answer". No key means every
+ * flag is off (an answer, not a failure).
+ */
+export async function fetchRemoteFlags(deps: RemoteFlagDeps): Promise<RemoteFlagValues | null> {
   const env = deps.env ?? bundledFlagEnv();
   const token = env.EXPO_PUBLIC_POSTHOG_KEY?.trim();
-  if (!token) return false;
+  if (!token) return {};
   const host = (env.EXPO_PUBLIC_POSTHOG_HOST?.trim() || DEFAULT_FLAG_HOST).replace(/\/$/, "");
   try {
     const response = await deps.fetchImpl(`${host}/flags?v=2`, {
@@ -111,16 +123,24 @@ export async function fetchRemoteFlag(key: RemoteFlagKey, deps: RemoteFlagDeps):
         person_properties: {},
       }),
     });
-    if (!response.ok) return false;
+    if (!response.ok) return null;
     const payload = await response.json() as {
       errorsWhileComputingFlags?: boolean;
       flags?: Record<string, { enabled?: unknown } | undefined>;
     } | null;
-    if (!payload || payload.errorsWhileComputingFlags) return false;
-    return payload.flags?.[key]?.enabled === true;
+    if (!payload || payload.errorsWhileComputingFlags) return null;
+    const values: RemoteFlagValues = {};
+    for (const key of REMOTE_FLAG_KEYS) values[key] = payload.flags?.[key]?.enabled === true;
+    return values;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Ask PostHog `/flags` for one boolean flag. Never throws; any failure is false. */
+export async function fetchRemoteFlag(key: RemoteFlagKey, deps: RemoteFlagDeps): Promise<boolean> {
+  const values = await fetchRemoteFlags(deps);
+  return values?.[key] === true;
 }
 
 /**

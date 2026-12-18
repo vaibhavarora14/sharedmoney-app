@@ -454,6 +454,15 @@ test('App feeds the People badge from the People rows (Needs you) on every shell
   assert.match(source, /settlementsCount=\{peopleSettlements\.summary\.personCount\}/);
 });
 
+test('App startup waits for this account\'s flags and picks the layout from them, never the old shell first', () => {
+  const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
+  assert.match(source, /const flagsBoot = useRemoteFlagsBoot\(session\?\.user\?\.id \?\? null\);/);
+  assert.ok(source.indexOf('const flagsBoot = useRemoteFlagsBoot(') < source.indexOf('const startupChrome = resolveAppStartupChrome('), 'hook sits before any early return');
+  const call = source.slice(source.indexOf('const startupChrome = resolveAppStartupChrome('), source.indexOf('});', source.indexOf('const startupChrome = resolveAppStartupChrome(')));
+  assert.match(call, /flagsPending: !!session && !flagsBoot\.ready,/);
+  assert.match(call, /peopleShell: session && flagsBoot\.ready \? peopleHome : flagsBoot\.predictedPeopleHome,/);
+});
+
 test('People badge equals the Needs you count on People home, and is hidden at 0', () => {
   const app = harness();
   const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');

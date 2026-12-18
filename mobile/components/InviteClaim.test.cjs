@@ -592,6 +592,19 @@ function flagHook({ env = {}, evaluate }) {
     if (key in env) process.env[key] = env[key]; else delete process.env[key];
   }
   const cache = new Map();
+  let store = null;
+  // The app's flag store over a PostHog stand-in that answers invite_claim only.
+  function flagStore() {
+    if (store) return store;
+    const { createRemoteFlagStore } = load(path.join(__dirname, '../utils/remoteFlagStore.ts'));
+    const { REMOTE_FLAG_WAIT_MS: waitMs } = load(path.join(__dirname, '../utils/remoteFlags.ts'));
+    store = createRemoteFlagStore({
+      storage: { getItem: async () => null, setItem: async () => {} },
+      fetchFlags: () => Promise.resolve(evaluate('invite_claim')).then(enabled => ({ invite_claim: enabled === true }), () => null),
+      waitMs,
+    });
+    return store;
+  }
   function load(filename) {
     if (cache.has(filename)) return cache.get(filename);
     const module = { exports: {} };
@@ -601,7 +614,7 @@ function flagHook({ env = {}, evaluate }) {
     }}).outputText;
     new Function('require', 'module', 'exports', 'process', code)(id => {
       if (id === 'react') return react;
-      if (id === '../utils/remoteFlagClient') return { evaluateRemoteFlag: evaluate };
+      if (id === '../utils/remoteFlagClient') return { remoteFlagStore: flagStore() };
       if (id.startsWith('.')) {
         const resolved = path.resolve(path.dirname(filename), id);
         return load(`${resolved}.ts`);
@@ -630,17 +643,20 @@ function flagHook({ env = {}, evaluate }) {
   };
 }
 
-test('invite_claim setting: an env override is known at once, with no request', () => {
-  let asked = 0;
-  const on = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'true' }, evaluate: async () => { asked++; return false; } });
+test('invite_claim setting: an env override is known at once and beats any PostHog answer', async () => {
+  // One /flags request serves every flag, so it still goes out for the others;
+  // the overridden flag never waits for it and ignores its answer.
+  const on = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'true' }, evaluate: async () => false });
   try {
     assert.deepEqual(on.render(), { enabled: true, resolved: true });
-    assert.equal(asked, 0);
+    await tick();
+    assert.deepEqual(on.render(), { enabled: true, resolved: true });
   } finally { on.restore(); }
-  const off = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'false' }, evaluate: async () => { asked++; return true; } });
+  const off = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'false' }, evaluate: async () => true });
   try {
     assert.deepEqual(off.render(), { enabled: false, resolved: true });
-    assert.equal(asked, 0);
+    await tick();
+    assert.deepEqual(off.render(), { enabled: false, resolved: true });
   } finally { off.restore(); }
 });
 

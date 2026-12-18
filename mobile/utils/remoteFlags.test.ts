@@ -3,6 +3,7 @@ import { guestCleanupVisible, guestEntryVisible } from "./guestMode.ts";
 import {
   DEFAULT_FLAG_HOST,
   fetchRemoteFlag,
+  fetchRemoteFlags,
   REMOTE_FLAG_ENV,
   REMOTE_FLAG_KEYS,
   REMOTE_FLAG_WAIT_MS,
@@ -210,4 +211,20 @@ Deno.test("flag account: set, notify on change only, clear on sign-out", () => {
   setRemoteFlagUserId("user-2");
   assertEquals(notified, 2);
   setRemoteFlagUserId(null);
+});
+
+Deno.test("one /flags request answers every flag; no usable answer is null, no key is all off", async () => {
+  const { deps, calls } = depsReturning(flagsOn("people_home", "invite_claim"));
+  assertEquals(await fetchRemoteFlags(deps), {
+    guest_mode: false,
+    guest_cleanup: false,
+    people_home: true,
+    split_fast_path: false,
+    solo_guard: false,
+    invite_claim: true,
+  });
+  assertEquals(calls.length, 1);
+  assertEquals(await fetchRemoteFlags(depsReturning(flagsOn("people_home"), { ok: false }).deps), null);
+  assertEquals(await fetchRemoteFlags(depsReturning({ errorsWhileComputingFlags: true }).deps), null);
+  assertEquals(await fetchRemoteFlags(depsReturning(flagsOn("people_home"), { env: {} }).deps), {});
 });

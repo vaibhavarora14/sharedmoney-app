@@ -194,3 +194,40 @@ Deno.test("logout leaves Profile, and choosing a tab updates the address bar", (
     null,
   );
 });
+
+Deno.test("startup: never paints the old shell's skeleton while People home is on or not known yet", () => {
+  const base = {
+    route: "groups",
+    authLoading: false,
+    hasSession: true,
+    profileLoading: false,
+    profileShellActive: false,
+    profileFailed: false,
+    needsTerms: false,
+    hasProfile: true,
+  };
+  // Cold start, auth restoring, nothing saved: neutral loading, not the old Groups skeleton.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: false, peopleShell: null }), "spinner");
+  // Warm start with People home saved on: neutral loading too.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: false, peopleShell: true }), "spinner");
+  // People home saved off (today's users): today's skeleton, unchanged.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: false, peopleShell: false }), "groups-skeleton");
+  // Signed in, flags still being decided (fresh install or new account): keep loading.
+  assertEquals(resolveAppStartupChrome({ ...base, flagsPending: true, peopleShell: null }), "spinner");
+  // Flags pending but the saved guess says People home is off: today's skeleton, no spinner.
+  assertEquals(resolveAppStartupChrome({ ...base, flagsPending: true, peopleShell: false }), "groups-skeleton");
+  // Signed in, auth still settling, People home saved on: neutral loading.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: true, peopleShell: true }), "spinner");
+  // Decided: the app shell renders.
+  assertEquals(resolveAppStartupChrome({ ...base, flagsPending: false, peopleShell: true }), "ready");
+  assertEquals(resolveAppStartupChrome({ ...base, flagsPending: false, peopleShell: false }), "ready");
+  // Web /profile does not paint a profile screen before the flags pick which one.
+  assertEquals(
+    resolveAppStartupChrome({ ...base, route: "profile", profileShellActive: true, flagsPending: true, peopleShell: null }),
+    "spinner",
+  );
+  assertEquals(
+    resolveAppStartupChrome({ ...base, route: "profile", profileShellActive: true, flagsPending: false, peopleShell: true }),
+    "profile-screen",
+  );
+});
