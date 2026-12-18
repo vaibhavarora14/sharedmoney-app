@@ -233,7 +233,8 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
           );
         return (
           <DenseListCard key={`used-${invitation.id}`}>
-            <View style={styles.memberContent} testID={`invitation-history-${invitation.id}`}>
+            {/* One column the width of the card: the row on top, the action under its text. */}
+            <View style={styles.historyCard} testID={`invitation-history-${invitation.id}`}>
               <View
                 style={styles.historyRow}
                 accessible
@@ -249,7 +250,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                   }}
                   color={theme.colors.onSurfaceVariant}
                 />
-                <View style={styles.memberLeft}>
+                <View style={styles.historyText}>
                   <Text variant="titleMedium" style={styles.memberName}>
                     {row.title}
                   </Text>
@@ -258,20 +259,20 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                   </Text>
                 </View>
               </View>
+              {offerNewLink && person && row.kind === "not_me" ? (
+                <View style={styles.historyAction}>
+                  <Button
+                    mode="text"
+                    compact
+                    onPress={() => sendLink?.onSend(person)}
+                    accessibilityLabel={row.newLinkAccessibilityLabel}
+                    testID={`invitation-history-send-${invitation.id}`}
+                  >
+                    {row.newLinkLabel}
+                  </Button>
+                </View>
+              ) : null}
             </View>
-            {offerNewLink && person && row.kind === "not_me" ? (
-              <View style={styles.historyAction}>
-                <Button
-                  mode="text"
-                  compact
-                  onPress={() => sendLink?.onSend(person)}
-                  accessibilityLabel={row.newLinkAccessibilityLabel}
-                  testID={`invitation-history-send-${invitation.id}`}
-                >
-                  {row.newLinkLabel}
-                </Button>
-              </View>
-            ) : null}
           </DenseListCard>
         );
       })}

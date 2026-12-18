@@ -852,6 +852,48 @@ test('used links at 320 px, 200% text and dark mode: rows wrap and use theme tok
   }
 });
 
+test('used links: "Send a new link" sits under the text in the same card column; the claimed row has no button', () => {
+  for (const width of [320, 393]) {
+    const app = harness({ width });
+    const links = usedLinks();
+    const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+      invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+      participants: USED_PEOPLE,
+      historyInvitations: [links.claimed, links.notMe],
+      accountNames: { 'u-bob': 'Bob Sharma' },
+      sendLink: { ...SEND_LINK, onSend() {} },
+    });
+    // Each used link is one card whose row body holds a single column.
+    const cards = byType(tree, 'Surface')
+      .filter(n => nodes(n).some(c => /^invitation-history-inv-/.test(c.props?.testID ?? '')));
+    assert.equal(cards.length, 2, `${width}: one card per used link`);
+    for (const card of cards) {
+      const column = nodes(card).find(n => /^invitation-history-inv-[a-z]+$/.test(n.props?.testID ?? ''));
+      const kids = n => React.Children.toArray(n?.props?.children);
+      const body = nodes(card).find(n => kids(n).some(c => c.props?.testID === column.props.testID));
+      assert.equal(React.Children.toArray(body.props.children).length, 1, `${width}: the column is the body's only child`);
+      const style = flatten(column.props.style);
+      assert.equal(style.flexDirection, 'column');
+      assert.equal(style.flex, 1);
+      assert.equal(style.minWidth, 0);
+      const textColumn = nodes(column).find(n => n.type === 'View' && kids(n)[0]?.type === 'Text');
+      assert.equal(flatten(textColumn.props.style).flex, 1, `${width}: text column fills`);
+      assert.equal(flatten(textColumn.props.style).minWidth, 0, `${width}: text column may shrink and wrap`);
+      for (const node of byType(column, 'Text')) assert.equal(node.props.numberOfLines, undefined);
+    }
+    const notMe = byTestId(tree, 'invitation-history-inv-dev');
+    const button = byTestId(notMe, 'invitation-history-send-inv-dev');
+    assert.ok(button, `${width}: the button is inside the row's column`);
+    const [row, action] = React.Children.toArray(notMe.props.children);
+    assert.ok(row.props.accessible, 'row first');
+    assert.ok(byTestId(action, 'invitation-history-send-inv-dev'), 'button under the row');
+    assert.equal(flatten(action.props.style).paddingLeft, 48, 'lines up with the text');
+    const claimed = byTestId(tree, 'invitation-history-inv-ravi');
+    assert.equal(byType(claimed, 'Button').length, 0, `${width}: claimed row has no button`);
+    assert.equal(React.Children.toArray(claimed.props.children).length, 1);
+  }
+});
+
 test('GroupDetailsScreen: used links are passed only with invite_claim on', () => {
   const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
   assert.match(full, /historyInvitations=\{inviteClaim \? invitations : undefined\}/);
