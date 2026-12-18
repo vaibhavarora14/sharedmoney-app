@@ -265,7 +265,7 @@ Deno.serve(async (req: Request) => {
 
       let query = supabase
         .from('group_invitations')
-        .select('id, group_id, email, phone, invited_by, status, token, expires_at, created_at, accepted_at, max_uses, uses_count, target_participant_id')
+        .select('id, group_id, email, phone, invited_by, status, token, expires_at, created_at, accepted_at, max_uses, uses_count, target_participant_id, claimed_person_name')
         .order('created_at', { ascending: false });
 
       if (groupId) {

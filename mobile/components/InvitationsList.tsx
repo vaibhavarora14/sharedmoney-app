@@ -3,13 +3,19 @@ import { View } from "react-native";
 import {
     ActivityIndicator,
     Avatar,
+    Button,
     IconButton,
     Text,
     useTheme,
 } from "react-native-paper";
 import { GroupInvitation } from "../types";
 import { formatDate } from "../utils/date";
-import { claimLinkInvitationRow } from "../utils/inviteClaim";
+import {
+  canSendClaimLinkToParticipant,
+  claimLinkHistoryRow,
+  claimLinkInvitationRow,
+  type ClaimLinkHistoryRow,
+} from "../utils/inviteClaim";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
@@ -24,8 +30,32 @@ interface InvitationsListProps {
   cancellingInvitationId: string | null;
   onCancel: (invitationId: string) => void;
   /** Group people, so a link made for one person reads "Link for <name>". */
-  participants?: ReadonlyArray<{ id: string; full_name?: string | null }>;
+  participants?: ReadonlyArray<InvitationPerson>;
+  /**
+   * invite_claim on: every group invitation, so links for one person used in
+   * the last 7 days show who joined (or that the person is still waiting).
+   */
+  historyInvitations?: GroupInvitation[];
+  /** invite_claim on: offers "Send a new link" on a used link when allowed. */
+  sendLink?: InvitationSendLink;
+  /** invite_claim on: account (profile) names by user id, for "<name> joined as …". */
+  accountNames?: Readonly<Record<string, string | null | undefined>>;
 }
+
+export type InvitationPerson = {
+  id: string;
+  full_name?: string | null;
+  user_id?: string | null;
+  email?: string | null;
+  type?: string | null;
+};
+
+export type InvitationSendLink = {
+  viewerIsGuest: boolean;
+  viewerIsActiveMember: boolean;
+  groupKind?: string | null;
+  onSend(participant: InvitationPerson): void;
+};
 
 export const InvitationsList: React.FC<InvitationsListProps> = ({
   invitations,
@@ -35,10 +65,22 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
   cancellingInvitationId,
   onCancel,
   participants,
+  historyInvitations,
+  sendLink,
+  accountNames,
 }) => {
   const theme = useTheme();
+  const now = Date.now();
+  const history: Array<{ invitation: GroupInvitation; row: ClaimLinkHistoryRow }> = [];
+  for (const invitation of historyInvitations ?? []) {
+    const row = claimLinkHistoryRow(invitation, participants, now, {
+      invitations: historyInvitations,
+      accountNames,
+    });
+    if (row) history.push({ invitation, row });
+  }
 
-  if (invitations.length === 0) {
+  if (invitations.length === 0 && history.length === 0) {
     return null;
   }
 
@@ -60,9 +102,11 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
 
   return (
     <View style={{ gap: DENSE_CARD_GAP, marginTop: 8 }}>
-      <Text variant="titleSmall" style={{ paddingHorizontal: 4, color: theme.colors.onSurfaceVariant }}>
-        Pending Invitations
-      </Text>
+      {invitations.length > 0 ? (
+        <Text variant="titleSmall" style={{ paddingHorizontal: 4, color: theme.colors.onSurfaceVariant }}>
+          Pending Invitations
+        </Text>
+      ) : null}
       {invitations.map((invitation) => {
         const isCancelling = cancellingInvitationId === invitation.id;
         const expiresDate = new Date(invitation.expires_at);
@@ -163,6 +207,76 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                 {canManageInvites && reserveMenuColumn ? <View style={styles.actionSlot} /> : null}
               </View>
             </View>
+          </DenseListCard>
+        );
+      })}
+      {history.length > 0 ? (
+        <Text
+          variant="titleSmall"
+          style={{ paddingHorizontal: 4, color: theme.colors.onSurfaceVariant }}
+          testID="invitations-history-heading"
+        >
+          Recently used links
+        </Text>
+      ) : null}
+      {history.map(({ invitation, row }) => {
+        const person = row.kind === "not_me"
+          ? (participants ?? []).find((entry) => entry.id === row.participantId)
+          : undefined;
+        const offerNewLink = row.kind === "not_me"
+          && row.canOfferNewLink
+          && !!sendLink
+          && !!person
+          && canSendClaimLinkToParticipant(
+            { user_id: person.user_id, email: person.email, type: person.type ?? "" },
+            {
+              enabled: true,
+              viewerIsGuest: sendLink.viewerIsGuest,
+              viewerIsActiveMember: sendLink.viewerIsActiveMember,
+              groupKind: sendLink.groupKind,
+            },
+          );
+        return (
+          <DenseListCard key={`used-${invitation.id}`}>
+            <View style={styles.memberContent} testID={`invitation-history-${invitation.id}`}>
+              <View
+                style={styles.historyRow}
+                accessible
+                accessibilityLabel={row.accessibilityLabel}
+              >
+                <Avatar.Icon
+                  size={40}
+                  icon={row.kind === "claimed" ? "check" : "link-variant-off"}
+                  style={{
+                    backgroundColor: theme.colors.surfaceVariant,
+                    marginRight: 16,
+                    flexShrink: 0,
+                  }}
+                  color={theme.colors.onSurfaceVariant}
+                />
+                <View style={styles.memberLeft}>
+                  <Text variant="titleMedium" style={styles.memberName}>
+                    {row.title}
+                  </Text>
+                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                    {row.subtitle}
+                  </Text>
+                </View>
+              </View>
+            </View>
+            {offerNewLink && person && row.kind === "not_me" ? (
+              <View style={styles.historyAction}>
+                <Button
+                  mode="text"
+                  compact
+                  onPress={() => sendLink?.onSend(person)}
+                  accessibilityLabel={row.newLinkAccessibilityLabel}
+                  testID={`invitation-history-send-${invitation.id}`}
+                >
+                  {row.newLinkLabel}
+                </Button>
+              </View>
+            ) : null}
           </DenseListCard>
         );
       })}

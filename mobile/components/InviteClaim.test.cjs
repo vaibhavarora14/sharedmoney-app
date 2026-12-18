@@ -35,13 +35,13 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     MD3DarkTheme: { dark: true, colors: {} },
     configureFonts: () => ({}),
     Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content', BackAction: 'Appbar.BackAction' },
-    Avatar: { Text: 'Avatar.Text' },
+    Avatar: { Text: 'Avatar.Text', Icon: 'Avatar.Icon' },
     Dialog: Object.assign(function Dialog(props) { return React.createElement('Dialog', props); }, {
       Title: 'Dialog.Title', Content: 'Dialog.Content', Actions: 'Dialog.Actions',
     }),
     Menu: Object.assign(function Menu(props) { return React.createElement('Menu', props); }, { Item: 'Menu.Item' }),
   });
-  const calls = { rpc: [], share: [], clipboard: [], analytics: [], participants: [] };
+  const calls = { rpc: [], share: [], clipboard: [], analytics: [], participants: [], invitations: [] };
   const overrides = {
     '../hooks/useGroups': { useGroups: () => ({ data: [] }) },
     '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people: [], isLoading: false, refetch: async () => {} }) },
@@ -57,6 +57,10 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     },
     '../hooks/useGroupInvitations': {
       createParticipantInviteLinkRPC: async id => { calls.rpc.push(id); return 'a'.repeat(64); },
+      useGroupInvitations: (groupId, options) => {
+        calls.invitations.push([groupId, options?.enabled]);
+        return { data: [] };
+      },
     },
     '../contexts/AuthContext': { useAuth: () => ({}) },
     '../components/DenseListCard': { DenseListCard: 'DenseListCard' },
@@ -728,4 +732,213 @@ test('pending invitations: without the person list (flag off) every row stays as
   const [cancel] = byType(tree, 'IconButton');
   assert.equal(cancel.props.accessibilityLabel, 'Cancel invitation');
   assert.equal(cancel.props.iconColor, app.theme.colors.error);
+});
+
+// --- Used links for one person (#737) ---------------------------------------
+
+const DAY = 24 * 60 * 60 * 1000;
+const USED_PEOPLE = [
+  { id: 'p-you', user_id: YOU, full_name: 'You', type: 'member', email: null },
+  // After a claim the account's person row keeps the claimed name.
+  { id: 'p-ravi', user_id: 'u-bob', full_name: 'Ravi Kumar', type: 'member', email: null },
+  { id: 'p-dev', user_id: null, full_name: 'Dev Mehta', type: 'member', email: null },
+  { id: 'p-mira', user_id: null, full_name: 'Mira', type: 'member', email: null },
+];
+function usedLinks(now = Date.now()) {
+  const ago = days => new Date(now - days * DAY).toISOString();
+  const ahead = new Date(now + 3 * DAY).toISOString();
+  return {
+    claimed: { id: 'inv-ravi', group_id: 'g', token: 't1', status: 'accepted', expires_at: ahead, accepted_at: ago(1), max_uses: 1, uses_count: 1, target_participant_id: 'p-ravi', claimed_person_name: 'Ravi Kumar' },
+    notMe: { id: 'inv-dev', group_id: 'g', token: 't2', status: 'accepted', expires_at: ahead, accepted_at: ago(2), max_uses: 1, uses_count: 1, target_participant_id: 'p-dev', claimed_person_name: null },
+    pending: { id: 'inv-mira', group_id: 'g', token: 't3', status: 'pending', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' },
+  };
+}
+const SEND_LINK = { viewerIsGuest: false, viewerIsActiveMember: true, groupKind: 'standard', groupName: 'Goa trip' };
+
+function invitationsList({ width, fontScale, dark, history = true, sendLink, all } = {}) {
+  const app = harness({ width, fontScale, dark });
+  const links = usedLinks();
+  const invitations = all ?? [links.claimed, links.notMe, links.pending];
+  const sent = [];
+  const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: invitations.filter(i => i.status === 'pending'),
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: USED_PEOPLE,
+    historyInvitations: history ? invitations : undefined,
+    accountNames: history ? { 'u-bob': 'Bob Sharma', [YOU]: 'You' } : undefined,
+    sendLink: sendLink === null ? undefined : { ...SEND_LINK, onSend: person => sent.push(person.id), ...sendLink },
+  });
+  return { app, tree, sent };
+}
+
+test('used links: claimed and "Not me" rows with labels; the pending row is unchanged', () => {
+  const { app, tree, sent } = invitationsList();
+  const claimed = byTestId(tree, 'invitation-history-inv-ravi');
+  assert.match(text(claimed), /^Bob joined as RaviJoined \d{1,2} [A-Z][a-z]{2}$/);
+  const claimedRow = nodes(claimed).find(n => n.props?.accessible);
+  assert.match(claimedRow.props.accessibilityLabel, /^Bob joined as Ravi\. Joined \d{1,2} [A-Z][a-z]{2}$/);
+  assert.equal(byType(claimed, 'Avatar.Icon')[0].props.icon, 'check');
+  assert.equal(byType(claimed, 'Avatar.Icon')[0].props.color, app.theme.colors.onSurfaceVariant);
+
+  const notMe = byTestId(tree, 'invitation-history-inv-dev');
+  assert.match(text(notMe), /Link for Dev was used/);
+  assert.match(text(notMe), /Someone else joined as themselves · Dev is still waiting/);
+  const button = byTestId(tree, 'invitation-history-send-inv-dev');
+  assert.equal(text(button), 'Send a new link');
+  assert.equal(button.props.accessibilityLabel, 'Send Dev a new link');
+  button.props.onPress();
+  assert.deepEqual(sent, ['p-dev'], 'opens the send-a-link sheet for that person');
+
+  // No cancel on used rows: the only IconButton is the pending Mira link.
+  const cancels = byType(tree, 'IconButton');
+  assert.equal(cancels.length, 1);
+  assert.equal(cancels[0].props.accessibilityLabel, 'Cancel the link for Mira');
+  assert.match(text(tree), /Link for MiraSingle use · expires /);
+  assert.doesNotMatch(text(tree), /@|\+91|₹/);
+});
+
+test('used links: no "Send a new link" when a newer link is pending or the viewer may not send one', () => {
+  const links = usedLinks();
+  const newer = { ...links.pending, id: 'inv-dev-2', target_participant_id: 'p-dev' };
+  const withPending = invitationsList({ all: [links.notMe, newer] });
+  assert.ok(byTestId(withPending.tree, 'invitation-history-inv-dev'), 'row still shows');
+  assert.equal(byTestId(withPending.tree, 'invitation-history-send-inv-dev'), undefined);
+  for (const viewer of [{ viewerIsGuest: true }, { viewerIsActiveMember: false }, { groupKind: 'direct' }]) {
+    const hidden = invitationsList({ sendLink: viewer });
+    assert.equal(byTestId(hidden.tree, 'invitation-history-send-inv-dev'), undefined, JSON.stringify(viewer));
+  }
+  assert.equal(byTestId(invitationsList({ sendLink: null }).tree, 'invitation-history-send-inv-dev'), undefined);
+});
+
+test('used links: flag off (no history passed) renders exactly the pending rows', () => {
+  const on = invitationsList({ history: false });
+  assert.equal(byTestId(on.tree, 'invitations-history-heading'), undefined);
+  assert.doesNotMatch(text(on.tree), /joined|was used/);
+  // Only used links and flag off: nothing at all, as before.
+  const links = usedLinks();
+  const empty = invitationsList({ history: false, all: [links.claimed, links.notMe] });
+  assert.equal(empty.tree, null);
+  // Flag on with only used links: the area shows them without the pending header.
+  const onlyUsed = invitationsList({ all: [links.claimed, links.notMe] });
+  assert.doesNotMatch(text(onlyUsed.tree), /Pending Invitations/);
+  assert.match(text(onlyUsed.tree), /Recently used links/);
+});
+
+test('used links at 320 px, 200% text and dark mode: rows wrap and use theme tokens', () => {
+  const longPeople = USED_PEOPLE;
+  for (const opts of [{ width: 320 }, { fontScale: 2 }, { dark: true }]) {
+    const app = harness(opts);
+    const links = usedLinks();
+    const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+      invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+      participants: longPeople,
+      historyInvitations: [{ ...links.claimed, claimed_person_name: 'Ravindranath Venkataraman Iyer' }, links.notMe],
+      accountNames: { 'u-bob': 'Bartholomew-Alexander Fitzgerald' },
+      sendLink: { ...SEND_LINK, onSend() {} },
+    });
+    for (const node of byType(tree, 'Text')) {
+      assert.equal(node.props.numberOfLines, undefined, `${JSON.stringify(opts)} text wraps`);
+    }
+    assert.match(text(tree), /Bartholomew-Alexander joined as Ravindranath/);
+    for (const icon of byType(tree, 'Avatar.Icon')) {
+      assert.equal(flatten(icon.props.style).backgroundColor, app.theme.colors.surfaceVariant);
+      assert.equal(icon.props.color, app.theme.colors.onSurfaceVariant);
+    }
+    const subtitle = byType(byTestId(tree, 'invitation-history-inv-dev'), 'Text')[1];
+    assert.equal(flatten(subtitle.props.style).color, app.theme.colors.onSurfaceVariant);
+  }
+});
+
+test('GroupDetailsScreen: used links are passed only with invite_claim on', () => {
+  const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
+  assert.match(full, /historyInvitations=\{inviteClaim \? invitations : undefined\}/);
+  assert.match(full, /accountNames=\{inviteClaim \? memberAccountNames : undefined\}/);
+  assert.match(full, /invitations=\{invitations\.filter\(\(i\) => i\.status === "pending"\)\}/);
+});
+
+function joinedPersonScreen({ flag = true, user = { id: YOU }, groupStatus = 'active', invitations }) {
+  const links = usedLinks();
+  const list = invitations ?? [{ ...links.claimed, target_participant_id: DEV_PID, claimed_person_name: 'Ravi Kumar' }];
+  let people = [];
+  const app = harness({
+    hooks: {
+      '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' && flag },
+      '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: groupStatus }] }) },
+      '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
+      '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
+      '../hooks/useSettlements': { useSettlements: () => ({ data: { settlements: [] } }), useCreateSettlement: () => ({}) },
+      '../contexts/AuthContext': { useAuth: () => ({ user }) },
+      '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people, isLoading: false, refetch: async () => {} }) },
+      '../hooks/useGroupInvitations': {
+        useGroupInvitations: (groupId, options) => {
+          app.calls.invitations.push([groupId, options?.enabled]);
+          return { data: options?.enabled ? list : [] };
+        },
+      },
+    },
+  });
+  people = devPeople(app, { user_id: 'u-dev' });
+  const props = { personKey: people[0].key, fallbackName: 'Dev', onBack() {}, onOpenGroup() {} };
+  return { app, tree: app.render('screens/PersonScreen.tsx', 'PersonScreen', props) };
+}
+
+test('Person screen: "Joined as <name> · <date>" under the status for a person who claimed a name', () => {
+  const { app, tree } = joinedPersonScreen({});
+  const line = byTestId(tree, 'person-claimed-as');
+  assert.ok(line);
+  assert.match(text(line), /^Joined as Ravi · \d{1,2} [A-Z][a-z]{2}$/);
+  assert.equal(line.props.numberOfLines, undefined, 'wraps');
+  assert.equal(flatten(line.props.style).color, app.theme.colors.onSurfaceVariant);
+  const identity = byTestId(tree, 'person-identity-text');
+  const order = nodes(identity).map(n => n.props?.testID).filter(Boolean);
+  assert.ok(order.indexOf('person-claimed-as') > order.indexOf('person-status'));
+  assert.deepEqual(app.calls.invitations.at(-1), ['goa', true]);
+});
+
+test('Person screen: no "Joined as" line with the flag off, for guests, ex-members, or without a stored name', () => {
+  const off = joinedPersonScreen({ flag: false });
+  assert.equal(byTestId(off.tree, 'person-claimed-as'), undefined);
+  assert.deepEqual(off.app.calls.invitations, [[null, false]], 'flag off: invitations never loaded');
+  const guest = joinedPersonScreen({ user: { id: YOU, is_anonymous: true } });
+  assert.equal(byTestId(guest.tree, 'person-claimed-as'), undefined);
+  assert.deepEqual(guest.app.calls.invitations, [[null, false]]);
+  const left = joinedPersonScreen({ groupStatus: 'left' });
+  assert.equal(byTestId(left.tree, 'person-claimed-as'), undefined);
+  const links = usedLinks();
+  const unnamed = joinedPersonScreen({ invitations: [{ ...links.claimed, target_participant_id: DEV_PID, claimed_person_name: null }] });
+  assert.equal(byTestId(unnamed.tree, 'person-claimed-as'), undefined);
+  // A Name only person (no account) never loads invitations for this.
+  const nameOnly = personScreen({});
+  assert.deepEqual(nameOnly.app.calls.invitations, [[null, false]]);
+});
+
+test('Person screen "Joined as" at 320 px, 200% text and dark mode', () => {
+  for (const opts of [{ width: 320 }, { fontScale: 2 }, { dark: true }]) {
+    const links = usedLinks();
+    const list = [{ ...links.claimed, target_participant_id: DEV_PID, claimed_person_name: 'Ravindranath Venkataraman' }];
+    let people = [];
+    const app = harness({
+      ...opts,
+      hooks: {
+        '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' },
+        '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: 'active' }] }) },
+        '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
+        '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
+        '../hooks/useSettlements': { useSettlements: () => ({ data: { settlements: [] } }), useCreateSettlement: () => ({}) },
+        '../contexts/AuthContext': { useAuth: () => ({ user: { id: YOU } }) },
+        '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people, isLoading: false, refetch: async () => {} }) },
+        '../hooks/useGroupInvitations': { useGroupInvitations: (_g, o) => ({ data: o?.enabled ? list : [] }) },
+      },
+    });
+    people = devPeople(app, { user_id: 'u-dev' });
+    const tree = app.render('screens/PersonScreen.tsx', 'PersonScreen', { personKey: people[0].key, fallbackName: 'Dev', onBack() {}, onOpenGroup() {} });
+    const line = byTestId(tree, 'person-claimed-as');
+    assert.match(text(line), /^Joined as Ravindranath · /);
+    assert.equal(line.props.numberOfLines, undefined);
+    assert.equal(flatten(line.props.style).alignSelf, 'stretch');
+    assert.equal(flatten(line.props.style).color, app.theme.colors.onSurfaceVariant);
+  }
 });

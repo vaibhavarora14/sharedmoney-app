@@ -1926,6 +1926,11 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       }),
     }
     : undefined), [inviteClaim, guest, canManageMembers, group.kind, group.name, group.id]);
+  // Account (profile) names by user id for used-link rows (invite_claim): a
+  // claimed person row keeps the claimed name.
+  const memberAccountNames = useMemo(() => Object.fromEntries(
+    (group.members ?? []).map((member) => [member.user_id, member.full_name ?? null]),
+  ), [group.members]);
   // Empty-copy / FAB still use account members; settle chrome counts participants
   // (people without accounts + pending invites) so Sheeba-style groups show balances.
   const activeMemberCount = countActiveMembers(group.members);
@@ -2865,6 +2870,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               cancellingInvitationId={cancellingInvitationId}
               onCancel={handleCancelInvitation}
               participants={inviteClaim ? participants : undefined}
+              historyInvitations={inviteClaim ? invitations : undefined}
+              sendLink={memberSendLink}
+              accountNames={inviteClaim ? memberAccountNames : undefined}
             />
             {canManageMembers && (
               <Button

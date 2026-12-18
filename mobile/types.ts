@@ -153,6 +153,11 @@ export interface GroupInvitation {
   uses_count?: number | null;
   /** A link made for one named person (invite_claim); null otherwise */
   target_participant_id?: string | null;
+  /**
+   * A claimed link for one named person: the name it was claimed as. Null
+   * otherwise; missing from older servers.
+   */
+  claimed_person_name?: string | null;
 }
 
 export type RecurringCadence = "weekly" | "monthly" | "yearly";

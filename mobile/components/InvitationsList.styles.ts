@@ -27,6 +27,16 @@ export const styles = StyleSheet.create({
   memberName: {
     marginBottom: 2,
   },
+  historyRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  historyAction: {
+    flexDirection: "row",
+    paddingLeft: 48,
+    marginTop: 4,
+  },
   removeMemberButton: {
     margin: 0,
     width: 40,
