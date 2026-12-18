@@ -153,6 +153,11 @@ Deno.serve(async (req: Request) => {
               accepting_user_id: targetUserId,
             });
 
+            // The RPC accepts for another account only when the caller is an
+            // active, non-guest member of the group (#674).
+            if (acceptError?.code === '42501') {
+              return createErrorResponse(403, 'You must be an active group member to create invitations', 'PERMISSION_DENIED', undefined, req);
+            }
             if (acceptError) {
               return handleError(acceptError, 'accepting invitation for existing user', req);
             }
