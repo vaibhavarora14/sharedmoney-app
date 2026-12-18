@@ -10,7 +10,7 @@ const React = require("react");
 // it", never on opening the form or on coming back from the UPI app, and that
 // the no-UPI-ID note shows only for the People flow once the lookup answers.
 
-function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "android" } = {}) {
+function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "android", width = 393, fontScale = 1 } = {}) {
   const theme = { colors: { primary: "#1F5EFF", primaryContainer: "#DCE6FF", onPrimaryContainer: "#123A99", surfaceVariant: "#EEF2F7", surface: "#fff", onSurface: "#17202A", onSurfaceVariant: "#5B6776", outline: "#C9D2DF", error: "#B42318", onError: "#fff", background: "#fff" } };
   const cache = new Map();
   const paper = Object.fromEntries(["ActivityIndicator", "Button", "Chip", "Divider", "Icon", "Portal", "Surface", "Text", "TouchableRipple"].map(name => [name, name]));
@@ -72,6 +72,7 @@ function loadPeopleSettleForm({ profiles = {}, profilesState = {}, platform = "a
       if (id === "react-native") return {
         View: "View", Text: "Text", ScrollView: "ScrollView", Pressable: "Pressable", Modal: "Modal", KeyboardAvoidingView: "KeyboardAvoidingView",
         Platform: { OS: platform },
+        useWindowDimensions: () => ({ width, height: 800, fontScale }),
         Alert: { alert: () => {} },
         Clipboard: { setString: () => {} },
         ActionSheetIOS: { showActionSheetWithOptions: () => {} },
@@ -299,4 +300,88 @@ test("flag off: the form without the People-only note prop is unchanged (no note
     const full = path.join(__dirname, "..", file);
     if (existsSync(full)) assert.doesNotMatch(readFileSync(full, "utf8"), /noPayeeUpiIdNote/, file);
   }
+});
+
+// --- #730 / #731: the UPI surfaces at 320 px --------------------------------
+
+const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
+
+// The desktop-web QR surface (preview kind settle-desktop-qr) for a long UPI ID.
+function desktopQrForm({ width, fontScale = 1, upiId = "rohan.v@okaxis" } = {}) {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": upiId }, width, fontScale });
+  const base = env.open(formProps(env).props);
+  return env.mount({ ...base.props, previewPayeeUpiId: upiId, previewForceDesktopWeb: true });
+}
+
+test("#730 QR surface: stacks the QR above the UPI ID below 360 px, beside it at 360 and 393", () => {
+  for (const [width, stacked] of [[320, true], [359, true], [360, false], [393, false], [600, false]]) {
+    const form = desktopQrForm({ width });
+    const block = flatten(find(form.tree, "settlement-upi-desktop-copy").props.style);
+    assert.equal(block.flexDirection, stacked ? "column" : "row", `${width} px`);
+    assert.equal(Boolean(find(form.tree, "settlement-upi-qr-stacked")), stacked, `${width} px QR wrapper`);
+    assert.ok(nodes(form.tree).some(n => n.type === "UpiQrCode"), `${width} px still shows the QR`);
+  }
+  // Large text stacks too, whatever the width.
+  const big = desktopQrForm({ width: 393, fontScale: 2 });
+  assert.equal(flatten(find(big.tree, "settlement-upi-desktop-copy").props.style).flexDirection, "column");
+});
+
+test("#730 QR surface: the UPI ID is two unbreakable pieces split before \"@\"", () => {
+  const form = desktopQrForm({ width: 320 });
+  const id = find(form.tree, "settlement-upi-id-value");
+  assert.equal(flatten(id.props.style).flexWrap, "wrap", "the only wrap point is between the pieces");
+  const parts = nodes(id).filter(n => n.type === "Text");
+  assert.deepEqual(parts.map(text), ["rohan.v", "@okaxis"]);
+  assert.equal(parts.map(text).join(""), "rohan.v@okaxis", "the ID itself is unchanged");
+  for (const part of parts) assert.equal(part.props.selectable, true);
+  // Copy still copies the whole ID.
+  assert.ok(find(form.tree, "settlement-upi-copy-button"));
+});
+
+test("#731 QR surface: Record settlement is the filled primary button, like the no-UPI form", () => {
+  for (const width of [320, 393]) {
+    const form = desktopQrForm({ width });
+    const record = find(form.tree, "settlement-save-button");
+    assert.equal(record.props.mode, "contained", `${width} px`);
+    assert.equal(record.props.icon, "arrow-right");
+    assert.equal(flatten(record.props.contentStyle).flexDirection, "row-reverse");
+    const style = flatten(record.props.style);
+    assert.equal(style.borderRadius, 8);
+    assert.equal(style.marginBottom, 4, "styles.saveButton");
+    assert.equal(style.alignSelf, undefined, "not the quiet centered link");
+    assert.equal(record.props.accessibilityLabel, "Record settlement");
+    assert.equal(text(record), "Record settlement");
+    assert.equal(record.props.disabled, false, "amount prefilled: enabled");
+    assert.equal(find(form.tree, "settlement-pay-via-upi-button"), undefined, "no Pay via UPI on desktop web");
+  }
+  // Same look as the no-UPI form's Record button.
+  const env = loadPeopleSettleForm({ profiles: {} });
+  const noUpi = find(env.open(formProps(env).props).tree, "settlement-save-button");
+  const qr = find(desktopQrForm({ width: 393 }).tree, "settlement-save-button");
+  assert.equal(qr.props.mode, noUpi.props.mode);
+  assert.equal(qr.props.icon, noUpi.props.icon);
+  assert.deepEqual(flatten(qr.props.style), flatten(noUpi.props.style));
+  assert.deepEqual(flatten(qr.props.contentStyle), flatten(noUpi.props.contentStyle));
+});
+
+test("#731 scope: the mobile Pay via UPI form keeps Pay via UPI primary and the quiet Record link", () => {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": "rohan@okbank" }, width: 320 });
+  const form = env.open(formProps(env).props);
+  assert.equal(find(form.tree, "settlement-pay-via-upi-button").props.mode, "contained");
+  const record = find(form.tree, "settlement-save-button");
+  assert.equal(record.props.mode, "text");
+  assert.equal(flatten(record.props.style).alignSelf, "center", "styles.quietRecordButton");
+  assert.equal(record.props.accessibilityLabel, "Record settlement");
+  assert.equal(find(form.tree, "settlement-upi-desktop-copy"), undefined);
+});
+
+test("#730 Pay via UPI payee line: same words, the ID breaks only before \"@\"", () => {
+  const env = loadPeopleSettleForm({ profiles: { "u-rohan": "rohan.verma1990@okaxis" }, width: 320, fontScale: 2 });
+  const form = env.open(formProps(env).props);
+  const line = find(form.tree, "settlement-payee-upi-line");
+  assert.equal(flatten(line.props.style).flexWrap, "wrap");
+  const pieces = nodes(line).filter(n => n.type === "Text").map(text);
+  assert.deepEqual(pieces.slice(1), ["rohan.verma1990", "@okaxis"]);
+  assert.equal(pieces.join("").replace(/ /g, " "), line.props.accessibilityLabel, "wording unchanged");
+  assert.match(line.props.accessibilityLabel, /^To Rohan.* · rohan\.verma1990@okaxis$/);
 });

@@ -1430,3 +1430,93 @@ test('the shared settle hand-off is used by the People card and the Person scree
   // PeopleHomeScreen itself is only rendered behind people_home (covered above); no new App wiring.
   assert.equal((app.match(/<PeopleHomeScreen\b/g) ?? []).length, 1);
 });
+
+// --- #717: Groups list direct rows at 320 px (flag off) ----------------------
+
+function directRowsHarness(env = {}) {
+  const quickSettle = harness().load('utils/quickSettle.ts');
+  return groupsHarness({
+    ...env,
+    overrides: {
+      '../utils/quickSettle': {
+        ...quickSettle,
+        buildDirectHomeRows: () => [
+          {
+            kind: 'person', groupIds: ['d-rohan'], title: 'Direct · Rohan Verma', name: 'Rohan Verma',
+            count: 1, subtitle: 'Last bill 3 days ago at the Saturday market', amount: -1234.5, currency: 'INR', tone: 'owe',
+          },
+          {
+            kind: 'grouped', groupIds: ['d1', 'd2', 'd3', 'd4'], title: 'Direct · 4 people', name: '',
+            count: 4, subtitle: null, amount: 12345, currency: 'INR', tone: 'owed',
+          },
+        ],
+      },
+      '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
+    },
+  });
+}
+
+test('#717 flag off at 320 px: direct rows ellipsize the title and subline on one line', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  for (const id of ['d-rohan', 'd1']) {
+    const title = byTestId(tree, `direct-row-title-${id}`);
+    const subline = byTestId(tree, `direct-row-subline-${id}`);
+    assert.equal(title.props.numberOfLines, 1, `${id} title is one line`);
+    assert.equal(subline.props.numberOfLines, 1, `${id} subline is one line, not a wrapping column`);
+    assert.equal(subline.props.ellipsizeMode, 'tail');
+  }
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'Last bill 3 days ago at the Saturday market');
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d1')), "You're owed", 'the grouped row keeps its subline words');
+  // The name column keeps the width the amounts do not use; amounts are capped at half the row.
+  const body = byTestId(tree, 'direct-row-body-d1');
+  const [textColumn] = React.Children.toArray(body.props.children);
+  assert.equal(flatten(textColumn.props.style).flex, 1);
+  assert.equal(flatten(textColumn.props.style).minWidth, 0);
+  const amounts = flatten(byTestId(tree, 'direct-row-amounts-d1').props.style);
+  assert.equal(amounts.flexShrink, 0);
+  assert.equal(amounts.maxWidth, '50%');
+  assert.equal(flatten(body.props.style).flexDirection, 'row');
+});
+
+test('#717 flag off: balance label and amount are separate lines; labels stay whole words', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  const owe = byTestId(tree, 'direct-row-amounts-d-rohan');
+  assert.deepEqual(nodes(owe).filter(n => n.type === 'Text').map(text), ['You owe', '₹1,234.50']);
+  const owed = byTestId(tree, 'direct-row-amounts-d1');
+  assert.deepEqual(nodes(owed).filter(n => n.type === 'Text').map(text), ["You're owed", '₹12,345']);
+  assert.equal(byTestId(tree, 'direct-row-label-d1').props.variant, 'bodySmall');
+  assert.equal(flatten(byTestId(tree, 'direct-row-amount-d1').props.style).fontWeight, '700');
+  // Screen readers still hear the whole phrase once.
+  assert.match(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, /You're owed ₹12,345$/);
+  assert.match(byTestId(tree, 'direct-row-d-rohan').props.accessibilityLabel, /You owe ₹1,234\.50$/);
+});
+
+test('#717 flag off at large text: amounts move below the name instead of breaking a word', () => {
+  const tree = directRowsHarness({ width: 320, fontScale: 2 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  const body = flatten(byTestId(tree, 'direct-row-body-d1').props.style);
+  assert.equal(body.flexDirection, 'column');
+  const amounts = flatten(byTestId(tree, 'direct-row-amounts-d1').props.style);
+  assert.equal(amounts.alignItems, 'flex-start');
+  assert.equal(amounts.maxWidth, undefined, 'full width below the name');
+  assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
+});
+
+test('#717 direct rows use the same column rules as the People rows', () => {
+  for (const env of [{ width: 320 }, { width: 320, fontScale: 2 }]) {
+    const groupsTree = directRowsHarness(env).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+    const peopleTree = harness(env).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+    const direct = flatten(byTestId(groupsTree, 'direct-row-amounts-d1').props.style);
+    const people = flatten(byTestId(peopleTree, 'person-amounts-user:priya').props.style);
+    assert.deepEqual(direct, people, `amount column, fontScale ${env.fontScale ?? 1}`);
+  }
+  // People rows render as before: the shared layout carries the same values.
+  const { BALANCE_ROW_LAYOUT } = harness().load('utils/balanceRowLayout.ts');
+  assert.deepEqual(BALANCE_ROW_LAYOUT.rowAmounts, { alignItems: 'flex-end', flexShrink: 0, maxWidth: '50%' });
+  assert.deepEqual(BALANCE_ROW_LAYOUT.rowText, { flex: 1, minWidth: 0, gap: 2 });
+});
+
+test('#717 the grouped direct row with the flag on gets the same fix (shared row)', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true }));
+  assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
+  assert.deepEqual(nodes(byTestId(tree, 'direct-row-amounts-d1')).filter(n => n.type === 'Text').map(text), ["You're owed", '₹12,345']);
+});

@@ -74,6 +74,7 @@ import {
 } from "../utils/denseListTokens";
 import { recordSentryListCounts } from "../utils/sentryTelemetry";
 import { balanceAmountColor, groupListBalanceWords } from "../utils/balanceRowLabels";
+import { BALANCE_ROW_LAYOUT, splitBalanceWords } from "../utils/balanceRowLayout";
 import { countGroupsWithViewerBalance, homeBothPartsMutedLine, homeDirectionParts, homePosition, viewerOverallBalances, type HomePosition } from "../utils/homePosition";
 import { groupRecencyLine } from "../utils/groupRecency";
 import { groupsListStatusLine } from "../utils/groupsListStatus";
@@ -923,6 +924,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       formatShareCurrency(Math.abs(row.amount), row.currency),
                     );
                   const subline = directRowSubline(row.tone);
+                  const balanceParts = splitBalanceWords(words);
                   const group = row.kind === "person"
                     ? groups.find((item) => item.id === row.groupIds[0])
                     : undefined;
@@ -949,22 +951,64 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                           size={DENSE_AVATAR_SIZE}
                         />
                       </DenseAvatarSlot>
-                      <View style={styles.groupInfo}>
-                        <Text variant="titleMedium" style={[styles.groupName, { color: theme.colors.onSurface }]} numberOfLines={1}>
-                          {row.title}
-                        </Text>
-                        <Text
-                          variant="bodySmall"
-                          style={{
-                            color: theme.colors.onSurfaceVariant,
-                            marginTop: DENSE_TITLE_SUBLINE_GAP,
-                            lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
-                          }}
+                      {/*
+                        Same rules as the People rows (#717): the name column keeps
+                        the width the amounts do not use, the label and amount are
+                        separate lines capped at half the row, and at large text the
+                        amounts move below the name instead of breaking a word.
+                      */}
+                      <View style={BALANCE_ROW_LAYOUT.rowMain}>
+                        <View
+                          testID={`direct-row-body-${row.groupIds[0]}`}
+                          style={[BALANCE_ROW_LAYOUT.rowBody, expandedText ? BALANCE_ROW_LAYOUT.rowBodyStacked : null]}
                         >
-                          {row.subtitle || subline}
-                        </Text>
+                          <View style={[BALANCE_ROW_LAYOUT.rowText, expandedText ? BALANCE_ROW_LAYOUT.rowTextStacked : null]}>
+                            <Text
+                              variant="titleMedium"
+                              testID={`direct-row-title-${row.groupIds[0]}`}
+                              style={[styles.groupName, { color: theme.colors.onSurface }]}
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                            >
+                              {row.title}
+                            </Text>
+                            <Text
+                              variant="bodySmall"
+                              testID={`direct-row-subline-${row.groupIds[0]}`}
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                              style={{
+                                color: theme.colors.onSurfaceVariant,
+                                marginTop: DENSE_TITLE_SUBLINE_GAP,
+                                lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
+                              }}
+                            >
+                              {row.subtitle || subline}
+                            </Text>
+                          </View>
+                          <View
+                            testID={`direct-row-amounts-${row.groupIds[0]}`}
+                            style={[BALANCE_ROW_LAYOUT.rowAmounts, expandedText ? BALANCE_ROW_LAYOUT.rowAmountsStacked : null]}
+                          >
+                            <Text
+                              variant={balanceParts.amount ? "bodySmall" : "titleSmall"}
+                              testID={`direct-row-label-${row.groupIds[0]}`}
+                              style={[balanceParts.amount ? null : BALANCE_ROW_LAYOUT.rowAmount, { color: amountColor }]}
+                            >
+                              {balanceParts.label}
+                            </Text>
+                            {balanceParts.amount ? (
+                              <Text
+                                variant="titleSmall"
+                                testID={`direct-row-amount-${row.groupIds[0]}`}
+                                style={[BALANCE_ROW_LAYOUT.rowAmount, { color: amountColor }]}
+                              >
+                                {balanceParts.amount}
+                              </Text>
+                            ) : null}
+                          </View>
+                        </View>
                       </View>
-                      <Text variant="titleSmall" style={{ color: amountColor, fontWeight: "700" }}>{words}</Text>
                     </DenseListCard>
                   );
                 })}

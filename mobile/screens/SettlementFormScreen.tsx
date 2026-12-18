@@ -13,6 +13,7 @@ import {
     ScrollView,
     StyleSheet,
     View,
+    useWindowDimensions,
 } from "react-native";
 import {
   Appbar,
@@ -77,6 +78,12 @@ import {
   type UpiPayUriInput,
 } from "../utils/upi";
 import { detectInstalledUpiApps } from "../utils/upiApps";
+import {
+  payeeUpiLineParts,
+  payeeUpiLinePieces,
+  shouldStackUpiQr,
+  splitUpiIdAtHandle,
+} from "../utils/upiIdLayout";
 import { emailLocalPart } from "../utils/memberDisplayName";
 
 type UpiPhase = "idle" | "awaiting_return" | "confirm";
@@ -364,6 +371,10 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
       payeeProfilesQuery.data.get(payeeUserId)?.upi_id ?? null,
     );
   }, [previewPayeeUpiId, payeeUserId, payeeProfilesQuery.data]);
+
+  // #730: narrow windows stack the desktop QR above the UPI ID block.
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const stackUpiQr = shouldStackUpiQr(windowWidth, fontScale);
 
   const payeeDisplayName = useMemo(() => {
     if (balance) {
@@ -1461,27 +1472,43 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                 </Text>
               ) : null}
               {showPayViaUpi && payeeUpiId ? (
-                <View style={styles.payeeUpiLineSlot}>
-                  <Text
-                    variant="bodySmall"
-                    style={[
-                      styles.payeeUpiLine,
-                      {
-                        color: theme.colors.onSurface,
-                        opacity: upiInlineCopied ? 1 : 0.82,
-                      },
-                    ]}
-                    testID={
-                      upiInlineCopied
-                        ? "settlement-upi-copied-confirm"
-                        : "settlement-payee-upi-line"
-                    }
-                    accessibilityLiveRegion="polite"
-                  >
-                    {upiInlineCopied
-                      ? UPI_ID_COPIED_LABEL
-                      : formatPayeeUpiLine(payeeDisplayName, payeeUpiId)}
-                  </Text>
+                <View style={styles.payeeUpiLineSlot} accessibilityLiveRegion="polite">
+                  {upiInlineCopied ? (
+                    <Text
+                      variant="bodySmall"
+                      style={[
+                        styles.payeeUpiLine,
+                        { color: theme.colors.onSurface, opacity: 1 },
+                      ]}
+                      testID="settlement-upi-copied-confirm"
+                    >
+                      {UPI_ID_COPIED_LABEL}
+                    </Text>
+                  ) : (
+                    // #730: same words as formatPayeeUpiLine; the ID only ever
+                    // breaks before "@" (large text on a narrow phone).
+                    <View
+                      style={styles.payeeUpiLineRow}
+                      testID="settlement-payee-upi-line"
+                      accessible
+                      accessibilityLabel={formatPayeeUpiLine(payeeDisplayName, payeeUpiId)}
+                    >
+                      {payeeUpiLinePieces(payeeUpiLineParts(payeeDisplayName, payeeUpiId)).map((part, index) => (
+                        <Text
+                          key={index}
+                          variant="bodySmall"
+                          style={[
+                            styles.payeeUpiLine,
+                            styles.upiIdPart,
+                            { color: theme.colors.onSurface, opacity: 0.82 },
+                          ]}
+                          testID={`settlement-payee-upi-line-part-${index}`}
+                        >
+                          {part}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
                 </View>
               ) : null}
             </View>
@@ -1547,28 +1574,43 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                 <View
                   style={[
                     styles.upiDesktopBlock,
+                    stackUpiQr ? styles.upiDesktopBlockStacked : null,
                     { borderColor: theme.colors.outline },
                   ]}
                   testID="settlement-upi-desktop-copy"
                 >
                   {desktopUpiUri ? (
-                    <UpiQrCode value={desktopUpiUri} size={160} />
+                    stackUpiQr ? (
+                      <View style={styles.upiQrStacked} testID="settlement-upi-qr-stacked">
+                        <UpiQrCode value={desktopUpiUri} size={160} />
+                      </View>
+                    ) : (
+                      <UpiQrCode value={desktopUpiUri} size={160} />
+                    )
                   ) : null}
-                  <View style={styles.upiDesktopCopy}>
+                  <View
+                    style={stackUpiQr ? styles.upiDesktopCopyStacked : styles.upiDesktopCopy}
+                  >
                     <Text
                       variant="labelLarge"
                       style={{ color: theme.colors.onSurfaceVariant }}
                     >
                       UPI ID
                     </Text>
-                    <Text
-                      variant="titleMedium"
-                      selectable
-                      style={{ color: theme.colors.onSurface }}
-                      testID="settlement-upi-id-value"
-                    >
-                      {payeeUpiId}
-                    </Text>
+                    {/* #730: the ID only ever breaks before "@", never inside a part. */}
+                    <View style={styles.upiIdParts} testID="settlement-upi-id-value">
+                      {splitUpiIdAtHandle(payeeUpiId).map((part, index) => (
+                        <Text
+                          key={index}
+                          variant="titleMedium"
+                          selectable
+                          style={[styles.upiIdPart, { color: theme.colors.onSurface }]}
+                          testID={`settlement-upi-id-part-${index}`}
+                        >
+                          {part}
+                        </Text>
+                      ))}
+                    </View>
                     <Button
                       mode="outlined"
                       compact
@@ -1585,7 +1627,28 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                   </View>
                 </View>
               ) : null}
-              {showPayViaUpi ? (
+              {showPayViaUpi && desktopWebUpi ? (
+                // #731: on the QR surface Record is the only action, so it is the
+                // same filled primary button as the no-UPI form.
+                <Button
+                  mode="contained"
+                  onPress={handleSave}
+                  loading={loading}
+                  disabled={
+                    loading ||
+                    !amount ||
+                    (!isEditing && !isAdminMode && !selectedToParticipantId && !balance)
+                  }
+                  style={[styles.saveButton, { borderRadius: 8 }]}
+                  icon="arrow-right"
+                  contentStyle={{ flexDirection: "row-reverse" }}
+                  testID="settlement-save-button"
+                  accessibilityLabel={RECORD_SETTLEMENT_LABEL}
+                >
+                  {RECORD_SETTLEMENT_LABEL}
+                </Button>
+              ) : showPayViaUpi ? (
+                // Mobile Pay via UPI: "Pay via UPI" is the primary; Record stays quiet.
                 <Button
                   mode="text"
                   onPress={handleSave}
@@ -1954,6 +2017,11 @@ const styles = StyleSheet.create({
   payeeUpiLine: {
     // color/opacity set inline
   },
+  /** Prefix, local part and "@handle" wrap as whole pieces (#730). */
+  payeeUpiLineRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
   upiDesktopBlock: {
     flexDirection: "row",
     alignItems: "center",
@@ -1964,9 +2032,32 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     marginBottom: 8,
   },
+  /** Narrow screens (#730): QR on top, the UPI ID block full width below. */
+  upiDesktopBlockStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 12,
+  },
+  upiQrStacked: {
+    alignSelf: "center",
+  },
   upiDesktopCopy: {
     flex: 1,
     gap: 2,
+  },
+  upiDesktopCopyStacked: {
+    alignSelf: "stretch",
+    gap: 2,
+  },
+  /** Local part and "@handle" are separate pieces; the line breaks only between them. */
+  upiIdParts: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
+  /** A piece longer than the whole line still wraps rather than overflowing the card. */
+  upiIdPart: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   quietRecordButton: {
     alignSelf: "center",
