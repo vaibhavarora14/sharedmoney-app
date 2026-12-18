@@ -3,6 +3,7 @@ import { guestSignInRequiredResponse } from '../_shared/guest.ts';
 import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-group-member.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
+import { activeMembershipRefusal, invitationListAccess } from '../_shared/active-membership.ts';
 import { acceptInvitationRefusal } from '../_shared/invitation-accept.ts';
 import { buildInvitationInsert, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
 import { parsePath } from '../_shared/path-parser.ts';
@@ -99,13 +100,17 @@ Deno.serve(async (req: Request) => {
 
       const { data: membership, error: membershipError } = await supabase
         .from('group_members')
-        .select('id')
+        .select('id, status')
         .eq('group_id', requestData.group_id)
         .eq('user_id', currentUser.id)
         .single();
 
-      if (membershipError || !membership) {
-        return createErrorResponse(403, 'You must be a group member to create invitations', 'PERMISSION_DENIED', undefined, req);
+      const createRefusal = activeMembershipRefusal(membershipError ? null : membership, {
+        noRow: 'You must be a group member to create invitations',
+        inactive: 'You must be an active group member to create invitations',
+      });
+      if (createRefusal) {
+        return createErrorResponse(createRefusal.status, createRefusal.message, createRefusal.code, undefined, req);
       }
 
       if (SUPABASE_SERVICE_ROLE_KEY) {
@@ -274,23 +279,33 @@ Deno.serve(async (req: Request) => {
         .order('created_at', { ascending: false });
 
       if (groupId) {
-        const { data: membership, error: membershipError } = await supabase
+        const { data: membership } = await supabase
           .from('group_members')
-          .select('id')
+          .select('id, status')
           .eq('group_id', groupId)
           .eq('user_id', currentUser.id)
           .maybeSingle();
 
-        const { data: group } = await supabase
-          .from('groups')
-          .select('created_by')
-          .eq('id', groupId)
-          .single();
+        let access = invitationListAccess(membership);
+        if (access === 'denied') {
+          // Creator fallback only when the caller has no membership row at
+          // all; a creator who left has a row and gets the empty list.
+          const { data: group } = await supabase
+            .from('groups')
+            .select('created_by')
+            .eq('id', groupId)
+            .single();
+          if (group && group.created_by === currentUser.id) {
+            access = 'list';
+          }
+        }
 
-        const isMember = membership || (group && group.created_by === currentUser.id);
-
-        if (!isMember) {
+        if (access === 'denied') {
           return createErrorResponse(403, 'You must be a member of the group to view invitations', 'PERMISSION_DENIED', undefined, req);
+        }
+
+        if (access === 'empty') {
+          return createSuccessResponse([], 200, 0, req);
         }
 
         query = query.eq('group_id', groupId);
@@ -372,13 +387,17 @@ Deno.serve(async (req: Request) => {
 
       const { data: membership } = await supabase
         .from('group_members')
-        .select('id')
+        .select('id, status')
         .eq('group_id', invitation.group_id)
         .eq('user_id', currentUser.id)
         .single();
 
-      if (!membership) {
-        return createErrorResponse(403, 'You must be a group member to cancel invitations', 'PERMISSION_DENIED', undefined, req);
+      const cancelRefusal = activeMembershipRefusal(membership, {
+        noRow: 'You must be a group member to cancel invitations',
+        inactive: 'You must be an active group member to cancel invitations',
+      });
+      if (cancelRefusal) {
+        return createErrorResponse(cancelRefusal.status, cancelRefusal.message, cancelRefusal.code, undefined, req);
       }
 
       const { error: updateError } = await supabase

@@ -1,5 +1,6 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { isUniqueViolation, parseClientRequestId } from '../_shared/clientRequestId.ts';
+import { canWriteGroupRecord, loadCallerMembership } from '../_shared/active-membership.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { log } from '../_shared/logger.ts';
 import {
@@ -610,18 +611,16 @@ Deno.serve(async (req: Request) => {
         return createErrorResponse(404, 'Transaction not found', 'NOT_FOUND', undefined, req);
       }
 
-      let canUpdate = existingTransaction.user_id === user.id;
-      
-      if (!canUpdate && existingTransaction.group_id) {
-        const { data: groupMember, error: memberError } = await supabase
-          .from('group_members')
-          .select('user_id')
-          .eq('group_id', existingTransaction.group_id)
-          .eq('user_id', user.id)
-          .single();
-        
-        canUpdate = !memberError && !!groupMember;
-      }
+      // Group transactions: active membership of the group. Personal
+      // transactions (no group): the owner.
+      const canUpdate = canWriteGroupRecord({
+        groupId: existingTransaction.group_id,
+        ownerId: existingTransaction.user_id,
+        currentUserId: user.id,
+        membership: existingTransaction.group_id
+          ? await loadCallerMembership(supabase, existingTransaction.group_id, user.id)
+          : null,
+      });
 
       if (!canUpdate) {
         return createErrorResponse(403, 'You can only update transactions you own or transactions in groups you belong to', 'PERMISSION_DENIED', undefined, req);
@@ -991,18 +990,16 @@ Deno.serve(async (req: Request) => {
         return createErrorResponse(404, 'Transaction not found', 'NOT_FOUND', undefined, req);
       }
 
-      let canDelete = transaction.user_id === user.id;
-      
-      if (!canDelete && transaction.group_id) {
-        const { data: groupMember, error: memberError } = await supabase
-          .from('group_members')
-          .select('user_id')
-          .eq('group_id', transaction.group_id)
-          .eq('user_id', user.id)
-          .single();
-        
-        canDelete = !memberError && !!groupMember;
-      }
+      // Group transactions: active membership of the group. Personal
+      // transactions (no group): the owner.
+      const canDelete = canWriteGroupRecord({
+        groupId: transaction.group_id,
+        ownerId: transaction.user_id,
+        currentUserId: user.id,
+        membership: transaction.group_id
+          ? await loadCallerMembership(supabase, transaction.group_id, user.id)
+          : null,
+      });
 
       if (!canDelete) {
         return createErrorResponse(403, 'Forbidden: You can only delete transactions you own or transactions in groups you belong to', 'PERMISSION_DENIED', undefined, req);

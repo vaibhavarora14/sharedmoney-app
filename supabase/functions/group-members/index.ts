@@ -4,6 +4,7 @@ import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-grou
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { buildInvitationInsert, InviteIdentity, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
+import { activeMembershipRefusal } from '../_shared/active-membership.ts';
 import { resolveMemberRole } from '../_shared/member-role.ts';
 import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
@@ -115,8 +116,12 @@ Deno.serve(async (req: Request) => {
         .eq('user_id', currentUser.id)
         .single();
 
-      if (membershipError || !membership) {
-        return createErrorResponse(403, 'You must be a member of the group to add members', 'PERMISSION_DENIED', undefined, req);
+      const addRefusal = activeMembershipRefusal(membershipError ? null : membership, {
+        noRow: 'You must be a member of the group to add members',
+        inactive: 'You must be an active group member to add members',
+      });
+      if (addRefusal) {
+        return createErrorResponse(addRefusal.status, addRefusal.message, addRefusal.code, undefined, req);
       }
 
       // Only an active owner may add or reactivate someone as owner.
