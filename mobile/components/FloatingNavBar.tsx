@@ -1,6 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { Icon, Surface, Text, useTheme } from "react-native-paper";
+import { LARGE_TEXT_LAYOUT_MIN_FONT_SCALE } from "../utils/largeTextLayout";
 
 export type PeopleShellTab = "people" | "groups" | "activity";
 
@@ -45,7 +46,7 @@ export const FLOATING_NAV_BADGE_RING = 2;
 
 /** Default text: narrow phones (320 px) drop the Split label; the button keeps its name for screen readers. Large text: see floatingNavLayout. */
 export function floatingNavCompact(width: number, fontScale: number): boolean {
-  return width < 360 || fontScale >= 1.3;
+  return width < 360 || fontScale >= FLOATING_NAV_LARGE_TEXT_FONT_SCALE;
 }
 
 /**
@@ -58,7 +59,7 @@ export function floatingNavCompact(width: number, fontScale: number): boolean {
  * text. Spoken labels are unchanged. (Before, three wrapped rows covered half
  * the People screen.)
  */
-export const FLOATING_NAV_LARGE_TEXT_FONT_SCALE = 1.3;
+export const FLOATING_NAV_LARGE_TEXT_FONT_SCALE = LARGE_TEXT_LAYOUT_MIN_FONT_SCALE;
 export const FLOATING_NAV_LABEL_MAX_FONT_SCALE = 1.3;
 
 /*

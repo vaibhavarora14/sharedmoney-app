@@ -1,5 +1,5 @@
 import React from "react";
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { Icon, Text, useTheme } from "react-native-paper";
 import { Balance, Group } from "../types";
 import { balanceAmountColor } from "../utils/balanceRowLabels";
@@ -22,6 +22,7 @@ import {
   groupListDenseAmountText,
   groupListDenseSubline,
 } from "../utils/groupListBalanceDisplay";
+import { usesLargeTextLayout } from "../utils/largeTextLayout";
 import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
 import { DenseListCard } from "./DenseListCard";
 import { GroupListBalanceBits } from "./GroupBalanceBadge";
@@ -74,6 +75,11 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
   onAddFirstBill,
 }) => {
   const theme = useTheme();
+  const { fontScale } = useWindowDimensions();
+  // Stacked layout (avatar row, whole-word name, amount below) only from the
+  // shared large-text threshold. Just above default text (1 < fontScale < 1.3)
+  // the card keeps its default row; `expandedText` only lifts the name's line limit.
+  const stacked = expandedText && usesLargeTextLayout(fontScale);
   const people = densePeopleForHomeGroup(balances, {
     excludeUserId: currentUserId,
     recentName: group.last_activity?.actor ?? null,
@@ -97,7 +103,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
         const amountColor = display.kind === "amount"
           ? balanceAmountColor(display.signedAmount, theme.colors, { dark: theme.dark })
           : theme.colors.onSurfaceVariant;
-        // At large text sizes the amount moves under the name so the name gets the
+        // At large text sizes (stacked) the amount moves under the name so the name gets the
         // full row width and breaks only between words (a side column squeezed it
         // to a few letters per line).
         const amount = display.kind === "loading" && !noBills ? (
@@ -106,11 +112,11 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
           <Text
             variant="titleSmall"
             testID={`group-amount-${group.id}`}
-            numberOfLines={expandedText ? undefined : 2}
+            numberOfLines={stacked ? undefined : 2}
             style={{
               color: amountColor,
               fontWeight: "700",
-              textAlign: expandedText ? "left" : "right",
+              textAlign: stacked ? "left" : "right",
             }}
           >
             {amountText}
@@ -127,9 +133,9 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
           </DenseAvatarSlot>
         );
         const info = (
-          <View style={expandedText ? styles.expandedInfo : styles.info}>
+          <View style={stacked ? styles.expandedInfo : styles.info}>
             <View style={styles.titleRow}>
-              {expandedText ? (
+              {stacked ? (
                 // Large text: wraps between words with no line limit; if a word
                 // (one-word or multi-word name) is wider than the row it shrinks
                 // only as far as it must so it never breaks inside the word.
@@ -145,7 +151,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
                 <Text
                   variant="titleMedium"
                   testID={`group-name-${group.id}`}
-                  numberOfLines={2}
+                  numberOfLines={expandedText ? undefined : 2}
                   ellipsizeMode="tail"
                   style={[styles.title, { color: theme.colors.onSurface }]}
                 >
@@ -172,7 +178,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             {subline ? (
               <Text
                 variant="bodySmall"
-                numberOfLines={expandedText ? undefined : 1}
+                numberOfLines={stacked ? undefined : 1}
                 testID={`group-subline-${group.id}`}
                 style={{
                   color: theme.colors.onSurfaceVariant,
@@ -183,7 +189,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
                 {subline}
               </Text>
             ) : null}
-            {expandedText && amount ? (
+            {stacked && amount ? (
               <View testID={`group-amount-stacked-${group.id}`} style={styles.amountStacked}>
                 {amount}
               </View>
@@ -197,7 +203,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             accessibilityLabel={`${group.name}${subline ? `, ${subline}` : ""}${amountText ? `, ${amountText}` : ""}${isNew ? ", new group" : ""}${hasUnreadActivity ? `, ${unreadActivityCount} unread ${unreadActivityCount === 1 ? "notification" : "notifications"}` : ""}${accessibilityExtra}`}
             style={expandedText ? styles.expandedCard : undefined}
             footer={onAddFirstBill ? (
-              <View style={[styles.footer, expandedText && styles.footerExpanded]}>
+              <View style={[styles.footer, stacked && styles.footerExpanded]}>
                 <Pressable
                   onPress={onAddFirstBill}
                   testID={`add-first-bill-${group.id}`}
@@ -221,7 +227,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
               </View>
             ) : undefined}
           >
-            {expandedText ? (
+            {stacked ? (
               // Large text: the (decorative) avatar stack gets its own row above
               // the name, so the name column has the full card width.
               <View testID={`group-card-expanded-${group.id}`} style={styles.expandedColumn}>

@@ -2,6 +2,7 @@ import React from "react";
 import { View, useWindowDimensions } from "react-native";
 import type { ViewStyle } from "react-native";
 import { Appbar, Text } from "react-native-paper";
+import { LARGE_TEXT_LAYOUT_MIN_FONT_SCALE } from "../utils/largeTextLayout";
 
 /** Paper's default (small / center-aligned) app bar height. */
 export const SHELL_HEADER_MIN_HEIGHT = 64;
@@ -11,7 +12,7 @@ export const SHELL_HEADER_MIN_HEIGHT = 64;
  * row below it (the iOS "large title" pattern). Below it the header is
  * exactly Paper's default bar.
  */
-export const SHELL_HEADER_LARGE_TITLE_FONT_SCALE = 1.3;
+export const SHELL_HEADER_LARGE_TITLE_FONT_SCALE = LARGE_TEXT_LAYOUT_MIN_FONT_SCALE;
 
 /**
  * Smallest a one-word title may shrink to (of its scaled size) to stay whole.

@@ -1886,6 +1886,57 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.onTextLayout, undefined, 'default size path unchanged');
 });
 
+test('#724 Design: the group card stacks only from the shared large-text threshold (1.3)', () => {
+  const display = { kind: 'amount', headline: "You're owed ₹1,450", signedAmount: 1450, multiCurrency: false };
+  const group = { id: 'kora', name: 'Koramangala flat', user_status: 'active', archived_at: null, members: [], last_activity: null };
+  // GroupsListScreen passes expandedText = fontScale > 1, as on main.
+  const props = { group, currentUserId: 'me', balances: [], loading: false, onPress: () => {}, expandedText: true };
+  const { LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, usesLargeTextLayout } = harness().load('utils/largeTextLayout.ts');
+  assert.equal(LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, 1.3);
+  assert.equal(usesLargeTextLayout(1.29), false);
+  assert.equal(usesLargeTextLayout(1.3), true);
+  const { SHELL_HEADER_LARGE_TITLE_FONT_SCALE } = harness().load('components/ShellHeaderTitle.tsx');
+  const { FLOATING_NAV_LARGE_TEXT_FONT_SCALE } = harness().load('components/FloatingNavBar.tsx');
+  assert.equal(SHELL_HEADER_LARGE_TITLE_FONT_SCALE, LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, 'same threshold as the large header title');
+  assert.equal(FLOATING_NAV_LARGE_TEXT_FONT_SCALE, LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, 'same threshold as the nav label cap');
+  // Below 1.3: the default row exactly as on main (iOS xLarge 1.12, Android Large 1.15 included).
+  for (const fontScale of [1, 1.12, 1.15, 1.29]) {
+    const tree = denseCardHarness(display, { fontScale }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', { ...props, expandedText: fontScale > 1 });
+    assert.equal(byTestId(tree, 'group-card-expanded-kora'), undefined, `${fontScale}: not stacked`);
+    assert.equal(byTestId(tree, 'group-avatar-row-kora'), undefined, `${fontScale}: avatar beside the name`);
+    assert.equal(byTestId(tree, 'group-amount-stacked-kora'), undefined, `${fontScale}: amount in the side column`);
+    assert.equal(byTestId(tree, 'whole-words-measure'), undefined, `${fontScale}: plain Text name, no WholeWordsText`);
+    const title = byTestId(tree, 'group-name-kora');
+    assert.equal(title.type, 'Text');
+    assert.equal(title.props.numberOfLines, fontScale > 1 ? undefined : 2, `${fontScale}: main's line limit`);
+    assert.equal(title.props.ellipsizeMode, 'tail');
+    assert.equal(title.props.onLayout, undefined);
+    const amount = byTestId(tree, 'group-amount-kora');
+    assert.equal(amount.props.numberOfLines, 2);
+    assert.equal(amount.props.style.textAlign, 'right');
+    assert.equal(byTestId(tree, 'group-subline-kora').props.numberOfLines, 1);
+    const card = nodes(tree).find(n => n.type === 'DenseListCard');
+    assert.equal(nodes(card).filter(n => n.type === 'DenseAvatarSlot').length, 1);
+    const empty = denseCardHarness({ kind: 'even' }, { fontScale }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+      ...props, expandedText: fontScale > 1, onAddFirstBill: () => {},
+    });
+    const footer = nodes(empty).find(n => n.type === 'DenseListCard').props.footer;
+    assert.notEqual(flatten(footer.props.style).paddingLeft, 16, `${fontScale}: button on the name column, as on main`);
+  }
+  // From 1.3: stacked, with the whole-word name.
+  for (const fontScale of [1.3, 3.1]) {
+    const tree = denseCardHarness(display, { fontScale }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', props);
+    assert.ok(byTestId(tree, 'group-card-expanded-kora'), `${fontScale}: stacked`);
+    assert.ok(byTestId(tree, 'group-avatar-row-kora'));
+    assert.ok(byTestId(byTestId(tree, 'group-amount-stacked-kora'), 'group-amount-kora'));
+    assert.ok(byTestId(tree, 'whole-words-measure'), `${fontScale}: WholeWordsText name`);
+    assert.equal(typeof byTestId(tree, 'group-name-kora').props.onLayout, 'function');
+  }
+  // Without expandedText (e.g. the dense-cards preview) the card never stacks.
+  const preview = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', { ...props, expandedText: false });
+  assert.equal(byTestId(preview, 'group-card-expanded-kora'), undefined);
+});
+
 test('#724 F7 WholeWordsText (r5): measures the widest word off-layout and shrinks once so it fits whole', () => {
   const name = 'Koramangala Flat 4B Household';
   const { GROUP_NAME_MIN_FONT_SCALE } = denseCardHarness({ kind: 'even' }).load('components/GroupDenseCard.tsx');
