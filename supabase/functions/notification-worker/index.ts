@@ -174,7 +174,7 @@ export class ConsolePushProvider implements PushProvider {
     unreadCount: number,
   ): Promise<ExpoResult> {
     const content = composeNotificationPush(notification, unreadCount);
-    log('info', `[ConsolePushProvider] Push to token ${token.expo_push_token} (${token.platform}): ${content.title} - ${content.body}`);
+    log.info(`[ConsolePushProvider] Push to token ${token.expo_push_token} (${token.platform}): ${content.title} - ${content.body}`, 'notification-worker');
     return Promise.resolve({
       status: 'ok',
       id: `local-ticket-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`,
