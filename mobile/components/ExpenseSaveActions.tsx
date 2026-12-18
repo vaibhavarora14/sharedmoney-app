@@ -1,10 +1,12 @@
 import React from "react";
-import { Pressable, StyleSheet } from "react-native";
-import { ActivityIndicator, Button, Text, useTheme } from "react-native-paper";
+import { Pressable, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Button, Icon, Text, useTheme } from "react-native-paper";
 import { SOLO_GUARD_COPY } from "../utils/soloGuard";
 
 /** Smallest tap target for the text-only "It's just mine" choice. */
 export const SOLO_JUST_MINE_MIN_HEIGHT = 48;
+/** Filled "Add who shared it": the contained button's 40 + 2 × 8 padding. */
+export const SOLO_ADD_PEOPLE_MIN_HEIGHT = 56;
 
 interface ExpenseSaveActionsProps {
   /** Solo-bill guard is showing (`solo_guard` flag on, only you on a new bill). */
@@ -56,17 +58,45 @@ export function ExpenseSaveActions({
 
   return (
     <>
-      <Button
+      {/*
+        Styled like the contained button, but a Pressable so the label wraps at
+        large text sizes (Paper's Button keeps its label to one line and ends it
+        with "…").
+      */}
+      <Pressable
         testID="solo-guard-add-people-button"
-        mode="contained"
-        icon={largeText ? undefined : "account-plus-outline"}
         onPress={onAddWhoShared}
         disabled={loading}
-        style={styles.saveButton}
-        contentStyle={styles.saveButtonContent}
+        accessibilityRole="button"
+        accessibilityLabel={SOLO_GUARD_COPY.addPeople}
+        accessibilityState={{ disabled: loading }}
+        style={({ pressed }) => [
+          styles.addPeople,
+          {
+            backgroundColor: loading ? theme.colors.surfaceDisabled : theme.colors.primary,
+            opacity: pressed ? 0.85 : 1,
+          },
+        ]}
       >
-        {SOLO_GUARD_COPY.addPeople}
-      </Button>
+        <View style={styles.addPeopleContent}>
+          {largeText ? null : (
+            <Icon
+              source="account-plus-outline"
+              size={18}
+              color={loading ? theme.colors.onSurfaceDisabled : theme.colors.onPrimary}
+            />
+          )}
+          <Text
+            variant="labelLarge"
+            style={[
+              styles.addPeopleLabel,
+              { color: loading ? theme.colors.onSurfaceDisabled : theme.colors.onPrimary },
+            ]}
+          >
+            {SOLO_GUARD_COPY.addPeople}
+          </Text>
+        </View>
+      </Pressable>
       <Pressable
         testID="solo-guard-just-mine-button"
         onPress={() => onSave(true)}
@@ -100,6 +130,26 @@ const styles = StyleSheet.create({
   },
   saveButtonContent: {
     paddingVertical: 8,
+  },
+  addPeople: {
+    alignSelf: "stretch",
+    minHeight: SOLO_ADD_PEOPLE_MIN_HEIGHT,
+    borderRadius: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  addPeopleContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    maxWidth: "100%",
+  },
+  addPeopleLabel: {
+    textAlign: "center",
+    flexShrink: 1,
   },
   // Full footer width and at least 48 tall, so the whole row is the target.
   justMine: {

@@ -45,7 +45,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
     MD3DarkTheme: { dark: true, colors: {} },
     configureFonts: () => ({}),
     Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content', BackAction: 'Appbar.BackAction' },
-    Avatar: { Text: 'Avatar.Text' },
+    Avatar: { Text: 'Avatar.Text', Image: 'Avatar.Image' },
     Dialog: Object.assign(function Dialog(props) { return React.createElement('Dialog', props); }, {
       Title: 'Dialog.Title', Content: 'Dialog.Content', Actions: 'Dialog.Actions',
     }),
@@ -355,7 +355,10 @@ test('People home at large text stacks rows and never clamps names or amounts', 
     assert.equal(name.props.ellipsizeMode, 'tail');
     assert.equal(text(name), name.props.accessibilityLabel);
   }
-  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n))) {
+  // The hero amount is the other exception: one line that shrinks to fit, so it
+  // never splits mid-number ("₹1,4" / "50"); asserted below.
+  const isHeroAmount = n => n.props?.testID === 'people-balance-net';
+  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n) && !isHeroAmount(n))) {
     assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
     assert.notEqual(label.props.allowFontScaling, false);
     assert.equal(flatten(label.props.style).height, undefined);
@@ -367,6 +370,9 @@ test('People home at large text stacks rows and never clamps names or amounts', 
   assert.ok(columns.length >= 2, 'card header and columns wrap on narrow screens');
   const settle = byTestId(tree, 'people-settle-up');
   assert.ok(flatten(settle.props.contentStyle).minHeight >= 48);
+  const hero = byTestId(tree, 'people-balance-net');
+  assert.equal(hero.props.numberOfLines, 1, 'hero amount: one line, shrunk rather than split');
+  assert.equal(hero.props.adjustsFontSizeToFit, true);
 });
 
 test('People home in dark mode keeps card and row ink readable', () => {
@@ -1583,4 +1589,140 @@ test('#717 the grouped direct row with the flag on gets the same fix (shared row
   assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
   assert.equal(byTestId(tree, 'direct-row-title-d1').props.numberOfLines, 2);
   assert.deepEqual(nodes(byTestId(tree, 'direct-row-amounts-d1')).filter(n => n.type === 'Text').map(text), ['₹12,345']);
+});
+
+// --- Largest text size (#724) ----------------------------------------------
+
+test('#724 floating nav at the largest text: whole-word tabs that wrap, visible icons, badge and a named Split', () => {
+  const app = harness({ fontScale: 3.1 });
+  const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+  });
+  const tabs = byTestId(tree, 'floating-nav-tabs');
+  assert.equal(flatten(tabs.props.style).flexWrap, 'wrap', 'tabs move to a new row instead of squeezing a word');
+  for (const [key, label] of [['people', 'People'], ['groups', 'Groups'], ['activity', 'Activity']]) {
+    const tab = byTestId(tree, `nav-tab-${key}`);
+    const style = flatten(tab.props.style);
+    assert.equal(style.flex, undefined, 'not three equal slots');
+    assert.notEqual(style.minWidth, 0, 'a tab is never narrower than its word');
+    assert.equal(style.flexGrow, 1);
+    assert.equal(tab.props.accessibilityShowsLargeContentViewer, true, 'iOS large content viewer');
+    assert.equal(tab.props.accessibilityLargeContentTitle, label);
+    const word = nodes(tab).find(n => n.type === 'Text' && text(n) === label);
+    assert.equal(word.props.numberOfLines, undefined);
+    assert.equal(word.props.maxFontSizeMultiplier, undefined, 'the label is never capped');
+    assert.notEqual(word.props.allowFontScaling, false);
+    const icon = nodes(tab).find(n => n.type === 'Icon');
+    assert.equal(icon.props.allowFontScaling, false, 'the bar icon keeps its size so it stays visible');
+  }
+  assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People, 3 need you', 'spoken label unchanged');
+  const badge = byTestId(tree, 'nav-tab-people-badge');
+  assert.ok(badge, 'badge rendered');
+  assert.equal(text(badge), '3');
+  assert.ok(nodes(badge).find(n => n.type === 'Text').props.maxFontSizeMultiplier > 1, 'badge still grows, within reason');
+  const split = byTestId(tree, 'nav-split');
+  assert.equal(split.props.accessibilityLabel, 'Split a bill');
+  assert.equal(split.props.accessibilityShowsLargeContentViewer, true);
+  assert.equal(split.props.accessibilityLargeContentTitle, 'Split');
+  const plus = nodes(split).find(n => n.type === 'Icon');
+  assert.equal(plus.props.source, 'plus');
+  assert.equal(plus.props.allowFontScaling, false, 'the "+" always shows (it was an empty blue circle)');
+  // Default text keeps three equal tabs.
+  const normal = harness().render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
+    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
+  });
+  assert.equal(flatten(byTestId(normal, 'nav-tab-people').props.style).flex, 1);
+  assert.equal(flatten(byTestId(normal, 'floating-nav-tabs').props.style).flexWrap, undefined);
+});
+
+test('#724 People hero amount stays on one line and shrinks to fit at the largest text', () => {
+  const app = harness({ width: 393, fontScale: 3.1 });
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+  const hero = byTestId(tree, 'people-balance-net');
+  assert.equal(hero.props.numberOfLines, 1, 'never split mid-number');
+  assert.equal(hero.props.adjustsFontSizeToFit, true);
+  const { PEOPLE_HERO_MIN_FONT_SCALE } = app.load('screens/PeopleHomeScreen.tsx');
+  assert.equal(hero.props.minimumFontScale, PEOPLE_HERO_MIN_FONT_SCALE);
+  assert.ok(PEOPLE_HERO_MIN_FONT_SCALE >= 0.3 && PEOPLE_HERO_MIN_FONT_SCALE < 1);
+  assert.equal(hero.props.maxFontSizeMultiplier, undefined, 'scales with the user setting first');
+  assert.notEqual(hero.props.allowFontScaling, false);
+});
+
+test('#724 "+N" on the People row group line uses the group line colour at large text', () => {
+  const app = harness({ fontScale: 2 });
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+  const more = byTestId(tree, 'person-groups-more-user:arjun');
+  assert.ok(more);
+  assert.equal(flatten(more.props.style).color, app.theme.colors.onSurfaceVariant);
+  const name = byTestId(tree, 'person-group-name-user:arjun');
+  assert.equal(flatten(name.props.style).color, app.theme.colors.onSurfaceVariant, 'same as the line it continues');
+});
+
+test('#724 shell header: the bar grows with its title and a one-word title stays whole', () => {
+  const app = harness({ fontScale: 3.1 });
+  const { shellHeaderStyle, shellHeaderTitle, SHELL_HEADER_MIN_HEIGHT } = app.load('components/ShellHeaderTitle.tsx');
+  const bar = shellHeaderStyle('#fff');
+  assert.equal(bar.height, 'auto', 'not Paper\'s fixed 64, which clipped the title and the avatar');
+  assert.equal(bar.minHeight, SHELL_HEADER_MIN_HEIGHT);
+  for (const word of ['People', 'Groups', 'Activity']) {
+    const title = shellHeaderTitle(word, '#000');
+    assert.equal(text(title), word);
+    assert.equal(title.props.accessibilityRole, 'header');
+    assert.equal(title.props.numberOfLines, 1, 'a single word never wraps mid-word');
+    assert.equal(title.props.adjustsFontSizeToFit, true, 'it shrinks only as far as needed');
+    assert.ok(title.props.minimumFontScale >= 0.5);
+    assert.equal(title.props.maxFontSizeMultiplier, undefined);
+  }
+  const twoWords = shellHeaderTitle('Former groups', '#000');
+  assert.equal(twoWords.props.numberOfLines, undefined, 'several words wrap between words');
+  assert.notEqual(twoWords.props.adjustsFontSizeToFit, true);
+  // The People header uses it.
+  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
+  const header = nodes(tree).find(n => n.type === 'Appbar.Header');
+  assert.equal(flatten(header.props.style).height, 'auto');
+  assert.equal(text(nodes(tree).find(n => n.type === 'Appbar.Content').props.title), 'People');
+});
+
+test('#724 avatars: initials are decorative, hidden from screen readers and fit the circle', () => {
+  const app = harness({ fontScale: 3.1 });
+  const { AVATAR_INITIALS_MAX_FONT_SCALE } = app.load('utils/denseListTokens.ts');
+  assert.equal(AVATAR_INITIALS_MAX_FONT_SCALE, 1);
+  const initials = app.render('components/PersonAvatar.tsx', 'PersonAvatar', { name: 'Kabir Mehta', size: 56 });
+  assert.equal(initials.type, 'Avatar.Text');
+  assert.equal(initials.props.maxFontSizeMultiplier, AVATAR_INITIALS_MAX_FONT_SCALE);
+  assert.equal(flatten(initials.props.labelStyle).lineHeight, 56, 'line box is the circle');
+  for (const avatar of [initials, app.render('components/PersonAvatar.tsx', 'PersonAvatar', { name: 'Kabir Mehta', uri: 'https://example.com/a.png' })]) {
+    assert.equal(avatar.props.accessible, false);
+    assert.equal(avatar.props.accessibilityElementsHidden, true);
+    assert.equal(avatar.props.importantForAccessibility, 'no-hide-descendants');
+  }
+  // Header avatar: initials capped; the button keeps its spoken name.
+  const button = harness({ fontScale: 3.1, extraOverrides: { '../hooks/useProfile': { useProfile: () => ({ data: { full_name: 'Kabir Mehta' } }) } } })
+    .render('components/ProfileAvatarButton.tsx', 'ProfileAvatarButton', { onPress: () => {} });
+  assert.equal(button.props.accessibilityLabel, 'Profile and settings');
+  const face = nodes(button).find(n => n.type === 'Avatar.Text');
+  assert.equal(face.props.maxFontSizeMultiplier, AVATAR_INITIALS_MAX_FONT_SCALE);
+  assert.equal(flatten(face.props.labelStyle).lineHeight, face.props.size);
+});
+
+test('#724 group card at large text: the amount moves under the name, so the name never breaks mid-word', () => {
+  const display = { kind: 'amount', headline: "You're owed ₹1,450", signedAmount: 1450, multiCurrency: false };
+  const group = { id: 'kora', name: 'Koramangala flat', user_status: 'active', archived_at: null, members: [], last_activity: null };
+  const props = { group, currentUserId: 'me', balances: [], loading: false, onPress: () => {} };
+  const big = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', { ...props, expandedText: true });
+  const stacked = byTestId(big, 'group-amount-stacked-kora');
+  assert.ok(stacked, 'amount sits in the name column');
+  const amount = byTestId(stacked, 'group-amount-kora');
+  assert.equal(text(amount), "You're owed ₹1,450");
+  assert.equal(amount.props.numberOfLines, undefined);
+  const card = nodes(big).find(n => n.type === 'DenseListCard');
+  assert.equal(nodes(card).filter(n => n.props?.testID === 'group-amount-kora').length, 1, 'no side column too');
+  const title = nodes(big).find(n => n.type === 'Text' && text(n) === 'Koramangala flat');
+  assert.equal(title.props.numberOfLines, undefined);
+  assert.equal(byTestId(big, 'group-subline-kora')?.props.numberOfLines, undefined);
+  assert.match(card.props.accessibilityLabel, /Koramangala flat.*You're owed ₹1,450/);
+  // Default text keeps the right-hand amount column.
+  const normal = denseCardHarness(display).render('components/GroupDenseCard.tsx', 'GroupDenseCard', props);
+  assert.equal(byTestId(normal, 'group-amount-stacked-kora'), undefined);
+  assert.equal(byTestId(normal, 'group-amount-kora').props.numberOfLines, 2);
 });

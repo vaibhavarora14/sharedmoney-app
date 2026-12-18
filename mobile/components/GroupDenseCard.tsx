@@ -91,6 +91,25 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
         const amountColor = display.kind === "amount"
           ? balanceAmountColor(display.signedAmount, theme.colors, { dark: theme.dark })
           : theme.colors.onSurfaceVariant;
+        // At large text sizes the amount moves under the name so the name gets the
+        // full row width and breaks only between words (a side column squeezed it
+        // to a few letters per line).
+        const amount = display.kind === "loading" && !noBills ? (
+          <Skeleton width={72} height={16} borderRadius={4} />
+        ) : amountText ? (
+          <Text
+            variant="titleSmall"
+            testID={`group-amount-${group.id}`}
+            numberOfLines={expandedText ? undefined : 2}
+            style={{
+              color: amountColor,
+              fontWeight: "700",
+              textAlign: expandedText ? "left" : "right",
+            }}
+          >
+            {amountText}
+          </Text>
+        ) : null;
         return (
           <DenseListCard
             testID={`group-card-${group.id}`}
@@ -160,7 +179,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
               {subline ? (
                 <Text
                   variant="bodySmall"
-                  numberOfLines={1}
+                  numberOfLines={expandedText ? undefined : 1}
                   testID={`group-subline-${group.id}`}
                   style={{
                     color: theme.colors.onSurfaceVariant,
@@ -171,20 +190,15 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
                   {subline}
                 </Text>
               ) : null}
-            </View>
-            <View style={styles.amountSlot}>
-              {display.kind === "loading" && !noBills ? (
-                <Skeleton width={72} height={16} borderRadius={4} />
-              ) : amountText ? (
-                <Text
-                  variant="titleSmall"
-                  numberOfLines={2}
-                  style={{ color: amountColor, fontWeight: "700", textAlign: "right" }}
-                >
-                  {amountText}
-                </Text>
+              {expandedText && amount ? (
+                <View testID={`group-amount-stacked-${group.id}`} style={styles.amountStacked}>
+                  {amount}
+                </View>
               ) : null}
             </View>
+            {expandedText ? null : (
+              <View style={styles.amountSlot}>{amount}</View>
+            )}
           </DenseListCard>
         );
       }}
@@ -223,6 +237,10 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     alignItems: "flex-end",
     justifyContent: "center",
+  },
+  amountStacked: {
+    marginTop: DENSE_TITLE_SUBLINE_GAP,
+    alignItems: "flex-start",
   },
   // One text column: the "+" starts at the group name's left edge. The 48 pt
   // target's extra height overlaps the row's bottom padding, so the visible

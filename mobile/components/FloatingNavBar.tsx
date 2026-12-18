@@ -48,6 +48,22 @@ export function floatingNavCompact(width: number, fontScale: number): boolean {
   return width < 360 || fontScale >= 1.3;
 }
 
+/**
+ * Large text: each tab is as wide as its whole word and the tabs wrap onto a
+ * second row when they no longer fit side by side, so a label never breaks
+ * inside a word ("Peo/ple"). Default text keeps three equal tabs.
+ */
+export function floatingNavWrapTabs(fontScale: number): boolean {
+  return fontScale >= 1.3;
+}
+
+/**
+ * The badge repeats the count that the tab's spoken label and the People
+ * screen's "Needs you" header already give, so it may stop growing here and
+ * stay a badge instead of covering the tab.
+ */
+export const FLOATING_NAV_BADGE_MAX_FONT_SCALE = 1.5;
+
 interface FloatingNavBarProps {
   /** Highlighted tab, or null on screens outside the three tabs (Profile, Settle up). */
   activeTab: PeopleShellTab | null;
@@ -89,6 +105,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const compact = floatingNavCompact(width, fontScale);
+  const wrapTabs = floatingNavWrapTabs(fontScale);
   const pillBackground = theme.dark
     ? theme.colors.elevation?.level2 ?? theme.colors.surface
     : theme.colors.surface;
@@ -110,7 +127,11 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
           { backgroundColor: pillBackground, borderColor: theme.colors.outlineVariant },
         ]}
       >
-        <View style={styles.tabs} accessibilityRole="tablist">
+        <View
+          testID="floating-nav-tabs"
+          style={[styles.tabs, wrapTabs ? styles.tabsWrap : null]}
+          accessibilityRole="tablist"
+        >
           {PEOPLE_SHELL_TABS.map((tab) => {
             const active = tab.key === activeTab;
             const ink = active ? theme.colors.onPrimaryContainer : theme.colors.onSurfaceVariant;
@@ -122,15 +143,26 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                 accessibilityRole="tab"
                 accessibilityLabel={floatingNavTabLabel(tab.label, badge)}
                 accessibilityState={{ selected: active, disabled }}
+                // iOS: long-press shows the tab name enlarged, Apple's pattern for bar items.
+                accessibilityShowsLargeContentViewer
+                accessibilityLargeContentTitle={tab.label}
                 disabled={disabled}
                 onPress={() => onTabPress(tab.key)}
                 style={[
                   styles.tab,
+                  wrapTabs ? styles.tabWrap : styles.tabEqual,
                   active ? { backgroundColor: theme.colors.primaryContainer } : null,
                 ]}
               >
                 <View>
-                  <Icon source={active ? tab.activeIcon : tab.icon} size={22} color={ink} />
+                  {/* Bar icons keep their size (as iOS tab bars do): a font-scaled glyph
+                      vanished at the largest text, and the badge is placed on it. */}
+                  <Icon
+                    source={active ? tab.activeIcon : tab.icon}
+                    size={22}
+                    color={ink}
+                    allowFontScaling={false}
+                  />
                   {badge > 0 ? (
                     <View
                       testID={`nav-tab-${tab.key}-badge`}
@@ -141,7 +173,10 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                       accessibilityElementsHidden
                       importantForAccessibility="no-hide-descendants"
                     >
-                      <Text style={[styles.badgeText, { color: theme.colors.onPrimary }]}>
+                      <Text
+                        maxFontSizeMultiplier={FLOATING_NAV_BADGE_MAX_FONT_SCALE}
+                        style={[styles.badgeText, { color: theme.colors.onPrimary }]}
+                      >
                         {floatingNavBadgeText(badge)}
                       </Text>
                     </View>
@@ -164,6 +199,8 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Split a bill"
           accessibilityState={{ disabled }}
+          accessibilityShowsLargeContentViewer
+          accessibilityLargeContentTitle="Split"
           disabled={disabled}
           onPress={onSplitPress}
           style={[
@@ -172,7 +209,8 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
             { backgroundColor: theme.colors.primary },
           ]}
         >
-          <Icon source="plus" size={24} color={theme.colors.onPrimary} />
+          {/* Fixed size so the "+" always shows, even where the "Split" word is dropped. */}
+          <Icon source="plus" size={24} color={theme.colors.onPrimary} allowFontScaling={false} />
           {compact ? null : (
             <Text
               variant="titleMedium"
@@ -232,15 +270,29 @@ const styles = StyleSheet.create({
   tabs: {
     flexDirection: "row",
   },
+  tabsWrap: {
+    flexWrap: "wrap",
+  },
   tab: {
-    flex: 1,
-    minWidth: 0,
     minHeight: 56,
     borderRadius: 28,
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 6,
     paddingHorizontal: 2,
+  },
+  // Default text: three equal tabs.
+  tabEqual: {
+    flex: 1,
+    minWidth: 0,
+  },
+  // Large text: as wide as its whole word (flex-basis auto), growing to share
+  // spare room; the row wraps instead of squeezing a word. It shrinks only if
+  // one word is wider than the whole pill.
+  tabWrap: {
+    flexGrow: 1,
+    flexShrink: 1,
+    paddingHorizontal: 12,
   },
   tabLabel: {
     marginTop: 2,

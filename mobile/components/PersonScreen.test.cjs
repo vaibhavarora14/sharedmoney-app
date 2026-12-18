@@ -593,7 +593,9 @@ test('Person screen status uses the shared chip: icon plus text, readable in lig
     const icon = nodes(chip).find(n => n.type === 'Icon');
     assert.equal(icon.props.source, 'account-check-outline');
     assert.equal(chip.props.accessibilityLabel, 'Joined, On SharedMoney');
-    assert.equal(byTestId(chip, 'person-status-label').props.numberOfLines, 1, 'one line, never wraps');
+    // Here the chip carries the detail ("Joined · On SharedMoney"), so it wraps
+    // rather than ending in "…" at large text (rows keep one-line chips).
+    assert.equal(byTestId(chip, 'person-status-label').props.numberOfLines, undefined, 'wraps, never "…"');
     const { compositeHex } = app.load('utils/colorContrast.ts');
     const bg = flatten(chip.props.style).backgroundColor;
     assert.equal(bg, compositeHex(colors.primary, 0.2, colors.background), 'Joined: ~20% primary over the screen');

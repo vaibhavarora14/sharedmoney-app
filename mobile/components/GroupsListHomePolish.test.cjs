@@ -322,11 +322,18 @@ function harnessWithFormer(loading = false) {
   };
 }
 
+// The shell title is a wrapping Text node (it clipped to "Grou" at the largest
+// text size as a one-line string title), so read its words.
+function headerTitleText(title) {
+  if (typeof title === "string") return title;
+  return [title?.props?.children].flat().join("");
+}
+
 test("Home list uses Groups header, New group text, and clearance, not a FAB", () => {
   const tree = harnessWithFormer().render();
   assert.equal(nodes(tree).some((n) => n.type === "FAB"), false);
   const header = nodes(tree).find((n) => n.type === "Content");
-  assert.equal(header.props.title, "Groups");
+  assert.equal(headerTitleText(header.props.title), "Groups");
   const action = nodes(tree).find((n) => n.props?.testID === "new-group-action");
   assert.ok(action);
   assert.equal(action.props.mode, undefined);
@@ -385,7 +392,7 @@ test("bootstrap and initial Groups query share a calm placeholder, not a skeleto
   for (const tree of [initial, bootstrap]) {
     assert.ok(nodes(tree).find(node => node.props?.testID === "home-position-placeholder"));
     const header = nodes(tree).find(node => node.type === "Content");
-    assert.equal(header.props.title, "Groups");
+    assert.equal(headerTitleText(header.props.title), "Groups");
     assert.equal(nodes(tree).some(node => node.props?.testID === "group-skeleton-row"), false);
     assert.equal(nodes(tree).some(node => node.type === "ActivityIndicator"), false);
   }

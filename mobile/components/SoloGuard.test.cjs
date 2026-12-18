@@ -165,8 +165,11 @@ function loadNotice({ os = "ios", theme = themes().light } = {}) {
 function renderActions(props) {
   const runner = hookRunner();
   const { ExpenseSaveActions, SOLO_JUST_MINE_MIN_HEIGHT } = loadModule(path.join(__dirname, "ExpenseSaveActions.tsx"), {
-    "react-native": { Pressable: "Pressable", StyleSheet: { create: (styles) => styles } },
-    "react-native-paper": paperMock({ dark: false, colors: { primary: "#1F5EFF" } }),
+    "react-native": { Pressable: "Pressable", View: "View", StyleSheet: { create: (styles) => styles } },
+    "react-native-paper": paperMock({
+      dark: false,
+      colors: { primary: "#1F5EFF", onPrimary: "#FFFFFF", surfaceDisabled: "#1C1B1F1F", onSurfaceDisabled: "#1C1B1F61" },
+    }),
   }, runner.react);
   const calls = [];
   const tree = runner.render(() => ExpenseSaveActions({
@@ -448,6 +451,34 @@ test("It's just mine is a full-width target at least 44 pt tall", () => {
   assert.equal(justMine.props.accessibilityRole, "button");
   justMine.props.onPress();
   assert.deepEqual(calls, [["save", true]]);
+});
+
+test("#704: at the largest text the primary label wraps, keeps its spoken label, role and a 48 pt target", () => {
+  const { tree, calls } = renderActions({ largeText: true });
+  const primary = byId(tree, "solo-guard-add-people-button");
+  assert.equal(primary.type, "Pressable", "not Paper's Button, which keeps its label to one line");
+  assert.equal(primary.props.accessibilityRole, "button");
+  assert.equal(primary.props.accessibilityLabel, "Add who shared it");
+  assert.deepEqual(primary.props.accessibilityState, { disabled: false });
+  const style = primary.props.style({ pressed: false })[0];
+  assert.ok(style.minHeight >= 48, "at least a 48 pt target");
+  assert.equal(style.height, undefined, "grows with the label, never a fixed height");
+  const label = nodes(primary).find((node) => node.type === "Text");
+  assert.equal(text(label), "Add who shared it");
+  assert.equal(label.props.numberOfLines, undefined, "no line limit, so it wraps instead of \u2026");
+  assert.equal(label.props.maxFontSizeMultiplier, undefined, "scales with the user's text size");
+  assert.notEqual(label.props.allowFontScaling, false);
+  assert.ok([label.props.style].flat().some((s) => s && s.flexShrink === 1), "can shrink to the row and wrap");
+  assert.equal(nodes(primary).some((node) => node.type === "Icon"), false, "icon dropped at large text");
+  primary.props.onPress();
+  assert.deepEqual(calls, [["add"]]);
+
+  // Default size keeps the icon; while saving the button is disabled and says so.
+  const normal = byId(renderActions({}).tree, "solo-guard-add-people-button");
+  assert.equal(nodes(normal).some((node) => node.type === "Icon"), true);
+  const busy = byId(renderActions({ loading: true }).tree, "solo-guard-add-people-button");
+  assert.equal(busy.props.disabled, true);
+  assert.deepEqual(busy.props.accessibilityState, { disabled: true });
 });
 
 test("notice is one accessibility stop, announced once; reading order is notice, primary, text button", () => {

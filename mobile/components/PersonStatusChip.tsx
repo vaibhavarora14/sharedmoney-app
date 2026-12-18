@@ -57,8 +57,10 @@ function safeContrast(a: string, b: string): number {
 /**
  * Small "Joined" / "Invited" / "Name only" chip (redesign slice 5). Icon plus
  * text, so the state never depends on colour. Joined is filled; people not on
- * SharedMoney yet get an outlined chip. Always one line: the chip hugs its
- * label and never wraps; the full text is in the row or chip accessible label.
+ * SharedMoney yet get an outlined chip. In a row it is one line: the chip
+ * hugs its label and never wraps; the full text is in the row's accessible
+ * label. With `wrap` (Person screen, where the chip carries the detail) the
+ * label wraps onto more lines instead of ending in "…".
  */
 export function PersonStatusChip({
   status,
@@ -66,6 +68,7 @@ export function PersonStatusChip({
   testID,
   accessibilityLabel,
   surfaceColor,
+  wrap = false,
 }: {
   status: PersonStatusText;
   /** Defaults to the short chip text; the Person screen adds the detail. */
@@ -78,6 +81,8 @@ export function PersonStatusChip({
   accessibilityLabel?: string;
   /** The surface under the chip (card or screen). Defaults to `surface`. */
   surfaceColor?: string;
+  /** Let the label wrap (no line limit, rounded box) instead of one line. */
+  wrap?: boolean;
 }) {
   const theme = useTheme();
   const { backgroundColor, borderColor, ink } = personStatusChipColors(
@@ -91,13 +96,13 @@ export function PersonStatusChip({
       accessible={Boolean(accessibilityLabel)}
       accessibilityLabel={accessibilityLabel}
       importantForAccessibility={accessibilityLabel ? "yes" : "no-hide-descendants"}
-      style={[styles.chip, { backgroundColor, borderColor }]}
+      style={[styles.chip, wrap ? styles.chipWrap : null, { backgroundColor, borderColor }]}
     >
       <Icon source={status.icon} size={14} color={ink} />
       <Text
         testID={testID ? `${testID}-label` : undefined}
         variant="labelMedium"
-        numberOfLines={1}
+        numberOfLines={wrap ? undefined : 1}
         style={[styles.label, { color: ink }]}
       >
         {label}
@@ -121,7 +126,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
   },
-  // One line; only an impossible width (wider than the whole text column)
-  // would end it with "…", never a second line.
+  // Wrapped: a multi-line pill reads badly, so round the corners less and
+  // keep the icon on the first line.
+  chipWrap: { alignItems: "flex-start", borderRadius: 8, paddingVertical: 4 },
+  // One line (rows); only an impossible width (wider than the whole text
+  // column) would end it with "…", never a second line.
   label: { flexShrink: 1 },
 });
