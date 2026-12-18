@@ -246,7 +246,20 @@ Deno.test("pending invitations: a link for one person is named, with a short exp
   assertEquals(claimLinkShortDate("not a date"), null);
   assertEquals(
     claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now),
-    { title: "Link for Ravi", subtitle: "Single use · expires 24 Dec", firstName: "Ravi" },
+    {
+      title: "Link for Ravi",
+      subtitle: "Single use · expires 24 Dec",
+      subtitleParts: ["Single use", "expires 24 Dec"],
+      firstName: "Ravi",
+    },
+  );
+  assertEquals(
+    claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now + 8 * 86_400_000)?.subtitleParts,
+    ["Single use", "expired"],
+  );
+  assertEquals(
+    claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: "not a date" }, participants, now)?.subtitleParts,
+    ["Single use"],
   );
   assertEquals(
     claimLinkInvitationRow({ target_participant_id: "p-ravi", expires_at: expires }, participants, now + 8 * 86_400_000)?.subtitle,
@@ -301,6 +314,7 @@ Deno.test("claimLinkHistoryRow: claimed link with a stored name", () => {
     participantId: "p-ravi",
     title: "Bob joined as Ravi",
     subtitle: `${shortDate(claimedLink.accepted_at)}`,
+    subtitleParts: [`${shortDate(claimedLink.accepted_at)}`],
     accessibilityLabel: `Bob joined as Ravi. ${shortDate(claimedLink.accepted_at)}`,
   });
 });
@@ -328,6 +342,9 @@ Deno.test("claimLinkHistoryRow: Not me with and without a newer pending link", (
   assert(row && row.kind === "not_me");
   assertEquals(row.title, "Link for Dev was used");
   assertEquals(row.subtitle, "Someone joined as themselves · Dev hasn't joined yet");
+  // #749: display-only pieces; the joined form is still the subtitle.
+  assertEquals(row.subtitleParts, ["Someone joined as themselves", "Dev hasn't joined yet"]);
+  assertEquals(row.subtitleParts.join(" · "), row.subtitle);
   assertEquals(row.accessibilityLabel, "Link for Dev was used. Someone joined as themselves. Dev hasn't joined yet");
   assertEquals(row.canOfferNewLink, true);
   assertEquals(row.newLinkLabel, "Send a new link");
@@ -353,6 +370,7 @@ Deno.test("claimLinkHistoryRow: Not me names who used the link from accepted_by"
   assert(row && row.kind === "not_me");
   assertEquals(row.title, "Link for Dev was used");
   assertEquals(row.subtitle, "Charlie joined as themselves · Dev hasn't joined yet");
+  assertEquals(row.subtitleParts, ["Charlie joined as themselves", "Dev hasn't joined yet"]);
   assertEquals(row.accessibilityLabel, "Link for Dev was used. Charlie joined as themselves. Dev hasn't joined yet");
   assertEquals(row.newLinkLabel, "Send a new link");
 
@@ -373,6 +391,7 @@ Deno.test("claimLinkHistoryRow: Not me names who used the link from accepted_by"
     const masked = claimLinkHistoryRow(used, H_PEOPLE, H_NOW, { accountNames: { "u-charlie": value } });
     assert(masked && masked.kind === "not_me");
     assertEquals(masked.subtitle, someone, String(value));
+    assertEquals(masked.subtitleParts, ["Someone joined as themselves", "Dev hasn't joined yet"], String(value));
     assertEquals(masked.accessibilityLabel, "Link for Dev was used. Someone joined as themselves. Dev hasn't joined yet");
     assert(!/@|\d{5,}/.test(`${masked.title} ${masked.subtitle} ${masked.accessibilityLabel}`));
   }
@@ -381,6 +400,7 @@ Deno.test("claimLinkHistoryRow: Not me names who used the link from accepted_by"
 Deno.test("claimLinkHistoryRow: claimed subtitle is the date alone", () => {
   const row = claimLinkHistoryRow({ ...claimedLink, accepted_at: "2026-12-18T09:00:00Z" }, H_PEOPLE, Date.parse("2026-12-18T12:00:00Z"));
   assertEquals(row?.subtitle, "18 Dec");
+  assertEquals(row?.subtitleParts, ["18 Dec"], "one piece, no separator");
   assertEquals(row?.accessibilityLabel, "Bob joined as Ravi. 18 Dec");
 });
 
@@ -398,6 +418,7 @@ Deno.test("claimLinkHistoryRow: pending, cancelled, expired, old, untargeted and
   assertEquals(claimLinkInvitationRow({ ...pending, expires_at: "2026-12-24T10:00:00Z" }, H_PEOPLE, H_NOW), {
     title: "Link for Bob",
     subtitle: "Single use · expires 24 Dec",
+    subtitleParts: ["Single use", "expires 24 Dec"],
     firstName: "Bob",
   });
   for (const status of ["cancelled", "expired"]) {

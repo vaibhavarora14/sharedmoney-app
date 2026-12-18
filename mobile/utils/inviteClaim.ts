@@ -154,7 +154,7 @@ export function claimLinkInvitationRow(
   invitation: { target_participant_id?: string | null; expires_at: string },
   participants: ReadonlyArray<{ id: string; full_name?: string | null }> | null | undefined,
   now: number,
-): { title: string; subtitle: string; firstName: string } | null {
+): { title: string; subtitle: string; subtitleParts: string[]; firstName: string } | null {
   const targetId = invitation.target_participant_id;
   if (!targetId) return null;
   const person = (participants ?? []).find((entry) => entry.id === targetId);
@@ -162,12 +162,20 @@ export function claimLinkInvitationRow(
   if (!first) return null;
   const expires = new Date(invitation.expires_at).getTime();
   const when = claimLinkShortDate(invitation.expires_at);
-  const subtitle = Number.isFinite(expires) && expires <= now
-    ? "Single use · expired"
+  // #749: the pieces are drawn as separate runs, so a wrap never leaves the
+  // "·" at the end or start of a line; `subtitle` is the one-line text (and
+  // the screen-reader label).
+  const subtitleParts = Number.isFinite(expires) && expires <= now
+    ? ["Single use", "expired"]
     : when
-      ? `Single use · expires ${when}`
-      : "Single use";
-  return { title: `Link for ${first}`, subtitle, firstName: first };
+      ? ["Single use", `expires ${when}`]
+      : ["Single use"];
+  return {
+    title: `Link for ${first}`,
+    subtitle: subtitleParts.join(" · "),
+    subtitleParts,
+    firstName: first,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -206,6 +214,8 @@ export type ClaimLinkHistoryRow =
     participantId: string;
     title: string;
     subtitle: string;
+    /** Display only: the subtitle as pieces (#749); `subtitle` stays the one-line text. */
+    subtitleParts: string[];
     accessibilityLabel: string;
   }
   | {
@@ -215,6 +225,8 @@ export type ClaimLinkHistoryRow =
     firstName: string;
     title: string;
     subtitle: string;
+    /** Display only (#749): ["Charlie joined as themselves", "Dev hasn't joined yet"]. */
+    subtitleParts: string[];
     accessibilityLabel: string;
     /** No pending, unexpired link for the person exists (the viewer check is separate). */
     canOfferNewLink: boolean;
@@ -313,6 +325,7 @@ export function claimLinkHistoryRow(
       participantId: person.id,
       title,
       subtitle,
+      subtitleParts: [subtitle],
       accessibilityLabel: `${title}. ${subtitle}`,
     };
   }
@@ -327,13 +340,17 @@ export function claimLinkHistoryRow(
   const acceptedBy = typeof invitation.accepted_by === "string" ? invitation.accepted_by : null;
   const joiner = (acceptedBy ? safeFirstName(options.accountNames?.[acceptedBy]) : null) ?? "Someone";
   const title = `Link for ${first} was used`;
-  const subtitle = `${joiner} joined as themselves · ${first} hasn't joined yet`;
+  // #749: drawn as separate pieces so a wrap at 320 px never starts a line
+  // with the "·"; `subtitle` stays the one-line text.
+  const subtitleParts = [`${joiner} joined as themselves`, `${first} hasn't joined yet`];
+  const subtitle = subtitleParts.join(" · ");
   return {
     kind: "not_me",
     participantId: person.id,
     firstName: first,
     title,
     subtitle,
+    subtitleParts,
     accessibilityLabel: `${title}. ${joiner} joined as themselves. ${first} hasn't joined yet`,
     canOfferNewLink: !pending,
     newLinkLabel: "Send a new link",

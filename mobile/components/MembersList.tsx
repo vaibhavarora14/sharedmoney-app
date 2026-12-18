@@ -9,7 +9,7 @@ import {
   useTheme,
 } from "react-native-paper";
 import { Participant } from "../types";
-import { formatDate, formatShortDate } from "../utils/date";
+import { formatDayMonthYear, formatShortDate } from "../utils/date";
 import {
   canSendClaimLinkToParticipant,
   claimLinkCopy,
@@ -114,9 +114,11 @@ export const MembersList: React.FC<MembersListProps> = ({
       });
       const dateLabel = person.joined_at || person.created_at;
       const contactDetail = person.email || person.phone || "";
-      // #741: at 320 px "Joined Dec 18, 2026" wrapped; drop the year when it
-      // is this year on screen, and keep the full date for screen readers.
+      // #741: at 320 px the joined date wrapped; drop the year when it is this
+      // year on screen, and keep the full date for screen readers.
+      // #749: day first ("Joined 18 Dec"), like the link rows on this screen.
       const shortJoined = !contactDetail ? formatShortDate(dateLabel) : null;
+      const fullJoined = shortJoined ? formatDayMonthYear(dateLabel) : null;
       return {
         person,
         personName: isCurrentUser ? "You" : personName,
@@ -133,7 +135,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         canSendLink,
         detail: contactDetail || (shortJoined ? `Joined ${shortJoined}` : ""),
         detailAccessibilityLabel: contactDetail ||
-          (shortJoined && dateLabel ? `Joined ${formatDate(dateLabel)}` : ""),
+          (fullJoined ? `Joined ${fullJoined}` : ""),
       };
     });
   }, [
@@ -257,12 +259,16 @@ export const MembersList: React.FC<MembersListProps> = ({
                       <ActivityIndicator
                         size="small"
                         color={theme.colors.primary}
+                        accessible
+                        accessibilityLabel={removingLabel(personName)}
                       />
                     ) : canRemove ? (
                       <IconButton
                         icon="delete-outline"
                         size={24}
                         iconColor={theme.colors.error}
+                        accessibilityRole="button"
+                        accessibilityLabel={removeLabel(personName)}
                         onPress={() => onRemove(person)}
                         style={styles.removeMemberButton}
                         disabled={removingMemberId !== null}
@@ -356,6 +362,18 @@ export const MembersList: React.FC<MembersListProps> = ({
     </Surface>
   );
 };
+
+/** #749: the trash button's name, e.g. "Remove Dev from the group". */
+export function removeLabel(name: string | null | undefined): string {
+  const trimmed = (name ?? "").trim();
+  return trimmed ? `Remove ${trimmed} from the group` : "Remove this person from the group";
+}
+
+/** Spinner shown in the trash slot while that person is being removed. */
+export function removingLabel(name: string | null | undefined): string {
+  const trimmed = (name ?? "").trim();
+  return trimmed ? `Removing ${trimmed}` : "Removing this person";
+}
 
 const cardStyles = StyleSheet.create({
   card: {

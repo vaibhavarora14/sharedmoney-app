@@ -1096,13 +1096,14 @@ test('#741 pending link row: the text column shrinks and the cancel button keeps
     assert.equal(column.flex, 1);
     assert.equal(column.minWidth, 0, `${width}: text column shrinks instead of pushing the button out`);
     assert.equal(column.flexShrink, 1);
-    // Title: one line. Subtitle: up to two, so "expires 25 Dec" is never cut away.
-    for (const [id, lines] of [['invitation-title-inv-mira', 1], ['invitation-subtitle-inv-mira', 2]]) {
-      const node = byTestId(tree, id);
-      assert.equal(node.props.numberOfLines, lines, `${width}: ${id} has at most ${lines} line(s)`);
-      assert.equal(node.props.ellipsizeMode, 'tail');
-      assert.equal(node.props.accessibilityLabel, text(node), `${id}: full text for screen readers`);
-    }
+    // Title: one line. Subtitle: separate pieces (#749), each up to two lines
+    // when stacked, so "expires 25 Dec" is never cut away.
+    const title = byTestId(tree, 'invitation-title-inv-mira');
+    assert.equal(title.props.numberOfLines, 1, `${width}: title has one line`);
+    assert.equal(title.props.ellipsizeMode, 'tail');
+    assert.equal(title.props.accessibilityLabel, text(title), 'title: full text for screen readers');
+    const subtitle = byTestId(tree, 'invitation-subtitle-inv-mira');
+    assert.equal(subtitle.props.accessibilityLabel, text(subtitle), 'subtitle: full text for screen readers');
     assert.equal(text(byTestId(tree, 'invitation-title-inv-mira')), 'Link for Mira');
     assert.match(text(byTestId(tree, 'invitation-subtitle-inv-mira')), /^Single use · expires /);
     // The cancel button is still there, same size, in a slot that never shrinks.
@@ -1163,11 +1164,345 @@ test('#741 member joined date: one line, no year when it is this year, full date
     onRemove() {},
   });
   const fresh = byTestId(tree, 'member-detail-p-new');
-  assert.equal(text(fresh), 'Joined Jun 18');
+  assert.equal(text(fresh), 'Joined 18 Jun');
   assert.equal(fresh.props.numberOfLines, 1);
-  assert.equal(fresh.props.accessibilityLabel, `Joined Jun 18, ${year}`);
+  assert.equal(fresh.props.accessibilityLabel, `Joined 18 Jun ${year}`);
   const old = byTestId(tree, 'member-detail-p-old');
-  assert.equal(text(old), `Joined Jun 18, ${year - 1}`);
-  assert.equal(old.props.accessibilityLabel, `Joined Jun 18, ${year - 1}`);
+  assert.equal(text(old), `Joined 18 Jun ${year - 1}`);
+  assert.equal(old.props.accessibilityLabel, `Joined 18 Jun ${year - 1}`);
   assert.equal(byTestId(tree, 'member-detail-p-bad'), undefined, 'no "Joined Invalid Date"');
+});
+
+// --- #749: People screen polish ---------------------------------------------
+
+test('#749 trash buttons are named "Remove <name> from the group"; the removing spinner says "Removing <name>"', () => {
+  for (const width of [320, 393]) {
+    const app = harness({ width });
+    const people = [
+      { id: 'p-you', user_id: YOU, full_name: 'You', type: 'member', email: null },
+      { id: 'p-dev', user_id: null, full_name: 'Dev', type: 'member', email: null },
+      { id: 'p-asha', user_id: null, full_name: 'Asha Rao', type: 'member', email: null },
+    ];
+    const removed = [];
+    const tree = app.render('components/MembersList.tsx', 'MembersList', {
+      people,
+      currentUserId: YOU,
+      canManageMembers: true,
+      removingMemberId: null,
+      onRemove: person => removed.push(person.id),
+    });
+    const trash = byType(tree, 'IconButton').filter(n => n.props.icon === 'delete-outline');
+    assert.deepEqual(trash.map(n => n.props.accessibilityLabel), ['Remove Dev from the group', 'Remove Asha Rao from the group']);
+    for (const button of trash) {
+      assert.equal(button.props.accessibilityRole, 'button');
+      assert.equal(button.props.disabled, false);
+      assert.deepEqual([flatten(button.props.style).width, flatten(button.props.style).height], [40, 40], 'hit size unchanged');
+      button.props.onPress();
+    }
+    assert.deepEqual(removed, ['p-dev', 'p-asha'], 'handlers unchanged');
+
+    const removing = app.render('components/MembersList.tsx', 'MembersList', {
+      people,
+      currentUserId: YOU,
+      canManageMembers: true,
+      removingMemberId: 'p-dev',
+      onRemove() {},
+    });
+    const spinner = byType(removing, 'ActivityIndicator').find(n => n.props.accessibilityLabel === 'Removing Dev');
+    assert.ok(spinner, `${width}: the removing state is named`);
+    assert.equal(spinner.props.accessible, true);
+    const others = byType(removing, 'IconButton').filter(n => n.props.icon === 'delete-outline');
+    assert.deepEqual(others.map(n => [n.props.accessibilityLabel, n.props.disabled]), [['Remove Asha Rao from the group', true]]);
+  }
+  const { removeLabel, removingLabel } = harness().load('components/MembersList.tsx');
+  assert.equal(removeLabel('  '), 'Remove this person from the group');
+  assert.equal(removeLabel(null), 'Remove this person from the group');
+  assert.equal(removingLabel(''), 'Removing this person');
+});
+
+// Rough text widths for bodyMedium (14 px): 6.5 px a character, times the font scale.
+const measure = (value, fontScale = 1) => value.length * 6.5 * fontScale;
+// Text column of a pending link row: screen padding 2×16, card padding 2×16,
+// avatar 40 + 16, column margin 8, cancel slot 40.
+const subtitleColumn = width => width - 32 - 32 - 56 - 8 - 40;
+
+/** Renders, reports onLayout widths for the subtitle and its pieces, renders again. */
+function laidOutSubtitle(width, fontScale = 1, id = 'inv-mira') {
+  const app = harness({ width, fontScale });
+  const ahead = new Date(new Date().getFullYear(), 11, 25, 12).getTime() > Date.now()
+    ? new Date(new Date().getFullYear(), 11, 25, 12).toISOString()
+    : new Date(Date.now() + 3 * DAY).toISOString();
+  const props = {
+    invitations: [{ id, group_id: 'g', token: 't', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' }],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: [{ id: 'p-mira', full_name: 'Mira' }],
+  };
+  const render = () => app.render('components/InvitationsList.tsx', 'InvitationsList', props);
+  for (let pass = 0; pass < 3; pass += 1) {
+    const subtitle = byTestId(render(), `invitation-subtitle-${id}`);
+    subtitle.props.onLayout({ nativeEvent: { layout: { width: subtitleColumn(width) } } });
+    for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+      node.props.onLayout({ nativeEvent: { layout: { width: Math.min(measure(text(node), fontScale), subtitleColumn(width)) } } });
+    }
+  }
+  return byTestId(render(), `invitation-subtitle-${id}`);
+}
+
+/** The lines the subtitle draws: one row of runs, or one run per line. */
+function subtitleLines(subtitle) {
+  const runs = nodes(subtitle).filter(n => n !== subtitle && n.type === 'Text');
+  if (flatten(subtitle.props.style).flexDirection === 'row') return [runs.map(text)];
+  return runs.map(run => [text(run)]);
+}
+
+test('#749 pending link subtitle never starts or ends a line with the "·" (320 and 393 px, 100% and 200% text)', () => {
+  const cases = [
+    [393, 1, 'one line'],
+    [320, 1, 'stacked'],
+    [393, 2, 'stacked'],
+    [320, 2, 'stacked'],
+  ];
+  for (const [width, fontScale, expected] of cases) {
+    const subtitle = laidOutSubtitle(width, fontScale);
+    const label = `${width} px at ${fontScale * 100}%`;
+    assert.match(subtitle.props.accessibilityLabel, /^Single use · expires \d{1,2} [A-Z][a-z]{2}$/, `${label}: full text for screen readers`);
+    assert.equal(subtitle.props.accessible, true);
+    const lines = subtitleLines(subtitle);
+    for (const line of lines) {
+      assert.notEqual(line[0].trim(), '·', `${label}: no line starts with the separator`);
+      assert.notEqual(line[line.length - 1].trim(), '·', `${label}: no line ends with the separator`);
+      assert.ok(!/^\s*·|·\s*$/.test(line.join('')), `${label}: "${line.join('')}" has no "·" at an edge`);
+    }
+    if (expected === 'one line') {
+      // Same look as today: one line reading "Single use · expires 25 Dec".
+      assert.equal(lines.length, 1, label);
+      assert.equal(lines[0].join(''), subtitle.props.accessibilityLabel);
+      assert.equal(flatten(subtitle.props.style).flexWrap, 'wrap');
+      const width1 = measure('Single use') + measure(' · ') + measure(subtitle.props.accessibilityLabel.replace('Single use · ', ''));
+      assert.ok(width1 <= subtitleColumn(width), `${label}: one line only when it fits`);
+    } else {
+      // Stacked: one piece per line, each starting with a capital (display only).
+      const [first, second] = subtitle.props.accessibilityLabel.split(' · ');
+      assert.equal(second.charAt(0), 'e', 'the label keeps the one-line wording');
+      assert.deepEqual(lines.map(line => line.join('')), [first, `E${second.slice(1)}`], `${label}: one piece per line`);
+      assert.match(lines[1].join(''), /^Expires \d{1,2} [A-Z][a-z]{2}$/);
+      assert.equal(nodes(subtitle).filter(n => text(n) === ' · ' && n.type === 'Text').length, 0, `${label}: no separator drawn`);
+    }
+  }
+});
+
+test('#749 piecesFitOnOneLine: unknown widths keep one line; too wide (or within 2 px) stacks', () => {
+  const { piecesFitOnOneLine } = harness().load('components/SeparatedPieces.tsx');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, undefined), true);
+  assert.equal(piecesFitOnOneLine([65, undefined], 19.5, 152), true);
+  assert.equal(piecesFitOnOneLine([65, 91], undefined, 152), true);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 225), true);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 152), false);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 175.5), false, 'exactly the width stacks');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 176.5), false, 'within 2 px of the edge stacks (web rounds each run)');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 177.5), true, '2 px spare fits');
+  assert.equal(piecesFitOnOneLine([65], 19.5, 30), false);
+});
+
+test('#749 People screen dates are day first: "Joined 18 Dec", "expires 25 Dec", "Expires 25 Dec"', () => {
+  const app = harness({ width: 320 });
+  const now = new Date();
+  const year = now.getFullYear();
+  const joined = new Date(year, 0, 8, 12).toISOString();
+  const ahead = new Date(Date.now() + 3 * DAY);
+  ahead.setHours(12, 0, 0, 0);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const aheadShort = `${ahead.getDate()} ${months[ahead.getMonth()]}${ahead.getFullYear() === year ? '' : ` ${ahead.getFullYear()}`}`;
+  const members = app.render('components/MembersList.tsx', 'MembersList', {
+    people: [{ id: 'p-neha', user_id: 'u-neha', full_name: 'Neha', type: 'member', email: null, joined_at: joined }],
+    currentUserId: YOU,
+    canManageMembers: false,
+    removingMemberId: null,
+    onRemove() {},
+  });
+  const detail = byTestId(members, 'member-detail-p-neha');
+  assert.equal(text(detail), 'Joined 8 Jan');
+  assert.equal(detail.props.accessibilityLabel, `Joined 8 Jan ${year}`);
+
+  const links = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: [
+      { id: 'inv-named', group_id: 'g', token: 't1', expires_at: ahead.toISOString(), max_uses: 1, uses_count: 0, target_participant_id: 'p-dev' },
+      { id: 'inv-plain', group_id: 'g', token: 't2', expires_at: ahead.toISOString(), max_uses: 5, uses_count: 2 },
+    ],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: [{ id: 'p-dev', full_name: 'Dev' }],
+  });
+  const named = byTestId(links, 'invitation-subtitle-inv-named');
+  assert.equal(text(named), `Single use · expires ${ahead.getDate()} ${months[ahead.getMonth()]}`);
+  const plain = byTestId(links, 'invitation-subtitle-inv-plain');
+  assert.equal(text(plain), `Expires ${aheadShort}`);
+  assert.equal(plain.props.accessibilityLabel, `Expires ${ahead.getDate()} ${months[ahead.getMonth()]} ${ahead.getFullYear()}`);
+  for (const value of [text(detail), text(named), text(plain)]) {
+    assert.ok(!/[A-Z][a-z]{2} \d{1,2}\b/.test(value), `"${value}" is not month first`);
+  }
+});
+
+// Text column of a "Recently used links" row: screen padding 2×16, card padding
+// 2×16, avatar 40 + 16, text margin 8 (no cancel slot; the action sits below).
+const historyColumn = width => width - 32 - 32 - 56 - 8;
+
+/** Renders the used-link list, reports onLayout widths for the "Not me" subtitle, renders again. */
+function laidOutHistorySubtitle(width, fontScale = 1) {
+  const app = harness({ width, fontScale });
+  const links = usedLinks();
+  const props = {
+    invitations: [],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: USED_PEOPLE,
+    historyInvitations: [links.notMe],
+    accountNames: { 'u-charlie': 'Charlie Brown' },
+    sendLink: { ...SEND_LINK, onSend() {} },
+  };
+  const render = () => app.render('components/InvitationsList.tsx', 'InvitationsList', props);
+  const id = 'invitation-history-subtitle-inv-dev';
+  for (let pass = 0; pass < 3; pass += 1) {
+    const subtitle = byTestId(render(), id);
+    subtitle.props.onLayout({ nativeEvent: { layout: { width: historyColumn(width) } } });
+    for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+      node.props.onLayout({ nativeEvent: { layout: { width: Math.min(measure(text(node), fontScale), historyColumn(width)) } } });
+    }
+  }
+  const tree = render();
+  return { tree, subtitle: byTestId(tree, id) };
+}
+
+test('#749 used-link "Not me" subtitle never starts or ends a line with the "·" (320 and 393 px)', () => {
+  const full = "Charlie joined as themselves · Dev hasn't joined yet";
+  for (const width of [320, 393]) {
+    const { tree, subtitle } = laidOutHistorySubtitle(width);
+    const label = `${width} px`;
+    // Labels unchanged: the row reads the full sentence; the subtitle its one-line text.
+    const row = nodes(byTestId(tree, 'invitation-history-inv-dev')).find(n => n.props?.accessible);
+    assert.equal(row.props.accessibilityLabel, "Link for Dev was used. Charlie joined as themselves. Dev hasn't joined yet");
+    // The row is the one screen-reader stop; the subtitle is not a second one (TalkBack).
+    assert.equal(subtitle.props.accessible, false, `${label}: no second focus stop`);
+    assert.equal(subtitle.props.accessibilityLabel, undefined);
+    assert.equal(subtitle.props.accessibilityRole, undefined);
+    const lines = subtitleLines(subtitle);
+    for (const line of lines) {
+      assert.ok(!/^\s*·|·\s*$/.test(line.join('')), `${label}: "${line.join('')}" has no "·" at an edge`);
+    }
+    const oneLineWidth = measure('Charlie joined as themselves') + measure(' · ') + measure("Dev hasn't joined yet");
+    if (oneLineWidth <= historyColumn(width) - 2) {
+      assert.deepEqual(lines.map(line => line.join('')), [full], `${label}: one line when it fits`);
+    } else {
+      // At both widths the sentence is wider than the column, so it stacks.
+      assert.deepEqual(lines.map(line => line.join('')), ['Charlie joined as themselves', "Dev hasn't joined yet"], `${label}: one piece per line`);
+      assert.equal(nodes(subtitle).filter(n => n.type === 'Text' && text(n) === ' · ').length, 0, `${label}: no separator drawn`);
+    }
+    for (const node of byType(subtitle, 'Text')) {
+      assert.equal(node.props.numberOfLines, undefined, `${label}: used-link text wraps, never cut`);
+    }
+    // The action stays under the text.
+    assert.equal(text(byTestId(tree, 'invitation-history-send-inv-dev')), 'Send a new link');
+  }
+  // Wide enough (a tablet column): one line with the separator, same as before.
+  const app = harness({ width: 600 });
+  const links = usedLinks();
+  const render = () => app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+    participants: USED_PEOPLE, historyInvitations: [links.notMe], accountNames: { 'u-charlie': 'Charlie Brown' },
+  });
+  for (let pass = 0; pass < 3; pass += 1) {
+    const subtitle = byTestId(render(), 'invitation-history-subtitle-inv-dev');
+    subtitle.props.onLayout({ nativeEvent: { layout: { width: historyColumn(600) } } });
+    for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+      node.props.onLayout({ nativeEvent: { layout: { width: measure(text(node)) } } });
+    }
+  }
+  assert.deepEqual(subtitleLines(byTestId(render(), 'invitation-history-subtitle-inv-dev')).map(line => line.join('')), [full]);
+});
+
+test('#749 used-link "claimed" subtitle is one piece (the date), no separator', () => {
+  const { tree } = invitationsList({ width: 320 });
+  const subtitle = byTestId(tree, 'invitation-history-subtitle-inv-ravi');
+  assert.match(text(subtitle), /^\d{1,2} [A-Z][a-z]{2}$/);
+  assert.equal(subtitle.props.accessible, false, 'the row carries the label');
+});
+
+/** Feeds one round of onLayout widths: the subtitle root gets the column, each run its text width. */
+function layOut(subtitle, column) {
+  subtitle.props.onLayout({ nativeEvent: { layout: { width: column } } });
+  for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+    node.props.onLayout({ nativeEvent: { layout: { width: Math.min(measure(text(node)), column) } } });
+  }
+}
+
+test('#749 subtitle root always fills the text column (not content-sized), in both layouts', () => {
+  const { stackedPiece } = harness().load('components/SeparatedPieces.tsx');
+  assert.equal(stackedPiece('expires 25 Dec'), 'Expires 25 Dec');
+  assert.equal(stackedPiece('Charlie joined as themselves'), 'Charlie joined as themselves');
+  assert.equal(stackedPiece(''), '');
+  for (const width of [320, 393]) {
+    const one = laidOutSubtitle(width === 320 ? 600 : width);
+    const stacked = laidOutSubtitle(320);
+    for (const subtitle of [one, stacked]) {
+      const style = flatten(subtitle.props.style);
+      assert.equal(style.alignSelf, 'stretch', 'stretches across the column');
+      assert.equal(style.width, '100%', 'width is the column, whatever the pieces measure');
+    }
+    assert.equal(flatten(one.props.style).flexDirection, 'row');
+    assert.equal(flatten(stacked.props.style).flexDirection, 'column');
+  }
+  const { subtitle } = laidOutHistorySubtitle(320);
+  assert.equal(flatten(subtitle.props.style).alignSelf, 'stretch');
+  assert.equal(flatten(subtitle.props.style).width, '100%');
+});
+
+test('#749 pending subtitle re-joins one line after widening from 320 px (stacked) to 393 px', () => {
+  const app = harness({ width: 320 });
+  const ahead = new Date(Date.now() + 3 * DAY).toISOString();
+  const props = {
+    invitations: [{ id: 'inv-mira', group_id: 'g', token: 't', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' }],
+    loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+    participants: [{ id: 'p-mira', full_name: 'Mira' }],
+  };
+  const subtitle = () => byTestId(app.render('components/InvitationsList.tsx', 'InvitationsList', props), 'invitation-subtitle-inv-mira');
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), subtitleColumn(320));
+  const label = subtitle().props.accessibilityLabel;
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), ['Single use', `E${label.split(' · ')[1].slice(1)}`], '320 px: stacked');
+  // Widened: the root still reports the full column (it is not content-sized), so it re-joins.
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), subtitleColumn(393));
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), [label], '393 px: one line again, as before');
+  assert.match(label, /^Single use · expires /, 'one-line form unchanged');
+  assert.equal(subtitle().props.accessibilityLabel, label, 'label unchanged');
+  // And back down again.
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), subtitleColumn(320));
+  assert.equal(subtitleLines(subtitle()).length, 2, '320 px again: stacked');
+});
+
+test('#749 used-link subtitle re-joins one line after widening from 320 px (stacked) to a wide column', () => {
+  const app = harness({ width: 320 });
+  const links = usedLinks();
+  const props = {
+    invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+    participants: USED_PEOPLE, historyInvitations: [links.notMe], accountNames: { 'u-charlie': 'Charlie Brown' },
+  };
+  const subtitle = () => byTestId(app.render('components/InvitationsList.tsx', 'InvitationsList', props), 'invitation-history-subtitle-inv-dev');
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), historyColumn(320));
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), ['Charlie joined as themselves', "Dev hasn't joined yet"], '320 px: stacked, names unchanged');
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), historyColumn(600));
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), ["Charlie joined as themselves · Dev hasn't joined yet"], 'wide: one line again');
+  assert.equal(subtitle().props.accessible, false);
+});
+
+test('#749 SeparatedPieces is its own screen-reader stop by default (pending row keeps it)', () => {
+  const subtitle = laidOutSubtitle(320);
+  assert.equal(subtitle.props.accessible, true);
+  assert.equal(subtitle.props.accessibilityRole, 'text');
+  assert.match(subtitle.props.accessibilityLabel, /^Single use · expires /);
 });
