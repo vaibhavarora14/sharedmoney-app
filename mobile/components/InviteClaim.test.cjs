@@ -920,11 +920,73 @@ test('used links: "Send a new link" sits under the text in the same card column;
   }
 });
 
-test('GroupDetailsScreen: used links are passed only with invite_claim on', () => {
+test('GroupDetailsScreen: used links are passed only with invite_claim on and never to guests', () => {
   const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
-  assert.match(full, /historyInvitations=\{inviteClaim \? invitations : undefined\}/);
-  assert.match(full, /accountNames=\{inviteClaim \? memberAccountNames : undefined\}/);
+  assert.match(full, /historyInvitations=\{inviteClaim && !guest \? invitations : undefined\}/);
+  assert.match(full, /accountNames=\{inviteClaim && !guest \? memberAccountNames : undefined\}/);
   assert.match(full, /invitations=\{invitations\.filter\(\(i\) => i\.status === "pending"\)\}/);
+});
+
+function groupDetailsInvitationsProps() {
+  // The props GroupDetailsScreen gives InvitationsList, read from the screen itself.
+  const file = path.join(__dirname, '../screens/GroupDetailsScreen.tsx');
+  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const full = source.getFullText();
+  // Same guest signal as the Person screen and the send-a-link check.
+  assert.match(full, /const guest = isGuestUser\(user\);/);
+  assert.match(full, /viewerIsGuest: guest,/);
+  const found = {};
+  (function visit(node) {
+    if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) && node.tagName.getText(source) === 'InvitationsList') {
+      for (const attr of node.attributes.properties) {
+        const name = attr.name?.getText(source);
+        if (['historyInvitations', 'accountNames'].includes(name)) found[name] = attr.initializer.expression.getText(source);
+      }
+    }
+    ts.forEachChild(node, visit);
+  })(source);
+  assert.deepEqual(Object.keys(found).sort(), ['accountNames', 'historyInvitations']);
+  const evaluate = expr => new Function('inviteClaim', 'guest', 'invitations', 'memberAccountNames', `return (${expr});`);
+  return {
+    historyInvitations: evaluate(found.historyInvitations),
+    accountNames: evaluate(found.accountNames),
+  };
+}
+
+test('GroupDetailsScreen: a guest with invite_claim on sees no used-link rows; a member with the same data does', () => {
+  const screen = groupDetailsInvitationsProps();
+  const links = usedLinks();
+  const invitations = [links.claimed, links.notMe, links.pending];
+  const memberAccountNames = { 'u-bob': 'Bob Sharma', 'u-charlie': 'Charlie Brown', [YOU]: 'You' };
+  const viewers = { guest: { id: YOU, is_anonymous: true }, member: { id: YOU, is_anonymous: false } };
+  const rendered = {};
+  for (const [kind, user] of Object.entries(viewers)) {
+    const app = harness({});
+    const guest = app.load('utils/guestMode.ts').isGuestUser(user);
+    const args = [true, guest, invitations, memberAccountNames];
+    rendered[kind] = app.render('components/InvitationsList.tsx', 'InvitationsList', {
+      invitations: invitations.filter(i => i.status === 'pending'),
+      loading: false,
+      canManageInvites: true,
+      cancellingInvitationId: null,
+      onCancel() {},
+      participants: USED_PEOPLE,
+      historyInvitations: screen.historyInvitations(...args),
+      accountNames: screen.accountNames(...args),
+      sendLink: { ...SEND_LINK, viewerIsGuest: guest, onSend() {} },
+    });
+  }
+  const historyRows = tree => nodes(tree).filter(n => /^invitation-history-/.test(n.props?.testID ?? ''));
+
+  assert.equal(byTestId(rendered.guest, 'invitations-history-heading'), undefined);
+  assert.deepEqual(historyRows(rendered.guest), []);
+  assert.doesNotMatch(text(rendered.guest), /Recently used links|joined|was used/);
+  assert.match(text(rendered.guest), /Link for Mira/, 'the guest still sees pending links as before');
+
+  assert.ok(byTestId(rendered.member, 'invitations-history-heading'));
+  assert.ok(byTestId(rendered.member, 'invitation-history-inv-ravi'));
+  assert.ok(byTestId(rendered.member, 'invitation-history-inv-dev'));
+  assert.match(text(rendered.member), /Recently used links/);
 });
 
 function joinedPersonScreen({ flag = true, user = { id: YOU }, groupStatus = 'active', invitations }) {

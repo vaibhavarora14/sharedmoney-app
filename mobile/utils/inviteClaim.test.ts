@@ -422,6 +422,25 @@ Deno.test("claimLinkHistoryRow: only the latest used link for a person gets a ro
   assertEquals(claimLinkHistoryRow(claimedLink, H_PEOPLE, H_NOW, { invitations: all })?.title, "Bob joined as Ravi");
 });
 
+Deno.test("claimLinkHistoryRow: a link used by someone else is not a claim when the person later has an account", () => {
+  // Charlie joined as themselves; Ravi's row got Bob's account another way later.
+  const usedByOther = { ...claimedLink, claimed_person_name: null, accepted_by: "u-charlie" };
+  assertStrictEquals(claimLinkHistoryRow(usedByOther, H_PEOPLE, H_NOW), null);
+  const names = { "u-bob": "Bob Sharma", "u-charlie": "Charlie Brown" };
+  assertStrictEquals(claimLinkHistoryRow(usedByOther, H_PEOPLE, H_NOW, { accountNames: names }), null);
+  // The account that used the link is the person's own: still a claim.
+  const claimedByBob = { ...claimedLink, accepted_by: "u-bob" };
+  assertEquals(claimLinkHistoryRow(claimedByBob, H_PEOPLE, H_NOW)?.title, "Bob joined as Ravi");
+});
+
+Deno.test("claimLinkHistoryRow: without accepted_by (older function) a person with an account reads as claimed", () => {
+  for (const link of [claimedLink, { ...claimedLink, accepted_by: null }]) {
+    const row = claimLinkHistoryRow(link, H_PEOPLE, H_NOW);
+    assertEquals(row?.kind, "claimed");
+    assertEquals(row?.title, "Bob joined as Ravi");
+  }
+});
+
 Deno.test("claimedAsLine: newest claimed link with a name for this person", () => {
   assertEquals(claimedAsLine([claimedLink], "p-ravi"), `Joined as Ravi · ${shortDate(claimedLink.accepted_at)}`);
   const newer = { ...claimedLink, id: "n", accepted_at: hAgo(0.5), claimed_person_name: "Rav" };

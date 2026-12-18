@@ -254,7 +254,8 @@ function usedLinkTime(invitation: ClaimLinkHistoryInvitation): number | null {
  * the last 7 days (invite_claim on). Decided from the list data only:
  * - claimed: the link now points at a person with an account, so "<account>
  *   joined as <name>" (or "... with a link for one person" when the server
- *   has no name for it);
+ *   has no name for it). When `accepted_by` names a different account, the
+ *   link was a normal join by someone else, so no row;
  * - not_me: the person still has no account and is not former, so the link
  *   was redeemed as a normal join and the person hasn't joined yet. The
  *   joiner's first name comes from `accepted_by` in `accountNames`, else
@@ -293,6 +294,11 @@ export function claimLinkHistoryRow(
   if (!person || person.type === "former") return null;
 
   if (hasAccount(person)) {
+    // Someone else used the link and joined as themselves; this person got an
+    // account another way later. Older functions omit accepted_by.
+    if (typeof invitation.accepted_by === "string" && invitation.accepted_by !== person.user_id) {
+      return null;
+    }
     const claimed = safeFirstName(invitation.claimed_person_name);
     const profileFirst = safeFirstName(options.accountNames?.[person.user_id as string]);
     const rowFirst = safeFirstName(person.full_name);

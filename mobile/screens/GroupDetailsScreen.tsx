@@ -2870,9 +2870,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               cancellingInvitationId={cancellingInvitationId}
               onCancel={handleCancelInvitation}
               participants={inviteClaim ? participants : undefined}
-              historyInvitations={inviteClaim ? invitations : undefined}
+              historyInvitations={inviteClaim && !guest ? invitations : undefined}
               sendLink={memberSendLink}
-              accountNames={inviteClaim ? memberAccountNames : undefined}
+              accountNames={inviteClaim && !guest ? memberAccountNames : undefined}
             />
             {canManageMembers && (
               <Button
