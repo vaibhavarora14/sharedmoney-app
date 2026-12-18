@@ -1,13 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { evaluateRemoteFlag } from "../utils/remoteFlagClient";
 import {
+  getRemoteFlagUserId,
   REMOTE_FLAG_WAIT_MS,
   remoteFlagOverride,
   remoteFlagState,
   resolveRemoteFlag,
+  subscribeRemoteFlagUserId,
   type RemoteFlagKey,
   type RemoteFlagState,
 } from "../utils/remoteFlags";
+
+/** The signed-in account flags are asked for; re-renders when it changes. */
+function useFlagUserId(): string | null {
+  return useSyncExternalStore(subscribeRemoteFlagUserId, getRemoteFlagUserId, getRemoteFlagUserId);
+}
 
 /**
  * A PostHog boolean flag with an `EXPO_PUBLIC_*` override. Off until the
@@ -16,22 +23,23 @@ import {
  */
 export function useRemoteFlag(key: RemoteFlagKey): boolean {
   const envOverride = remoteFlagOverride(key);
-  const [remote, setRemote] = useState<{ key: RemoteFlagKey; enabled: boolean } | null>(null);
+  const userId = useFlagUserId();
+  const [remote, setRemote] = useState<{ key: RemoteFlagKey; userId: string | null; enabled: boolean } | null>(null);
 
   useEffect(() => {
     if (envOverride !== null) return;
     let cancelled = false;
-    void evaluateRemoteFlag(key).then((enabled) => {
-      if (!cancelled) setRemote({ key, enabled });
+    void evaluateRemoteFlag(key, userId).then((enabled) => {
+      if (!cancelled) setRemote({ key, userId, enabled });
     });
     return () => {
       cancelled = true;
     };
-  }, [key, envOverride]);
+  }, [key, envOverride, userId]);
 
   return resolveRemoteFlag({
     envOverride,
-    remoteEnabled: remote?.key === key && remote.enabled,
+    remoteEnabled: remote?.key === key && remote.userId === userId && remote.enabled,
   });
 }
 
@@ -43,29 +51,30 @@ export function useRemoteFlag(key: RemoteFlagKey): boolean {
  */
 export function useRemoteFlagState(key: RemoteFlagKey): RemoteFlagState {
   const envOverride = remoteFlagOverride(key);
-  const [remote, setRemote] = useState<{ key: RemoteFlagKey; enabled: boolean } | null>(null);
-  const [waitedOut, setWaitedOut] = useState<RemoteFlagKey | null>(null);
+  const userId = useFlagUserId();
+  const [remote, setRemote] = useState<{ key: RemoteFlagKey; userId: string | null; enabled: boolean } | null>(null);
+  const [waitedOut, setWaitedOut] = useState<{ key: RemoteFlagKey; userId: string | null } | null>(null);
 
   useEffect(() => {
     if (envOverride !== null) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      if (!cancelled) setWaitedOut(key);
+      if (!cancelled) setWaitedOut({ key, userId });
     }, REMOTE_FLAG_WAIT_MS);
     const settle = (enabled: boolean) => {
       clearTimeout(timer);
-      if (!cancelled) setRemote({ key, enabled });
+      if (!cancelled) setRemote({ key, userId, enabled });
     };
-    evaluateRemoteFlag(key).then(settle, () => settle(false));
+    evaluateRemoteFlag(key, userId).then(settle, () => settle(false));
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [key, envOverride]);
+  }, [key, envOverride, userId]);
 
   return remoteFlagState({
     envOverride,
-    remoteEnabled: remote?.key === key ? remote.enabled : null,
-    waitedOut: waitedOut === key,
+    remoteEnabled: remote?.key === key && remote.userId === userId ? remote.enabled : null,
+    waitedOut: waitedOut?.key === key && waitedOut.userId === userId,
   });
 }
