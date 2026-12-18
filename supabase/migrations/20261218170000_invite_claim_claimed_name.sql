@@ -29,11 +29,16 @@
 -- that reads it is deployed after migrations by deploy-edge-functions.yml;
 -- clients treat the field as optional.
 --
--- Rollback: re-run the CREATE OR REPLACE FUNCTION blocks for
--- claim_invite_participant and prevent_client_invitation_target_change from
--- 20261218090000_invite_claim_participant.sql (with their REVOKE/GRANT and
--- COMMENT lines), then
---   ALTER TABLE public.group_invitations DROP COLUMN IF EXISTS claimed_person_name;
+-- Rollback, in this order:
+--   1. re-run the CREATE OR REPLACE FUNCTION blocks for
+--      claim_invite_participant and prevent_client_invitation_target_change
+--      from 20261218090000_invite_claim_participant.sql (with their
+--      REVOKE/GRANT and COMMENT lines);
+--   2. revert the invitations edge function GET list select (drop
+--      claimed_person_name from it) and redeploy that function;
+--   3. only then, optionally:
+--        ALTER TABLE public.group_invitations DROP COLUMN IF EXISTS claimed_person_name;
+--      The column can also stay in place, unused.
 
 BEGIN;
 

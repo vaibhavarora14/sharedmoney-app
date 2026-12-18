@@ -341,9 +341,16 @@ Deno.test("claimLinkHistoryRow: Not me with and without a newer pending link", (
   const withStale = claimLinkHistoryRow(notMeLink, H_PEOPLE, H_NOW, { invitations: [notMeLink, stale] });
   assert(withStale && withStale.kind === "not_me");
   assertEquals(withStale.canOfferNewLink, true);
-  // A link used up but not yet marked accepted counts as used.
-  const exhausted = claimLinkHistoryRow({ ...notMeLink, status: "pending" }, H_PEOPLE, H_NOW);
-  assertEquals(exhausted?.kind, "not_me");
+  // Only status "accepted" counts as used: a pending link stays a pending row, even with no uses left.
+  assertStrictEquals(claimLinkHistoryRow({ ...notMeLink, status: "pending" }, H_PEOPLE, H_NOW), null);
+});
+
+Deno.test("claimLinkHistoryRow: exact 7-day boundary", () => {
+  const at = (ms: number) => ({ ...notMeLink, accepted_at: new Date(H_NOW - ms).toISOString() });
+  assertEquals(CLAIM_LINK_HISTORY_MS, 7 * H_DAY);
+  assertEquals(claimLinkHistoryRow(at(CLAIM_LINK_HISTORY_MS), H_PEOPLE, H_NOW)?.kind, "not_me");
+  assertEquals(claimLinkHistoryRow(at(CLAIM_LINK_HISTORY_MS - 1), H_PEOPLE, H_NOW)?.kind, "not_me");
+  assertStrictEquals(claimLinkHistoryRow(at(CLAIM_LINK_HISTORY_MS + 1), H_PEOPLE, H_NOW), null);
 });
 
 Deno.test("claimLinkHistoryRow: pending, cancelled, expired, old, untargeted and former are hidden; pending rows keep claimLinkInvitationRow", () => {

@@ -14,7 +14,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(21);
+SELECT plan(22);
 
 -- Accounts: O owner of G; C1, C2, C3 claimants; N "Not me" redeemer.
 INSERT INTO auth.users (id, email, is_anonymous) VALUES
@@ -294,9 +294,18 @@ SELECT throws_ok(
   'a client cannot set a claimed name on a generic link'
 );
 
+-- 21
+SELECT throws_ok(
+  $$UPDATE public.group_invitations
+    SET claimed_person_name = NULL
+    WHERE token = (SELECT token FROM s737_tok WHERE name = 'ravi')$$,
+  '42501', 'Permission denied: the claimed name is set by the server',
+  'a client cannot clear the claimed name of a claimed link'
+);
+
 RESET ROLE;
 
--- 21
+-- 22
 SELECT is(
   (SELECT claimed_person_name FROM public.group_invitations
    WHERE token = (SELECT token FROM s737_tok WHERE name = 'ravi')),

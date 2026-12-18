@@ -239,12 +239,10 @@ function timeOf(iso: string | null | undefined): number {
   return Number.isFinite(value) ? value : Number.NaN;
 }
 
-/** A targeted link that was used (not cancelled or expired) with a usable accepted_at. */
+/** A targeted link with status "accepted" and a usable accepted_at. */
 function usedLinkTime(invitation: ClaimLinkHistoryInvitation): number | null {
   if (!invitation.target_participant_id || invitation.email || invitation.phone) return null;
-  if (invitation.status === "cancelled" || invitation.status === "expired") return null;
-  const exhausted = (invitation.uses_count ?? 0) >= (invitation.max_uses ?? 1);
-  if (invitation.status !== "accepted" && !exhausted) return null;
+  if (invitation.status !== "accepted") return null;
   const accepted = timeOf(invitation.accepted_at);
   return Number.isNaN(accepted) ? null : accepted;
 }

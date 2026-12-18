@@ -8,7 +8,7 @@ import {
     Text,
     useTheme,
 } from "react-native-paper";
-import { GroupInvitation } from "../types";
+import { GroupInvitation, Participant } from "../types";
 import { formatDate } from "../utils/date";
 import {
   canSendClaimLinkToParticipant,
@@ -42,13 +42,8 @@ interface InvitationsListProps {
   accountNames?: Readonly<Record<string, string | null | undefined>>;
 }
 
-export type InvitationPerson = {
-  id: string;
-  full_name?: string | null;
-  user_id?: string | null;
-  email?: string | null;
-  type?: string | null;
-};
+/** The group participant rows GroupDetailsScreen passes in. */
+export type InvitationPerson = Participant;
 
 export type InvitationSendLink = {
   viewerIsGuest: boolean;
@@ -228,7 +223,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
           && !!sendLink
           && !!person
           && canSendClaimLinkToParticipant(
-            { user_id: person.user_id, email: person.email, type: person.type ?? "" },
+            { user_id: person.user_id, email: person.email, type: person.type },
             {
               enabled: true,
               viewerIsGuest: sendLink.viewerIsGuest,
