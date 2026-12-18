@@ -103,13 +103,32 @@ export function resolveAppStartupChrome(input: {
   profileFailed: boolean;
   needsTerms: boolean;
   hasProfile: boolean;
+  /**
+   * Signed in, but this account's remote flags (People home and the other
+   * redesign flags) are not decided yet. Startup waits so the first screen
+   * is the one the flags pick, never one layout and then the other.
+   */
+  flagsPending?: boolean;
+  /**
+   * People home for this account: the decided value, else the saved one,
+   * else null (not known yet). Defaults to false, the current layout.
+   */
+  peopleShell?: boolean | null;
 }): AppStartupChrome {
-  const showProfileScreen = shouldRenderProfileDuringBootstrap(input);
+  const peopleShell = input.peopleShell === undefined ? false : input.peopleShell;
+  // Only the current layout's skeletons may paint before the flags are known.
+  const layoutUnsure = peopleShell !== false;
+  const waitForFlags = !!input.flagsPending || (input.authLoading && layoutUnsure);
+  const showProfileScreen = !waitForFlags && shouldRenderProfileDuringBootstrap(input);
   const bootstrapping =
-    (input.authLoading || (input.hasSession && input.profileLoading)) &&
+    (input.authLoading ||
+      (input.hasSession && (input.profileLoading || !!input.flagsPending))) &&
     !showProfileScreen;
 
   if (bootstrapping) {
+    // The groups and profile skeletons carry today's bottom bar; with People
+    // home on (or not known yet) a neutral loading screen shows instead.
+    if (layoutUnsure) return "spinner";
     if (input.route === "groups") return "groups-skeleton";
     if (input.route === "profile") return "profile-skeleton";
     return "spinner";

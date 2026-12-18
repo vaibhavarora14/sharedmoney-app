@@ -1,0 +1,199 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import {
+  createRemoteFlagStore,
+  REMOTE_FLAG_CACHE_KEY,
+  REMOTE_FLAG_CACHE_LIMIT,
+  type RemoteFlagStorage,
+} from "./remoteFlagStore.ts";
+import { REMOTE_FLAG_WAIT_MS, type RemoteFlagValues } from "./remoteFlags.ts";
+
+const ON: RemoteFlagValues = { people_home: true, split_fast_path: true, solo_guard: true, invite_claim: true };
+const OFF: RemoteFlagValues = { people_home: false, split_fast_path: false, solo_guard: false, invite_claim: false };
+
+const tick = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const data = new Map(Object.entries(initial));
+  const storage: RemoteFlagStorage = {
+    getItem: (key) => Promise.resolve(data.get(key) ?? null),
+    setItem: (key, value) => {
+      data.set(key, value);
+      return Promise.resolve();
+    },
+  };
+  return { storage, data };
+}
+
+/** A store with manual timers and a PostHog stand-in answered by hand. */
+function harness(opts: { saved?: string } = {}) {
+  const { storage, data } = memoryStorage(opts.saved ? { [REMOTE_FLAG_CACHE_KEY]: opts.saved } : {});
+  const timers: { fn: () => void; ms: number; done: boolean }[] = [];
+  const asked: (string | null)[] = [];
+  const answers: ((values: RemoteFlagValues | null) => void)[] = [];
+  let clock = 1000;
+  const store = createRemoteFlagStore({
+    storage,
+    waitMs: REMOTE_FLAG_WAIT_MS,
+    fetchFlags: (userId) => {
+      asked.push(userId);
+      return new Promise((resolve) => answers.push(resolve));
+    },
+    setTimer: (fn, ms) => {
+      const timer = { fn, ms, done: false };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimer: (timer) => {
+      (timer as { done: boolean }).done = true;
+    },
+    now: () => clock++,
+  });
+  const runTimers = () => {
+    for (const timer of timers) {
+      if (!timer.done) {
+        timer.done = true;
+        timer.fn();
+      }
+    }
+  };
+  const savedFile = () => JSON.parse(data.get(REMOTE_FLAG_CACHE_KEY) ?? "null");
+  return { store, asked, answers, runTimers, timers, savedFile };
+}
+
+/** Saved file from a previous launch, as the store writes it. */
+function savedFrom(users: Record<string, RemoteFlagValues>, last: string | null) {
+  return JSON.stringify({
+    last,
+    users: Object.fromEntries(Object.entries(users).map(([slot, flags], i) => [slot, { flags, at: i + 1 }])),
+  });
+}
+
+Deno.test("the startup wait is short (about 1.5 s)", () => {
+  assertEquals(REMOTE_FLAG_WAIT_MS, 1500);
+});
+
+Deno.test("cold start, no saved answer: not ready until PostHog answers, then its values, saved for next launch", async () => {
+  const h = harness();
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.store.snapshot("user-a").ready, false, "waits instead of painting the old shell");
+  assertEquals(h.timers[0].ms, 1500);
+  h.answers[0](ON);
+  await tick();
+  assertEquals(h.store.snapshot("user-a"), { ready: true, values: ON, source: "remote" });
+  await h.store.flushWrites();
+  assertEquals(h.savedFile().users["user:user-a"].flags, ON);
+  assertEquals(h.savedFile().last, "user:user-a");
+});
+
+Deno.test("warm start, saved answer: ready at once with the saved values, no wait", async () => {
+  const h = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
+  await h.store.hydrate();
+  assertEquals(h.store.predicted("people_home"), true, "loading screen can pick the new layout before sign-in is known");
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.store.snapshot("user-a"), { ready: true, values: ON, source: "cache" });
+  assertEquals(h.asked, ["user-a"], "PostHog is still asked, for the next launch");
+});
+
+Deno.test("warm start: a different PostHog answer is saved for next launch but never swaps this session", async () => {
+  const h = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
+  h.store.ensure("user-a");
+  await tick();
+  h.answers[0](OFF);
+  await tick();
+  assertEquals(h.store.snapshot("user-a").values, ON, "the screen keeps its layout");
+  await h.store.flushWrites();
+  assertEquals(h.savedFile().users["user:user-a"].flags, OFF, "the next launch uses the new answer");
+});
+
+Deno.test("timeout path: no answer within the wait uses the default (off); a late answer is saved, not swapped in", async () => {
+  const h = harness();
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.store.snapshot("user-a").ready, false);
+  h.runTimers();
+  assertEquals(h.store.snapshot("user-a"), { ready: true, values: {}, source: "default" });
+  h.answers[0](ON);
+  await tick();
+  assertEquals(h.store.snapshot("user-a").values, {}, "no swap mid-session");
+  await h.store.flushWrites();
+  assertEquals(h.savedFile().users["user:user-a"].flags, ON);
+});
+
+Deno.test("PostHog failure: decides at once (saved value, else off) without waiting out the timer, saves nothing", async () => {
+  const cold = harness();
+  cold.store.ensure("user-a");
+  cold.answers[0](null);
+  await tick();
+  assertEquals(cold.store.snapshot("user-a"), { ready: true, values: {}, source: "default" });
+  await cold.store.flushWrites();
+  assertEquals(cold.savedFile(), null);
+
+  const warm = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
+  warm.store.ensure("user-a");
+  warm.answers[0](null);
+  await tick();
+  assertEquals(warm.store.snapshot("user-a").values, ON);
+});
+
+Deno.test("sign out and sign in as another user: B never sees A's saved or live values", async () => {
+  const h = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.store.snapshot("user-a").values, ON);
+
+  h.store.ensure(null); // signed out
+  h.store.ensure("user-b"); // a different account signs in
+  await tick();
+  assertEquals(h.store.snapshot("user-b").ready, false, "B waits for its own answer");
+  assertEquals(h.store.snapshot("user-b").values, {});
+  assertEquals(h.store.savedValue("user-b", "people_home"), null);
+  assertEquals(h.asked, ["user-a", null, "user-b"]);
+  h.answers[2](OFF);
+  await tick();
+  assertEquals(h.store.snapshot("user-b"), { ready: true, values: OFF, source: "remote" });
+  assertEquals(h.store.snapshot("user-a").values, ON, "A's values stay A's");
+  await h.store.flushWrites();
+  assertEquals(h.savedFile().users["user:user-b"].flags, OFF);
+  assertEquals(h.savedFile().users["user:user-a"].flags, ON);
+});
+
+Deno.test("asks once per account per session", async () => {
+  const h = harness();
+  h.store.ensure("user-a");
+  h.store.ensure("user-a");
+  h.store.ensure("user-a");
+  await tick();
+  assertEquals(h.asked, ["user-a"]);
+});
+
+Deno.test("a broken or foreign saved file is ignored, and unknown keys are dropped", async () => {
+  const broken = harness({ saved: "{not json" });
+  broken.store.ensure("user-a");
+  await tick();
+  assertEquals(broken.store.snapshot("user-a").ready, false);
+
+  const odd = harness({
+    saved: JSON.stringify({ last: "user:user-a", users: { "user:user-a": { flags: { people_home: "yes", solo_guard: true, other: true }, at: 1 } } }),
+  });
+  odd.store.ensure("user-a");
+  await tick();
+  assertEquals(odd.store.snapshot("user-a").values, { solo_guard: true });
+});
+
+Deno.test("keeps only the most recent accounts on the device", async () => {
+  const users: Record<string, RemoteFlagValues> = {};
+  for (let i = 0; i < REMOTE_FLAG_CACHE_LIMIT; i++) users[`user:old-${i}`] = OFF;
+  const h = harness({ saved: savedFrom(users, "user:old-0") });
+  h.store.ensure("new");
+  h.answers[0](ON);
+  await tick();
+  await h.store.flushWrites();
+  const slots = Object.keys(h.savedFile().users);
+  assertEquals(slots.length, REMOTE_FLAG_CACHE_LIMIT);
+  assertEquals(slots.includes("user:new"), true);
+  assertEquals(slots.includes("user:old-0"), false, "the oldest is dropped");
+});

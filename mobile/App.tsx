@@ -134,7 +134,7 @@ import {
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
-import { useRemoteFlag, useRemoteFlagState } from "./hooks/useRemoteFlag";
+import { useRemoteFlag, useRemoteFlagState, useRemoteFlagsBoot } from "./hooks/useRemoteFlag";
 import { SplitBillScreen } from "./screens/SplitBillScreen";
 import {
   GroupsPhase1PreviewScreen,
@@ -455,6 +455,9 @@ function AppContent() {
   const [currentRoute, setCurrentRoute] = useState<string>(initialRouteRef.current);
   // People-first shell (people_home flag). Off means today's navigation, untouched.
   const peopleHome = useRemoteFlag("people_home");
+  // Startup waits until this account's flags are decided (saved answer at
+  // once, else PostHog or a short wait), so the old shell never flashes first.
+  const flagsBoot = useRemoteFlagsBoot(session?.user?.id ?? null);
   // Invite claims a name (slice 9). Off means today's invite redeem, untouched.
   // A join link waits for this setting to load (a few seconds at most).
   const inviteClaimSetting = useRemoteFlagState("invite_claim");
@@ -2322,6 +2325,8 @@ function AppContent() {
     profileFailed: !!profileError,
     needsTerms: !!profile && needsTermsAcceptance(profile),
     hasProfile: !!profile,
+    flagsPending: !!session && !flagsBoot.ready,
+    peopleShell: session && flagsBoot.ready ? peopleHome : flagsBoot.predictedPeopleHome,
   });
   if (
     startupChrome === "groups-skeleton" ||
