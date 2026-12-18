@@ -41,6 +41,7 @@ import {
   type AuthFunnelMethod,
 } from "../utils/authFunnelEvents";
 import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../utils/posthogAnalytics";
+import { setRemoteFlagUserId } from "../utils/remoteFlags";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
 import { requestGuestStart, startGuestSession } from "../utils/guestStart";
 import { APP_VERSION } from "../constants/version";
@@ -396,6 +397,8 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
     if (user) {
       pendingAuthMethodRef.current = null;
     }
+    // Feature flags follow the same account, so account cohorts can target them.
+    setRemoteFlagUserId(user?.id ?? null);
     syncAnalyticsAuth(user?.id ?? null, {
       auth_provider: resolveAuthProvider({
         appProvider: typeof appProvider === "string" ? appProvider : undefined,

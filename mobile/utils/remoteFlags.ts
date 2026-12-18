@@ -122,3 +122,42 @@ export async function fetchRemoteFlag(key: RemoteFlagKey, deps: RemoteFlagDeps):
     return false;
   }
 }
+
+/**
+ * The signed-in account a flag is asked for. Set from auth; null when signed
+ * out. With an account set, PostHog sees the same distinct_id as analytics,
+ * so cohort and person conditions (such as an internal tester cohort) match.
+ */
+let flagUserId: string | null = null;
+const flagUserListeners = new Set<() => void>();
+
+export function getRemoteFlagUserId(): string | null {
+  return flagUserId;
+}
+
+export function setRemoteFlagUserId(userId: string | null): void {
+  const next = userId && userId.trim() ? userId : null;
+  if (next === flagUserId) return;
+  flagUserId = next;
+  for (const listener of [...flagUserListeners]) listener();
+}
+
+export function subscribeRemoteFlagUserId(listener: () => void): () => void {
+  flagUserListeners.add(listener);
+  return () => {
+    flagUserListeners.delete(listener);
+  };
+}
+
+/**
+ * distinct_id for a flag request: the account id when signed in (seed and
+ * test accounts excluded), otherwise this install's stored random id.
+ */
+export async function resolveFlagDistinctId(input: {
+  userId: string | null;
+  isSeedUserId: (userId: string) => boolean;
+  installId: () => Promise<string>;
+}): Promise<string> {
+  if (input.userId && !input.isSeedUserId(input.userId)) return input.userId;
+  return input.installId();
+}

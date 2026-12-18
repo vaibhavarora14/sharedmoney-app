@@ -9,6 +9,10 @@ import {
   remoteFlagOverride,
   remoteFlagState,
   resolveRemoteFlag,
+  getRemoteFlagUserId,
+  resolveFlagDistinctId,
+  setRemoteFlagUserId,
+  subscribeRemoteFlagUserId,
   type RemoteFlagDeps,
   type RemoteFlagKey,
 } from "./remoteFlags.ts";
@@ -170,4 +174,40 @@ Deno.test("flag state: unknown until the remote answers, the wait runs out, or a
   assertEquals(remoteFlagState({ envOverride: false, remoteEnabled: true, waitedOut: false }), { enabled: false, resolved: true });
   // A few seconds at most.
   assertEquals(REMOTE_FLAG_WAIT_MS > 0 && REMOTE_FLAG_WAIT_MS <= 5000, true);
+});
+
+Deno.test("flag distinct_id: signed-in account id, install id when signed out or a seed account", async () => {
+  const installId = () => Promise.resolve("guest-flag-abc");
+  const isSeedUserId = (id: string) => id === "seed-user";
+  assertEquals(await resolveFlagDistinctId({ userId: "user-1", isSeedUserId, installId }), "user-1");
+  assertEquals(await resolveFlagDistinctId({ userId: null, isSeedUserId, installId }), "guest-flag-abc");
+  assertEquals(await resolveFlagDistinctId({ userId: "seed-user", isSeedUserId, installId }), "guest-flag-abc");
+
+  const calls: Call[] = [];
+  await fetchRemoteFlag("people_home", {
+    env: WITH_TOKEN,
+    distinctId: () => resolveFlagDistinctId({ userId: "user-1", isSeedUserId, installId }),
+    fetchImpl: (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(flagsOn("people_home")) });
+    },
+  });
+  assertEquals(calls[0].body.distinct_id, "user-1");
+});
+
+Deno.test("flag account: set, notify on change only, clear on sign-out", () => {
+  setRemoteFlagUserId(null);
+  let notified = 0;
+  const unsubscribe = subscribeRemoteFlagUserId(() => notified++);
+  setRemoteFlagUserId("user-1");
+  setRemoteFlagUserId("user-1");
+  assertEquals(getRemoteFlagUserId(), "user-1");
+  assertEquals(notified, 1);
+  setRemoteFlagUserId("  ");
+  assertEquals(getRemoteFlagUserId(), null);
+  assertEquals(notified, 2);
+  unsubscribe();
+  setRemoteFlagUserId("user-2");
+  assertEquals(notified, 2);
+  setRemoteFlagUserId(null);
 });
