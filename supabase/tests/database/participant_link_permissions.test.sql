@@ -122,13 +122,13 @@ SELECT ok(
   'authenticated (not anon) can execute current_user_can_link_group_participants'
 );
 
--- 10. Sanity: the older helper still treats the departed creator as a member,
---     which is why the phone-invite path no longer uses it.
+-- 10. Sanity: the older helper agrees now that it has no creator fallback
+--     (#675).
 SELECT ok(
-  public.is_user_active_group_member(
+  NOT public.is_user_active_group_member(
     'b1000000-0000-4000-8000-000000000001',
     'a1000000-0000-4000-8000-000000000001'),
-  'is_user_active_group_member still returns true for a creator who left'
+  'is_user_active_group_member returns false for a creator who left'
 );
 
 -- 11-12. Departed creator: refused by the rule and by connect.
