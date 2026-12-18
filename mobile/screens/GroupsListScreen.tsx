@@ -943,12 +943,17 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                   // words, not by colour alone (WCAG 1.4.1). Activity sublines
                   // ("Dinner · 2d ago") get the direction first, so it survives
                   // the one-line tail ellipsis at 320 px.
+                  // The subtitle can hold a user-typed note ("You owe me for
+                  // cab"), so only an exact match skips the prefix (#745). No
+                  // generated subtitle starts with the direction: they begin with
+                  // the note or the actor, and rows without activity have a null
+                  // subtitle, which falls back to the bare direction.
                   // #744: a short activity that fits ("You edited · now"),
                   // or none ("You're owed · now"), never "You e…". The
                   // accessibility label below keeps the full subtitle.
                   const visibleSubline = hasAmount
                     && row.subtitle
-                    && !row.subtitle.startsWith(subline)
+                    && row.subtitle !== subline
                     ? (() => {
                       const pieces = row.activityShort ?? splitDirectActivity(row.subtitle);
                       return fitDirectRowSubline({

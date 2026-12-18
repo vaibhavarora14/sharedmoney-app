@@ -65,8 +65,14 @@ export function useSettlements(
 
 export function useBlockedSettlementGroups() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = blockedSettlementGroupsKey(user?.id);
   return useQuery<string[]>({
-    queryKey: blockedSettlementGroupsKey(user?.id),
+    queryKey,
+    // Written only by setQueryData (recordWithMembershipRecovery). useQuery logs
+    // "No queryFn was passed" on every dev render without one, so this keeps the
+    // cached list: a refetch never changes it.
+    queryFn: () => queryClient.getQueryData<string[]>(queryKey) ?? [],
     initialData: [],
     enabled: false,
     staleTime: Infinity,
