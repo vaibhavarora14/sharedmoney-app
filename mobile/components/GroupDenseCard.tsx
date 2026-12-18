@@ -25,6 +25,7 @@ import {
 import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
 import { DenseListCard } from "./DenseListCard";
 import { GroupListBalanceBits } from "./GroupBalanceBadge";
+import { isOneWordTitle } from "./ShellHeaderTitle";
 import { Skeleton } from "./Skeleton";
 
 interface GroupDenseCardProps {
@@ -51,6 +52,11 @@ export const GROUP_ADD_FIRST_BILL_MIN_HEIGHT = 48;
 /** x of the group name inside the card: padding + reserved avatar column + gap. */
 export const GROUP_NAME_COLUMN_X =
   DENSE_CARD_PADDING_H + denseStackReservedWidth(DENSE_AVATAR_SIZE) + DENSE_AVATAR_TITLE_GAP;
+/**
+ * Large text only: smallest a one-word group name may shrink to (of its
+ * scaled size) to stay on one line instead of breaking inside the word.
+ */
+export const GROUP_NAME_MIN_FONT_SCALE = 0.5;
 const ADD_FIRST_BILL_ICON_SIZE = 18;
 /** The "plus" glyph's ink starts 5/24 into its box; pull it back onto the name column. */
 const ADD_FIRST_BILL_ICON_INSET = Math.round((ADD_FIRST_BILL_ICON_SIZE * 5) / 24);
@@ -110,6 +116,72 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             {amountText}
           </Text>
         ) : null;
+        const avatar = (
+          <DenseAvatarSlot size={DENSE_AVATAR_SIZE}>
+            <AvatarStack
+              people={stack}
+              size={DENSE_AVATAR_SIZE}
+              max={DENSE_TX_STACK_MAX}
+              viewerUserId={currentUserId}
+            />
+          </DenseAvatarSlot>
+        );
+        // Large text: multi-word names wrap between words. A one-word name can't,
+        // so it stays on one line and shrinks only as far as it must (as the
+        // shell header title does). Default text keeps the two-line limit.
+        const oneWordName = expandedText && isOneWordTitle(group.name);
+        const info = (
+          <View style={expandedText ? styles.expandedInfo : styles.info}>
+            <View style={styles.titleRow}>
+              <Text
+                variant="titleMedium"
+                testID={`group-name-${group.id}`}
+                numberOfLines={expandedText ? (oneWordName ? 1 : undefined) : 2}
+                adjustsFontSizeToFit={oneWordName || undefined}
+                minimumFontScale={oneWordName ? GROUP_NAME_MIN_FONT_SCALE : undefined}
+                ellipsizeMode="tail"
+                style={[styles.title, { color: theme.colors.onSurface }]}
+              >
+                {group.name}
+              </Text>
+              {isNew ? (
+                <Text
+                  variant="labelSmall"
+                  style={[styles.newBadge, { color: theme.colors.primary }]}
+                  testID={`new-badge-${group.id}`}
+                >
+                  NEW
+                </Text>
+              ) : null}
+              {hasUnreadActivity ? (
+                <View
+                  style={[styles.activityDot, { backgroundColor: theme.colors.primary }]}
+                  testID={`notification-dot-${group.id}`}
+                  accessibilityElementsHidden
+                />
+              ) : null}
+            </View>
+            {subline ? (
+              <Text
+                variant="bodySmall"
+                numberOfLines={expandedText ? undefined : 1}
+                testID={`group-subline-${group.id}`}
+                style={{
+                  color: theme.colors.onSurfaceVariant,
+                  marginTop: DENSE_TITLE_SUBLINE_GAP,
+                  lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
+                }}
+              >
+                {subline}
+              </Text>
+            ) : null}
+            {expandedText && amount ? (
+              <View testID={`group-amount-stacked-${group.id}`} style={styles.amountStacked}>
+                {amount}
+              </View>
+            ) : null}
+          </View>
+        );
         return (
           <DenseListCard
             testID={`group-card-${group.id}`}
@@ -117,7 +189,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             accessibilityLabel={`${group.name}${subline ? `, ${subline}` : ""}${amountText ? `, ${amountText}` : ""}${isNew ? ", new group" : ""}${hasUnreadActivity ? `, ${unreadActivityCount} unread ${unreadActivityCount === 1 ? "notification" : "notifications"}` : ""}${accessibilityExtra}`}
             style={expandedText ? styles.expandedCard : undefined}
             footer={onAddFirstBill ? (
-              <View style={styles.footer}>
+              <View style={[styles.footer, expandedText && styles.footerExpanded]}>
                 <Pressable
                   onPress={onAddFirstBill}
                   testID={`add-first-bill-${group.id}`}
@@ -141,63 +213,21 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
               </View>
             ) : undefined}
           >
-            <DenseAvatarSlot size={DENSE_AVATAR_SIZE}>
-              <AvatarStack
-                people={stack}
-                size={DENSE_AVATAR_SIZE}
-                max={DENSE_TX_STACK_MAX}
-                viewerUserId={currentUserId}
-              />
-            </DenseAvatarSlot>
-            <View style={styles.info}>
-              <View style={styles.titleRow}>
-                <Text
-                  variant="titleMedium"
-                  numberOfLines={expandedText ? undefined : 2}
-                  ellipsizeMode="tail"
-                  style={[styles.title, { color: theme.colors.onSurface }]}
-                >
-                  {group.name}
-                </Text>
-                {isNew ? (
-                  <Text
-                    variant="labelSmall"
-                    style={[styles.newBadge, { color: theme.colors.primary }]}
-                    testID={`new-badge-${group.id}`}
-                  >
-                    NEW
-                  </Text>
-                ) : null}
-                {hasUnreadActivity ? (
-                  <View
-                    style={[styles.activityDot, { backgroundColor: theme.colors.primary }]}
-                    testID={`notification-dot-${group.id}`}
-                    accessibilityElementsHidden
-                  />
-                ) : null}
-              </View>
-              {subline ? (
-                <Text
-                  variant="bodySmall"
-                  numberOfLines={expandedText ? undefined : 1}
-                  testID={`group-subline-${group.id}`}
-                  style={{
-                    color: theme.colors.onSurfaceVariant,
-                    marginTop: DENSE_TITLE_SUBLINE_GAP,
-                    lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
-                  }}
-                >
-                  {subline}
-                </Text>
-              ) : null}
-              {expandedText && amount ? (
-                <View testID={`group-amount-stacked-${group.id}`} style={styles.amountStacked}>
-                  {amount}
+            {expandedText ? (
+              // Large text: the (decorative) avatar stack gets its own row above
+              // the name, so the name column has the full card width.
+              <View testID={`group-card-expanded-${group.id}`} style={styles.expandedColumn}>
+                <View testID={`group-avatar-row-${group.id}`} style={styles.avatarRow}>
+                  {avatar}
                 </View>
-              ) : null}
-            </View>
-            {expandedText ? null : (
-              <View style={styles.amountSlot}>{amount}</View>
+                {info}
+              </View>
+            ) : (
+              <>
+                {avatar}
+                {info}
+                <View style={styles.amountSlot}>{amount}</View>
+              </>
             )}
           </DenseListCard>
         );
@@ -209,6 +239,18 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
 const styles = StyleSheet.create({
   info: {
     flex: 1,
+    minWidth: 0,
+  },
+  expandedColumn: {
+    flex: 1,
+    minWidth: 0,
+  },
+  avatarRow: {
+    flexDirection: "row",
+    marginBottom: DENSE_TITLE_SUBLINE_GAP * 2,
+  },
+  expandedInfo: {
+    alignSelf: "stretch",
     minWidth: 0,
   },
   titleRow: {
@@ -250,6 +292,10 @@ const styles = StyleSheet.create({
     paddingLeft: GROUP_NAME_COLUMN_X,
     paddingRight: DENSE_CARD_PADDING_H,
     marginTop: -DENSE_CARD_PADDING_V,
+  },
+  // Large text: the name starts at the card padding, so the button does too.
+  footerExpanded: {
+    paddingLeft: DENSE_CARD_PADDING_H,
   },
   footerAction: {
     minHeight: GROUP_ADD_FIRST_BILL_MIN_HEIGHT,

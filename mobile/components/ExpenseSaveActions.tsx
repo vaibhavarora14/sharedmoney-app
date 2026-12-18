@@ -70,6 +70,7 @@ export function ExpenseSaveActions({
         accessibilityRole="button"
         accessibilityLabel={SOLO_GUARD_COPY.addPeople}
         accessibilityState={{ disabled: loading }}
+        android_ripple={{ color: theme.colors.primaryContainer }}
         style={({ pressed }) => [
           styles.addPeople,
           {

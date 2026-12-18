@@ -21,6 +21,11 @@ export function shellHeaderStyle(backgroundColor: string): ViewStyle {
   return { backgroundColor, height: "auto", minHeight: SHELL_HEADER_MIN_HEIGHT };
 }
 
+/** True when `title` has no whitespace, so it cannot wrap between words. */
+export function isOneWordTitle(title: string): boolean {
+  return !/\s/.test(title.trim());
+}
+
 /**
  * Header title as an element for `Appbar.Content`. Paper renders a string
  * title on one line ending in "…", so a large-text title was cut ("Grou").
@@ -29,7 +34,7 @@ export function shellHeaderStyle(backgroundColor: string): ViewStyle {
  * must to fit; it still scales with the user's text size first.
  */
 export function shellHeaderTitle(title: string, color: string): React.ReactElement {
-  const oneWord = !/\s/.test(title.trim());
+  const oneWord = isOneWordTitle(title);
   return (
     <Text
       variant="titleLarge"

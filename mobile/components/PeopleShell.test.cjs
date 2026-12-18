@@ -1721,8 +1721,45 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   assert.equal(title.props.numberOfLines, undefined);
   assert.equal(byTestId(big, 'group-subline-kora')?.props.numberOfLines, undefined);
   assert.match(card.props.accessibilityLabel, /Koramangala flat.*You're owed ₹1,450/);
-  // Default text keeps the right-hand amount column.
+  // B1: the avatar stack is on its own row above the name, so the name column
+  // starts at the card padding and has the full card width.
+  const column = byTestId(big, 'group-card-expanded-kora');
+  assert.ok(column, 'one full-width column inside the card');
+  assert.equal(flatten(column.props.style).flex, 1);
+  const kids = React.Children.toArray(column.props.children);
+  assert.equal(kids[0].props.testID, 'group-avatar-row-kora', 'avatar row comes first');
+  assert.equal(nodes(kids[0]).filter(n => n.type === 'DenseAvatarSlot').length, 1);
+  assert.equal(nodes(kids[0]).filter(n => n.type === 'Text').length, 0, 'nothing but the avatar on that row');
+  assert.ok(nodes(kids[1]).some(n => n.props?.testID === 'group-name-kora'), 'name is in the row below');
+  assert.equal(nodes(big).filter(n => n.type === 'DenseAvatarSlot').length, 1, 'no avatar column beside the name');
+  assert.equal(title.props.adjustsFontSizeToFit, undefined, 'multi-word names wrap between words, no shrink');
+  // One-word name: one line, shrinks only as far as it must (like the shell header title).
+  const oneWord = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    ...props, group: { ...group, name: 'Koramangala' }, expandedText: true,
+  });
+  const oneTitle = byTestId(oneWord, 'group-name-kora');
+  assert.equal(oneTitle.props.numberOfLines, 1);
+  assert.equal(oneTitle.props.adjustsFontSizeToFit, true);
+  assert.equal(oneTitle.props.minimumFontScale, 0.5);
+  assert.equal(oneTitle.props.maxFontSizeMultiplier, undefined, 'still scales with the user text size first');
+  // Empty-group button follows the name to the card padding at large text.
+  const emptyBig = denseCardHarness({ kind: 'even' }, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    ...props, expandedText: true, onAddFirstBill: () => {},
+  });
+  const footer = nodes(emptyBig).find(n => n.type === 'DenseListCard').props.footer;
+  assert.equal(flatten(footer.props.style).paddingLeft, 16);
+  // Default text keeps the right-hand amount column and the avatar beside the name.
   const normal = denseCardHarness(display).render('components/GroupDenseCard.tsx', 'GroupDenseCard', props);
   assert.equal(byTestId(normal, 'group-amount-stacked-kora'), undefined);
+  assert.equal(byTestId(normal, 'group-card-expanded-kora'), undefined);
+  assert.equal(byTestId(normal, 'group-avatar-row-kora'), undefined);
   assert.equal(byTestId(normal, 'group-amount-kora').props.numberOfLines, 2);
+  const normalTitle = byTestId(normal, 'group-name-kora');
+  assert.equal(normalTitle.props.numberOfLines, 2);
+  assert.equal(normalTitle.props.adjustsFontSizeToFit, undefined);
+  const oneWordNormal = denseCardHarness(display).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+    ...props, group: { ...group, name: 'Koramangala' },
+  });
+  assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.numberOfLines, 2, 'default size unchanged for one word');
+  assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.adjustsFontSizeToFit, undefined);
 });
