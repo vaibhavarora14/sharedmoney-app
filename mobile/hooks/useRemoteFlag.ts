@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { evaluateRemoteFlag } from "../utils/remoteFlagClient";
 import {
   getRemoteFlagUserId,
@@ -13,7 +13,13 @@ import {
 
 /** The signed-in account flags are asked for; re-renders when it changes. */
 function useFlagUserId(): string | null {
-  return useSyncExternalStore(subscribeRemoteFlagUserId, getRemoteFlagUserId, getRemoteFlagUserId);
+  const [userId, setUserId] = useState<string | null>(getRemoteFlagUserId());
+  useEffect(() => {
+    const sync = () => setUserId(getRemoteFlagUserId());
+    sync();
+    return subscribeRemoteFlagUserId(sync);
+  }, []);
+  return userId;
 }
 
 /**
