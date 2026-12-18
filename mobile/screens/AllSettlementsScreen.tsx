@@ -16,7 +16,7 @@ import { usePeopleSettlements, type PersonSettlementView } from "../hooks/usePeo
 import { useCreateSettlement, useCreateSettlements } from "../hooks/useSettlements";
 import { useGroups } from "../hooks/useGroups";
 import { HomePositionView } from "./GroupsListScreen";
-import { settleHeroFromPeople } from "../utils/homePosition";
+import { settleConvertedCurrency, settleHeroFromPeople } from "../utils/homePosition";
 import { directRecentTitle } from "../utils/quickSettle";
 import { directActivitySubtitle } from "../utils/groupRecency";
 import { Group } from "../types";
@@ -156,7 +156,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
 
   const people = preview ? previewPeople() : live.people;
   const position = people.length > 0
-    ? settleHeroFromPeople(people)
+    ? settleHeroFromPeople(people, { convertedInto: settleConvertedCurrency(people) })
     : { kind: "unknown" as const };
   const summary = preview ? settlementSummary(people) : live.summary;
   const isLoading = preview ? false : live.isLoading;
