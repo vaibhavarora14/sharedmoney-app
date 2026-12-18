@@ -73,14 +73,14 @@ function splitLine(rows: Balance[], convertedInto?: string | null): string {
   if (target) {
     // Settle rows show one converted total per mixed-currency person, so the
     // hero says where those totals live instead of "they don't combine".
+    // Every currency except the target, in the order the rows list them.
     const extras: string[] = [];
     for (const row of rows) {
-      const code = row.currency.toUpperCase();
-      if (code !== first && !extras.includes(code)) extras.push(code);
+      const code = row.currency.trim().toUpperCase();
+      if (code && code !== target && !extras.includes(code)) extras.push(code);
     }
-    const tail = `mixed-currency totals are shown in ${target}`;
-    if (extras.length > 0) return `Also ${extras.join(", ")} · ${tail}`;
-    return `Mixed-currency totals are shown in ${target}`;
+    if (extras.length > 0) return `Also ${extras.join(", ")} · mixed totals converted to ${target}`;
+    return `Mixed totals converted to ${target}`;
   }
   const second = rows.find((row) => row.currency.toUpperCase() !== first);
   if (second) return `Also ${second.currency.toUpperCase()} · they don’t combine`;

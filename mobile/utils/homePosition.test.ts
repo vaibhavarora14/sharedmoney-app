@@ -269,7 +269,7 @@ Deno.test("settle: one person with INR + USD converted to INR names the converte
   assertEquals(people[0].headline.headline, "₹4,400");
   assertEquals(settleConvertedCurrency(people), "INR");
   const hero = settleHero(people);
-  assertEquals(hero, { kind: "split", mutedLine: "Also USD · mixed-currency totals are shown in INR" });
+  assertEquals(hero, { kind: "split", mutedLine: "Also USD · mixed totals converted to INR" });
   const encoded = JSON.stringify(hero);
   assertEquals(encoded.includes("don’t combine"), false);
   assertEquals(encoded.includes("don't combine"), false);
@@ -304,7 +304,7 @@ Deno.test("settle: three currencies list every extra currency", () => {
   assertEquals(settleConvertedCurrency(people), "INR");
   assertEquals(settleHero(people), {
     kind: "split",
-    mutedLine: "Also USD, EUR · mixed-currency totals are shown in INR",
+    mutedLine: "Also USD, EUR · mixed totals converted to INR",
   });
 });
 
@@ -325,4 +325,55 @@ Deno.test("settle option does not change Home or callers that omit it", () => {
   assertEquals(homePosition(base), { kind: "split", mutedLine: "Also USD · they don’t combine" });
   const people = [settleView({ INR: 1000, USD: 40 })];
   assertEquals(settleHeroFromPeople(people), { kind: "split", mutedLine: "Also USD · they don’t combine" });
+});
+
+Deno.test("settle: USD listed before INR still names only USD as the extra", () => {
+  const people = [settleView({ USD: 40, INR: 1000 })];
+  assertEquals(people[0].headline.headline, "₹4,400");
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also USD · mixed totals converted to INR" });
+});
+
+Deno.test("settle: target not among the balances lists every currency in order", () => {
+  const people = [settleView({ USD: 40, EUR: 20 })];
+  assertEquals(settleConvertedCurrency(people), "INR");
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also USD, EUR · mixed totals converted to INR" });
+});
+
+Deno.test("settle: lower-case currency codes are upper-cased, deduped and the target dropped", () => {
+  const people: { netsByCurrency: Record<string, number> }[] = [
+    { netsByCurrency: { usd: 40, inr: 1000 } },
+    { netsByCurrency: { eur: -20, USD: 5 } },
+  ];
+  assertEquals(settleHeroFromPeople(people, { convertedInto: "inr" }), {
+    kind: "split",
+    mutedLine: "Also USD, EUR · mixed totals converted to INR",
+  });
+  const rows = [row(40, "usd"), row(1000, "inr"), row(5, "Usd")];
+  assertEquals(homePosition({
+    hasBalances: true,
+    overallBalances: rows,
+    groupsWithBalance: 1,
+    activeGroupCount: 1,
+    convertedInto: "inr",
+  }), { kind: "split", mutedLine: "Also USD · mixed totals converted to INR" });
+});
+
+Deno.test("settle: only the target currency left gives the no-extras line", () => {
+  // settleHeroFromPeople merges codes by upper case, so two rows that are both
+  // the target only reach splitLine through homePosition directly.
+  const rows = [row(1000, "INR"), row(250, "inr")];
+  assertEquals(homePosition({
+    hasBalances: true,
+    overallBalances: rows,
+    groupsWithBalance: 2,
+    activeGroupCount: 2,
+    convertedInto: "INR",
+  }), { kind: "split", mutedLine: "Mixed totals converted to INR" });
+  // Without a conversion the same rows keep today's line.
+  assertEquals(homePosition({
+    hasBalances: true,
+    overallBalances: rows,
+    groupsWithBalance: 2,
+    activeGroupCount: 2,
+  }), { kind: "split", mutedLine: "They don’t combine" });
 });
