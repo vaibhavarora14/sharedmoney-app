@@ -74,7 +74,7 @@ import {
 } from "../utils/denseListTokens";
 import { recordSentryListCounts } from "../utils/sentryTelemetry";
 import { balanceAmountColor, groupListBalanceWords } from "../utils/balanceRowLabels";
-import { BALANCE_ROW_LAYOUT, splitBalanceWords } from "../utils/balanceRowLayout";
+import { BALANCE_ROW_LAYOUT } from "../utils/balanceRowLayout";
 import { countGroupsWithViewerBalance, homeBothPartsMutedLine, homeDirectionParts, homePosition, viewerOverallBalances, type HomePosition } from "../utils/homePosition";
 import { groupRecencyLine } from "../utils/groupRecency";
 import { groupsListStatusLine } from "../utils/groupsListStatus";
@@ -924,11 +924,25 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       formatShareCurrency(Math.abs(row.amount), row.currency),
                     );
                   const subline = directRowSubline(row.tone);
-                  const balanceParts = splitBalanceWords(words);
+                  const sublineText = row.subtitle || subline;
+                  // Same cut-off as groupListBalanceWords, so the amount shows
+                  // exactly when `words` carries one.
+                  const hasAmount = row.tone !== "mixed"
+                    && row.amount != null
+                    && Boolean(row.currency)
+                    && Math.abs(signed) > 0.01;
+                  // Like the group cards: the right side is only the amount. With
+                  // no amount (Even / Mixed) it stays empty when the subline
+                  // already says so; otherwise the word shows in the muted colour.
+                  const rightText = hasAmount
+                    ? formatShareCurrency(Math.abs(row.amount ?? 0), row.currency as string)
+                    : sublineText === subline ? "" : words;
                   const group = row.kind === "person"
                     ? groups.find((item) => item.id === row.groupIds[0])
                     : undefined;
-                  const amountColor = balanceAmountColor(signed, theme.colors, { dark: theme.dark });
+                  const rightColor = hasAmount
+                    ? balanceAmountColor(signed, theme.colors, { dark: theme.dark })
+                    : theme.colors.onSurfaceVariant;
                   const person = fallbackDensePerson(
                     row.groupIds[0] || row.title,
                     row.name || row.title,
@@ -952,22 +966,24 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                         />
                       </DenseAvatarSlot>
                       {/*
-                        Same rules as the People rows (#717): the name column keeps
-                        the width the amounts do not use, the label and amount are
-                        separate lines capped at half the row, and at large text the
-                        amounts move below the name instead of breaking a word.
+                        Reads like the group cards above it (#717): the subline
+                        carries the direction, the right side is only the bold
+                        amount, and the title wraps to 2 lines. The name column
+                        keeps the width the amount does not use (amount capped at
+                        half the row), and at large text the amount moves below
+                        the name instead of breaking a word.
                       */}
                       <View style={BALANCE_ROW_LAYOUT.rowMain}>
                         <View
                           testID={`direct-row-body-${row.groupIds[0]}`}
                           style={[BALANCE_ROW_LAYOUT.rowBody, expandedText ? BALANCE_ROW_LAYOUT.rowBodyStacked : null]}
                         >
-                          <View style={[BALANCE_ROW_LAYOUT.rowText, expandedText ? BALANCE_ROW_LAYOUT.rowTextStacked : null]}>
+                          <View style={[BALANCE_ROW_LAYOUT.rowText, styles.directRowText, expandedText ? BALANCE_ROW_LAYOUT.rowTextStacked : null]}>
                             <Text
                               variant="titleMedium"
                               testID={`direct-row-title-${row.groupIds[0]}`}
                               style={[styles.groupName, { color: theme.colors.onSurface }]}
-                              numberOfLines={1}
+                              numberOfLines={2}
                               ellipsizeMode="tail"
                             >
                               {row.title}
@@ -983,30 +999,23 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                                 lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
                               }}
                             >
-                              {row.subtitle || subline}
+                              {sublineText}
                             </Text>
                           </View>
-                          <View
-                            testID={`direct-row-amounts-${row.groupIds[0]}`}
-                            style={[BALANCE_ROW_LAYOUT.rowAmounts, expandedText ? BALANCE_ROW_LAYOUT.rowAmountsStacked : null]}
-                          >
-                            <Text
-                              variant={balanceParts.amount ? "bodySmall" : "titleSmall"}
-                              testID={`direct-row-label-${row.groupIds[0]}`}
-                              style={[balanceParts.amount ? null : BALANCE_ROW_LAYOUT.rowAmount, { color: amountColor }]}
+                          {rightText ? (
+                            <View
+                              testID={`direct-row-amounts-${row.groupIds[0]}`}
+                              style={[BALANCE_ROW_LAYOUT.rowAmounts, expandedText ? BALANCE_ROW_LAYOUT.rowAmountsStacked : null]}
                             >
-                              {balanceParts.label}
-                            </Text>
-                            {balanceParts.amount ? (
                               <Text
                                 variant="titleSmall"
                                 testID={`direct-row-amount-${row.groupIds[0]}`}
-                                style={[BALANCE_ROW_LAYOUT.rowAmount, { color: amountColor }]}
+                                style={{ color: rightColor, fontWeight: "700", textAlign: expandedText ? "left" : "right" }}
                               >
-                                {balanceParts.amount}
+                                {rightText}
                               </Text>
-                            ) : null}
-                          </View>
+                            </View>
+                          ) : null}
                         </View>
                       </View>
                     </DenseListCard>
@@ -1524,6 +1533,11 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingRight: 8,
     minWidth: 0,
+  },
+  // Direct rows: title-to-subline spacing comes from the subline margin only,
+  // same as the group cards.
+  directRowText: {
+    gap: 0,
   },
   // Give enlarged text the row width instead of competing with the balance.
   groupTouchableExpanded: {

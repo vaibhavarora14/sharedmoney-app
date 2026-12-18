@@ -331,7 +331,7 @@ test("#730 QR surface: stacks the QR above the UPI ID below 360 px, beside it at
 const kids = node => React.Children.toArray(node.props.children);
 
 test("#730 QR surface (web): one selectable Text, exact ID, a <wbr> only before \"@\"", () => {
-  for (const upiId of ["rohan.v@okaxis", "rohan.verma.long@okaxis", "maya@okhdfc"]) {
+  for (const upiId of ["rohan.v@okaxis", "rohan.verma.long@okaxis", "maya@okhdfc", "averyveryverylonglocalpartforaupiid1234@okaxis"]) {
     const form = desktopQrForm({ width: 320, upiId, platform: "web" });
     const id = find(form.tree, "settlement-upi-id-value");
     assert.equal(id.type, "Text", "a single Text, not a row of pieces");
@@ -346,9 +346,9 @@ test("#730 QR surface (web): one selectable Text, exact ID, a <wbr> only before 
     assert.deepEqual(kids(id).map(k => (wbr(k) ? "<wbr>" : k)), [upiId.slice(0, at), "<wbr>", upiId.slice(at)], `${upiId}: <wbr> right before "@"`);
     const style = flatten(id.props.style);
     assert.equal(style.color, "#17202A", "theme onSurface colour");
-    assert.equal(style.wordBreak, "keep-all", "no break inside a part");
-    assert.equal(style.overflowWrap, "normal");
-    assert.equal(style.wordWrap, "normal", "overrides react-native-web's break-word");
+    assert.equal(style.wordBreak, "keep-all", "keep-all: the <wbr> before \"@\" stays the preferred break");
+    assert.equal(style.overflowWrap, "anywhere", "last resort only: a part too long for the card never overflows it");
+    assert.equal(style.wordWrap, "anywhere", "overrides react-native-web's break-word");
   }
   // Copy still copies the whole ID.
   assert.ok(find(desktopQrForm({ width: 320, platform: "web" }).tree, "settlement-upi-copy-button"));
@@ -451,8 +451,8 @@ test("#730 Pay via UPI payee line (web): one Text read as one item, exact wordin
     const style = flatten(line.props.style);
     assert.equal(style.color, "#17202A");
     assert.equal(style.opacity, 0.82);
-    assert.equal(style.wordBreak, "keep-all", "no break inside the ID parts");
-    assert.equal(style.overflowWrap, "normal");
-    assert.equal(style.wordWrap, "normal");
+    assert.equal(style.wordBreak, "keep-all", "the <wbr> before \"@\" stays the preferred break");
+    assert.equal(style.overflowWrap, "anywhere", "last resort only, so the line never leaves the card");
+    assert.equal(style.wordWrap, "anywhere");
   }
 });

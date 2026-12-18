@@ -102,13 +102,15 @@ export function upiIdWithBreakBeforeHandle(upiId: string, os: string): React.Rea
 }
 
 /**
- * Web only: no breaks inside the local part or the handle (react-native-web's
- * Text default is `word-wrap: break-word`), so a part too long for the line
- * overflows instead of splitting mid-string.
+ * Web only: `keep-all` adds no break points of its own, so the `<wbr>` before
+ * "@" (and spaces in the payee line) are the normal break points. A part that
+ * still cannot fit on a line breaks as a last resort (`anywhere`, used by the
+ * browser only when no `<wbr>`/space break works), so a very long ID never
+ * runs past the card edge. Copying is unaffected.
  */
 const upiIdKeepPartsWholeWebStyle = {
-  wordWrap: "normal",
-  overflowWrap: "normal",
+  wordWrap: "anywhere",
+  overflowWrap: "anywhere",
   wordBreak: "keep-all",
 } as unknown as TextStyle;
 
