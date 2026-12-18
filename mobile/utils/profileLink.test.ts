@@ -214,6 +214,10 @@ Deno.test("startup: never paints the old shell's skeleton while People home is o
   assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: false, peopleShell: false }), "groups-skeleton");
   // Signed in, flags still being decided (fresh install or new account): keep loading.
   assertEquals(resolveAppStartupChrome({ ...base, flagsPending: true, peopleShell: null }), "spinner");
+  // Flags pending but the saved guess says People home is off: today's skeleton, no spinner.
+  assertEquals(resolveAppStartupChrome({ ...base, flagsPending: true, peopleShell: false }), "groups-skeleton");
+  // Signed in, auth still settling, People home saved on: neutral loading.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: true, peopleShell: true }), "spinner");
   // Decided: the app shell renders.
   assertEquals(resolveAppStartupChrome({ ...base, flagsPending: false, peopleShell: true }), "ready");
   assertEquals(resolveAppStartupChrome({ ...base, flagsPending: false, peopleShell: false }), "ready");

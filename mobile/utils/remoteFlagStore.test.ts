@@ -132,7 +132,7 @@ Deno.test("PostHog failure: decides at once (saved value, else off) without wait
   await tick();
   assertEquals(cold.store.snapshot("user-a"), { ready: true, values: {}, source: "default" });
   await cold.store.flushWrites();
-  assertEquals(cold.savedFile(), null);
+  assertEquals(cold.savedFile()?.users ?? {}, {}, "no flag values are saved from a failure");
 
   const warm = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
   warm.store.ensure("user-a");
@@ -240,4 +240,27 @@ Deno.test("storage that fails to read or write: still decides, never hangs", asy
   await tick();
   slow.runTimers();
   assertEquals(slow.store.snapshot("user-a"), { ready: true, values: {}, source: "default" }, "a read that never returns falls back at the timeout");
+
+  const slowButAnswered = harness({ storage: { getItem: () => new Promise(() => {}), setItem: () => Promise.resolve() } });
+  slowButAnswered.store.ensure("user-a");
+  await tick();
+  slowButAnswered.answers[0](ON);
+  await tick();
+  assertEquals(
+    slowButAnswered.store.snapshot("user-a"),
+    { ready: true, values: ON, source: "remote" },
+    "PostHog's answer is used at once even when the saved file never loads",
+  );
+});
+
+Deno.test("a new account that never gets an answer still becomes next launch's guess (not the previous account)", async () => {
+  const h = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
+  h.store.ensure("user-b"); // B signs in; PostHog never answers this session
+  await tick();
+  await h.store.flushWrites();
+  assertEquals(h.savedFile().last, "user:user-b");
+
+  const next = harness({ saved: JSON.stringify(h.savedFile()) });
+  await next.store.hydrate();
+  assertEquals(next.store.predicted("people_home"), null, "no guess from A's saved values for B");
 });

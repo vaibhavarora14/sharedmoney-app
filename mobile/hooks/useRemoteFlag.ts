@@ -26,6 +26,8 @@ function useStoreVersion(userId: string | null): void {
   const [, setVersion] = useState(0);
   useEffect(() => {
     const unsubscribe = remoteFlagStore.subscribe(() => setVersion((v) => v + 1));
+    // Catch anything the store decided between the first render and subscribing.
+    setVersion((v) => v + 1);
     remoteFlagStore.ensure(userId);
     return unsubscribe;
   }, [userId]);

@@ -156,7 +156,12 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
       if (saved) {
         // The signed-out slot never becomes "last": a signed-out request that
         // answers late must not change the guess for the account that uses the app.
-        if (slot !== ANON_SLOT) saved.last = slot;
+        // Save the switch at once, so a session that never gets an answer still
+        // makes the next launch guess for this account, not the previous one.
+        if (slot !== ANON_SLOT && saved.last !== slot) {
+          saved.last = slot;
+          persist();
+        }
         const cached = saved.users[slot]?.flags;
         if (cached) settle(slot, cached, "cache");
       }
@@ -172,13 +177,15 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
           });
           return;
         }
+        // Use the fresh answer at once, even if reading saved answers is slow;
+        // only saving it waits for the saved file.
+        settle(slot, values, "remote");
         void hydrate().then(() => {
           if (saved) {
             saved.users[slot] = { flags: values, at: now() };
             if (slot !== ANON_SLOT) saved.last = slot;
             persist();
           }
-          settle(slot, values, "remote");
         });
       },
       () => {
