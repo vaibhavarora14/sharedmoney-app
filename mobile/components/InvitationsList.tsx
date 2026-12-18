@@ -9,7 +9,7 @@ import {
     useTheme,
 } from "react-native-paper";
 import { GroupInvitation, Participant } from "../types";
-import { formatDate } from "../utils/date";
+import { formatDayMonthYear, formatShortDate } from "../utils/date";
 import {
   canSendClaimLinkToParticipant,
   claimLinkHistoryRow,
@@ -19,6 +19,7 @@ import {
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
+import { SeparatedPieces } from "./SeparatedPieces";
 import { styles } from "./InvitationsList.styles";
 
 interface InvitationsListProps {
@@ -128,11 +129,18 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
               remaining === 1 ? "use" : "uses"
             } left)`;
           })();
-        const subtitle = named
+        // #749: day-first like the rest of the People screen ("Expires 25 Dec");
+        // screen readers get the year too.
+        const expiresShort = formatShortDate(invitation.expires_at);
+        const expiresFull = formatDayMonthYear(invitation.expires_at);
+        const subtitleParts = named
+          ? named.subtitleParts
+          : [isExpired ? "Expired" : expiresShort ? `Expires ${expiresShort}` : "Expires"];
+        const subtitleLabel = named
           ? named.subtitle
           : isExpired
             ? "Expired"
-            : `Expires ${formatDate(invitation.expires_at)}`;
+            : expiresFull ? `Expires ${expiresFull}` : "Expires";
         const foreground = identified
           ? theme.colors.onSurfaceVariant
           : theme.colors.onPrimaryContainer;
@@ -162,7 +170,9 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
               )}
               <View style={styles.memberLeft} testID={`invitation-text-${invitation.id}`}>
                 {/* At 320 px (#741) the title keeps one line and the subtitle up to two,
-                    so the expiry stays readable; the full text stays the label. */}
+                    so the expiry stays readable; the full text stays the label.
+                    #749: the subtitle pieces are separate runs, so a wrap never
+                    leaves the "·" at a line edge. */}
                 <Text
                   variant="titleMedium"
                   testID={`invitation-title-${invitation.id}`}
@@ -176,19 +186,16 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                 >
                   {title}
                 </Text>
-                <Text
+                <SeparatedPieces
                   variant="bodyMedium"
                   testID={`invitation-subtitle-${invitation.id}`}
-                  numberOfLines={2}
-                  ellipsizeMode="tail"
-                  accessibilityLabel={subtitle}
+                  pieces={subtitleParts}
+                  accessibilityLabel={subtitleLabel}
                   style={{
                     color: theme.colors.onSurfaceVariant,
                     opacity: isCancelling ? 0.6 : 1,
                   }}
-                >
-                  {subtitle}
-                </Text>
+                />
               </View>
               <View style={styles.memberRight}>
                 {canManageInvites ? (
@@ -267,9 +274,17 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                   <Text variant="titleMedium" style={styles.memberName}>
                     {row.title}
                   </Text>
-                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {row.subtitle}
-                  </Text>
+                  {/* #749: separate pieces, so a wrap never starts a line with "·".
+                      The row above is the one screen-reader stop, so not this. */}
+                  <SeparatedPieces
+                    variant="bodyMedium"
+                    testID={`invitation-history-subtitle-${invitation.id}`}
+                    pieces={row.subtitleParts}
+                    accessibilityLabel={row.subtitle}
+                    accessible={false}
+                    maxLines={null}
+                    style={{ color: theme.colors.onSurfaceVariant }}
+                  />
                 </View>
               </View>
               {offerNewLink && person && row.kind === "not_me" ? (
