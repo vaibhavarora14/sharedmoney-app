@@ -1,4 +1,4 @@
-// Solo-bill guard (solo_guard flag), design round 1: notice placement, the
+// Solo-bill guard, design round 1: notice placement, the
 // "Add who shared it" sheet, the return state after adding someone, the dark
 // tint and accessibility. Shallow harness: native and Paper views are opaque
 // strings, child components are not invoked, and nothing touches a backend.

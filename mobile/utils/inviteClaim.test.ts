@@ -23,7 +23,7 @@ import { inviteClaimedQueryKeys, queryKeys } from "../hooks/queryKeys.ts";
 import { inviteFailure } from "./inviteHandoff.ts";
 import { createInviteClaimPrompt } from "./inviteClaimPrompt.ts";
 
-const viewer = { enabled: true, viewerIsGuest: false, viewerIsActiveMember: true };
+const viewer = { viewerIsGuest: false, viewerIsActiveMember: true };
 
 Deno.test("entry point: only Name only and Invited people without an account", () => {
   assertEquals(canSendClaimLink({ ...viewer, status: "name_only", hasAccount: false }), true);
@@ -36,9 +36,11 @@ Deno.test("entry point: only Name only and Invited people without an account", (
   assertEquals(canSendClaimLink({ ...viewer, status: "invited", hasAccount: true }), false);
 });
 
-Deno.test("entry point: hidden with the flag off, for guests, non-members, former people and hidden ledgers", () => {
+Deno.test("entry point: shown with no flag at all; hidden for guests, non-members, former people and hidden ledgers", () => {
   const base = { status: "name_only" as const, hasAccount: false };
-  assertEquals(canSendClaimLink({ ...viewer, ...base, enabled: false }), false);
+  // The former invite_claim gate is gone: the viewer carries no flag.
+  assertEquals("enabled" in viewer, false);
+  assertEquals(canSendClaimLink({ ...viewer, ...base }), true);
   assertEquals(canSendClaimLink({ ...viewer, ...base, viewerIsGuest: true }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, viewerIsActiveMember: false }), false);
   assertEquals(canSendClaimLink({ ...viewer, ...base, isFormer: true }), false);
@@ -66,7 +68,6 @@ Deno.test("members list rows use the shared status helper", () => {
   assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: "d@example.test", type: "member" }, viewer), true);
   assertEquals(canSendClaimLinkToParticipant({ user_id: "u-1", email: null, type: "member" }, viewer), false);
   assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "former" }, viewer), false);
-  assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "member" }, { ...viewer, enabled: false }), false);
   assertEquals(canSendClaimLinkToParticipant({ user_id: null, email: null, type: "member" }, { ...viewer, viewerIsGuest: true }), false);
 });
 

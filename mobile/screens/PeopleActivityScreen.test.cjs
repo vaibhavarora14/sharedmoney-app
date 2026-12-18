@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const React = require('react');
 
-// Activity across groups (redesign slice 6, people_home flag). Real components
+// Activity across groups (redesign slice 6). Real components
 // run with native views as opaque strings; our own function components expand.
 
 const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
@@ -450,7 +450,7 @@ test('screen: a failed refresh with rows shows the banner; a failed next page sh
   assert.ok(byTestId(view.footer, 'activity-load-more-error'));
 });
 
-// --- App wiring and flag off --------------------------------------------------
+// --- App wiring --------------------------------------------------------------
 
 const appText = () => readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
 
@@ -467,7 +467,7 @@ test('App: Activity tab opens the group on its Activity list and keeps filter an
   assert.match(source, /const \[activityKind, setActivityKind\] = useState<MyActivityKind>\("all"\);/);
 });
 
-test('flag off: the cross-group hook is only reachable through the shell Activity tab', () => {
+test('the cross-group hook is only reachable through the shell Activity tab', () => {
   const source = appText();
   assert.doesNotMatch(source, /useMyActivity/);
   const root = path.join(__dirname, '..');
@@ -475,13 +475,13 @@ test('flag off: the cross-group hook is only reachable through the shell Activit
   const users = execFileSync('git', ['grep', '--untracked', '-l', 'useMyActivity', '--', '*.ts', '*.tsx'], { cwd: root, encoding: 'utf8' })
     .trim().split('\n').filter(f => !/\.test\./.test(f)).sort();
   assert.deepEqual(users, ['hooks/useMyActivity.ts', 'screens/PeopleActivityScreen.tsx']);
-  // PeopleActivityScreen renders only under `peopleHome` (asserted in PeopleShell.test.cjs).
+  // PeopleActivityScreen renders only in the shell Activity tab.
   assert.match(source, /peopleTab === "activity" \? \(\s+<PeopleActivityScreen/);
 });
 
-test('History title: only the people_home Activity tab titles it with the group name', () => {
+test('History title: only the Activity tab titles it with the group name', () => {
   const source = appText();
-  // The only `true` is the Activity tab branch, which renders only under people_home.
+  // The only `true` is the Activity tab branch.
   const trues = source.match(/setGroupHistoryTitleShowsGroup\(true\)/g) || [];
   assert.equal(trues.length, 1);
   const trueAt = source.indexOf('setGroupHistoryTitleShowsGroup(true)');

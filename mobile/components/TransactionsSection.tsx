@@ -54,7 +54,7 @@ export interface LedgerRowProps {
   onOpenPayment?: (s: Settlement) => void;
   /** Preview and tests can pin the viewer without a session. */
   viewerUserId?: string | null;
-  /** invite_claim: show the viewer's own face on rows added under another name. */
+  /** Invite claim: show the viewer's own face on rows added under another name. */
   showOwnFace?: boolean;
 }
 

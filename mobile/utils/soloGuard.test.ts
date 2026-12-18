@@ -11,7 +11,6 @@ const ME = "participant-me";
 const ASHA = "participant-asha";
 
 const soloNewBill: SoloGuardInput = {
-  flagEnabled: true,
   isEditing: false,
   splitParticipantIds: [ME],
   payerParticipantIds: [ME],
@@ -29,8 +28,10 @@ Deno.test("duplicate IDs for me still count as one person", () => {
   );
 });
 
-Deno.test("flag off means no guard", () => {
-  assertEquals(isSoloGuardActive({ ...soloNewBill, flagEnabled: false }), false);
+Deno.test("always on: no flag decides the guard, only the bill does", () => {
+  // The former solo_guard gate is gone; the input has no flag to turn it off.
+  assertEquals("flagEnabled" in soloNewBill, false);
+  assertEquals(isSoloGuardActive(soloNewBill), true);
 });
 
 Deno.test("edit mode means no guard", () => {

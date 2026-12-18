@@ -20,7 +20,6 @@ import { useParticipants } from "../hooks/useParticipants";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { useSettlements } from "../hooks/useSettlements";
 import { useTransactions } from "../hooks/useTransactions";
-import { useRemoteFlag } from "../hooks/useRemoteFlag";
 import { isGuestUser } from "../utils/guestMode";
 import { isHiddenLedger } from "../../shared/groupKind";
 import { canSendClaimLink, claimLinkCopy, claimLinkPersonIsFormer, claimedAsLine } from "../utils/inviteClaim";
@@ -92,8 +91,8 @@ export type PersonViewProps = {
   onRecordSettlement: (data: SettlementSaveInput) => Promise<void>;
   onRemind: (line: GroupSettlementLine) => void;
   /**
-   * "Send <name> a link" (invite_claim flag): only for a Name only or Invited
-   * person without an account. Absent = hidden (flag off, guests, others).
+   * "Send <name> a link": only for a Name only or Invited
+   * person without an account. Absent = hidden (guests, others).
    */
   sendLink?: {
     label: string;
@@ -102,7 +101,7 @@ export type PersonViewProps = {
     onPress: () => void;
   } | null;
   /**
-   * invite_claim flag: "Joined as Ravi · 18 Dec" when this person claimed a
+   * "Joined as Ravi · 18 Dec" when this person claimed a
    * named person in the group with a link. Absent = hidden.
    */
   claimedAs?: string | null;
@@ -594,7 +593,7 @@ export type PersonScreenProps = {
   onOpenGroup: (groupId: string) => void;
 };
 
-/** Person screen (people_home flag, slice 5): balances and history with one person. */
+/** Person screen (slice 5): balances and history with one person. */
 export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: PersonScreenProps) {
   const { user, signOut } = useAuth();
   const settlements = usePeopleSettlements();
@@ -611,14 +610,12 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   const [selectedTabId, setSelectedTabId] = useState<string | null>(null);
   const tab = tabs.find((entry) => entry.id === selectedTabId) ?? tabs[0] ?? null;
 
-  const inviteClaim = useRemoteFlag("invite_claim");
   const [linkTarget, setLinkTarget] = useState<SendClaimLinkTarget | null>(null);
   const sendLinkParticipantId = tab?.line.other.participant_id ?? "";
-  // Only fetched with invite_claim on: a former member never gets the entry point.
-  const sendLinkGroupId = inviteClaim && tab && sendLinkParticipantId ? tab.groupId : null;
+  // A former member never gets the entry point.
+  const sendLinkGroupId = tab && sendLinkParticipantId ? tab.groupId : null;
   const sendLinkParticipants = useParticipants(sendLinkGroupId, { enabled: sendLinkGroupId !== null });
   const sendLinkTarget: SendClaimLinkTarget | null = tab && person && sendLinkParticipantId && canSendClaimLink({
-    enabled: inviteClaim,
     viewerIsGuest: isGuestUser(user),
     viewerIsActiveMember: (groups ?? []).some((group) => group.id === tab.groupId && hasActiveSettlementMembership(group)),
     status: personAccountStatus(person),
@@ -635,10 +632,9 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
     : null;
   const sendLinkCopy = sendLinkTarget ? claimLinkCopy(sendLinkTarget.personName, sendLinkTarget.groupName) : null;
 
-  // "Joined as <name>": only with invite_claim on, for a person with an account,
-  // and only for viewers who already see the group's invitations list.
-  const claimedAsGroupId = inviteClaim
-    && tab
+  // "Joined as <name>": only for a person with an account, and only for
+  // viewers who already see the group's invitations list.
+  const claimedAsGroupId = tab
     && sendLinkParticipantId
     && accountUserId(tab.line.other) !== null
     && !isGuestUser(user)
@@ -730,14 +726,12 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
         : null}
       claimedAs={claimedAs}
     />
-    {inviteClaim ? (
-      <SendClaimLinkSheet
-        target={linkTarget}
-        userId={user?.id}
-        source="person_screen"
-        onDismiss={() => setLinkTarget(null)}
-      />
-    ) : null}
+    <SendClaimLinkSheet
+      target={linkTarget}
+      userId={user?.id}
+      source="person_screen"
+      onDismiss={() => setLinkTarget(null)}
+    />
     </>
   );
 }

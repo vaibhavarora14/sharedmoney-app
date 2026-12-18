@@ -98,7 +98,7 @@ export const ANALYTICS_EVENTS = {
   INVITE_AUTO_JOINED: "invite_auto_joined",
   INVITE_JOIN_FAILED: "invite_join_failed",
   /**
-   * Invite claims a name (invite_claim flag). No names, amounts or contacts:
+   * Invite claims a name. No names, amounts or contacts:
    * `group_id` on claimed only. A named link sent reuses invite_link_created /
    * invite_link_shared with invite_type `named_link`.
    */

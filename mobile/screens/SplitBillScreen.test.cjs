@@ -561,13 +561,3 @@ test("splitDraftFromExpense carries the expense form currency, not a stale code"
   assert.equal(splitDraftFromExpense({ amount: "10", currency: "nope" }).currency, undefined);
 });
 
-test("SplitBillFormPreview draft currency matches Add expense carry-over (USD, not EUR)", () => {
-  const source = readFileSync(path.join(__dirname, "HomePolishPreviewScreen.tsx"), "utf8");
-  assert.match(source, /draft=\{\{\s*amount:\s*"36\.00",\s*currency:\s*"USD"\s*\}\}/);
-  assert.doesNotMatch(
-    source,
-    /draft=\{\{\s*amount:\s*"36\.00",\s*currency:\s*"EUR"\s*\}\}/,
-  );
-  const addExpense = source.slice(source.indexOf("function AddExpenseGlobalPreview"));
-  assert.match(addExpense, /\$36\.00/);
-});

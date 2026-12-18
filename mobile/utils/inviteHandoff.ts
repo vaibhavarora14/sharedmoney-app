@@ -65,16 +65,9 @@ type Consumer = {
   onFailure(failure: InviteFailure): void;
   requestSignIn(): void;
   /**
-   * Optional "Is this you?" step for links made for one named person. Used
-   * only when claimEnabled is true and all three functions are supplied;
-   * otherwise the invite is redeemed exactly as before.
+   * The "Is this you?" step for links made for one named person. Used when
+   * all three functions are supplied; otherwise the invite is redeemed as is.
    */
-  claimEnabled?: boolean;
-  /**
-   * True while the invite_claim setting is still loading. A saved invite then
-   * stays saved and untouched; call consume again once it has loaded.
-   */
-  claimSettingPending?: boolean;
   getClaimPreview?(token: string): Promise<InviteClaimPreview | null>;
   askClaim?(preview: InviteClaimPreview): Promise<InviteClaimAnswer>;
   claim?(token: string): Promise<InviteClaimResult>;
@@ -91,7 +84,7 @@ type Outcome =
 /** Runs the optional claim step, then (if not claimed) today's redeem. */
 async function resolveInvite(input: Consumer, token: string): Promise<Outcome | null> {
   const { getClaimPreview, askClaim, claim } = input;
-  if (input.claimEnabled === true && getClaimPreview && askClaim && claim) {
+  if (getClaimPreview && askClaim && claim) {
     const preview = await getClaimPreview(token);
     if (!input.isCurrent()) return null;
     if (preview && preview.claimable) {
@@ -167,8 +160,6 @@ export function createInviteHandoff(storage: Storage) {
             input.requestSignIn();
             return;
           }
-          // Wait for the feature setting before opening a join link.
-          if (input.claimSettingPending === true) return;
           try {
             const outcome = await resolveInvite(input, token);
             if (!outcome || !input.isCurrent()) return;

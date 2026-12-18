@@ -1,6 +1,6 @@
 /**
  * Group screen app bar title. "History" stays as it is everywhere except the
- * people_home Activity tab, which asks for the group name so a row tap keeps
+ * Activity tab, which asks for the group name so a row tap keeps
  * its context.
  */
 export function groupDetailsTitle(input: {

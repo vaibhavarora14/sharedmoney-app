@@ -1,5 +1,5 @@
 /**
- * One-off bill fast path (redesign slice 8, split_fast_path flag): Split →
+ * One-off bill fast path (redesign slice 8): Split →
  * Who's in → The bill. Pure helpers only (no React Native), so Deno tests
  * cover routing, the same-name block, the ledger payloads and the expense
  * payload. Money math is the existing equal split; nothing here is new math.

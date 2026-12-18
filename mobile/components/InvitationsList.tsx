@@ -33,13 +33,13 @@ interface InvitationsListProps {
   /** Group people, so a link made for one person reads "Link for <name>". */
   participants?: ReadonlyArray<InvitationPerson>;
   /**
-   * invite_claim on: every group invitation, so links for one person used in
+   * Every group invitation, so links for one person used in
    * the last 7 days show who joined (or that the person is still waiting).
    */
   historyInvitations?: GroupInvitation[];
-  /** invite_claim on: offers "Send a new link" on a used link when allowed. */
+  /** Offers "Send a new link" on a used link when allowed. */
   sendLink?: InvitationSendLink;
-  /** invite_claim on: account (profile) names by user id, for "<name> joined as …". */
+  /** Account (profile) names by user id, for "<name> joined as …". */
   accountNames?: Readonly<Record<string, string | null | undefined>>;
 }
 
@@ -245,7 +245,6 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
           && canSendClaimLinkToParticipant(
             { user_id: person.user_id, email: person.email, type: person.type },
             {
-              enabled: true,
               viewerIsGuest: sendLink.viewerIsGuest,
               viewerIsActiveMember: sendLink.viewerIsActiveMember,
               groupKind: sendLink.groupKind,

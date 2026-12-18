@@ -194,7 +194,7 @@ export function densePeopleForExpense(input: {
   participants?: LedgerNameSource[];
   members?: LedgerNameSource[];
   /**
-   * Opt-in (invite_claim): the signed-in user, whose face then uses their
+   * Opt-in (invite claim): the signed-in user, whose face then uses their
    * account name and photo, even on a row added under another name.
    */
   ownFaceUserId?: string | null;

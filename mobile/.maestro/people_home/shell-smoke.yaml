@@ -1,11 +1,10 @@
 appId: com.vaibhavarora.sharemoney
 ---
-# Smoke: people-first navigation shell (people_home flag, redesign slice 4).
+# Smoke: people-first navigation shell (redesign slice 4).
 # Prerequisites:
-#   - An app build with the flag forced on: EXPO_PUBLIC_PEOPLE_HOME=true
 #   - Local Supabase seeded (alice@test.com / testpassword123 has groups with balances)
 #   - App already launched, as in the other flows in this folder
-# Kept in a subfolder so `npm run test:e2e` (top-level flows, flag-off builds) skips it.
+# Kept in a subfolder so `npm run test:e2e` (top-level flows) skips it.
 # Run: maestro test .maestro/people_home/shell-smoke.yaml
 
 - waitForAnimationToEnd

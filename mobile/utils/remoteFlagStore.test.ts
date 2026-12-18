@@ -7,8 +7,8 @@ import {
 } from "./remoteFlagStore.ts";
 import { REMOTE_FLAG_WAIT_MS, type RemoteFlagValues } from "./remoteFlags.ts";
 
-const ON: RemoteFlagValues = { people_home: true, split_fast_path: true, solo_guard: true, invite_claim: true };
-const OFF: RemoteFlagValues = { people_home: false, split_fast_path: false, solo_guard: false, invite_claim: false };
+const ON: RemoteFlagValues = { guest_mode: true, guest_cleanup: true };
+const OFF: RemoteFlagValues = { guest_mode: false, guest_cleanup: false };
 
 const tick = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -93,7 +93,7 @@ Deno.test("cold start, no saved answer: not ready until PostHog answers, then it
 Deno.test("warm start, saved answer: ready at once with the saved values, no wait", async () => {
   const h = harness({ saved: savedFrom({ "user:user-a": ON }, "user:user-a") });
   await h.store.hydrate();
-  assertEquals(h.store.predicted("people_home"), true, "loading screen can pick the new layout before sign-in is known");
+  assertEquals(h.store.predicted("guest_mode"), true, "the saved answer is known before sign-in is");
   h.store.ensure("user-a");
   await tick();
   assertEquals(h.store.snapshot("user-a"), { ready: true, values: ON, source: "cache" });
@@ -152,7 +152,7 @@ Deno.test("sign out and sign in as another user: B never sees A's saved or live 
   await tick();
   assertEquals(h.store.snapshot("user-b").ready, false, "B waits for its own answer");
   assertEquals(h.store.snapshot("user-b").values, {});
-  assertEquals(h.store.savedValue("user-b", "people_home"), null);
+  assertEquals(h.store.savedValue("user-b", "guest_mode"), null);
   assertEquals(h.asked, ["user-a", null, "user-b"]);
   h.answers[2](OFF);
   await tick();
@@ -181,11 +181,11 @@ Deno.test("a broken or foreign saved file is ignored, and unknown keys are dropp
   assertEquals(broken.store.snapshot("user-a"), { ready: true, values: {}, source: "default" }, "still settles to off");
 
   const odd = harness({
-    saved: JSON.stringify({ last: "user:user-a", users: { "user:user-a": { flags: { people_home: "yes", solo_guard: true, other: true }, at: 1 } } }),
+    saved: JSON.stringify({ last: "user:user-a", users: { "user:user-a": { flags: { guest_mode: "yes", guest_cleanup: true, other: true }, at: 1 } } }),
   });
   odd.store.ensure("user-a");
   await tick();
-  assertEquals(odd.store.snapshot("user-a").values, { solo_guard: true });
+  assertEquals(odd.store.snapshot("user-a").values, { guest_cleanup: true });
 });
 
 Deno.test("keeps only the most recent accounts on the device", async () => {
@@ -218,7 +218,7 @@ Deno.test("a late signed-out answer never replaces the account used for next lau
 
   const next = harness({ saved: JSON.stringify(h.savedFile()) });
   await next.store.hydrate();
-  assertEquals(next.store.predicted("people_home"), true, "next launch guesses the new layout");
+  assertEquals(next.store.predicted("guest_mode"), true, "next launch guesses from the saved answer");
 });
 
 Deno.test("storage that fails to read or write: still decides, never hangs", async () => {
@@ -262,7 +262,7 @@ Deno.test("a new account that never gets an answer still becomes next launch's g
 
   const next = harness({ saved: JSON.stringify(h.savedFile()) });
   await next.store.hydrate();
-  assertEquals(next.store.predicted("people_home"), null, "no guess from A's saved values for B");
+  assertEquals(next.store.predicted("guest_mode"), null, "no guess from A's saved values for B");
 });
 
 Deno.test("signed out: a late PostHog answer still applies (guest button), unlike signed-in layouts", async () => {

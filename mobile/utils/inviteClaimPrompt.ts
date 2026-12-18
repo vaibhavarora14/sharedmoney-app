@@ -1,7 +1,7 @@
 /**
  * Bridge from the invite handoff (App.tsx effect, non-React) to the join-step
  * host mounted in the app shell, so the "Is that you?" step and the generic
- * link screen show over every route. Used only while `invite_claim` is on.
+ * link screen show over every route.
  */
 import type { InviteClaimAnswer } from "./inviteHandoff";
 import type { InviteClaimNotice, InviteClaimViewModel } from "./inviteClaim";

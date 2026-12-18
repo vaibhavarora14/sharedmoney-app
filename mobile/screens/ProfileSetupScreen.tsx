@@ -90,7 +90,6 @@ import { isHiddenLedger } from "../../shared/groupKind";
 interface ProfileSetupScreenProps {
   onComplete: () => void;
   onBack?: () => void;
-  onOpenCurrencyPreview?: () => void;
   /** Opens the one-time bill split screen (Recent bills live there). */
   onOpenOneTimeBills?: () => void;
 }
@@ -98,7 +97,6 @@ interface ProfileSetupScreenProps {
 export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   onComplete,
   onBack,
-  onOpenCurrencyPreview,
   onOpenOneTimeBills,
 }) => {
   const [fullName, setFullName] = useState("");
@@ -649,18 +647,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
                 {preferredCurrency}
               </Button>
             </View>
-
-            {onOpenCurrencyPreview ? (
-              <Button
-                mode="text"
-                icon="eye-outline"
-                onPress={onOpenCurrencyPreview}
-                style={{ alignSelf: "flex-start", marginBottom: 8 }}
-                testID="currency-merge-preview-button"
-              >
-                Preview unified balances
-              </Button>
-            ) : null}
 
             {!isGuest ? (<>
             <Pressable
@@ -1407,25 +1393,3 @@ const styles = StyleSheet.create({
   },
 });
 
-/** App-bar and avatar geometry shared with the static profile hero. */
-export function ProfileBootSkeleton() {
-  const theme = useTheme();
-  return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
-        <Appbar.Content title="Profile" titleStyle={{ fontWeight: "bold" }} />
-      </Appbar.Header>
-      <View style={styles.scrollContent}>
-        <View style={styles.header}>
-          <View
-            style={[
-              styles.avatarContainer,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          />
-          <View style={styles.shellHeroSlot} />
-        </View>
-      </View>
-    </View>
-  );
-}

@@ -9,14 +9,14 @@ export const SOLO_JUST_MINE_MIN_HEIGHT = 48;
 export const SOLO_ADD_PEOPLE_MIN_HEIGHT = 56;
 
 interface ExpenseSaveActionsProps {
-  /** Solo-bill guard is showing (`solo_guard` flag on, only you on a new bill). */
+  /** Solo-bill guard is showing (only you on a new bill). */
   soloGuardActive: boolean;
   isEditing: boolean;
   loading: boolean;
   isSaveDisabled: boolean;
   /** Hide the primary icon at very large text so the label keeps its room. */
   largeText: boolean;
-  /** `intentionalSolo` is undefined with the flag off, so the save payload is as today. */
+  /** `intentionalSolo` is undefined outside a new group bill. */
   onSave: (intentionalSolo?: boolean) => void;
   /** Value passed with a normal save: false while the flag is on for a new bill. */
   saveIntentionalSolo?: boolean;

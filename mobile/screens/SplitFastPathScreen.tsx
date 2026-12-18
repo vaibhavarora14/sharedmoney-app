@@ -89,7 +89,7 @@ function draftSummary(draft: FastPathDraft): KeptDraftSummary {
 }
 
 /**
- * Split → Who's in → The bill (split_fast_path flag, with people_home).
+ * Split → Who's in → The bill.
  * Routes by headcount: 1 other → direct ledger, 2+ → one-off ledger, nobody
  * else → the solo guard. The bill is kept on this phone until it saves.
  */

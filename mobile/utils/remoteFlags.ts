@@ -13,11 +13,6 @@ import { readFlagOverride } from "./guestMode";
 export const REMOTE_FLAG_KEYS = [
   "guest_mode",
   "guest_cleanup",
-  // People-first redesign (approved 17 Dec 2026): People home and the floating nav shell.
-  "people_home",
-  "split_fast_path",
-  "solo_guard",
-  "invite_claim",
 ] as const;
 
 export type RemoteFlagKey = (typeof REMOTE_FLAG_KEYS)[number];
@@ -26,10 +21,6 @@ export type RemoteFlagKey = (typeof REMOTE_FLAG_KEYS)[number];
 export const REMOTE_FLAG_ENV: Readonly<Record<RemoteFlagKey, string>> = {
   guest_mode: "EXPO_PUBLIC_GUEST_MODE",
   guest_cleanup: "EXPO_PUBLIC_GUEST_CLEANUP",
-  people_home: "EXPO_PUBLIC_PEOPLE_HOME",
-  split_fast_path: "EXPO_PUBLIC_SPLIT_FAST_PATH",
-  solo_guard: "EXPO_PUBLIC_SOLO_GUARD",
-  invite_claim: "EXPO_PUBLIC_INVITE_CLAIM",
 };
 
 export const DEFAULT_FLAG_HOST = "https://us.i.posthog.com";
@@ -44,10 +35,6 @@ export function bundledFlagEnv(): Env {
   return {
     EXPO_PUBLIC_GUEST_MODE: process.env.EXPO_PUBLIC_GUEST_MODE,
     EXPO_PUBLIC_GUEST_CLEANUP: process.env.EXPO_PUBLIC_GUEST_CLEANUP,
-    EXPO_PUBLIC_PEOPLE_HOME: process.env.EXPO_PUBLIC_PEOPLE_HOME,
-    EXPO_PUBLIC_SPLIT_FAST_PATH: process.env.EXPO_PUBLIC_SPLIT_FAST_PATH,
-    EXPO_PUBLIC_SOLO_GUARD: process.env.EXPO_PUBLIC_SOLO_GUARD,
-    EXPO_PUBLIC_INVITE_CLAIM: process.env.EXPO_PUBLIC_INVITE_CLAIM,
     EXPO_PUBLIC_POSTHOG_KEY: process.env.EXPO_PUBLIC_POSTHOG_KEY,
     EXPO_PUBLIC_POSTHOG_HOST: process.env.EXPO_PUBLIC_POSTHOG_HOST,
   };

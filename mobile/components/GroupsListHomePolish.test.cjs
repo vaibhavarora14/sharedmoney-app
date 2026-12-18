@@ -71,20 +71,6 @@ test("Archived and Former children stay compact divider rows, not cards", () => 
   assert.equal(styles.positionNumber.fontSize, 40);
 });
 
-test("preview mirror keeps shared disclosure inset + nested divider chrome", () => {
-  const styles = loadStyles(
-    path.join(__dirname, "../screens/HomePolishPreviewScreen.tsx")
-  );
-  assert.ok((styles.sectionAccordion.minHeight ?? 0) >= 44);
-  assert.equal(styles.nestedGroupRow.marginLeft, undefined);
-  assert.equal(styles.nestedGroupTouchable.paddingHorizontal, 14);
-  assert.equal(styles.nestedGroupRow.borderBottomWidth, 1);
-  assert.equal(styles.groupRow.borderRadius, 14);
-  assert.equal(styles.groupRow.marginBottom, 9);
-  assert.ok((styles.sectionDisclosureHeader.minHeight ?? 0) >= 44);
-  assert.equal(styles.sectionDisclosureHeaderRow.paddingHorizontal, 14);
-});
-
 function harnessWithFormer(loading = false) {
   let stateIndex = 0;
   const state = [];

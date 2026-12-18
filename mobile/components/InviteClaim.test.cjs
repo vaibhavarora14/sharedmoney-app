@@ -5,10 +5,10 @@ const { test } = require('node:test');
 const ts = require('typescript');
 const React = require('react');
 
-// Invite claims a name (redesign slice 9 UI, invite_claim flag): the
+// Invite claims a name (redesign slice 9 UI, always on since #759): the
 // "Is that you?" join step, the one generic link screen, the "Send <name> a
 // link" entry point (Person screen and members list) and its sheet, and the
-// flag-off contract in App.tsx. Same harness as PersonScreen.test.cjs.
+// claim wiring in App.tsx. Same harness as PersonScreen.test.cjs.
 
 const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
 function nodes(tree) {
@@ -387,12 +387,11 @@ function devPeople(app, extras = {}) {
   }], YOU);
 }
 
-function personScreen({ flag = true, user = { id: YOU }, extras = {}, groupStatus = 'active', participants = null } = {}) {
+function personScreen({ user = { id: YOU }, extras = {}, groupStatus = 'active', participants = null } = {}) {
   let people = [];
   const app = harness({
     hooks: {
       ...(participants ? { '../hooks/useParticipants': { useParticipants: (_groupId, options) => ({ data: options?.enabled ? participants : [] }) } } : {}),
-      '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' && flag },
       '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: groupStatus }] }) },
       '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
       '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
@@ -406,7 +405,7 @@ function personScreen({ flag = true, user = { id: YOU }, extras = {}, groupStatu
   return { app, props, tree: app.render('screens/PersonScreen.tsx', 'PersonScreen', props) };
 }
 
-test('Person screen: "Send Dev a link" for Name only and Invited people with the flag on', () => {
+test('Person screen: "Send Dev a link" for Name only and Invited people, with no flag set', () => {
   for (const extras of [{}, { email: 'dev@example.test' }]) {
     const { app, props, tree } = personScreen({ extras });
     const entry = byTestId(tree, 'person-send-link');
@@ -424,15 +423,10 @@ test('Person screen: "Send Dev a link" for Name only and Invited people with the
   }
 });
 
-test('Person screen: no entry point with the flag off, for guests, joined people or a left group', () => {
-  const off = personScreen({ flag: false });
-  assert.equal(byTestId(off.tree, 'person-send-link'), undefined);
-  assert.equal(byType(off.tree, 'SendClaimLinkSheet').length, 0, 'flag off renders nothing new');
+test('Person screen: no entry point for guests, joined people or a left group', () => {
   assert.equal(byTestId(personScreen({ user: { id: YOU, is_anonymous: true } }).tree, 'person-send-link'), undefined);
   assert.equal(byTestId(personScreen({ extras: { user_id: 'u-dev' } }).tree, 'person-send-link'), undefined, 'joined');
   assert.equal(byTestId(personScreen({ groupStatus: 'left' }).tree, 'person-send-link'), undefined);
-  // Flag off: the participant list is never fetched for this.
-  assert.deepEqual(off.app.calls.participants, [[null, false]]);
 });
 
 test('Person screen: never "Send <name> a link" for a former member', () => {
@@ -469,7 +463,7 @@ function membersList({ sendLink, canManageMembers = true } = {}) {
   });
 }
 
-test('members list: "Send <name> a link" only for Name only / Invited people, only with the flag on', () => {
+test('members list: "Send <name> a link" only for Name only / Invited people', () => {
   const sent = [];
   const sendLink = {
     viewerIsGuest: false, viewerIsActiveMember: true, groupKind: 'standard', groupName: 'Goa trip',
@@ -493,44 +487,28 @@ test('members list: "Send <name> a link" only for Name only / Invited people, on
   }
 });
 
-// --- App.tsx: flag off = today's invite handoff ---------------------------
+// --- App.tsx: the claim step is part of every invite handoff --------------
 
 function appSource() {
   const file = path.join(__dirname, '../App.tsx');
   return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
-function guardedByInviteClaim(node, source) {
-  for (let current = node; current.parent; current = current.parent) {
-    const parent = current.parent;
-    if (ts.isIfStatement(parent) && parent.thenStatement === current && /\binviteClaim\b/.test(parent.expression.getText(source))) return true;
-    if (ts.isConditionalExpression(parent) && parent.whenTrue === current && /^inviteClaim\b/.test(parent.condition.getText(source))) return true;
-  }
-  return false;
-}
-
-test('App.tsx: the claim step and every claim-only screen sit behind invite_claim', () => {
+test('App.tsx: the claim step and its screens are always wired; no flag decides them', () => {
   const source = appSource();
   const full = source.getFullText();
-  assert.match(full, /const inviteClaimSetting = useRemoteFlagState\("invite_claim"\);\s*const inviteClaim = inviteClaimSetting\.enabled;/);
-  const uses = [];
+  assert.doesNotMatch(full, /useRemoteFlag(State)?\("invite_claim"\)|(?<!utils\/)\binviteClaim\b|claimEnabled|claimSettingPending/);
+  const names = [];
   (function visit(node) {
-    if (ts.isPropertyAssignment(node) && ['claimEnabled', 'getClaimPreview', 'askClaim', 'claim', 'onClaimed'].includes(node.name.getText(source))) uses.push(node);
-    if (ts.isCallExpression(node) && /^inviteClaimPrompt\./.test(node.expression.getText(source))) uses.push(node);
+    if (ts.isPropertyAssignment(node) && ['claimEnabled', 'getClaimPreview', 'askClaim', 'claim', 'onClaimed'].includes(node.name.getText(source))) names.push(node.name.getText(source));
     ts.forEachChild(node, visit);
   })(source);
-  assert.equal(uses.filter(n => ts.isPropertyAssignment(n)).length, 5);
-  assert.ok(uses.length >= 10);
-  for (const node of uses) {
-    const inCleanup = /inviteClaimPrompt\.close\(\)/.test(node.getText(source)) && /useEffect\(\(\) => \(\) => \{\s*inviteClaimPrompt\.close\(\);/.test(full);
-    if (inCleanup && ts.isCallExpression(node) && node.expression.getText(source) === 'inviteClaimPrompt.close') continue;
-    assert.ok(guardedByInviteClaim(node, source), `${node.getText(source).slice(0, 60)} must sit behind inviteClaim`);
-  }
-  // Flag off: no claim functions reach the handoff, so it redeems exactly as before.
-  assert.match(full, /const claimStep = inviteClaim\s*\? \{/);
-  assert.match(full, /: \{\};\s*void inviteHandoff\.consume\(\{\s*\.\.\.claimStep,/);
+  assert.deepEqual(names.sort(), ['askClaim', 'claim', 'getClaimPreview', 'onClaimed']);
+  assert.match(full, /const claimStep = \{\s*getClaimPreview: getInviteClaimPreviewRPC,/);
+  assert.match(full, /void inviteHandoff\.consume\(\{\s*\.\.\.claimStep,/);
   assert.match(full, /<InviteClaimHost \/>/);
-  // Today's failure banner is still the default path.
+  // Expired, used and refused links get the claim screens; other failures keep the banner.
+  assert.match(full, /if \(failure\.reason === "expired" \|\| failure\.reason === "invalid"\) \{\s*\/\/[^\n]*\n\s*inviteClaimPrompt\.notice\(INVITE_LINK_UNUSABLE\);/);
   assert.match(full, /\} else \{\s*setBanner\(\{ type: "error", message: failure\.message \}\);/);
 });
 
@@ -587,20 +565,20 @@ function flagHook({ env = {}, evaluate }) {
     useEffect: fn => { if (!effectsRan) pendingEffects.push(fn); },
   };
   const saved = {};
-  for (const key of ['EXPO_PUBLIC_INVITE_CLAIM', 'EXPO_PUBLIC_POSTHOG_KEY']) {
+  for (const key of ['EXPO_PUBLIC_GUEST_MODE', 'EXPO_PUBLIC_POSTHOG_KEY']) {
     saved[key] = process.env[key];
     if (key in env) process.env[key] = env[key]; else delete process.env[key];
   }
   const cache = new Map();
   let store = null;
-  // The app's flag store over a PostHog stand-in that answers invite_claim only.
+  // The app's flag store over a PostHog stand-in that answers guest_mode only.
   function flagStore() {
     if (store) return store;
     const { createRemoteFlagStore } = load(path.join(__dirname, '../utils/remoteFlagStore.ts'));
     const { REMOTE_FLAG_WAIT_MS: waitMs } = load(path.join(__dirname, '../utils/remoteFlags.ts'));
     store = createRemoteFlagStore({
       storage: { getItem: async () => null, setItem: async () => {} },
-      fetchFlags: () => Promise.resolve(evaluate('invite_claim')).then(enabled => ({ invite_claim: enabled === true }), () => null),
+      fetchFlags: () => Promise.resolve(evaluate('guest_mode')).then(enabled => ({ guest_mode: enabled === true }), () => null),
       waitMs,
     });
     return store;
@@ -634,7 +612,7 @@ function flagHook({ env = {}, evaluate }) {
   return {
     render() {
       index = 0;
-      const value = useRemoteFlagState('invite_claim');
+      const value = useRemoteFlagState('guest_mode');
       if (!effectsRan) { effectsRan = true; for (const fn of pendingEffects.splice(0)) fn(); }
       return value;
     },
@@ -643,16 +621,16 @@ function flagHook({ env = {}, evaluate }) {
   };
 }
 
-test('invite_claim setting: an env override is known at once and beats any PostHog answer', async () => {
+test('remote flag setting (guest_mode): an env override is known at once and beats any PostHog answer', async () => {
   // One /flags request serves every flag, so it still goes out for the others;
   // the overridden flag never waits for it and ignores its answer.
-  const on = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'true' }, evaluate: async () => false });
+  const on = flagHook({ env: { EXPO_PUBLIC_GUEST_MODE: 'true' }, evaluate: async () => false });
   try {
     assert.deepEqual(on.render(), { enabled: true, resolved: true });
     await tick();
     assert.deepEqual(on.render(), { enabled: true, resolved: true });
   } finally { on.restore(); }
-  const off = flagHook({ env: { EXPO_PUBLIC_INVITE_CLAIM: 'false' }, evaluate: async () => true });
+  const off = flagHook({ env: { EXPO_PUBLIC_GUEST_MODE: 'false' }, evaluate: async () => true });
   try {
     assert.deepEqual(off.render(), { enabled: false, resolved: true });
     await tick();
@@ -660,7 +638,7 @@ test('invite_claim setting: an env override is known at once and beats any PostH
   } finally { off.restore(); }
 });
 
-test('invite_claim setting: unknown until PostHog answers, then known (on or off, or failed)', async (t) => {
+test('remote flag setting (guest_mode): unknown until PostHog answers, then known (on or off, or failed)', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const [answer, expected] of [[true, true], [false, false], ['throw', false]]) {
     let settle;
@@ -676,7 +654,7 @@ test('invite_claim setting: unknown until PostHog answers, then known (on or off
   }
 });
 
-test('invite_claim setting: no answer within the wait counts as off, so a join link never hangs', async (t) => {
+test('remote flag setting (guest_mode): no answer within the wait counts as off', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const hook = flagHook({ evaluate: () => new Promise(() => {}) });
   const REMOTE_FLAG_WAIT_MS = hook.waitMs;
@@ -690,12 +668,11 @@ test('invite_claim setting: no answer within the wait counts as off, so a join l
   } finally { hook.restore(); }
 });
 
-test('App.tsx: a saved join link waits for the invite_claim setting; a claim refreshes only what changed', () => {
+test('App.tsx: a saved join link never waits for a flag; a claim refreshes only what changed', () => {
   const full = appSource().getFullText();
-  assert.match(full, /const inviteClaimSettingPending = !inviteClaimSetting\.resolved;/);
-  assert.match(full, /void inviteHandoff\.consume\(\{\s*\.\.\.claimStep,[\s\S]{0,200}claimSettingPending: inviteClaimSettingPending,/);
-  // The effect runs again once the setting is known.
-  assert.match(full, /inviteClaim,\s*inviteClaimSettingPending\]\);/);
+  assert.doesNotMatch(full, /SettingPending/);
+  // The handoff effect reruns only for identity, terms, the URL and the invite.
+  assert.match(full, /\}, \[session\?\.user\?\.id, user\?\.is_anonymous, hasAcceptedCurrentTerms,\s*initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun\]\);/);
   // No blanket refresh after a claim.
   assert.doesNotMatch(full, /invalidateQueries\(\)/);
   assert.match(full, /for \(const queryKey of inviteClaimedQueryKeys\(groupId\)\) \{\s*void queryClientInstance\.invalidateQueries\(\{ queryKey \}\);/);
@@ -703,8 +680,9 @@ test('App.tsx: a saved join link waits for the invite_claim setting; a claim ref
 
 test('GroupDetailsScreen: the members list gets one memoized send-a-link object', () => {
   const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
-  assert.match(full, /const memberSendLink = useMemo\(\(\) => \(inviteClaim\s*\? \{/);
-  assert.match(full, /: undefined\), \[inviteClaim, guest, canManageMembers, group\.kind, group\.name, group\.id\]\);/);
+  assert.match(full, /const memberSendLink = useMemo\(\(\) => \(\{/);
+  assert.match(full, /\}\), \[guest, canManageMembers, group\.kind, group\.name, group\.id\]\);/);
+  assert.doesNotMatch(full, /\binviteClaim\b|useRemoteFlag/);
   assert.match(full, /sendLink=\{memberSendLink\}/);
 });
 
@@ -734,7 +712,7 @@ test('pending invitations: a link for one person reads "Link for <name>" with a 
   assert.equal(cancels[1].props.iconColor, app.theme.colors.error, 'regular invitations keep their red cancel');
 });
 
-test('pending invitations: without the person list (flag off) every row stays as before', () => {
+test('pending invitations: without the person list every row stays as before', () => {
   const app = harness();
   const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
   const tree = app.render('components/InvitationsList.tsx', 'InvitationsList', {
@@ -855,11 +833,11 @@ test('used links: no "Send a new link" when a newer link is pending or the viewe
   assert.equal(byTestId(invitationsList({ sendLink: null }).tree, 'invitation-history-send-inv-dev'), undefined);
 });
 
-test('used links: flag off (no history passed) renders exactly the pending rows', () => {
+test('used links: with no history passed, only the pending rows render', () => {
   const on = invitationsList({ history: false });
   assert.equal(byTestId(on.tree, 'invitations-history-heading'), undefined);
   assert.doesNotMatch(text(on.tree), /joined|was used/);
-  // Only used links and flag off: nothing at all, as before.
+  // Only used links and no history: nothing at all.
   const links = usedLinks();
   const empty = invitationsList({ history: false, all: [links.claimed, links.notMe] });
   assert.equal(empty.tree, null);
@@ -936,10 +914,10 @@ test('used links: "Send a new link" sits under the text in the same card column;
   }
 });
 
-test('GroupDetailsScreen: used links are passed only with invite_claim on and never to guests', () => {
+test('GroupDetailsScreen: used links are passed to members, never to guests', () => {
   const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
-  assert.match(full, /historyInvitations=\{inviteClaim && !guest \? invitations : undefined\}/);
-  assert.match(full, /accountNames=\{inviteClaim && !guest \? memberAccountNames : undefined\}/);
+  assert.match(full, /historyInvitations=\{!guest \? invitations : undefined\}/);
+  assert.match(full, /accountNames=\{!guest \? memberAccountNames : undefined\}/);
   assert.match(full, /invitations=\{invitations\.filter\(\(i\) => i\.status === "pending"\)\}/);
 });
 
@@ -962,14 +940,14 @@ function groupDetailsInvitationsProps() {
     ts.forEachChild(node, visit);
   })(source);
   assert.deepEqual(Object.keys(found).sort(), ['accountNames', 'historyInvitations']);
-  const evaluate = expr => new Function('inviteClaim', 'guest', 'invitations', 'memberAccountNames', `return (${expr});`);
+  const evaluate = expr => new Function('guest', 'invitations', 'memberAccountNames', `return (${expr});`);
   return {
     historyInvitations: evaluate(found.historyInvitations),
     accountNames: evaluate(found.accountNames),
   };
 }
 
-test('GroupDetailsScreen: a guest with invite_claim on sees no used-link rows; a member with the same data does', () => {
+test('GroupDetailsScreen: a guest sees no used-link rows; a member with the same data does', () => {
   const screen = groupDetailsInvitationsProps();
   const links = usedLinks();
   const invitations = [links.claimed, links.notMe, links.pending];
@@ -979,7 +957,7 @@ test('GroupDetailsScreen: a guest with invite_claim on sees no used-link rows; a
   for (const [kind, user] of Object.entries(viewers)) {
     const app = harness({});
     const guest = app.load('utils/guestMode.ts').isGuestUser(user);
-    const args = [true, guest, invitations, memberAccountNames];
+    const args = [guest, invitations, memberAccountNames];
     rendered[kind] = app.render('components/InvitationsList.tsx', 'InvitationsList', {
       invitations: invitations.filter(i => i.status === 'pending'),
       loading: false,
@@ -1005,13 +983,12 @@ test('GroupDetailsScreen: a guest with invite_claim on sees no used-link rows; a
   assert.match(text(rendered.member), /Recently used links/);
 });
 
-function joinedPersonScreen({ flag = true, user = { id: YOU }, groupStatus = 'active', invitations }) {
+function joinedPersonScreen({ user = { id: YOU }, groupStatus = 'active', invitations }) {
   const links = usedLinks();
   const list = invitations ?? [{ ...links.claimed, target_participant_id: DEV_PID, claimed_person_name: 'Ravi Kumar' }];
   let people = [];
   const app = harness({
     hooks: {
-      '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' && flag },
       '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: groupStatus }] }) },
       '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
       '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
@@ -1044,10 +1021,7 @@ test('Person screen: "Joined as <name> · <date>" under the status for a person 
   assert.deepEqual(app.calls.invitations.at(-1), ['goa', true]);
 });
 
-test('Person screen: no "Joined as" line with the flag off, for guests, ex-members, or without a stored name', () => {
-  const off = joinedPersonScreen({ flag: false });
-  assert.equal(byTestId(off.tree, 'person-claimed-as'), undefined);
-  assert.deepEqual(off.app.calls.invitations, [[null, false]], 'flag off: invitations never loaded');
+test('Person screen: no "Joined as" line for guests, ex-members, or without a stored name', () => {
   const guest = joinedPersonScreen({ user: { id: YOU, is_anonymous: true } });
   assert.equal(byTestId(guest.tree, 'person-claimed-as'), undefined);
   assert.deepEqual(guest.app.calls.invitations, [[null, false]]);
@@ -1069,8 +1043,7 @@ test('Person screen "Joined as" at 320 px, 200% text and dark mode', () => {
     const app = harness({
       ...opts,
       hooks: {
-        '../hooks/useRemoteFlag': { useRemoteFlag: key => key === 'invite_claim' },
-        '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: 'active' }] }) },
+          '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: 'active' }] }) },
         '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
         '../hooks/useTransactions': { useTransactions: () => ({ data: [] }) },
         '../hooks/useSettlements': { useSettlements: () => ({ data: { settlements: [] } }), useCreateSettlement: () => ({}) },

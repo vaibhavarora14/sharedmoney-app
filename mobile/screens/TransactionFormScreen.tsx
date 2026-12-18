@@ -98,7 +98,6 @@ import {
 } from "../utils/splits";
 import { useGroupDetails, useGroups } from "../hooks/useGroups";
 import { useAddMember } from "../hooks/useGroupMutations";
-import { useRemoteFlag } from "../hooks/useRemoteFlag";
 import { isSoloGuardActive, mergeLoadedSoloAdds, SOLO_GUARD_COPY } from "../utils/soloGuard";
 import { SoloGuardNotice } from "../components/SoloGuardNotice";
 import { ExpenseSaveActions } from "../components/ExpenseSaveActions";
@@ -261,8 +260,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [splitAmounts, setSplitAmounts] = useState<Record<string, string>>({});
   const [splitShares, setSplitShares] = useState<Record<string, number>>({});
   const [showPaidByPicker, setShowPaidByPicker] = useState(false);
-  // Solo-bill guard (`solo_guard` flag): "Add who shared it" opens a people picker.
-  const soloGuardFlag = useRemoteFlag("solo_guard");
   const [showSoloPeoplePicker, setShowSoloPeoplePicker] = useState(false);
   const [showSoloAddPeople, setShowSoloAddPeople] = useState(false);
   // People added from the picker; each joins this bill once they load as participants.
@@ -874,9 +871,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   };
 
   /**
-   * `intentionalSolo` is passed only while the `solo_guard` flag is on for a
-   * new bill: true for "It's just mine", false for a normal save. Analytics
-   * only; the saved bill is the same either way.
+   * `intentionalSolo` is passed for a new bill: true for "It's just mine",
+   * false for a normal save. Analytics only; the saved bill is the same
+   * either way.
    */
   const handleSave = async (intentionalSolo?: boolean) => {
     if (loading) return;
@@ -1015,14 +1012,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   }, [showCurrencyPicker]);
 
   const soloGuardActive = isGroupExpense && isSoloGuardActive({
-    flagEnabled: soloGuardFlag,
     isEditing: !!transaction,
     splitParticipantIds: splitAmong,
     payerParticipantIds: payerMode === "single" ? [paidBy] : paidAmong,
     currentParticipantId: currentUserParticipantId,
   });
-  // Flag on, new bill: tag every create with intentional_solo. Flag off: undefined, payload as today.
-  const saveIntentionalSolo = soloGuardFlag && !transaction ? false : undefined;
+  // New bill: tag every create with intentional_solo. Edits: undefined, payload as today.
+  const saveIntentionalSolo = !transaction ? false : undefined;
   const otherActiveParticipants = activeParticipants
     .filter((person) => person.id !== currentUserParticipantId);
 
@@ -2205,7 +2201,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       ) : null}
 
       {/* Solo guard: who shared it, from the group's other people */}
-      {soloGuardFlag ? (
       <Modal
         visible={showSoloPeoplePicker}
         transparent
@@ -2299,7 +2294,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           </View>
         </TouchableOpacity>
       </Modal>
-      ) : null}
 
       {showSoloAddPeople && effectiveGroupId ? (
         <AddMemberScreen

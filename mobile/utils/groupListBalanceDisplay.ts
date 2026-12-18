@@ -156,7 +156,7 @@ export function partitionActiveGroupsBySettlement<T extends { id: string }>(
 }
 
 /**
- * people_home shell (Design Q5): a group with no bills is new, not settled.
+ * People shell (Design Q5): a group with no bills is new, not settled.
  * `last_activity === null` means the list payload found no ledger history for
  * the group; `undefined` means it was not loaded, so the group keeps the usual
  * rule. A no-history group that shows a balance keeps its balance row (stale

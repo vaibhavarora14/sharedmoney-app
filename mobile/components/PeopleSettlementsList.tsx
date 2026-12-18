@@ -22,7 +22,6 @@ interface PeopleSettlementsListProps {
   people: PersonSettlementView[];
   confirmingPerson: PersonSettlementView | null;
   submitting?: boolean;
-  preview?: boolean;
   onSettlePerson: (person: PersonSettlementView) => void;
   onConfirmPerson: () => void;
   onCancelPerson: () => void;
@@ -40,7 +39,6 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
   people,
   confirmingPerson,
   submitting = false,
-  preview = false,
   onSettlePerson,
   onConfirmPerson,
   onCancelPerson,
@@ -158,11 +156,6 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
                     ? `This records a payment in each of ${plan.places}. Cash between you is the net.`
                     : "This records the payment in that group."}
                 </Text>
-                {preview ? (
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    Preview only — nothing is written until you do this on a real account.
-                  </Text>
-                ) : null}
                 <Button
                   mode="contained"
                   testID="confirm-settle-person"

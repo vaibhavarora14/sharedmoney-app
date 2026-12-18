@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict');
-const { readFileSync, existsSync, statSync } = require('node:fs');
+const { readFileSync, existsSync, readdirSync, statSync } = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const ts = require('typescript');
 const React = require('react');
 
-// people_home shell (redesign slice 4): floating nav, People home, Activity
+// People shell (redesign slice 4): floating nav, People home, Activity
 // placeholder and the flag-off contract in App.tsx. Real components run with
 // native views as opaque strings; nested function components are expanded.
 
@@ -442,25 +442,28 @@ test('People tab carries the old Settle badge: count, 9+ cap and a spoken count'
   assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, 'People');
 });
 
-test('App feeds the People badge from the People rows (Needs you) on every shell nav; the old bar is untouched', () => {
+test('App feeds the People badge from the People rows (Needs you) on every shell nav', () => {
   const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
   const helper = source.slice(source.indexOf('const renderPeopleShellNav = ('), source.indexOf('const peopleShellExpenseForm'));
   assert.ok(helper.length > 0);
-  assert.match(source, /const peopleTabBadge = useMemo\(\s*\(\) => \(peopleHome\s*\? peopleTabBadgeCount\(peopleBalancesByCurrency\(peopleSettlements\.people, \{ groups: homeGroups \}\)\)\s*: 0\)/,
-    'memoised, and computed only with the flag on');
+  assert.match(source, /const peopleTabBadge = useMemo\(\s*\(\) => peopleTabBadgeCount\(peopleBalancesByCurrency\(peopleSettlements\.people, \{ groups: homeGroups \}\)\),/,
+    'memoised and always computed: there is no flag');
   assert.ok(source.indexOf('const peopleTabBadge = useMemo(') < source.indexOf('const renderPeopleShellNav = ('), 'hook sits before any early return');
   assert.match(helper, /const peopleBadge = peopleTabBadge;/);
   assert.match(helper, /badges=\{peopleBadge > 0 \? \{ people: peopleBadge \} : undefined\}/);
-  assert.match(source, /settlementsCount=\{peopleSettlements\.summary\.personCount\}/);
 });
 
-test('App startup waits for this account\'s flags and picks the layout from them, never the old shell first', () => {
+test('App startup asks no flag: a neutral spinner, then the people shell or sign-in', () => {
   const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
-  assert.match(source, /const flagsBoot = useRemoteFlagsBoot\(session\?\.user\?\.id \?\? null\);/);
-  assert.ok(source.indexOf('const flagsBoot = useRemoteFlagsBoot(') < source.indexOf('const startupChrome = resolveAppStartupChrome('), 'hook sits before any early return');
+  assert.doesNotMatch(source, /useRemoteFlagsBoot|flagsBoot|flagsPending|predictedPeopleHome/);
+  assert.doesNotMatch(source, /useRemoteFlag(State)?\(\s*["'](people_home|split_fast_path|solo_guard|invite_claim)["']/);
   const call = source.slice(source.indexOf('const startupChrome = resolveAppStartupChrome('), source.indexOf('});', source.indexOf('const startupChrome = resolveAppStartupChrome(')));
-  assert.match(call, /flagsPending: !!session && !flagsBoot\.ready,/);
-  assert.match(call, /peopleShell: session && flagsBoot\.ready \? peopleHome : flagsBoot\.predictedPeopleHome,/);
+  assert.ok(call.length > 0);
+  assert.doesNotMatch(call, /peopleShell|flags/);
+  assert.doesNotMatch(source, /ProfileBootSkeleton|startupChrome === "(groups|profile)-skeleton"/, 'no layout-guessing placeholder at startup');
+  const spinner = source.slice(source.indexOf('if (startupChrome === "spinner") {'), source.indexOf('if (startupChrome === "auth") {'));
+  assert.match(spinner, /<ActivityIndicator/);
+  assert.doesNotMatch(spinner, /Skeleton|BottomNavBar|GroupsListScreen/, 'the wait shows neither shell');
 });
 
 test('People badge equals the Needs you count on People home, and is hidden at 0', () => {
@@ -644,7 +647,7 @@ test('the last row clears the floating nav: list padding is nav height + 16', ()
   const source = readFileSync(path.join(__dirname, '../App.tsx'), 'utf8');
   const start = source.indexOf('const shellListPadding = floatingNavListClearance(peopleNavHeight);');
   assert.ok(start > 0);
-  const shell = source.slice(start, source.indexOf('// Show groups list (with bottom nav)'));
+  const shell = source.slice(start, source.indexOf('{peopleShellExpenseForm}', start));
   assert.equal((shell.match(/listBottomPadding=\{shellListPadding\}/g) || []).length, 3, 'People, Activity and Groups all pad');
   assert.match(shell, /overlay: true/);
 });
@@ -730,9 +733,9 @@ function groupsProps(extra = {}) {
   return { onGroupPress: () => {}, onCreateGroup: async () => {}, ...extra };
 }
 
-test('Groups tab with the flag on: subtitle and the list, no balance header or Settle up', () => {
+test('Groups tab: subtitle and the list, no balance header or Settle up', () => {
   const app = groupsHarness();
-  const tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true, listBottomPadding: 100 }));
+  const tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ listBottomPadding: 100 }));
   assert.equal(text(byTestId(tree, 'groups-shell-subtitle')), 'Trips, flats and teams. Each group keeps its own balances and currency.');
   assert.equal(byTestId(tree, 'home-settle-pill'), undefined, 'Settle up lives on the People card');
   assert.equal(nodes(tree).filter(n => n.type === 'HomePositionView' || n.props?.position).length, 0, 'no overall balance header');
@@ -744,9 +747,9 @@ test('Groups tab with the flag on: subtitle and the list, no balance header or S
   assert.equal(flatten(byTestId(tree, 'home-list-clearance').props.style).height, 100);
 });
 
-test('Groups tab with the flag on keeps New group and a Former groups section outside Settle up', () => {
+test('Groups tab keeps New group and a Former groups section outside Settle up', () => {
   const app = groupsHarness({ width: 320 });
-  const props = groupsProps({ peopleShell: true });
+  const props = groupsProps();
   let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
   const newGroup = byTestId(tree, 'groups-new-group-card');
   assert.match(text(newGroup), /New group/);
@@ -776,18 +779,6 @@ test('Groups tab with the flag on keeps New group and a Former groups section ou
   assert.equal(formerGroupsSubline(1), 'You left this group. Not in Settle up.');
 });
 
-test('Groups tab with the flag off is unchanged: Settle up, footer links and 32 px clearance', () => {
-  const app = groupsHarness();
-  const tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  assert.ok(byTestId(tree, 'home-settle-pill'));
-  assert.equal(byTestId(tree, 'groups-shell-subtitle'), undefined);
-  assert.equal(byTestId(tree, 'groups-new-group-card'), undefined);
-  assert.equal(byTestId(tree, 'former-groups-section'), undefined);
-  assert.match(text(byTestId(tree, 'former-groups-accordion')), /Former 2/);
-  assert.ok(byTestId(tree, 'new-group-action'));
-  assert.equal(flatten(byTestId(tree, 'home-list-clearance').props.style).height, 32);
-});
-
 // Fix round 2: the guest warning, the direct row and the Archived link in the shell.
 
 async function guestGroupsTree(props) {
@@ -810,7 +801,7 @@ async function guestGroupsTree(props) {
 test('guest "Saved on this phone only" warning sits fully above the floating nav, with Sign in tappable', async () => {
   const { FLOATING_NAV_HEIGHT, floatingNavListClearance } = realFloatingNav;
   for (const navHeight of [FLOATING_NAV_HEIGHT, 132]) {
-    const { tree, stored } = await guestGroupsTree(groupsProps({ peopleShell: true, listBottomPadding: floatingNavListClearance(navHeight) }));
+    const { tree, stored } = await guestGroupsTree(groupsProps({ listBottomPadding: floatingNavListClearance(navHeight) }));
     assert.equal(stored.get('guest-device-warning-shown:guest-1'), '1', 'the one-time warning was shown');
     const slot = byTestId(tree, 'guest-snackbar-shell-slot');
     assert.ok(slot, 'the shell lifts the snackbar');
@@ -830,12 +821,12 @@ test('guest "Saved on this phone only" warning sits fully above the floating nav
   }
 });
 
-test('guest warning with the flag off renders exactly as before (no shell slot)', async () => {
+test('guest warning always sits in the shell slot: no prop or flag picks the layout', async () => {
   const { tree } = await guestGroupsTree(groupsProps());
-  assert.equal(byTestId(tree, 'guest-snackbar-shell-slot'), undefined);
-  const snack = nodes(tree).find(n => n.type === 'GuestSnackbar');
-  assert.ok(snack);
-  assert.equal(snack.props.actionLabel, 'Sign in');
+  const slot = byTestId(tree, 'guest-snackbar-shell-slot');
+  assert.ok(slot);
+  assert.equal(slot.props.children.type, 'GuestSnackbar');
+  assert.equal(slot.props.children.props.actionLabel, 'Sign in');
 });
 
 function groupedDirectHarness(calls) {
@@ -849,108 +840,74 @@ function groupedDirectHarness(calls) {
           count: 4, subtitle: '', amount: 500, currency: 'INR', tone: 'owed',
         }],
       },
-      '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
     },
   });
 }
 
-test('flag on: the grouped direct row opens the People Settle up entry, not QuickSettle', () => {
-  const calls = [];
-  const app = groupedDirectHarness(calls);
-  const props = groupsProps({ peopleShell: true, onSettleUp: () => calls.push('settle') });
-  let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
-  byTestId(tree, 'direct-grouped-row').props.onPress();
-  tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
-  assert.deepEqual(calls, ['settle']);
-  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet').props.visible, false);
-  assert.match(appSource().getText(), /peopleShell\s+listBottomPadding=\{shellListPadding\}\s+onSettleUp=\{goToSettlements\}/, 'App wires it to the same screen as the People card');
-});
-
-test('flag off: the grouped direct row still opens QuickSettle', () => {
+test('the grouped direct row opens the People Settle up entry; there is no QuickSettle sheet', () => {
   const calls = [];
   const app = groupedDirectHarness(calls);
   const props = groupsProps({ onSettleUp: () => calls.push('settle') });
   let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
   byTestId(tree, 'direct-grouped-row').props.onPress();
   tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
-  assert.deepEqual(calls, []);
-  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet').props.visible, true);
+  assert.deepEqual(calls, ['settle']);
+  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet'), undefined);
+  assert.match(appSource().getText(), /listBottomPadding=\{shellListPadding\}\s+onSettleUp=\{goToSettlements\}/, 'App wires it to the same screen as the People card');
 });
 
-test('flag on: the Archived link is a 44 pt button; flag off keeps the old link', () => {
+test('the Archived link is a 44 pt button', () => {
   const groups = [...SHELL_GROUPS, { id: 'old', name: 'Old trip', user_status: 'active', archived_at: '2026-01-01', members: [] }];
-  const on = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true }));
+  const on = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
   const link = byTestId(on, 'archived-groups-accordion');
   assert.equal(text(link), 'Archived 1');
   assert.equal(link.props.accessibilityRole, 'button');
   const style = flatten(link.props.style);
   assert.ok(style.minHeight >= 44 && style.minWidth >= 44);
   assert.ok(style.lineHeight + 2 * style.paddingVertical >= 44);
-
-  const off = groupsHarness({ groups }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  const offStyle = flatten(byTestId(off, 'archived-groups-accordion').props.style);
-  assert.equal(offStyle.minHeight, undefined);
-  assert.equal(offStyle.paddingVertical, undefined);
 });
 
-// --- Flag off = today's navigation ---------------------------------------
+// --- One design: the people shell is the only navigation ------------------
 
 function appSource() {
   const file = path.join(__dirname, '../App.tsx');
   return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
-function guardedByFlag(node, source) {
-  for (let current = node; current.parent; current = current.parent) {
-    const parent = current.parent;
-    if (ts.isIfStatement(parent) && parent.thenStatement === current && /\bpeopleHome\b/.test(parent.expression.getText(source))) return true;
-    if (ts.isConditionalExpression(parent) && parent.whenTrue === current && /^peopleHome\b/.test(parent.condition.getText(source))) return true;
-  }
-  return false;
-}
-
-test('flag off keeps every old BottomNavBar and never reaches the people shell', () => {
+test('no route renders BottomNavBar or a design-review *PreviewScreen; the old shell files are gone', () => {
   const source = appSource();
-  const shellNames = new Set(['FloatingNavBar', 'PeopleHomeScreen', 'PeopleActivityScreen', 'ProfileAvatarButton']);
-  const shellValues = new Set(['renderPeopleShellNav', 'peopleShellExpenseForm', 'peopleShellHeaderRight', 'openGlobalExpense', 'selectPeopleTab']);
-  const definitions = new Set();
-  const bottomNavs = [];
-  const shellUses = [];
-  function visit(node) {
-    if (ts.isVariableDeclaration(node) && shellValues.has(node.name.getText(source))) {
-      definitions.add(node);
-      return; // A definition is inert until a guarded branch uses it.
-    }
-    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
-      const name = node.tagName.getText(source);
-      if (name === 'BottomNavBar') bottomNavs.push(node);
-      if (shellNames.has(name)) shellUses.push(node);
-    }
-    if (ts.isIdentifier(node) && shellValues.has(node.text) && !ts.isVariableDeclaration(node.parent)) shellUses.push(node);
+  const tags = [];
+  (function visit(node) {
+    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) tags.push(node.tagName.getText(source));
     ts.forEachChild(node, visit);
-  }
-  visit(source);
-  assert.equal(definitions.size, shellValues.size);
-  assert.ok(shellUses.length >= 8);
-  // Uses inside other shell definitions (e.g. nav inside the expense form helper) are covered by their own guard.
-  const unguarded = shellUses.filter(node => {
-    for (let current = node; current; current = current.parent) if (definitions.has(current)) return false;
-    return !guardedByFlag(node, source);
-  });
-  assert.deepEqual(unguarded.map(n => `${n.getText(source).slice(0, 60)} @${source.getLineAndCharacterOfPosition(n.getStart()).line + 1}`), []);
-
-  // Same seven old nav bars as before the shell; none of them is behind the flag.
-  assert.equal(bottomNavs.length, 7);
-  for (const nav of bottomNavs) assert.equal(guardedByFlag(nav, source), false);
-  // Every flag-off branch the shell touches still has its own unguarded copy.
+  })(source);
+  assert.ok(tags.includes('FloatingNavBar'), 'the shell nav is rendered');
+  assert.deepEqual(tags.filter(name => name === 'BottomNavBar' || /PreviewScreen$/.test(name)), []);
   const text = source.getFullText();
-  for (const branch of ['if (currentRoute === "settlements") {', 'if (currentRoute === "profile") {', '// Show groups list (with bottom nav)']) {
-    assert.ok(text.includes(branch), branch);
-  }
-  assert.match(text, /const peopleHome = useRemoteFlag\("people_home"\);/);
+  assert.doesNotMatch(text, /components\/BottomNavBar"|PreviewScreen"/, 'no import of the old bar or a preview screen');
+  assert.doesNotMatch(text, /previewParam|(?<!utils\/)\bpeopleHome\b|useRemoteFlag\("people_home"\)/);
+  assert.doesNotMatch(text, /\/\/ Show groups list \(with bottom nav\)/, 'the old Groups home return is gone');
+  for (const gone of [
+    'components/BottomNavBar.tsx', 'components/HomeSettleUpList.tsx', 'components/QuickSettleSheet.tsx',
+    'components/UnifiedBalanceHero.tsx', 'components/UnifyPromptCard.tsx', 'components/ProfileIcon.tsx',
+  ]) assert.equal(existsSync(path.join(__dirname, '..', gone)), false, gone);
+  const previews = readdirSync(path.join(__dirname, '../screens')).filter(name => /PreviewScreen\.tsx$/.test(name));
+  assert.deepEqual(previews, ['WhatsAppOtpPreviewScreen.tsx'], 'only the env-gated WhatsApp OTP preview stays');
 });
 
-test('flag off never opens the expense form without a group', () => {
+test('the shell is the final, unconditional render: no flag decides it', () => {
+  const text = appSource().getFullText();
+  const from = text.indexOf('// The people shell: People, Activity and Groups tabs under the floating nav.');
+  assert.ok(from > 0);
+  const tail = text.slice(from);
+  const shellReturn = tail.slice(tail.indexOf('  return (\n    <View style={styles.container}>'));
+  assert.match(shellReturn, /<PeopleHomeScreen/);
+  assert.match(shellReturn, /<PeopleActivityScreen/);
+  assert.match(shellReturn, /<GroupsListScreen/);
+  assert.match(shellReturn, /renderPeopleShellNav\(peopleTab,/);
+});
+
+test('only the shell Split opens the expense form without a group', () => {
   const source = appSource();
   const forms = [];
   (function visit(node) {
@@ -961,7 +918,7 @@ test('flag off never opens the expense form without a group', () => {
   assert.equal(withoutGroup.length, 1, 'only the shell Split opens the form in pick-a-group mode');
   let owner = withoutGroup[0];
   while (owner && !(ts.isVariableDeclaration(owner) && owner.name.getText(source) === 'peopleShellExpenseForm')) owner = owner.parent;
-  assert.ok(owner, 'that form lives in peopleShellExpenseForm, used only behind the flag');
+  assert.ok(owner, 'that form lives in peopleShellExpenseForm');
 });
 
 // --- Design round 2 -------------------------------------------------------
@@ -1113,32 +1070,28 @@ function appBranch(start, end) {
 }
 
 test('pushed screens with a back arrow hide the floating nav and Split; tab roots keep them', () => {
-  const settle = appBranch('if (currentRoute === "settlements" && peopleHome) {', 'if (currentRoute === "settlements") {');
+  const settle = appBranch('if (currentRoute === "settlements") {', 'if (currentRoute === "person"');
   assert.match(settle, /<AllSettlementsScreen [^>]*onBack=\{goToGroups\}/, 'Settle up has its back arrow');
   assert.doesNotMatch(settle, /renderPeopleShellNav|FloatingNavBar|openGlobalExpense|peopleShellExpenseForm/, 'no nav or Split on Settle up');
 
   const group = appBranch('<GroupDetailsScreen', '{showAddMember && selectedGroup && (');
   assert.match(group, /onBack=\{/);
   assert.doesNotMatch(group, /renderPeopleShellNav/, 'no nav or Split inside a group');
-  assert.match(group, /<BottomNavBar\s+currentRoute="group-details"/, 'flag off keeps the old bar in a group');
+  assert.doesNotMatch(group, /BottomNavBar/, 'no old bar in a group either');
 
-  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '// Show groups list (with bottom nav)');
+  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '{peopleShellExpenseForm}');
   assert.match(tabs, /\{renderPeopleShellNav\(peopleTab, \{[^}]*overlay: true,\s*\}\)\}/, 'nav is back on the tab root');
   assert.match(tabs, /onSettleUp=\{goToSettlements\}/, 'Settle up is opened from the tab root');
 
-  const profile = appBranch('if (currentRoute === "profile" && peopleHome) {', 'if (currentRoute === "profile") {');
+  const profile = appBranch('if (currentRoute === "profile") {', '// Show Splitwise import screen');
   assert.doesNotMatch(profile, /onBack=/, 'Profile has no back arrow, so it keeps the nav as its way back');
   assert.match(profile, /renderPeopleShellNav\(null\)/);
 });
 
-test('flag on: the guest sees the snackbar or the "Save your data" pill, never both', async () => {
-  const shell = await guestGroupsTree(groupsProps({ peopleShell: true, listBottomPadding: 100 }));
+test('the guest sees the snackbar or the "Save your data" pill, never both', async () => {
+  const shell = await guestGroupsTree(groupsProps({ listBottomPadding: 100 }));
   assert.ok(byTestId(shell.tree, 'guest-snackbar-shell-slot'), 'snackbar is showing');
   assert.equal(nodes(shell.tree).filter(n => n.type === 'GuestSaveChip').length, 0, 'no pill while the snackbar shows');
-
-  const off = await guestGroupsTree(groupsProps());
-  assert.ok(nodes(off.tree).find(n => n.type === 'GuestSnackbar'));
-  assert.equal(nodes(off.tree).filter(n => n.type === 'GuestSaveChip').length, 1, 'flag off is unchanged');
 });
 
 // Slice 4b (Design Q5): a group with no bills is new, not settled.
@@ -1159,11 +1112,10 @@ function q5Tree(props, options = {}) {
   return { app, tree: app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props) };
 }
 
-test('flag on: an empty group is active with "Add the first bill"; only groups with bills fold under Settled', () => {
+test('an empty group is active with "Add the first bill"; only groups with bills fold under Settled', () => {
   const opened = [];
   const added = [];
   const { tree } = q5Tree(groupsProps({
-    peopleShell: true,
     onGroupPress: g => opened.push(g.id),
     onAddFirstBill: g => added.push(g.id),
   }));
@@ -1181,21 +1133,13 @@ test('flag on: an empty group is active with "Add the first bill"; only groups w
   assert.deepEqual(opened, [], 'not just the group page');
 });
 
-test('flag on: before balances load, an empty group already reads "No bills yet"', () => {
-  const { tree } = q5Tree(groupsProps({ peopleShell: true }), { balancesReady: false });
+test('before balances load, an empty group already reads "No bills yet"', () => {
+  const { tree } = q5Tree(groupsProps(), { balancesReady: false });
   const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
   assert.deepEqual(cards.map(n => n.props.group.id), ['fresh', 'even', 'owed']);
   assert.equal(typeof cards[0].props.onAddFirstBill, 'function');
   assert.equal(cards[1].props.onAddFirstBill, undefined);
   assert.equal(nodes(tree).find(n => n.type === 'SettledFoldRow'), undefined);
-});
-
-test('flag off: an empty group still folds under Settled with no new action (unchanged)', () => {
-  const { tree } = q5Tree(groupsProps());
-  const cards = nodes(tree).filter(n => n.type === 'GroupDenseCard');
-  assert.deepEqual(cards.map(n => n.props.group.id), ['owed']);
-  assert.equal(nodes(tree).find(n => n.type === 'SettledFoldRow').props.count, 2);
-  assert.ok(nodes(tree).filter(n => n.type === 'GroupDenseCard').every(n => n.props.onAddFirstBill === undefined));
 });
 
 function denseCardHarness(display, options = {}) {
@@ -1260,16 +1204,14 @@ test('empty group row: "No bills yet", no amount, and a 48 pt "Add the first bil
   assert.equal(nodes(settledTree).find(n => n.type === 'DenseListCard').props.footer, undefined);
 });
 
-test('App: "Add the first bill" opens the group\'s own add-expense form, shell only', () => {
+test('App: "Add the first bill" opens the group\'s own add-expense form', () => {
   const helper = appBranch('const openFirstBillForGroup = (group: Group) => {', '};');
   assert.match(helper, /handleGroupPress\(group\)/);
   assert.match(helper, /setEditingTransaction\(null\)/);
   assert.match(helper, /setTransactionReturnRoute\("group-details"\)/);
   assert.match(helper, /setCurrentRoute\("transaction-form"\)/);
-  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '// Show groups list (with bottom nav)');
+  const tabs = appBranch('const shellListPadding = floatingNavListClearance(peopleNavHeight);', '{peopleShellExpenseForm}');
   assert.match(tabs, /onAddFirstBill=\{openFirstBillForGroup\}/);
-  const flagOff = appBranch('// Show groups list (with bottom nav)', '<BottomNavBar');
-  assert.doesNotMatch(flagOff, /onAddFirstBill/);
 });
 
 // --- Slice 10: "Pay {first}" on the balance card ---------------------------
@@ -1453,11 +1395,11 @@ test('the shared settle hand-off is used by the People card and the Person scree
   }
   const app = read('App.tsx');
   assert.doesNotMatch(app, /PeopleSettleForm|noPayeeUpiIdNote|peopleCardPay/, 'flag-off paths never get the People-only note or card Pay');
-  // PeopleHomeScreen itself is only rendered behind people_home (covered above); no new App wiring.
+  // PeopleHomeScreen itself is rendered only by the shell (covered above); no new App wiring.
   assert.equal((app.match(/<PeopleHomeScreen\b/g) ?? []).length, 1);
 });
 
-// --- #717: Groups list direct rows at 320 px (flag off) ----------------------
+// --- #717: Groups list direct rows at 320 px -------------------------------
 
 const DIRECT_ROWS = [
   {
@@ -1479,12 +1421,11 @@ function directRowsHarness(env = {}, rows = DIRECT_ROWS) {
         ...quickSettle,
         buildDirectHomeRows: () => rows,
       },
-      '../components/QuickSettleSheet': { QuickSettleSheet: 'QuickSettleSheet' },
     },
   });
 }
 
-test('#717 flag off at 320 px: direct titles wrap to 2 lines, sublines stay on one', () => {
+test('#717 at 320 px: direct titles wrap to 2 lines, sublines stay on one', () => {
   const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
   for (const id of ['d-rohan', 'd1']) {
     const title = byTestId(tree, `direct-row-title-${id}`);
@@ -1509,7 +1450,7 @@ test('#717 flag off at 320 px: direct titles wrap to 2 lines, sublines stay on o
   assert.equal(flatten(body.props.style).flexDirection, 'row');
 });
 
-test('#717 flag off: the right side is only the bold amount, like the group cards', () => {
+test('#717 the right side is only the bold amount, like the group cards', () => {
   const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
   for (const [id, amount] of [['d-rohan', '₹1,234.50'], ['d1', '₹12,345']]) {
     const texts = nodes(byTestId(tree, `direct-row-amounts-${id}`)).filter(n => n.type === 'Text');
@@ -1561,7 +1502,7 @@ test('#717 every direct row with an amount says owe/owed in words, not colour al
   }
 });
 
-test('#717 flag off: rows without an amount show no word twice', () => {
+test('#717 rows without an amount show no word twice', () => {
   const rows = [
     { kind: 'person', groupIds: ['d-mix'], title: 'Direct · Asha', name: 'Asha', count: 1, subtitle: 'Last bill today', amount: null, currency: null, tone: 'mixed' },
     { kind: 'grouped', groupIds: ['d5', 'd6'], title: 'Direct · 2 people', name: '', count: 2, subtitle: null, amount: null, currency: null, tone: 'mixed' },
@@ -1577,7 +1518,7 @@ test('#717 flag off: rows without an amount show no word twice', () => {
   assert.match(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, /, Mixed$/);
 });
 
-test('#717 flag off at large text: amounts move below the name instead of breaking a word', () => {
+test('#717 at large text: amounts move below the name instead of breaking a word', () => {
   const tree = directRowsHarness({ width: 320, fontScale: 2 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
   const body = flatten(byTestId(tree, 'direct-row-body-d1').props.style);
   assert.equal(body.flexDirection, 'column');
@@ -1606,8 +1547,8 @@ test('#717 direct rows use the same column rules as the People rows', () => {
   assert.deepEqual(BALANCE_ROW_LAYOUT.rowText, { flex: 1, minWidth: 0, gap: 2 });
 });
 
-test('#717 the grouped direct row with the flag on gets the same fix (shared row)', () => {
-  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ peopleShell: true }));
+test('#717 the grouped direct row gets the same fix (shared row)', () => {
+  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
   assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
   assert.equal(byTestId(tree, 'direct-row-title-d1').props.numberOfLines, 2);
   assert.deepEqual(nodes(byTestId(tree, 'direct-row-amounts-d1')).filter(n => n.type === 'Text').map(text), ['₹12,345']);
@@ -2065,15 +2006,15 @@ test('#744 direct row subline at 320 and 393 px: direction first, short activity
     320: { 'd-edit': "You're owed · now", 'd-note': 'You owe · 2d' },
     393: { 'd-edit': "You're owed · You edited · now", 'd-note': 'You owe · Dinner at the… · 2d' },
   };
-  for (const peopleShell of [false, true]) {
+  {
     for (const width of [320, 393]) {
       const tree = directRowsHarness({ width }, ACTIVITY_ROWS)
-        .render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps(peopleShell ? { peopleShell: true } : {}));
+        .render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
       for (const row of ACTIVITY_ROWS) {
         const id = row.groupIds[0];
         const subline = byTestId(tree, `direct-row-subline-${id}`);
         const visible = text(subline);
-        assert.equal(visible, expected[width][id], `${width}px${peopleShell ? ' (people_home)' : ''}: ${id}`);
+        assert.equal(visible, expected[width][id], `${width}px: ${id}`);
         assert.match(visible, /^(You owe|You're owed)( · |$)/, 'the direction leads');
         // Any shortened activity keeps at least 12 characters before its ellipsis.
         for (const piece of visible.split(' · ')) {

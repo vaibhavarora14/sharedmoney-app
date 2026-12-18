@@ -19,10 +19,8 @@ import { HomePositionView } from "./GroupsListScreen";
 import { settleConvertedCurrency, settleHeroFromPeople } from "../utils/homePosition";
 import { directRecentTitle } from "../utils/quickSettle";
 import { directActivitySubtitle } from "../utils/groupRecency";
-import { Group } from "../types";
 import { getDefaultCurrency } from "../utils/currency";
 import { showErrorAlert } from "../utils/errorHandling";
-import { createPreviewRateBook } from "../utils/previewRates";
 import { getGroupLinkUrl } from "../utils/inviteLinks";
 import { openSettleRemind, settleRemindLabel } from "../utils/openSettleRemind";
 import {
@@ -31,118 +29,21 @@ import {
   settleModalPersonName,
 } from "../utils/settleShareMessage";
 import {
-  clubPersonSettlements,
   membersFromSettlementLine,
   personSettleNotes,
   personSettlePlan,
-  personSettlementHeadline,
   settleBalanceFromLine,
-  settlementSummary,
-  type GroupSettlementContext,
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
 import { SettlementFormScreen } from "./SettlementFormScreen";
 import { emailLocalPart } from "../utils/memberDisplayName";
 
 interface AllSettlementsScreenProps {
-  onOpenGroup?: (group: Group) => void;
-  preview?: boolean;
-  /** Shows a back arrow (people_home shell, where Settle is not a tab). */
+  /** Shows a back arrow (the people shell, where Settle is not a tab). */
   onBack?: () => void;
 }
 
-const YOU = "you";
-
-function previewPeople(): PersonSettlementView[] {
-  const book = createPreviewRateBook();
-  const groups: GroupSettlementContext[] = [
-    {
-      groupId: "trip",
-      groupName: "Phuket",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-trip", amount: -500, currency: "INR", full_name: "You" },
-        {
-          user_id: "u-maya",
-          participant_id: "p-maya-trip",
-          amount: 500,
-          currency: "INR",
-          full_name: "Maya Kapoor",
-          email: "maya@example.com",
-        },
-      ],
-      unifyEnabled: true,
-      settlementCurrency: "INR",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-    {
-      groupId: "home",
-      groupName: "Roommates",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-home", amount: 200, currency: "INR", full_name: "You" },
-        {
-          user_id: "u-maya",
-          participant_id: "p-maya-home",
-          amount: -200,
-          currency: "INR",
-          full_name: "Maya",
-          email: "maya@example.com",
-        },
-      ],
-      unifyEnabled: true,
-      settlementCurrency: "INR",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-    {
-      groupId: "weekend",
-      groupName: "Weekend trip",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-weekend", amount: -300, currency: "INR", full_name: "You" },
-        {
-          user_id: "u-rental",
-          participant_id: "p-rental-weekend",
-          amount: 300,
-          currency: "INR",
-          full_name: "",
-          email: "rentalscout+tag@example.com",
-        },
-      ],
-      unifyEnabled: true,
-      settlementCurrency: "INR",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-    {
-      groupId: "dinner",
-      groupName: "Dinner club",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-dinner", amount: -80, currency: "USD", full_name: "You" },
-        {
-          user_id: "u-raj",
-          participant_id: "p-raj-dinner",
-          amount: 80,
-          currency: "USD",
-          full_name: "Raj",
-          email: "raj@example.com",
-        },
-      ],
-      unifyEnabled: false,
-      settlementCurrency: "USD",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-  ];
-
-  return clubPersonSettlements(groups, YOU).map((person) => ({
-    ...person,
-    headline: personSettlementHeadline(person, "INR", book),
-  }));
-}
-
 export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
-  onOpenGroup,
-  preview = false,
   onBack,
 }) => {
   const theme = useTheme();
@@ -154,22 +55,17 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
   const [selectedLine, setSelectedLine] = useState<GroupSettlementLine | null>(null);
   const [selectedPerson, setSelectedPerson] = useState<PersonSettlementView | null>(null);
 
-  const people = preview ? previewPeople() : live.people;
+  const people = live.people;
   const position = people.length > 0
     ? settleHeroFromPeople(people, { convertedInto: settleConvertedCurrency(people) })
     : { kind: "unknown" as const };
-  const summary = preview ? settlementSummary(people) : live.summary;
-  const isLoading = preview ? false : live.isLoading;
+  const summary = live.summary;
+  const isLoading = live.isLoading;
 
   const selectedMembers = useMemo(() => {
     if (!selectedLine || !user?.id) return { members: [], participants: [] };
     return membersFromSettlementLine(selectedLine, user.id);
   }, [selectedLine, user?.id]);
-
-  const handleOpenGroup = (groupId: string) => {
-    const group = groups.find((item) => item.id === groupId);
-    if (group) onOpenGroup?.(group);
-  };
 
   const buildRemindMessageForLine = (line: GroupSettlementLine) => {
     if (line.direction !== "receive") return "";
@@ -225,7 +121,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {!preview && position.kind !== "unknown" ? (
+          {position.kind !== "unknown" ? (
             <HomePositionView position={position} />
           ) : null}
           <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, marginBottom: 16 }}>
@@ -233,20 +129,6 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
             action records a settlement in each group so you only exchange the
             net.
           </Text>
-
-          {preview ? (
-            <Surface
-              style={[styles.previewBanner, { backgroundColor: theme.colors.secondaryContainer }]}
-              elevation={0}
-            >
-              <Text variant="labelLarge" style={{ color: theme.colors.onSecondaryContainer, fontWeight: "700" }}>
-                Preview data
-              </Text>
-              <Text variant="bodySmall" style={{ color: theme.colors.onSecondaryContainer }}>
-                Maya appears in two groups so you can review how one person is clubbed together.
-              </Text>
-            </Surface>
-          ) : null}
 
           {people.length === 0 ? (
             <Surface style={styles.empty} elevation={0}>
@@ -281,15 +163,10 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
                 people={people}
                 confirmingPerson={selectedPerson}
                 submitting={createSettlements.isLoading}
-                preview={preview}
                 onSettlePerson={setSelectedPerson}
                 onCancelPerson={() => setSelectedPerson(null)}
                 onConfirmPerson={async () => {
                   if (!selectedPerson) return;
-                  if (preview) {
-                    setSelectedPerson(null);
-                    return;
-                  }
                   const plan = personSettlePlan(selectedPerson, personSettleNotes(selectedPerson));
                   try {
                     await createSettlements.mutate(plan.recordable);
@@ -302,17 +179,13 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
                   }
                 }}
                 onSettleLine={(line) => {
-                  if (preview) {
-                    handleOpenGroup(line.groupId);
-                    return;
-                  }
                   setSelectedLine(line);
                 }}
               />
             </>
           )}
 
-          {!preview && groups.some((group) => group.kind === "direct" && group.last_activity) ? (
+          {groups.some((group) => group.kind === "direct" && group.last_activity) ? (
             <View style={{ marginTop: 8 }}>
               <Text style={{ fontSize: 12, fontWeight: "700", letterSpacing: 0.6, color: theme.colors.onSurfaceVariant, marginBottom: 4 }}>
                 RECENT
@@ -344,7 +217,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
             </View>
           ) : null}
 
-          {live.error && !preview ? (
+          {live.error ? (
             <Button mode="contained" onPress={() => void live.refetch()} style={{ marginTop: 16 }}>
               Retry
             </Button>
@@ -417,12 +290,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 32,
-  },
-  previewBanner: {
-    borderRadius: 12,
-    padding: 14,
-    gap: 4,
-    marginBottom: 16,
   },
   summaryCard: {
     borderRadius: 16,

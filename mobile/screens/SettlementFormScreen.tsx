@@ -160,10 +160,10 @@ interface SettlementFormScreenProps {
   /** Group display name for UPI `tn` note (`SharedMoney · {group}`). */
   groupName?: string;
   /**
-   * People flow only (people_home flag): plain copy shown when you pay in INR
+   * People flow only: plain copy shown when you pay in INR
    * and this form's own lookup finds the payee has an account but no UPI ID,
    * e.g. "Rohan hasn't added a UPI ID. Record cash or another way."
-   * Omitted everywhere else, so nothing changes with the flag off.
+   * Omitted everywhere else.
    */
   noPayeeUpiIdNote?: string;
   /**
