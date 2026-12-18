@@ -112,7 +112,8 @@ import { AddMemberScreen } from "./screens/AddMemberScreen";
 import { AllSettlementsScreen } from "./screens/AllSettlementsScreen";
 import { AuthScreen } from "./screens/AuthScreen";
 import { CreateGroupScreen } from "./screens/CreateGroupScreen";
-import { GroupDetailsScreen } from "./screens/GroupDetailsScreen";
+import { GroupDetailsScreen, type GroupDetailsInitialDetail } from "./screens/GroupDetailsScreen";
+import { activityOpenTarget } from "./utils/activityOpenTarget";
 import { GroupStatsMode, GroupStatsScreen } from "./screens/GroupStatsScreen";
 import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen";
 import { PeopleActivityScreen } from "./screens/PeopleActivityScreen";
@@ -490,9 +491,10 @@ function AppContent() {
   );
   const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null);
   const [pendingSettleGroupId, setPendingSettleGroupId] = useState<string | null>(null);
-  const [groupInitialListMode, setGroupInitialListMode] = useState<"transactions" | "activity">("transactions");
-  // Set only when the Activity tab opens a group: History is titled with the group name.
-  const [groupHistoryTitleShowsGroup, setGroupHistoryTitleShowsGroup] = useState(false);
+  // A bill or payment to open on top of the group page (Activity tab, person history).
+  const [groupInitialDetail, setGroupInitialDetail] = useState<GroupDetailsInitialDetail | null>(null);
+  // Where back from the group page goes: the shell tab it came from, or the Person page.
+  const [groupBackRoute, setGroupBackRoute] = useState<"groups" | "person">("groups");
   const [highlightedTransactionId, setHighlightedTransactionId] = useState<number | null>(null);
   /** Wall-clock start for group_details_ready (set at tap / deep-link intent). */
   const [groupDetailsOpenStartedAtMs, setGroupDetailsOpenStartedAtMs] = useState<
@@ -658,7 +660,6 @@ function AppContent() {
 
   const openGroupDeepLink = React.useCallback(async (
     groupId: string,
-    initialMode: "transactions" | "activity" = "transactions",
     transactionId: number | null = null,
     canOpen: () => boolean = () => true,
   ) => {
@@ -678,9 +679,9 @@ function AppContent() {
       setShowAddMember(false);
       setEditingTransaction(null);
       setStatsContext(null);
-      setGroupInitialListMode(initialMode);
-      setGroupHistoryTitleShowsGroup(false);
-      setHighlightedTransactionId(initialMode === "transactions" ? transactionId : null);
+      setGroupInitialDetail(null);
+      setGroupBackRoute("groups");
+      setHighlightedTransactionId(transactionId);
       setGroupDetailsOpenStartedAtMs(Date.now());
       setSelectedGroup(group);
       setCurrentRoute("group-details");
@@ -707,7 +708,6 @@ function AppContent() {
 
   const openNotificationGroup = React.useCallback((
     groupReference: NotificationGroupReference,
-    initialMode: "transactions" | "activity",
     transactionId: number | null,
   ): boolean => {
     const isAlreadyOpening = openingNotificationGroupRef.current;
@@ -725,9 +725,9 @@ function AppContent() {
         setShowAddMember(false);
         setEditingTransaction(null);
         setStatsContext(null);
-        setGroupInitialListMode(initialMode);
-        setGroupHistoryTitleShowsGroup(false);
-        setHighlightedTransactionId(initialMode === "transactions" ? transactionId : null);
+        setGroupInitialDetail(null);
+        setGroupBackRoute("groups");
+        setHighlightedTransactionId(transactionId);
         setGroupDetailsOpenStartedAtMs(Date.now());
         setSelectedGroup(group);
         setCurrentRoute("group-details");
@@ -1088,7 +1088,7 @@ function AppContent() {
       requestSignIn: () => requestGuestSignIn(guestSignInCopy("join")),
       redeem: redeemGroupInviteLinkRPC,
       openGroup: async (groupId) => {
-        const opened = await openGroupDeepLink(groupId, "transactions", null, isCurrent);
+        const opened = await openGroupDeepLink(groupId, null, isCurrent);
         if (!opened) throw new Error("Group unavailable");
       },
       onJoined: (status, groupId) => {
@@ -1529,8 +1529,8 @@ function AppContent() {
     firstRunPhaseRef.current = "expense";
     setFirstRun({ userId: currentUserId, phase: "expense" });
     setSelectedGroup(createdGroup);
-    setGroupInitialListMode("transactions");
-    setGroupHistoryTitleShowsGroup(false);
+    setGroupInitialDetail(null);
+    setGroupBackRoute("groups");
     setHighlightedTransactionId(null);
     setStatsContext(null);
     setEditingTransaction(null);
@@ -1586,8 +1586,8 @@ function AppContent() {
     if (createdGroup?.id) {
       setTimeout(() => {
         setSelectedGroup(createdGroup);
-        setGroupInitialListMode("transactions");
-        setGroupHistoryTitleShowsGroup(false);
+        setGroupInitialDetail(null);
+        setGroupBackRoute("groups");
         setHighlightedTransactionId(null);
         setStatsContext(null);
         setCurrentRoute("group-details");
@@ -1666,8 +1666,8 @@ function AppContent() {
       logError(err, { context: "prefetchGroupData", groupId: group.id })
     );
     setSelectedGroup(group);
-    setGroupInitialListMode("transactions");
-    setGroupHistoryTitleShowsGroup(false);
+    setGroupInitialDetail(null);
+    setGroupBackRoute("groups");
     setHighlightedTransactionId(null);
     setCurrentRoute("group-details");
     setStatsContext(null);
@@ -1917,9 +1917,9 @@ function AppContent() {
           onBack={() => setDesktopNotificationRoute("list")}
           onViewGroup={(group, showActivity, transactionId) => {
             setDesktopNotificationRoute("closed");
+            // A deleted bill has nothing to open: the group page, no highlight.
             return openNotificationGroup(
               group,
-              showActivity ? "activity" : "transactions",
               showActivity ? null : transactionId,
             );
           }}
@@ -2115,9 +2115,9 @@ function AppContent() {
           notificationId={selectedNotificationId}
           onBack={() => setCurrentRoute("notifications")}
           onViewGroup={(group, showActivity, transactionId) => {
+            // A deleted bill has nothing to open: the group page, no highlight.
             return openNotificationGroup(
               group,
-              showActivity ? "activity" : "transactions",
               showActivity ? null : transactionId,
             );
           }}
@@ -2139,11 +2139,20 @@ function AppContent() {
   }
 
   if (currentRoute === "person" && personRoute) {
+    // Back from a group (or a bill) opened here returns to this person.
     const openPersonGroup = (groupId: string) => {
       const group = homeGroups.find((item) => item.id === groupId);
       // A stale list falls back to the Groups tab instead of a dead tap.
-      if (group) handleGroupPress(group);
-      else selectPeopleTab("groups");
+      if (!group) {
+        selectPeopleTab("groups");
+        return;
+      }
+      handleGroupPress(group);
+      setGroupBackRoute("person");
+    };
+    const openPersonBill = (groupId: string, detail: GroupDetailsInitialDetail) => {
+      openPersonGroup(groupId);
+      if (homeGroups.some((item) => item.id === groupId)) setGroupInitialDetail(detail);
     };
     return (
       <View style={styles.container}>
@@ -2153,6 +2162,7 @@ function AppContent() {
           fallbackName={personRoute.name}
           onBack={goToGroups}
           onOpenGroup={openPersonGroup}
+          onOpenBill={openPersonBill}
         />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </View>
@@ -2246,8 +2256,11 @@ function AppContent() {
                 ? expenseSavedFeedback.summary : null}
               onExpenseSavedDismiss={() => setExpenseSavedFeedback(null)}
               onBack={() => {
+                const backToPerson = groupBackRoute === "person" && personRoute !== null;
                 setSelectedGroup(null);
-                setCurrentRoute("groups");
+                setGroupInitialDetail(null);
+                setGroupBackRoute("groups");
+                setCurrentRoute(backToPerson ? "person" : "groups");
                 setStatsContext(null);
                 setGroupRefreshTrigger((prev) => prev + 1);
               }}
@@ -2287,8 +2300,7 @@ function AppContent() {
                 setStatsContext({ groupId: groupToDisplay.id, mode });
                 setCurrentRoute("group-stats");
               }}
-              initialListMode={groupInitialListMode}
-              historyTitleShowsGroup={groupHistoryTitleShowsGroup}
+              initialDetail={groupInitialDetail}
               highlightedTransactionId={highlightedTransactionId}
               onHighlightedTransactionShown={handleTransactionHighlightShown}
             />
@@ -2426,16 +2438,22 @@ function AppContent() {
             activityScrollOffsetRef.current = offset;
           }}
           onSplitPress={openGlobalExpense}
-          onOpenGroupActivity={(groupId) => {
-            const group = homeGroups.find((item) => item.id === groupId);
+          onOpenActivity={(activity) => {
+            const target = activityOpenTarget(activity);
+            const group = homeGroups.find((item) => item.id === target.groupId);
             // A stale list falls back to the Groups tab instead of a dead tap.
             if (!group) {
               selectPeopleTab("groups");
               return;
             }
+            // Bills and payments open on their own; back returns to Activity.
+            // Anything with nothing to open lands on the group page.
             handleGroupPress(group);
-            setGroupInitialListMode("activity");
-            setGroupHistoryTitleShowsGroup(true);
+            if (target.kind === "expense") {
+              setGroupInitialDetail({ kind: "expense", id: target.id, snapshot: target.snapshot });
+            } else if (target.kind === "payment") {
+              setGroupInitialDetail({ kind: "payment", id: target.id, snapshot: target.snapshot });
+            }
           }}
         />
       ) : (

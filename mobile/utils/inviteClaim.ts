@@ -379,6 +379,42 @@ export function claimedAsLine(
   return when ? `Joined as ${best.name} · ${when}` : `Joined as ${best.name}`;
 }
 
+/**
+ * #742: a group People row for a member who joined by claiming a named
+ * person. The row is titled with the account name; the one detail line is
+ * the Person screen's "Joined as <name> · <date>". Null for everyone else
+ * (unclaimed people and members who were never a named person), whose rows
+ * stay as they are.
+ */
+export function claimedMemberRow(
+  invitations: ReadonlyArray<ClaimLinkHistoryInvitation> | null | undefined,
+  person: { id: string; user_id?: string | null },
+  accountName: string | null | undefined,
+): { title: string; detail: string; accessibilityLabel: string } | null {
+  if (!person.user_id) return null;
+  const title = (accountName ?? "").trim();
+  if (!title) return null;
+  const detail = claimedAsLine(invitations, person.id);
+  if (!detail) return null;
+  // Screen readers get both full names, even when the row truncates them.
+  let fullName = "";
+  let latest = Number.NEGATIVE_INFINITY;
+  for (const invitation of invitations ?? []) {
+    if (invitation.target_participant_id !== person.id || invitation.status !== "accepted") continue;
+    const at = timeOf(invitation.accepted_at);
+    const name = (invitation.claimed_person_name ?? "").trim();
+    if (!name || !safeFirstName(name) || Number.isNaN(at) || at <= latest) continue;
+    latest = at;
+    fullName = name;
+  }
+  const when = Number.isFinite(latest) ? claimLinkShortDate(new Date(latest).toISOString()) : null;
+  return {
+    title,
+    detail,
+    accessibilityLabel: `${title}, joined as ${fullName}${when ? ` on ${when}` : ""}`,
+  };
+}
+
 /** Refusals from create_participant_invite_link, as fixed copy. */
 export type ClaimLinkRefusal = "not_allowed" | "not_claimable" | "invite_claim_disabled" | "unavailable";
 

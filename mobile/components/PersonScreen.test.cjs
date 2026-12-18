@@ -696,13 +696,56 @@ test('history rows say "Their share" / "Your share" and keep the amount right-al
   assert.match(text(byTestId(tree, 'person-history-bill:8')), /Your share₹300/);
   for (const id of ['person-history-bill:7', 'person-history-bill:8']) {
     const row = byTestId(tree, id);
-    assert.equal(flatten(row.props.style).flexDirection, 'row');
-    assert.equal(flatten(row.props.style).flexWrap, undefined, 'the amount never drops onto its own line');
+    const rowStyle = typeof row.props.style === 'function' ? row.props.style({ pressed: false }) : row.props.style;
+    assert.equal(flatten(rowStyle).flexDirection, 'row');
+    assert.equal(flatten(rowStyle).flexWrap, undefined, 'the amount never drops onto its own line');
     const [, body, amount] = React.Children.toArray(row.props.children);
     assert.equal(flatten(body.props.style).minWidth, 0, 'the body wraps, not the row');
     assert.equal(flatten(amount.props.style).alignItems, 'flex-end');
     for (const label of byType(amount, 'Text')) assert.equal(flatten(label.props.style).textAlign, 'right');
   }
+});
+
+test('a history row opens its bill or payment (a Pressable, so web clicks and keys work too)', () => {
+  const app = harness({ width: 320 });
+  const { personHistoryLines } = app.load('utils/personScreen.ts');
+  const { personHistoryOpenTarget } = app.load('screens/PersonScreen.tsx');
+  const meera = { participantId: 'p-meera', userId: null, name: 'Meera' };
+  const groceries = { id: 7, amount: 900, description: 'Groceries', date: '2026-12-14', type: 'expense', group_id: 'goa', currency: 'INR',
+    paid_by_participant_id: 'p-you-goa', splits: [{ participant_id: 'p-you-goa', amount: 450 }, { participant_id: 'p-meera', amount: 450 }] };
+  const paid = { id: 's-1', group_id: 'goa', amount: 200, currency: 'INR', created_at: '2026-12-15T10:00:00Z',
+    from_participant_id: 'p-meera', to_participant_id: 'p-you-goa', from_user_id: null, to_user_id: YOU };
+  const lines = personHistoryLines({
+    transactions: [groceries], settlements: [paid], groupId: 'goa', currency: 'INR',
+    you: { participantId: 'p-you-goa', userId: YOU }, them: meera,
+  });
+  const opened = [];
+  const { props } = viewProps(app, ASHA);
+  const tree = app.render('screens/PersonScreen.tsx', 'PersonView', {
+    ...props, history: { ...props.history, lines }, onOpenHistoryLine: line => opened.push(line.id),
+  });
+  const bill = byTestId(tree, 'person-history-bill:7');
+  assert.equal(bill.type, 'Pressable');
+  assert.equal(bill.props.accessibilityRole, 'button');
+  assert.equal(bill.props.accessibilityHint, 'Opens the bill');
+  assert.equal(bill.props.disabled, false);
+  bill.props.onPress();
+  assert.deepEqual(opened, ['bill:7']);
+
+  // The line maps to the bill (with its row as a snapshot) or the payment.
+  assert.deepEqual(personHistoryOpenTarget({ kind: 'bill', id: 'bill:7' }, [groceries], []), { kind: 'expense', id: 7, snapshot: groceries });
+  assert.deepEqual(personHistoryOpenTarget({ kind: 'payment', id: 'payment:s-1' }, [], [paid]), { kind: 'payment', id: 's-1', snapshot: paid });
+  assert.deepEqual(personHistoryOpenTarget({ kind: 'bill', id: 'bill:9' }, [], []), { kind: 'expense', id: 9, snapshot: null });
+
+  // No handler (nothing to open): not a button.
+  const still = byTestId(app.render('screens/PersonScreen.tsx', 'PersonView', { ...props, history: { ...props.history, lines } }), 'person-history-bill:7');
+  assert.equal(still.props.disabled, true);
+  assert.equal(still.props.accessibilityRole, undefined);
+});
+
+test('PersonScreen hands the opened line to App as group + bill detail', () => {
+  const source = readFileSync(path.join(__dirname, '../screens/PersonScreen.tsx'), 'utf8');
+  assert.match(source, /onOpenHistoryLine=\{tab && onOpenBill\s+\? \(line\) => \{\s+const target = personHistoryOpenTarget\(line, transactions\.data, groupSettlements\.data\.settlements\);\s+if \(target\) onOpenBill\(tab\.groupId, target\);/);
 });
 
 test('names without spaces break only after . _ @, else one line with "…"; full name is spoken', () => {

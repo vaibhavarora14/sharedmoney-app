@@ -202,7 +202,7 @@ export function MyActivityRow({
         testID={`activity-row-${activity.id}`}
         accessibilityRole="button"
         accessibilityLabel={model.accessibilityLabel}
-        accessibilityHint="Opens the group's activity"
+        accessibilityHint="Opens the bill or payment"
         onPress={() => onPress(activity)}
         style={({ pressed }) => [
           styles.row,
@@ -531,19 +531,21 @@ export function PeopleActivityView({
 
 type PeopleActivityScreenProps = Pick<
   PeopleActivityViewProps,
-  "headerRight" | "listBottomPadding" | "onSplitPress" | "initialScrollOffset" | "onScrollOffsetChange"
+  | "headerRight"
+  | "listBottomPadding"
+  | "onSplitPress"
+  | "initialScrollOffset"
+  | "onScrollOffsetChange"
+  | "onOpenActivity"
 > & {
   kind: MyActivityKind;
   onKindChange: (kind: MyActivityKind) => void;
-  /** Opens the row's group on its Activity list. */
-  onOpenGroupActivity: (groupId: string) => void;
 };
 
 /** Activity across every group the viewer is active in. */
 export function PeopleActivityScreen({
   kind,
   onKindChange,
-  onOpenGroupActivity,
   ...props
 }: PeopleActivityScreenProps) {
   const { user } = useAuth();
@@ -578,7 +580,6 @@ export function PeopleActivityScreen({
       onLoadMore={() => {
         void feed.fetchNextPage();
       }}
-      onOpenActivity={(activity) => onOpenGroupActivity(activity.group_id)}
     />
   );
 }

@@ -3,27 +3,12 @@ import { groupDetailsTitle } from "./groupDetailsTitle.ts";
 
 const trip = { name: "Goa trip", kind: "standard" };
 
-Deno.test("group title: History stays History unless the Activity tab asked for the group", () => {
-  assertEquals(groupDetailsTitle({ showMembers: false, listMode: "activity", group: trip }), "History");
-  assertEquals(
-    groupDetailsTitle({ showMembers: false, listMode: "activity", historyTitleShowsGroup: false, group: trip }),
-    "History",
-  );
-  assertEquals(
-    groupDetailsTitle({ showMembers: false, listMode: "activity", historyTitleShowsGroup: true, group: trip }),
-    "Goa trip",
-  );
+Deno.test("group title: the group page shows the group name", () => {
+  assertEquals(groupDetailsTitle({ showMembers: false, group: trip }), "Goa trip");
+  assertEquals(groupDetailsTitle({ showMembers: false, group: { name: "Bob", kind: "direct" } }), "Direct · Bob");
 });
 
-Deno.test("group title: ledger and People titles are unchanged by the Activity tab option", () => {
-  for (const historyTitleShowsGroup of [false, true]) {
-    assertEquals(groupDetailsTitle({ showMembers: false, listMode: "transactions", historyTitleShowsGroup, group: trip }), "Goa trip");
-    assertEquals(groupDetailsTitle({ showMembers: true, listMode: "activity", historyTitleShowsGroup, group: trip }), "People");
-  }
-  const direct = { name: "Bob", kind: "direct" };
-  assertEquals(groupDetailsTitle({ showMembers: false, listMode: "transactions", group: direct }), "Direct · Bob");
-  assertEquals(
-    groupDetailsTitle({ showMembers: false, listMode: "activity", historyTitleShowsGroup: true, group: direct }),
-    "Direct · Bob",
-  );
+Deno.test("group title: sub-pages name themselves", () => {
+  assertEquals(groupDetailsTitle({ showMembers: true, group: trip }), "People");
+  assertEquals(groupDetailsTitle({ showMembers: false, showSettings: true, group: trip }), "Group settings");
 });
