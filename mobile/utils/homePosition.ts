@@ -67,8 +67,21 @@ export function homeMutedLine(
   return `${base} and ${people} people`;
 }
 
-function splitLine(rows: Balance[]): string {
+function splitLine(rows: Balance[], convertedInto?: string | null): string {
   const first = rows[0]?.currency?.toUpperCase() ?? "";
+  const target = convertedInto?.trim().toUpperCase();
+  if (target) {
+    // Settle rows show one converted total per mixed-currency person, so the
+    // hero says where those totals live instead of "they don't combine".
+    const extras: string[] = [];
+    for (const row of rows) {
+      const code = row.currency.toUpperCase();
+      if (code !== first && !extras.includes(code)) extras.push(code);
+    }
+    const tail = `mixed-currency totals are shown in ${target}`;
+    if (extras.length > 0) return `Also ${extras.join(", ")} · ${tail}`;
+    return `Mixed-currency totals are shown in ${target}`;
+  }
   const second = rows.find((row) => row.currency.toUpperCase() !== first);
   if (second) return `Also ${second.currency.toUpperCase()} · they don’t combine`;
   return "They don’t combine";
@@ -100,9 +113,39 @@ export function viewerOverallBalances(
   }));
 }
 
+/**
+ * Currency of the converted per-person totals the Settle rows show, or null
+ * when no row combines 2+ currencies into one figure (one currency each, a
+ * missing rate, or a mixed total that nets to zero). Display only.
+ */
+export function settleConvertedCurrency(
+  people: ReadonlyArray<{
+    headline?: {
+      unified: { amount: number; currency: string; parts: ReadonlyArray<unknown> } | null;
+    } | null;
+  }>,
+): string | null {
+  for (const person of people) {
+    const unified = person.headline?.unified;
+    if (!unified) continue;
+    if (unified.parts.length < 2) continue;
+    if (Math.abs(unified.amount) < MATERIAL) continue;
+    const code = unified.currency.trim().toUpperCase();
+    if (code) return code;
+  }
+  return null;
+}
+
 /** Settle hero is the sum of the person rows on screen, direct people included. */
 export function settleHeroFromPeople(
   people: ReadonlyArray<{ netsByCurrency: Record<string, number> }>,
+  options?: {
+    /**
+     * Currency the rows' converted totals use (see settleConvertedCurrency).
+     * Only changes the multi-currency muted line; never adds a hero number.
+     */
+    convertedInto?: string | null;
+  },
 ): HomePosition {
   const totals = new Map<string, number>();
   let peopleWithNet = 0;
@@ -126,6 +169,7 @@ export function settleHeroFromPeople(
     groupsWithBalance: peopleWithNet,
     activeGroupCount: peopleWithNet,
     peopleCount: peopleWithNet,
+    convertedInto: options?.convertedInto,
   });
 }
 
@@ -183,12 +227,14 @@ export function homePosition(input: {
    * Does not change the net number.
    */
   bothPartsLine?: string | null;
+  /** Settle tab only: currency its rows' converted totals use. */
+  convertedInto?: string | null;
 }): HomePosition {
   if (!input.hasBalances) return { kind: "unknown" };
 
   const rows = input.overallBalances.filter((row) => row.currency.trim().length > 0);
   if (rows.length >= 2) {
-    return { kind: "split", mutedLine: splitLine(rows) };
+    return { kind: "split", mutedLine: splitLine(rows, input.convertedInto) };
   }
 
   if (rows.length === 1) {
