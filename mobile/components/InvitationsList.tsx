@@ -274,9 +274,15 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                   <Text variant="titleMedium" style={styles.memberName}>
                     {row.title}
                   </Text>
-                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {row.subtitle}
-                  </Text>
+                  {/* #749: separate pieces, so a wrap never starts a line with "·". */}
+                  <SeparatedPieces
+                    variant="bodyMedium"
+                    testID={`invitation-history-subtitle-${invitation.id}`}
+                    pieces={row.subtitleParts}
+                    accessibilityLabel={row.subtitle}
+                    maxLines={null}
+                    style={{ color: theme.colors.onSurfaceVariant }}
+                  />
                 </View>
               </View>
               {offerNewLink && person && row.kind === "not_me" ? (

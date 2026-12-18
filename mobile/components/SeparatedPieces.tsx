@@ -14,6 +14,11 @@ interface SeparatedPiecesProps {
   accessibilityLabel?: string;
   variant?: React.ComponentProps<typeof Text>["variant"];
   style?: StyleProp<TextStyle>;
+  /**
+   * Line cap for a stacked piece (default 2; a piece sharing the line gets 1).
+   * Null: no cap, the pieces wrap freely (used-link rows, #749).
+   */
+  maxLines?: number | null;
 }
 
 /**
@@ -47,6 +52,7 @@ export const SeparatedPieces: React.FC<SeparatedPiecesProps> = ({
   accessibilityLabel,
   variant = "bodyMedium",
   style,
+  maxLines = 2,
 }) => {
   const [available, setAvailable] = React.useState<number | undefined>(undefined);
   const [separatorWidth, setSeparatorWidth] = React.useState<number | undefined>(undefined);
@@ -94,8 +100,8 @@ export const SeparatedPieces: React.FC<SeparatedPiecesProps> = ({
             variant={variant}
             style={style}
             testID={testID ? `${testID}-piece-${index}` : undefined}
-            numberOfLines={oneLine && pieces.length > 1 ? 1 : 2}
-            ellipsizeMode="tail"
+            numberOfLines={maxLines === null ? undefined : oneLine && pieces.length > 1 ? 1 : maxLines}
+            ellipsizeMode={maxLines === null ? undefined : "tail"}
             onLayout={measurePiece(index)}
           >
             {piece}

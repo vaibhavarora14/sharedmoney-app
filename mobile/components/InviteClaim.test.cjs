@@ -1342,3 +1342,86 @@ test('#749 People screen dates are day first: "Joined 18 Dec", "expires 25 Dec",
     assert.ok(!/[A-Z][a-z]{2} \d{1,2}\b/.test(value), `"${value}" is not month first`);
   }
 });
+
+// Text column of a "Recently used links" row: screen padding 2×16, card padding
+// 2×16, avatar 40 + 16, text margin 8 (no cancel slot; the action sits below).
+const historyColumn = width => width - 32 - 32 - 56 - 8;
+
+/** Renders the used-link list, reports onLayout widths for the "Not me" subtitle, renders again. */
+function laidOutHistorySubtitle(width, fontScale = 1) {
+  const app = harness({ width, fontScale });
+  const links = usedLinks();
+  const props = {
+    invitations: [],
+    loading: false,
+    canManageInvites: true,
+    cancellingInvitationId: null,
+    onCancel() {},
+    participants: USED_PEOPLE,
+    historyInvitations: [links.notMe],
+    accountNames: { 'u-charlie': 'Charlie Brown' },
+    sendLink: { ...SEND_LINK, onSend() {} },
+  };
+  const render = () => app.render('components/InvitationsList.tsx', 'InvitationsList', props);
+  const id = 'invitation-history-subtitle-inv-dev';
+  for (let pass = 0; pass < 3; pass += 1) {
+    const subtitle = byTestId(render(), id);
+    subtitle.props.onLayout({ nativeEvent: { layout: { width: historyColumn(width) } } });
+    for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+      node.props.onLayout({ nativeEvent: { layout: { width: Math.min(measure(text(node), fontScale), historyColumn(width)) } } });
+    }
+  }
+  const tree = render();
+  return { tree, subtitle: byTestId(tree, id) };
+}
+
+test('#749 used-link "Not me" subtitle never starts or ends a line with the "·" (320 and 393 px)', () => {
+  const full = "Charlie joined as themselves · Dev hasn't joined yet";
+  for (const width of [320, 393]) {
+    const { tree, subtitle } = laidOutHistorySubtitle(width);
+    const label = `${width} px`;
+    // Labels unchanged: the row reads the full sentence; the subtitle its one-line text.
+    const row = nodes(byTestId(tree, 'invitation-history-inv-dev')).find(n => n.props?.accessible);
+    assert.equal(row.props.accessibilityLabel, "Link for Dev was used. Charlie joined as themselves. Dev hasn't joined yet");
+    assert.equal(subtitle.props.accessibilityLabel, full, `${label}: full text for screen readers`);
+    const lines = subtitleLines(subtitle);
+    for (const line of lines) {
+      assert.ok(!/^\s*·|·\s*$/.test(line.join('')), `${label}: "${line.join('')}" has no "·" at an edge`);
+    }
+    const oneLineWidth = measure('Charlie joined as themselves') + measure(' · ') + measure("Dev hasn't joined yet");
+    if (oneLineWidth <= historyColumn(width) - 1) {
+      assert.deepEqual(lines.map(line => line.join('')), [full], `${label}: one line when it fits`);
+    } else {
+      // At both widths the sentence is wider than the column, so it stacks.
+      assert.deepEqual(lines.map(line => line.join('')), ['Charlie joined as themselves', "Dev hasn't joined yet"], `${label}: one piece per line`);
+      assert.equal(nodes(subtitle).filter(n => n.type === 'Text' && text(n) === ' · ').length, 0, `${label}: no separator drawn`);
+    }
+    for (const node of byType(subtitle, 'Text')) {
+      assert.equal(node.props.numberOfLines, undefined, `${label}: used-link text wraps, never cut`);
+    }
+    // The action stays under the text.
+    assert.equal(text(byTestId(tree, 'invitation-history-send-inv-dev')), 'Send a new link');
+  }
+  // Wide enough (a tablet column): one line with the separator, same as before.
+  const app = harness({ width: 600 });
+  const links = usedLinks();
+  const render = () => app.render('components/InvitationsList.tsx', 'InvitationsList', {
+    invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+    participants: USED_PEOPLE, historyInvitations: [links.notMe], accountNames: { 'u-charlie': 'Charlie Brown' },
+  });
+  for (let pass = 0; pass < 3; pass += 1) {
+    const subtitle = byTestId(render(), 'invitation-history-subtitle-inv-dev');
+    subtitle.props.onLayout({ nativeEvent: { layout: { width: historyColumn(600) } } });
+    for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+      node.props.onLayout({ nativeEvent: { layout: { width: measure(text(node)) } } });
+    }
+  }
+  assert.deepEqual(subtitleLines(byTestId(render(), 'invitation-history-subtitle-inv-dev')).map(line => line.join('')), [full]);
+});
+
+test('#749 used-link "claimed" subtitle is one piece (the date), no separator', () => {
+  const { tree } = invitationsList({ width: 320 });
+  const subtitle = byTestId(tree, 'invitation-history-subtitle-inv-ravi');
+  assert.match(text(subtitle), /^\d{1,2} [A-Z][a-z]{2}$/);
+  assert.equal(subtitle.props.accessibilityLabel, text(subtitle));
+});
