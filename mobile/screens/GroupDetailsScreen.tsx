@@ -47,6 +47,8 @@ import { GroupDefaultSplitSheet } from "../components/GroupDefaultSplitSheet";
 import { RecurringDueBanners, RecurringTemplatesSheet } from "../components/RecurringTemplatesSheet";
 import { BalanceShareLinkSheet } from "../components/BalanceShareLinkSheet";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
+import { useServerSwitch } from "../hooks/useServerSwitch";
+import { INVITE_CLAIM_SWITCH } from "../utils/serverSwitch";
 import { GroupExportSheet } from "../components/GroupExportSheet";
 import { SettlementCurrencySheet } from "../components/SettlementCurrencySheet";
 import { InvitationsList } from "../components/InvitationsList";
@@ -437,6 +439,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
   const { session, signOut, user } = useAuth();
   const guest = isGuestUser(user);
+  const inviteClaimOn = useServerSwitch(INVITE_CLAIM_SWITCH);
   const [claimLinkTarget, setClaimLinkTarget] = useState<SendClaimLinkTarget | null>(null);
   const queryClient = useQueryClient();
   const seededGroupRef = React.useRef<string | null>(null);
@@ -1910,18 +1913,21 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
   // One stable object, so the members list rows aren't rebuilt every render.
-  const memberSendLink = useMemo(() => ({
-    viewerIsGuest: guest,
-    viewerIsActiveMember: canManageMembers,
-    groupKind: group.kind ?? null,
-    groupName: group.name,
-    onSend: (participant: Participant) => setClaimLinkTarget({
-      participantId: participant.id,
-      personName: personDisplayName(participant, "them"),
-      groupId: group.id,
+  // Absent (no "Send <name> a link") while the `invite_claim` server switch is off.
+  const memberSendLink = useMemo(() => (inviteClaimOn
+    ? {
+      viewerIsGuest: guest,
+      viewerIsActiveMember: canManageMembers,
+      groupKind: group.kind ?? null,
       groupName: group.name,
-    }),
-  }), [guest, canManageMembers, group.kind, group.name, group.id]);
+      onSend: (participant: Participant) => setClaimLinkTarget({
+        participantId: participant.id,
+        personName: personDisplayName(participant, "them"),
+        groupId: group.id,
+        groupName: group.name,
+      }),
+    }
+    : undefined), [inviteClaimOn, guest, canManageMembers, group.kind, group.name, group.id]);
   // Account (profile) names by user id for used-link rows: a
   // claimed person row keeps the claimed name.
   const memberAccountNames = useMemo(() => Object.fromEntries(

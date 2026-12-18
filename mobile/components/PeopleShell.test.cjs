@@ -813,7 +813,7 @@ test('guest "Saved on this phone only" warning sits fully above the floating nav
     // nav (overlay at bottom: 0). The snackbar's own 12 px margin then sits
     // between its bottom edge and the top of the nav.
     const root = tree.props.children.filter(Boolean);
-    const lastInColumn = root.filter(n => !['Modal', 'CreateGroupScreen', 'QuickSettleSheet', 'SplitBillScreen'].includes(n.type)).at(-1);
+    const lastInColumn = root.filter(n => !['Modal', 'CreateGroupScreen', 'SplitBillScreen'].includes(n.type)).at(-1);
     assert.equal(lastInColumn.props.testID, 'guest-snackbar-shell-slot', 'nothing below the slot in the column');
     const lift = flatten(slot.props.style).marginBottom;
     assert.ok(lift >= navHeight, `snackbar bottom ${lift}px clears the ${navHeight}px nav`);
@@ -852,7 +852,6 @@ test('the grouped direct row opens the People Settle up entry; there is no Quick
   byTestId(tree, 'direct-grouped-row').props.onPress();
   tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
   assert.deepEqual(calls, ['settle']);
-  assert.equal(nodes(tree).find(n => n.type === 'QuickSettleSheet'), undefined);
   assert.match(appSource().getText(), /listBottomPadding=\{shellListPadding\}\s+onSettleUp=\{goToSettlements\}/, 'App wires it to the same screen as the People card');
 });
 

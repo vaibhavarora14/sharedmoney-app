@@ -213,7 +213,6 @@ function harnessWithFormer(loading = false) {
       GuestSaveChip: "GuestSaveChip",
       GuestSnackbar: "GuestSnackbar",
     },
-    "../components/QuickSettleSheet": { QuickSettleSheet: "QuickSettleSheet" },
     "../hooks/useGuestFlags": { useGuestFlags: () => ({ cleanupEnabled: false }) },
     "../hooks/useProfile": { useProfile: () => ({ data: null }) },
     "../supabase": { supabase: { from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) } },
@@ -562,7 +561,6 @@ test("Home empty state: Create a group primary + tertiary one-time split link", 
       if (id === "../utils/quickSettle") {
         return { buildDirectHomeRows: () => [], directPeopleForHome: () => undefined };
       }
-      if (id === "../components/QuickSettleSheet") return { QuickSettleSheet: "QuickSettleSheet" };
       if (id === "../hooks/useGuestFlags") return { useGuestFlags: () => ({ cleanupEnabled: false }) };
       if (id === "../hooks/useProfile") return { useProfile: () => ({ data: null }) };
       if (id === "../supabase") return { supabase: { from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) } };

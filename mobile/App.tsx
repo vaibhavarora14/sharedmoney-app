@@ -94,6 +94,8 @@ import {
   useRemoveMember,
 } from "./hooks/useGroupMutations";
 import { useDeferUntilIdle } from "./hooks/useDeferUntilIdle";
+import { useServerSwitch } from "./hooks/useServerSwitch";
+import { globalExpenseModeFor, ONEOFF_GROUPS_SWITCH } from "./utils/serverSwitch";
 import { fetchGroupDetails, useGroupDetails, useGroups } from "./hooks/useGroups";
 import { useProfile } from "./hooks/useProfile";
 import {
@@ -385,6 +387,8 @@ function AppContent() {
   // One-off bill fast path: Split opens Who's in → The bill; the expense form
   // stays for "Pick a group instead".
   const [globalExpenseMode, setGlobalExpenseMode] = useState<"form" | "fast">("form");
+  // Read at shell mount, so the switch is known before the first Split tap.
+  const oneoffGroupsOn = useServerSwitch(ONEOFF_GROUPS_SWITCH);
   // "Pick a group instead": the fast path's bill carried into the expense form.
   const [fastPathFallback, setFastPathFallback] = useState<FastPathPrefill | null>(null);
   const [fastPathSaved, setFastPathSaved] = useState<FastPathSavedResult | null>(null);
@@ -1747,13 +1751,15 @@ function AppContent() {
     return saved;
   };
 
-  // Split: the fast path (Who's in → The bill); "Pick a group instead" opens the form.
+  // Split: the fast path (Who's in → The bill) while the `oneoff_groups` server
+  // switch is on; otherwise (off, still loading or failed) the expense form.
+  // "Pick a group instead" opens the form.
   const openGlobalExpense = () => {
     globalExpenseResultRef.current = null;
     fastPathAlreadySavedRef.current = null;
     setFastPathFallback(null);
     setFastPathSaved(null);
-    setGlobalExpenseMode("fast");
+    setGlobalExpenseMode(globalExpenseModeFor(oneoffGroupsOn));
     setGlobalExpenseOpen(true);
   };
 

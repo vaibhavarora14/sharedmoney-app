@@ -49,6 +49,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
     '../components/SendClaimLinkSheet': { SendClaimLinkSheet: 'SendClaimLinkSheet' },
     '../hooks/useRemoteFlag': { useRemoteFlag: () => false },
+    '../hooks/useServerSwitch': { useServerSwitch: () => false },
     '../hooks/useParticipants': { useParticipants: () => ({ data: [] }) },
     '../hooks/useGroupInvitations': { useGroupInvitations: () => ({ data: [] }) },
     './CreateGroupScreen': { CreateGroupScreen: 'CreateGroupScreen' },

@@ -37,7 +37,7 @@ interface InvitationsListProps {
    * the last 7 days show who joined (or that the person is still waiting).
    */
   historyInvitations?: GroupInvitation[];
-  /** Offers "Send a new link" on a used link when allowed. */
+  /** Offers "Send a new link" on a used link when allowed. Passed only while the `invite_claim` server switch is on. */
   sendLink?: InvitationSendLink;
   /** Account (profile) names by user id, for "<name> joined as …". */
   accountNames?: Readonly<Record<string, string | null | undefined>>;
@@ -245,6 +245,7 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
           && canSendClaimLinkToParticipant(
             { user_id: person.user_id, email: person.email, type: person.type },
             {
+              enabled: true,
               viewerIsGuest: sendLink.viewerIsGuest,
               viewerIsActiveMember: sendLink.viewerIsActiveMember,
               groupKind: sendLink.groupKind,

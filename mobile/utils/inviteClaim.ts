@@ -18,6 +18,8 @@ import { personAccountStatus, type PersonAccountStatus } from "./personStatus";
 export const CLAIM_LINK_STATUSES: readonly PersonAccountStatus[] = ["name_only", "invited"];
 
 export type ClaimLinkVisibilityInput = {
+  /** The `invite_claim` server switch (off while loading or after an error). */
+  enabled: boolean;
   /** The signed-in viewer is a guest (guests never see it). */
   viewerIsGuest: boolean;
   /** The viewer is an active member of the person's group. */
@@ -34,6 +36,7 @@ export type ClaimLinkVisibilityInput = {
 
 /** Whether to show "Send <name> a link" for this person. */
 export function canSendClaimLink(input: ClaimLinkVisibilityInput): boolean {
+  if (input.enabled !== true) return false;
   if (input.viewerIsGuest || !input.viewerIsActiveMember) return false;
   if (input.hasAccount || input.isFormer) return false;
   if (isHiddenLedger(input.groupKind)) return false;
@@ -59,7 +62,7 @@ export function participantAccountStatus(participant: {
 /** Visibility for a members-list row. */
 export function canSendClaimLinkToParticipant(
   participant: { user_id?: string | null; email?: string | null; type: string },
-  viewer: { viewerIsGuest: boolean; viewerIsActiveMember: boolean; groupKind?: string | null },
+  viewer: { enabled: boolean; viewerIsGuest: boolean; viewerIsActiveMember: boolean; groupKind?: string | null },
 ): boolean {
   return canSendClaimLink({
     ...viewer,

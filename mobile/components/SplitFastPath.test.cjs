@@ -484,16 +484,18 @@ function declaration(source, name) {
   return found;
 }
 
-test('Split always opens the fast path; no flag decides it', () => {
+test('Split opens the fast path only with the oneoff_groups server switch on; no PostHog flag decides it', () => {
   const source = appSource();
   const text = source.getFullText();
   assert.doesNotMatch(text, /split_fast_path/);
   assert.doesNotMatch(text, /\bsplitFastPath\b/);
+  // Read at shell mount (before any tap), off while loading or after an error.
+  assert.match(text, /const oneoffGroupsOn = useServerSwitch\(ONEOFF_GROUPS_SWITCH\);/);
   const open = declaration(source, 'openGlobalExpense').getText(source);
-  assert.match(open, /setGlobalExpenseMode\("fast"\)/);
-  // Only Split enters "fast": every other mode change goes back to the form.
+  assert.match(open, /setGlobalExpenseMode\(globalExpenseModeFor\(oneoffGroupsOn\)\)/);
+  // Only Split can enter "fast": every other mode change goes back to the form.
   const modeSets = [...text.matchAll(/setGlobalExpenseMode\((.*?)\);/g)].map(m => m[1]);
-  assert.deepEqual(modeSets.filter(arg => arg !== '"form"'), ['"fast"']);
+  assert.deepEqual(modeSets.filter(arg => arg !== '"form"'), ['globalExpenseModeFor(oneoffGroupsOn)']);
 
   const form = declaration(source, 'peopleShellExpenseForm');
   const formText = form.getText(source);

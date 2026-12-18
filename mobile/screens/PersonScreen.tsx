@@ -20,6 +20,8 @@ import { useParticipants } from "../hooks/useParticipants";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
 import { useSettlements } from "../hooks/useSettlements";
 import { useTransactions } from "../hooks/useTransactions";
+import { useServerSwitch } from "../hooks/useServerSwitch";
+import { INVITE_CLAIM_SWITCH } from "../utils/serverSwitch";
 import { isGuestUser } from "../utils/guestMode";
 import { isHiddenLedger } from "../../shared/groupKind";
 import { canSendClaimLink, claimLinkCopy, claimLinkPersonIsFormer, claimedAsLine } from "../utils/inviteClaim";
@@ -610,12 +612,15 @@ export function PersonScreen({ personKey, fallbackName, onBack, onOpenGroup }: P
   const [selectedTabId, setSelectedTabId] = useState<string | null>(null);
   const tab = tabs.find((entry) => entry.id === selectedTabId) ?? tabs[0] ?? null;
 
+  // "Send <name> a link" only while the `invite_claim` server switch is on.
+  const inviteClaimOn = useServerSwitch(INVITE_CLAIM_SWITCH);
   const [linkTarget, setLinkTarget] = useState<SendClaimLinkTarget | null>(null);
   const sendLinkParticipantId = tab?.line.other.participant_id ?? "";
-  // A former member never gets the entry point.
-  const sendLinkGroupId = tab && sendLinkParticipantId ? tab.groupId : null;
+  // Fetched only with the switch on: a former member never gets the entry point.
+  const sendLinkGroupId = inviteClaimOn && tab && sendLinkParticipantId ? tab.groupId : null;
   const sendLinkParticipants = useParticipants(sendLinkGroupId, { enabled: sendLinkGroupId !== null });
   const sendLinkTarget: SendClaimLinkTarget | null = tab && person && sendLinkParticipantId && canSendClaimLink({
+    enabled: inviteClaimOn,
     viewerIsGuest: isGuestUser(user),
     viewerIsActiveMember: (groups ?? []).some((group) => group.id === tab.groupId && hasActiveSettlementMembership(group)),
     status: personAccountStatus(person),

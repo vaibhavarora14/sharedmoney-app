@@ -46,7 +46,8 @@ interface MembersListProps {
   onEditContact?: (participant: Participant) => void;
   onBlock?: (participant: Participant) => void;
   /**
-   * "Send <name> a link". The row item shows for Name only / Invited people without an account.
+   * "Send <name> a link". Passed only while the `invite_claim` server switch
+   * is on; the row item shows for Name only / Invited people without an account.
    */
   sendLink?: {
     viewerIsGuest: boolean;
@@ -101,6 +102,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         canBlock: !!onBlock,
       });
       const canSendLink = !!sendLink && !isCurrentUser && canSendClaimLinkToParticipant(person, {
+        enabled: true,
         viewerIsGuest: sendLink.viewerIsGuest,
         viewerIsActiveMember: sendLink.viewerIsActiveMember,
         groupKind: sendLink.groupKind,

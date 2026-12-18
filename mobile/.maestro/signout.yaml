@@ -20,10 +20,10 @@ appId: com.vaibhavarora.sharemoney
 - runFlow:
     when:
       visible:
-        id: "profile-tab"
+        id: "header-profile-avatar"
     commands:
       - tapOn:
-          id: "profile-tab"
+          id: "header-profile-avatar"
       - waitForAnimationToEnd
       - tapOn:
           id: logout-button

@@ -49,6 +49,8 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     '../hooks/useTransactions': { useTransactions: () => ({}) },
     '../hooks/useUserProfiles': { useUserProfiles: () => ({}) },
     '../hooks/useRemoteFlag': { useRemoteFlag: () => false },
+    // The invite_claim server switch; tests that need it off override this.
+    '../hooks/useServerSwitch': { useServerSwitch: () => true },
     '../hooks/useParticipants': {
       useParticipants: (groupId, options) => {
         calls.participants.push([groupId, options?.enabled]);
@@ -387,10 +389,11 @@ function devPeople(app, extras = {}) {
   }], YOU);
 }
 
-function personScreen({ user = { id: YOU }, extras = {}, groupStatus = 'active', participants = null } = {}) {
+function personScreen({ user = { id: YOU }, extras = {}, groupStatus = 'active', participants = null, inviteClaimOn = true } = {}) {
   let people = [];
   const app = harness({
     hooks: {
+      '../hooks/useServerSwitch': { useServerSwitch: key => (key === 'invite_claim' ? inviteClaimOn : false) },
       ...(participants ? { '../hooks/useParticipants': { useParticipants: (_groupId, options) => ({ data: options?.enabled ? participants : [] }) } } : {}),
       '../hooks/useGroups': { useGroups: () => ({ data: [{ id: 'goa', user_status: groupStatus }] }) },
       '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false }) },
@@ -421,6 +424,13 @@ test('Person screen: "Send Dev a link" for Name only and Invited people, with no
     assert.deepEqual(sheet.props.target, { participantId: DEV_PID, personName: 'Dev', groupId: 'goa', groupName: 'Goa trip' });
     assert.equal(sheet.props.source, 'person_screen');
   }
+});
+
+test('Person screen: no "Send Dev a link" while the invite_claim server switch is off (or loading/failed)', () => {
+  const { app, tree } = personScreen({ inviteClaimOn: false });
+  assert.equal(byTestId(tree, 'person-send-link'), undefined);
+  // The group's people are not even fetched for the entry point.
+  assert.ok(app.calls.participants.every(([, enabled]) => enabled === false));
 });
 
 test('Person screen: no entry point for guests, joined people or a left group', () => {
@@ -477,7 +487,7 @@ test('members list: "Send <name> a link" only for Name only / Invited people', (
   items[0].props.onPress();
   assert.deepEqual(sent, ['p-dev']);
 
-  // Flag off: GroupDetailsScreen passes no sendLink and the menu is today's.
+  // invite_claim server switch off: GroupDetailsScreen passes no sendLink and the menu is today's.
   const off = membersList();
   assert.equal(byType(off, 'Menu.Item').some(n => /a link$/.test(n.props.title)), false);
   // Guests, non-members and 1:1 ledgers never see it.
@@ -678,12 +688,45 @@ test('App.tsx: a saved join link never waits for a flag; a claim refreshes only 
   assert.match(full, /for \(const queryKey of inviteClaimedQueryKeys\(groupId\)\) \{\s*void queryClientInstance\.invalidateQueries\(\{ queryKey \}\);/);
 });
 
-test('GroupDetailsScreen: the members list gets one memoized send-a-link object', () => {
+test('GroupDetailsScreen: one memoized send-a-link object, only while the invite_claim server switch is on', () => {
   const full = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
-  assert.match(full, /const memberSendLink = useMemo\(\(\) => \(\{/);
-  assert.match(full, /\}\), \[guest, canManageMembers, group\.kind, group\.name, group\.id\]\);/);
-  assert.doesNotMatch(full, /\binviteClaim\b|useRemoteFlag/);
+  assert.match(full, /const inviteClaimOn = useServerSwitch\(INVITE_CLAIM_SWITCH\);/);
+  assert.match(full, /const memberSendLink = useMemo\(\(\) => \(inviteClaimOn\s*\?\s*\{/);
+  assert.match(full, /: undefined\), \[inviteClaimOn, guest, canManageMembers, group\.kind, group\.name, group\.id\]\);/);
+  assert.doesNotMatch(full, /useRemoteFlag/);
   assert.match(full, /sendLink=\{memberSendLink\}/);
+});
+
+test('useServerSwitch: off while loading or after an error; on only for a successful true', () => {
+  const app = harness();
+  const rpcCalls = [];
+  let result;
+  const hooks = {
+    '@tanstack/react-query': { useQuery: options => { result.options = options; return result.query; } },
+    '../supabase': { supabase: { rpc(fn, args) { rpcCalls.push([fn, args]); return Promise.resolve({ data: true, error: null }); } } },
+  };
+  const file = path.join(__dirname, '../hooks/useServerSwitch.ts');
+  const code = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true,
+  }}).outputText;
+  const module = { exports: {} };
+  new Function('require', 'module', 'exports', code)(id => hooks[id] ?? app.load(`hooks/${id}.ts`), module, module.exports);
+  const { useServerSwitch } = module.exports;
+  for (const [query, expected] of [
+    [{ status: 'pending', data: undefined }, false],
+    [{ status: 'error', data: undefined }, false],
+    [{ status: 'success', data: false }, false],
+    [{ status: 'success', data: true }, true],
+  ]) {
+    result = { query };
+    assert.equal(useServerSwitch('invite_claim'), expected, JSON.stringify(query));
+  }
+  assert.deepEqual(result.options.queryKey, ['app-feature-flag', 'invite_claim']);
+  assert.equal(result.options.staleTime, Infinity, 'read once per session');
+  return result.options.queryFn().then(value => {
+    assert.equal(value, true);
+    assert.deepEqual(rpcCalls, [['is_app_feature_enabled', { p_key: 'invite_claim' }]]);
+  });
 });
 
 test('pending invitations: a link for one person reads "Link for <name>" with a neutral cancel; other rows are unchanged', () => {

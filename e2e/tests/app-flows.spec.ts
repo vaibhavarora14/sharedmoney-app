@@ -16,6 +16,14 @@ async function signIn(page: Page, email: string) {
   await page.getByText("Sign In", { exact: true }).last().click();
 }
 
+// Sign-in lands on People home; groups are listed on the Groups tab.
+async function openGroupsTab(page: Page) {
+  const tab = page.getByTestId("nav-tab-groups");
+  await expect(tab).toBeVisible({ timeout: 30_000 });
+  await tab.click();
+  await expect(page.getByText("Summer Vacation 2024").first()).toBeVisible({ timeout: 30_000 });
+}
+
 async function dump(page: Page, label: string) {
   const text = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 600);
   console.log(`[${label}] ${text}`);
@@ -23,7 +31,7 @@ async function dump(page: Page, label: string) {
 
 test("sign-in: seeded user signs in with email and sees their groups", async ({ page }, testInfo) => {
   await signIn(page, "alice@test.com");
-  await expect(page.getByText("Summer Vacation 2024").first()).toBeVisible({ timeout: 30_000 });
+  await openGroupsTab(page);
   await expect(page.getByText("Weekly Dinner Club").first()).toBeVisible();
   const axe = await scan(page, testInfo, "app-home");
   console.log(`axe /app home: critical=${axe.critical.join(",") || 0} serious=${axe.serious.join(",") || 0}`);
@@ -39,10 +47,10 @@ test("sign-in: wrong password shows an error and stays on the form", async ({ pa
   await expect(page.getByLabel("Password").first()).toBeVisible();
 });
 
-test("groups: create a group from the home list", async ({ page }) => {
+test("groups: create a group from the Groups tab", async ({ page }) => {
   await signIn(page, "alice@test.com");
-  await expect(page.getByText("Summer Vacation 2024").first()).toBeVisible({ timeout: 30_000 });
-  await page.getByLabel("New group").first().click();
+  await openGroupsTab(page);
+  await page.getByTestId("groups-new-group-card").click();
   const name = `E2E group ${Date.now().toString(36)}`;
   await page.getByPlaceholder("e.g., Weekend Trip, Roommates").first().fill(name);
   const created = page.waitForResponse((r) => r.url().includes("/functions/v1/groups") && r.request().method() === "POST");
@@ -52,10 +60,10 @@ test("groups: create a group from the home list", async ({ page }) => {
   // Create lands on the new group's "Add people" step.
   await expect(page.getByText(name).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Add people").first()).toBeVisible();
-  // Back on Home, a new group with no balance sits in the collapsed
-  // "Settled, N groups" fold; open it and find the group.
+  // Back on the Groups tab, the new group is listed. A group with no balance
+  // may sit in the Groups tab's collapsed settled fold; open it if shown.
   await page.goto("/app");
-  await expect(page.getByText("Summer Vacation 2024").first()).toBeVisible({ timeout: 30_000 });
+  await openGroupsTab(page);
   const fold = page.getByLabel(/^Settled, \d+ groups?$/);
   if (await fold.count()) await fold.first().click();
   await expect(page.getByText(name).first()).toBeVisible({ timeout: 15_000 });
@@ -63,6 +71,7 @@ test("groups: create a group from the home list", async ({ page }) => {
 
 test("expense: add an expense in a group", async ({ page }) => {
   await signIn(page, "alice@test.com");
+  await openGroupsTab(page);
   await page.getByText("Weekly Dinner Club").first().click();
   await page.getByLabel("Add expense").first().click();
   await page.getByPlaceholder("0").first().fill("90");
@@ -77,6 +86,7 @@ test("expense: add an expense in a group", async ({ page }) => {
 
 test("settle: record a settlement from the group dashboard", async ({ page }) => {
   await signIn(page, "alice@test.com");
+  await openGroupsTab(page);
   await page.getByText("Summer Vacation 2024").first().click();
   const settle = page.getByTestId("settle-up-button");
   await expect(settle).toBeVisible({ timeout: 30_000 });
