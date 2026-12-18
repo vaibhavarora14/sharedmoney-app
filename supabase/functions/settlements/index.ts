@@ -1,5 +1,6 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { isUniqueViolation, isoDateWithinHorizon, parseClientRequestId } from '../_shared/clientRequestId.ts';
+import { canWriteGroupRecord, loadCallerMembership } from '../_shared/active-membership.ts';
 import { classifyDatabaseWriteError } from '../_shared/database-write-error.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
@@ -100,19 +101,16 @@ async function canManageGroupSettlement(
   createdBy: string,
   currentUserId: string
 ): Promise<boolean> {
-  // Match expense update/delete: creator OR any group member
-  if (createdBy === currentUserId) {
-    return true;
-  }
-
-  const { data: groupMember, error: memberError } = await supabase
-    .from('group_members')
-    .select('user_id')
-    .eq('group_id', groupId)
-    .eq('user_id', currentUserId)
-    .maybeSingle();
-
-  return !memberError && !!groupMember;
+  // Match expense update/delete: a group settlement needs an active
+  // membership of the group; without a group, the creator.
+  return canWriteGroupRecord({
+    groupId,
+    ownerId: createdBy,
+    currentUserId,
+    membership: groupId
+      ? await loadCallerMembership(supabase, groupId, currentUserId)
+      : null,
+  });
 }
 
 function parseSettlementDateToCreatedAt(date: string): string | null {
