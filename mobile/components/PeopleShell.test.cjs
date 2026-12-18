@@ -1827,18 +1827,26 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   assert.equal(nodes(kids[0]).filter(n => n.type === 'Text').length, 0, 'nothing but the avatar on that row');
   assert.ok(nodes(kids[1]).some(n => n.props?.testID === 'group-name-kora'), 'name is in the row below');
   assert.equal(nodes(big).filter(n => n.type === 'DenseAvatarSlot').length, 1, 'no avatar column beside the name');
-  assert.equal(title.props.adjustsFontSizeToFit, undefined, 'multi-word names wrap between words, no shrink');
-  // One-word name: one line, shrinks only as far as it must (like the shell header title).
-  const oneWord = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-    ...props, group: { ...group, name: 'Koramangala' }, expandedText: true,
-  });
-  const oneTitle = byTestId(oneWord, 'group-name-kora');
-  assert.equal(oneTitle.props.numberOfLines, 1);
-  assert.equal(oneTitle.props.adjustsFontSizeToFit, true);
-  assert.equal(oneTitle.props.minimumFontScale, 0.5);
-  assert.equal(oneTitle.props.maxFontSizeMultiplier, undefined, 'still scales with the user text size first');
-  assert.equal(flatten(oneTitle.props.style).width, '100%', 'definite width for iOS shrink-to-fit (the full name row)');
-  assert.equal(flatten(title.props.style).width, undefined, 'multi-word names keep their content width');
+  // F7 (r4 device: "Koramangal" / "a Flat 4B" / "Household"): one-word and
+  // multi-word names use WholeWordsText: no line limit, no OS shrink-to-fit,
+  // full row width, spoken as the full name, scales with the user's size first.
+  for (const name of ['Koramangala flat', 'Koramangala', 'Koramangala Flat 4B Household']) {
+    const tree = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
+      ...props, group: { ...group, name }, expandedText: true,
+    });
+    const t = byTestId(tree, 'group-name-kora');
+    assert.equal(t.type, 'Text');
+    assert.equal(text(t), name);
+    assert.equal(t.props.numberOfLines, undefined, `${name}: no line limit`);
+    assert.equal(t.props.adjustsFontSizeToFit, undefined, `${name}: no single-line shrink`);
+    assert.equal(t.props.maxFontSizeMultiplier, undefined, `${name}: still scales with the user text size first`);
+    assert.equal(t.props.accessibilityLabel, name);
+    assert.equal(t.props.accessibilityRole, undefined, 'role unchanged');
+    assert.equal(typeof t.props.onTextLayout, 'function', 'reads the laid-out lines');
+    assert.equal(flatten(t.props.style).width, '100%', 'width does not depend on the font size it shrinks');
+    assert.equal(flatten(t.props.style).fontSize, undefined, 'full user-scaled size until a word is split');
+    assert.notEqual(flatten(t.props.style).opacity, 0, 'visible on first render');
+  }
   // Empty-group button follows the name to the card padding at large text.
   const emptyBig = denseCardHarness({ kind: 'even' }, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
     ...props, expandedText: true, onAddFirstBill: () => {},
@@ -1859,6 +1867,41 @@ test('#724 group card at large text: the amount moves under the name, so the nam
   });
   assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.numberOfLines, 2, 'default size unchanged for one word');
   assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.adjustsFontSizeToFit, undefined);
+  assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.onTextLayout, undefined, 'default size path unchanged');
+});
+
+test('#724 F7 WholeWordsText: steps down while a word is split, hides only the pending pass, resets on width or text size', () => {
+  const name = 'Koramangala Flat 4B Household';
+  const { GROUP_NAME_MIN_FONT_SCALE } = denseCardHarness({ kind: 'even' }).load('components/GroupDenseCard.tsx');
+  const app = harness({ fontScale: 3.1 });
+  assert.equal(GROUP_NAME_MIN_FONT_SCALE, 0.5);
+  const props = { variant: 'titleMedium', testID: 'n', minimumScale: 0.5, style: { fontSize: 16, lineHeight: 24 }, children: name };
+  const draw = () => byTestId(app.render('components/WholeWordsText.tsx', 'WholeWordsText', props), 'n');
+  const layout = (t, width) => t.props.onLayout({ nativeEvent: { layout: { width, height: 0, x: 0, y: 0 } } });
+  const lines = (t, ls) => t.props.onTextLayout({ nativeEvent: { lines: ls.map(l => ({ text: l })) } });
+  let t = draw();
+  assert.equal(text(t), name);
+  assert.equal(t.props.numberOfLines, undefined);
+  layout(t, 330);
+  t = draw();
+  lines(t, ['Koramangal', 'a Flat 4B ', 'Household']);
+  t = draw();
+  assert.equal(flatten(t.props.style).fontSize, 16 * 0.9);
+  assert.equal(flatten(t.props.style).lineHeight, 24 * 0.9);
+  assert.equal(flatten(t.props.style).opacity, 0, 'hidden while the pass is pending');
+  assert.equal(t.props.accessibilityLabel, name, 'full name spoken at any size');
+  lines(t, ['Koramangala ', 'Flat 4B ', 'Household']);
+  t = draw();
+  assert.equal(flatten(t.props.style).fontSize, 16 * 0.9, 'keeps the first size with whole words');
+  assert.notEqual(flatten(t.props.style).opacity, 0, 'shown once settled');
+  // Floor: never below half, no endless loop.
+  for (let i = 0; i < 10; i += 1) { lines(t, ['Koraman', 'gala']); t = draw(); }
+  assert.equal(flatten(t.props.style).fontSize, 16 * 0.5);
+  assert.notEqual(flatten(t.props.style).opacity, 0, 'at the floor it settles visible (a word may still break)');
+  // Width change starts again at the full size.
+  layout(t, 300);
+  t = draw();
+  assert.equal(flatten(t.props.style).fontSize, 16);
 });
 
 // --- #744: direct-row activity readable at 320 px ----------------------------

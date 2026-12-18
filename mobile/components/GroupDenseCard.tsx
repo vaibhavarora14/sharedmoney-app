@@ -25,8 +25,8 @@ import {
 import { AvatarStack, DenseAvatarSlot } from "./AvatarStack";
 import { DenseListCard } from "./DenseListCard";
 import { GroupListBalanceBits } from "./GroupBalanceBadge";
-import { isOneWordTitle } from "./ShellHeaderTitle";
 import { Skeleton } from "./Skeleton";
+import { WholeWordsText } from "./WholeWordsText";
 
 interface GroupDenseCardProps {
   group: Group;
@@ -53,8 +53,8 @@ export const GROUP_ADD_FIRST_BILL_MIN_HEIGHT = 48;
 export const GROUP_NAME_COLUMN_X =
   DENSE_CARD_PADDING_H + denseStackReservedWidth(DENSE_AVATAR_SIZE) + DENSE_AVATAR_TITLE_GAP;
 /**
- * Large text only: smallest a one-word group name may shrink to (of its
- * scaled size) to stay on one line instead of breaking inside the word.
+ * Large text only: smallest a group name may shrink to (of its scaled size)
+ * so no word breaks inside itself (WholeWordsText).
  */
 export const GROUP_NAME_MIN_FONT_SCALE = 0.5;
 const ADD_FIRST_BILL_ICON_SIZE = 18;
@@ -126,31 +126,32 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
             />
           </DenseAvatarSlot>
         );
-        // Large text: multi-word names wrap between words. A one-word name can't,
-        // so it stays on one line and shrinks only as far as it must (as the
-        // shell header title does). Default text keeps the two-line limit.
-        const oneWordName = expandedText && isOneWordTitle(group.name);
         const info = (
           <View style={expandedText ? styles.expandedInfo : styles.info}>
             <View style={styles.titleRow}>
-              <Text
-                variant="titleMedium"
-                testID={`group-name-${group.id}`}
-                numberOfLines={expandedText ? (oneWordName ? 1 : undefined) : 2}
-                adjustsFontSizeToFit={oneWordName || undefined}
-                minimumFontScale={oneWordName ? GROUP_NAME_MIN_FONT_SCALE : undefined}
-                ellipsizeMode="tail"
-                // One-word name: the full row width, so iOS shrink-to-fit has a
-                // definite width (card body row → expandedColumn flex 1 →
-                // expandedInfo stretch → titleRow → 100%); NEW / dot wrap below.
-                style={[
-                  styles.title,
-                  oneWordName ? styles.titleFullWidth : null,
-                  { color: theme.colors.onSurface },
-                ]}
-              >
-                {group.name}
-              </Text>
+              {expandedText ? (
+                // Large text: wraps between words with no line limit; if a word
+                // (one-word or multi-word name) is wider than the row it shrinks
+                // only as far as it must so it never breaks inside the word.
+                <WholeWordsText
+                  variant="titleMedium"
+                  testID={`group-name-${group.id}`}
+                  minimumScale={GROUP_NAME_MIN_FONT_SCALE}
+                  style={[styles.title, { color: theme.colors.onSurface }]}
+                >
+                  {group.name}
+                </WholeWordsText>
+              ) : (
+                <Text
+                  variant="titleMedium"
+                  testID={`group-name-${group.id}`}
+                  numberOfLines={2}
+                  ellipsizeMode="tail"
+                  style={[styles.title, { color: theme.colors.onSurface }]}
+                >
+                  {group.name}
+                </Text>
+              )}
               {isNew ? (
                 <Text
                   variant="labelSmall"
@@ -271,9 +272,6 @@ const styles = StyleSheet.create({
     flexShrink: 1,
     letterSpacing: -0.2,
     lineHeight: DENSE_TITLE_LINE_HEIGHT,
-  },
-  titleFullWidth: {
-    width: "100%",
   },
   newBadge: {
     fontWeight: "700",
