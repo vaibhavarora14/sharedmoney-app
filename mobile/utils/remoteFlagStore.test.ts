@@ -264,3 +264,46 @@ Deno.test("a new account that never gets an answer still becomes next launch's g
   await next.store.hydrate();
   assertEquals(next.store.predicted("people_home"), null, "no guess from A's saved values for B");
 });
+
+Deno.test("signed out: a late PostHog answer still applies (guest button), unlike signed-in layouts", async () => {
+  const h = harness();
+  h.store.ensure(null);
+  await tick();
+  h.runTimers(); // PostHog is slow on a fresh install
+  assertEquals(h.store.snapshot(null), { ready: true, values: {}, source: "default" });
+  h.answers[0]({ guest_mode: true });
+  await tick();
+  assertEquals(h.store.snapshot(null), { ready: true, values: { guest_mode: true }, source: "remote" });
+});
+
+Deno.test("a failed read never overwrites the saved file this session", async () => {
+  const writes: string[] = [];
+  const h = harness({
+    storage: { getItem: () => Promise.reject(new Error("busy")), setItem: (_k, v) => (writes.push(v), Promise.resolve()) },
+  });
+  h.store.ensure("user-a");
+  h.answers[0](ON);
+  await tick();
+  await h.store.flushWrites();
+  assertEquals(h.store.snapshot("user-a").values, ON, "the answer is still used");
+  assertEquals(writes, [], "other accounts' saved answers are not wiped");
+});
+
+Deno.test("the signed-out slot does not take an account's place, and the account in use is never the one dropped", async () => {
+  const users: Record<string, RemoteFlagValues> = { anon: OFF };
+  for (let i = 0; i < REMOTE_FLAG_CACHE_LIMIT; i++) users[`user:old-${i}`] = OFF;
+  // old-0 is the oldest entry but the account signing in now.
+  const h = harness({ saved: savedFrom(users, "user:old-4") });
+  h.store.ensure("old-0");
+  h.store.ensure("new");
+  await tick();
+  h.answers[1](ON);
+  await tick();
+  await h.store.flushWrites();
+  const slots = Object.keys(h.savedFile().users);
+  assertEquals(slots.length, REMOTE_FLAG_CACHE_LIMIT + 1, "five accounts plus the signed-out slot");
+  assertEquals(slots.includes("anon"), true);
+  assertEquals(slots.includes("user:old-0"), true, "the account in use was kept");
+  assertEquals(slots.includes("user:new"), true);
+  assertEquals(slots.includes("user:old-1"), false, "the oldest unused account is dropped");
+});

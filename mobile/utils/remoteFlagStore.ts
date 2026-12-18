@@ -13,12 +13,16 @@
  *   the default (off). A late answer is saved for the next launch.
  * - Once an account's values are in use, they do not change for the rest of
  *   the session, so the screen never swaps from one layout to another.
+ *   Signed-out screens are the exception: no layout depends on them, so a
+ *   late PostHog answer still applies (for example the guest button).
+ * - If the saved file cannot be read, nothing is written this session, so a
+ *   passing storage error never wipes the other accounts' saved answers.
  */
 
 import { REMOTE_FLAG_KEYS, type RemoteFlagKey, type RemoteFlagValues } from "./remoteFlags";
 
 export const REMOTE_FLAG_CACHE_KEY = "sharedmoney.remoteFlags.v1";
-/** Saved accounts kept on the device; older ones are dropped. */
+/** Signed-in accounts kept on the device (the signed-out slot is extra); older ones are dropped. */
 export const REMOTE_FLAG_CACHE_LIMIT = 5;
 const ANON_SLOT = "anon";
 
@@ -98,6 +102,7 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
 
   let saved: SavedFile | null = null;
   let hydrating: Promise<void> | null = null;
+  let readFailed = false;
   const sessions = new Map<string, Session>();
   const listeners = new Set<() => void>();
   let writeChain: Promise<void> = Promise.resolve();
@@ -107,11 +112,14 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
   }
 
   function persist() {
-    if (!saved) return;
-    const slots = Object.entries(saved.users)
+    if (!saved || readFailed) return;
+    const accounts = Object.entries(saved.users)
+      .filter(([slot]) => slot !== ANON_SLOT)
       .sort(([, a], [, b]) => b.at - a.at)
       .slice(0, REMOTE_FLAG_CACHE_LIMIT);
-    saved = { last: saved.last, users: Object.fromEntries(slots) };
+    const anon = saved.users[ANON_SLOT];
+    const users = Object.fromEntries(anon ? [...accounts, [ANON_SLOT, anon]] : accounts);
+    saved = { last: saved.last, users };
     const text = JSON.stringify(saved);
     writeChain = writeChain.then(() => deps.storage.setItem(REMOTE_FLAG_CACHE_KEY, text)).catch(() => {});
   }
@@ -119,7 +127,10 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
   function hydrate(): Promise<void> {
     if (!hydrating) {
       hydrating = deps.storage.getItem(REMOTE_FLAG_CACHE_KEY)
-        .then((text) => parseSaved(text), () => parseSaved(null))
+        .then((text) => parseSaved(text), () => {
+          readFailed = true;
+          return parseSaved(null);
+        })
         .then((file) => {
           saved = file;
           notify();
@@ -130,7 +141,10 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
 
   function settle(slot: string, values: RemoteFlagValues, source: RemoteFlagSnapshot["source"]) {
     const session = sessions.get(slot);
-    if (!session || session.ready) return;
+    if (!session) return;
+    // Signed out, a late PostHog answer still replaces a guess (no layout depends on it).
+    const lateSignedOutAnswer = slot === ANON_SLOT && source === "remote" && session.source !== "remote";
+    if (session.ready && !lateSignedOutAnswer) return;
     if (session.timer !== null) clearTimer(session.timer);
     session.timer = null;
     session.ready = true;
@@ -160,6 +174,9 @@ export function createRemoteFlagStore(deps: RemoteFlagStoreDeps) {
         // makes the next launch guess for this account, not the previous one.
         if (slot !== ANON_SLOT && saved.last !== slot) {
           saved.last = slot;
+          // Keep the account in use from being the one dropped by the limit.
+          const entry = saved.users[slot];
+          if (entry) entry.at = now();
           persist();
         }
         const cached = saved.users[slot]?.flags;
