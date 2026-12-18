@@ -1284,21 +1284,26 @@ test('#749 pending link subtitle never starts or ends a line with the "·" (320 
       const width1 = measure('Single use') + measure(' · ') + measure(subtitle.props.accessibilityLabel.replace('Single use · ', ''));
       assert.ok(width1 <= subtitleColumn(width), `${label}: one line only when it fits`);
     } else {
-      assert.deepEqual(lines.map(line => line.join('')), subtitle.props.accessibilityLabel.split(' · '), `${label}: one piece per line`);
+      // Stacked: one piece per line, each starting with a capital (display only).
+      const [first, second] = subtitle.props.accessibilityLabel.split(' · ');
+      assert.equal(second.charAt(0), 'e', 'the label keeps the one-line wording');
+      assert.deepEqual(lines.map(line => line.join('')), [first, `E${second.slice(1)}`], `${label}: one piece per line`);
+      assert.match(lines[1].join(''), /^Expires \d{1,2} [A-Z][a-z]{2}$/);
       assert.equal(nodes(subtitle).filter(n => text(n) === ' · ' && n.type === 'Text').length, 0, `${label}: no separator drawn`);
     }
   }
 });
 
-test('#749 piecesFitOnOneLine: unknown widths keep one line; too wide (or only just fitting) stacks', () => {
+test('#749 piecesFitOnOneLine: unknown widths keep one line; too wide (or within 2 px) stacks', () => {
   const { piecesFitOnOneLine } = harness().load('components/SeparatedPieces.tsx');
   assert.equal(piecesFitOnOneLine([65, 91], 19.5, undefined), true);
   assert.equal(piecesFitOnOneLine([65, undefined], 19.5, 152), true);
   assert.equal(piecesFitOnOneLine([65, 91], undefined, 152), true);
   assert.equal(piecesFitOnOneLine([65, 91], 19.5, 225), true);
   assert.equal(piecesFitOnOneLine([65, 91], 19.5, 152), false);
-  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 175.5), false, 'within 1 px of the edge stacks');
-  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 176.5), true);
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 175.5), false, 'exactly the width stacks');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 176.5), false, 'within 2 px of the edge stacks (web rounds each run)');
+  assert.equal(piecesFitOnOneLine([65, 91], 19.5, 177.5), true, '2 px spare fits');
   assert.equal(piecesFitOnOneLine([65], 19.5, 30), false);
 });
 
@@ -1383,13 +1388,16 @@ test('#749 used-link "Not me" subtitle never starts or ends a line with the "·"
     // Labels unchanged: the row reads the full sentence; the subtitle its one-line text.
     const row = nodes(byTestId(tree, 'invitation-history-inv-dev')).find(n => n.props?.accessible);
     assert.equal(row.props.accessibilityLabel, "Link for Dev was used. Charlie joined as themselves. Dev hasn't joined yet");
-    assert.equal(subtitle.props.accessibilityLabel, full, `${label}: full text for screen readers`);
+    // The row is the one screen-reader stop; the subtitle is not a second one (TalkBack).
+    assert.equal(subtitle.props.accessible, false, `${label}: no second focus stop`);
+    assert.equal(subtitle.props.accessibilityLabel, undefined);
+    assert.equal(subtitle.props.accessibilityRole, undefined);
     const lines = subtitleLines(subtitle);
     for (const line of lines) {
       assert.ok(!/^\s*·|·\s*$/.test(line.join('')), `${label}: "${line.join('')}" has no "·" at an edge`);
     }
     const oneLineWidth = measure('Charlie joined as themselves') + measure(' · ') + measure("Dev hasn't joined yet");
-    if (oneLineWidth <= historyColumn(width) - 1) {
+    if (oneLineWidth <= historyColumn(width) - 2) {
       assert.deepEqual(lines.map(line => line.join('')), [full], `${label}: one line when it fits`);
     } else {
       // At both widths the sentence is wider than the column, so it stacks.
@@ -1423,5 +1431,78 @@ test('#749 used-link "claimed" subtitle is one piece (the date), no separator', 
   const { tree } = invitationsList({ width: 320 });
   const subtitle = byTestId(tree, 'invitation-history-subtitle-inv-ravi');
   assert.match(text(subtitle), /^\d{1,2} [A-Z][a-z]{2}$/);
-  assert.equal(subtitle.props.accessibilityLabel, text(subtitle));
+  assert.equal(subtitle.props.accessible, false, 'the row carries the label');
+});
+
+/** Feeds one round of onLayout widths: the subtitle root gets the column, each run its text width. */
+function layOut(subtitle, column) {
+  subtitle.props.onLayout({ nativeEvent: { layout: { width: column } } });
+  for (const node of nodes(subtitle).filter(n => n !== subtitle && typeof n.props?.onLayout === 'function')) {
+    node.props.onLayout({ nativeEvent: { layout: { width: Math.min(measure(text(node)), column) } } });
+  }
+}
+
+test('#749 subtitle root always fills the text column (not content-sized), in both layouts', () => {
+  const { stackedPiece } = harness().load('components/SeparatedPieces.tsx');
+  assert.equal(stackedPiece('expires 25 Dec'), 'Expires 25 Dec');
+  assert.equal(stackedPiece('Charlie joined as themselves'), 'Charlie joined as themselves');
+  assert.equal(stackedPiece(''), '');
+  for (const width of [320, 393]) {
+    const one = laidOutSubtitle(width === 320 ? 600 : width);
+    const stacked = laidOutSubtitle(320);
+    for (const subtitle of [one, stacked]) {
+      const style = flatten(subtitle.props.style);
+      assert.equal(style.alignSelf, 'stretch', 'stretches across the column');
+      assert.equal(style.width, '100%', 'width is the column, whatever the pieces measure');
+    }
+    assert.equal(flatten(one.props.style).flexDirection, 'row');
+    assert.equal(flatten(stacked.props.style).flexDirection, 'column');
+  }
+  const { subtitle } = laidOutHistorySubtitle(320);
+  assert.equal(flatten(subtitle.props.style).alignSelf, 'stretch');
+  assert.equal(flatten(subtitle.props.style).width, '100%');
+});
+
+test('#749 pending subtitle re-joins one line after widening from 320 px (stacked) to 393 px', () => {
+  const app = harness({ width: 320 });
+  const ahead = new Date(Date.now() + 3 * DAY).toISOString();
+  const props = {
+    invitations: [{ id: 'inv-mira', group_id: 'g', token: 't', expires_at: ahead, max_uses: 1, uses_count: 0, target_participant_id: 'p-mira' }],
+    loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+    participants: [{ id: 'p-mira', full_name: 'Mira' }],
+  };
+  const subtitle = () => byTestId(app.render('components/InvitationsList.tsx', 'InvitationsList', props), 'invitation-subtitle-inv-mira');
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), subtitleColumn(320));
+  const label = subtitle().props.accessibilityLabel;
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), ['Single use', `E${label.split(' · ')[1].slice(1)}`], '320 px: stacked');
+  // Widened: the root still reports the full column (it is not content-sized), so it re-joins.
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), subtitleColumn(393));
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), [label], '393 px: one line again, as before');
+  assert.match(label, /^Single use · expires /, 'one-line form unchanged');
+  assert.equal(subtitle().props.accessibilityLabel, label, 'label unchanged');
+  // And back down again.
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), subtitleColumn(320));
+  assert.equal(subtitleLines(subtitle()).length, 2, '320 px again: stacked');
+});
+
+test('#749 used-link subtitle re-joins one line after widening from 320 px (stacked) to a wide column', () => {
+  const app = harness({ width: 320 });
+  const links = usedLinks();
+  const props = {
+    invitations: [], loading: false, canManageInvites: true, cancellingInvitationId: null, onCancel() {},
+    participants: USED_PEOPLE, historyInvitations: [links.notMe], accountNames: { 'u-charlie': 'Charlie Brown' },
+  };
+  const subtitle = () => byTestId(app.render('components/InvitationsList.tsx', 'InvitationsList', props), 'invitation-history-subtitle-inv-dev');
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), historyColumn(320));
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), ['Charlie joined as themselves', "Dev hasn't joined yet"], '320 px: stacked, names unchanged');
+  for (let pass = 0; pass < 3; pass += 1) layOut(subtitle(), historyColumn(600));
+  assert.deepEqual(subtitleLines(subtitle()).map(line => line.join('')), ["Charlie joined as themselves · Dev hasn't joined yet"], 'wide: one line again');
+  assert.equal(subtitle().props.accessible, false);
+});
+
+test('#749 SeparatedPieces is its own screen-reader stop by default (pending row keeps it)', () => {
+  const subtitle = laidOutSubtitle(320);
+  assert.equal(subtitle.props.accessible, true);
+  assert.equal(subtitle.props.accessibilityRole, 'text');
+  assert.match(subtitle.props.accessibilityLabel, /^Single use · expires /);
 });

@@ -274,12 +274,14 @@ export const InvitationsList: React.FC<InvitationsListProps> = ({
                   <Text variant="titleMedium" style={styles.memberName}>
                     {row.title}
                   </Text>
-                  {/* #749: separate pieces, so a wrap never starts a line with "·". */}
+                  {/* #749: separate pieces, so a wrap never starts a line with "·".
+                      The row above is the one screen-reader stop, so not this. */}
                   <SeparatedPieces
                     variant="bodyMedium"
                     testID={`invitation-history-subtitle-${invitation.id}`}
                     pieces={row.subtitleParts}
                     accessibilityLabel={row.subtitle}
+                    accessible={false}
                     maxLines={null}
                     style={{ color: theme.colors.onSurfaceVariant }}
                   />
