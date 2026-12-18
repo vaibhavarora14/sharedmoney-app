@@ -2083,3 +2083,33 @@ test('#744 direct row subline at 320 and 393 px: direction first, short activity
     }
   }
 });
+
+// --- #745: a note that starts with the direction words keeps the prefix ------
+
+test("#745 direct row: a note starting with the direction still gets the direction prefix first", () => {
+  const rows = [
+    {
+      kind: 'person', groupIds: ['d-owe'], title: 'Direct · Meera', name: 'Meera', count: 1,
+      subtitle: 'You owe me for cab · 2d', activityShort: { what: 'You owe me for cab', when: '2d' },
+      amount: -500, currency: 'INR', tone: 'owe',
+    },
+    {
+      kind: 'person', groupIds: ['d-owed'], title: 'Direct · Rohan', name: 'Rohan', count: 1,
+      subtitle: "You're owed for cab · 3h", activityShort: { what: "You're owed for cab", when: '3h' },
+      amount: 500, currency: 'INR', tone: 'owed',
+    },
+    // Generated case: no activity gives a null subtitle and shows the bare
+    // direction, once (no doubled prefix).
+    {
+      kind: 'person', groupIds: ['d-none'], title: 'Direct · Asha', name: 'Asha', count: 1,
+      subtitle: null, activityShort: null, amount: 80, currency: 'INR', tone: 'owed',
+    },
+  ];
+  const tree = directRowsHarness({ width: 600 }, rows)
+    .render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-owe')), 'You owe · You owe me for cab · 2d');
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-owed')), "You're owed · You're owed for cab · 3h");
+  assert.equal(text(byTestId(tree, 'direct-row-subline-d-none')), "You're owed");
+  // The accessibility label keeps the full subtitle.
+  assert.equal(byTestId(tree, 'direct-row-d-owe').props.accessibilityLabel, 'Direct · Meera, You owe me for cab · 2d, You owe ₹500');
+});
