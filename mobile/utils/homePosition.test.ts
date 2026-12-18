@@ -4,9 +4,12 @@ import {
   homeBothPartsMutedLine,
   homeDirectionParts,
   homePosition,
+  settleConvertedCurrency,
   settleHeroFromPeople,
   viewerOverallBalances,
 } from "./homePosition.ts";
+import type { RateBook } from "./currencyMerge.ts";
+import { type PersonSettlement, personSettlementHeadline } from "./peopleSettlements.ts";
 import { buildDirectHomeRows } from "./quickSettle.ts";
 import { formatShareCurrency } from "./settleShareMessage.ts";
 
@@ -235,4 +238,142 @@ Deno.test("balances that have not loaded are not even", () => {
     groupsWithBalance: 0,
     activeGroupCount: 3,
   }), { kind: "unknown" });
+});
+
+// #723: the Settle hero line must agree with the converted per-person totals.
+const SETTLE_BOOK: RateBook = { usdRates: { USD: 1, INR: 85, EUR: 0.9 }, overrides: {} };
+
+function settlePerson(netsByCurrency: Record<string, number>): PersonSettlement {
+  return {
+    key: Object.keys(netsByCurrency).join("-"),
+    displayName: "Test person",
+    email: null,
+    avatarUrl: null,
+    userId: null,
+    lines: [],
+    netsByCurrency,
+  };
+}
+
+function settleView(netsByCurrency: Record<string, number>, book: RateBook = SETTLE_BOOK) {
+  const person = settlePerson(netsByCurrency);
+  return { ...person, headline: personSettlementHeadline(person, "INR", book) };
+}
+
+function settleHero(people: ReturnType<typeof settleView>[]) {
+  return settleHeroFromPeople(people, { convertedInto: settleConvertedCurrency(people) });
+}
+
+Deno.test("settle: one person with INR + USD converted to INR names the converted currency", () => {
+  const people = [settleView({ INR: 1000, USD: 40 })];
+  assertEquals(people[0].headline.headline, "₹4,400");
+  assertEquals(settleConvertedCurrency(people), "INR");
+  const hero = settleHero(people);
+  assertEquals(hero, { kind: "split", mutedLine: "Also USD · mixed totals converted to INR" });
+  const encoded = JSON.stringify(hero);
+  assertEquals(encoded.includes("don’t combine"), false);
+  assertEquals(encoded.includes("don't combine"), false);
+  assertEquals("numberText" in hero, false);
+  assertEquals(/\d/.test(encoded), false);
+  assertEquals(encoded.includes("₹"), false);
+  assertEquals(encoded.includes("$"), false);
+});
+
+Deno.test("settle: nothing converted keeps the don't-combine line", () => {
+  const people = [settleView({ INR: 1000 }), settleView({ USD: -40 })];
+  assertEquals(settleConvertedCurrency(people), null);
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also USD · they don’t combine" });
+});
+
+Deno.test("settle: no rate means nothing was combined, line unchanged", () => {
+  const noRate: RateBook = { usdRates: { USD: 1, INR: 85 }, overrides: {} };
+  const people = [settleView({ INR: 1000, JPY: 500 }, noRate)];
+  assertEquals(settleConvertedCurrency(people), null);
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also JPY · they don’t combine" });
+});
+
+Deno.test("settle: mixed directions that net to zero are not a converted total", () => {
+  const people = [settleView({ INR: 3400, USD: -40 })];
+  assertEquals(people[0].headline.verb, "mixed");
+  assertEquals(settleConvertedCurrency(people), null);
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also USD · they don’t combine" });
+});
+
+Deno.test("settle: three currencies list every extra currency", () => {
+  const people = [settleView({ INR: 1000, USD: 40 }), settleView({ EUR: -20 })];
+  assertEquals(settleConvertedCurrency(people), "INR");
+  assertEquals(settleHero(people), {
+    kind: "split",
+    mutedLine: "Also USD, EUR · mixed totals converted to INR",
+  });
+});
+
+Deno.test("settle: single currency keeps the amount hero", () => {
+  const people = [settleView({ INR: 1000 }), settleView({ INR: 250 })];
+  assertEquals(settleConvertedCurrency(people), null);
+  assertEquals(settleHero(people), {
+    kind: "amount",
+    label: "You're owed",
+    numberText: "₹1,250",
+    mutedLine: "Across 2 people",
+  });
+});
+
+Deno.test("settle option does not change Home or callers that omit it", () => {
+  const rows = [row(4210, "INR"), row(-88.15, "USD")];
+  const base = { hasBalances: true, overallBalances: rows, groupsWithBalance: 2, activeGroupCount: 2 };
+  assertEquals(homePosition(base), { kind: "split", mutedLine: "Also USD · they don’t combine" });
+  const people = [settleView({ INR: 1000, USD: 40 })];
+  assertEquals(settleHeroFromPeople(people), { kind: "split", mutedLine: "Also USD · they don’t combine" });
+});
+
+Deno.test("settle: USD listed before INR still names only USD as the extra", () => {
+  const people = [settleView({ USD: 40, INR: 1000 })];
+  assertEquals(people[0].headline.headline, "₹4,400");
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also USD · mixed totals converted to INR" });
+});
+
+Deno.test("settle: target not among the balances lists every currency in order", () => {
+  const people = [settleView({ USD: 40, EUR: 20 })];
+  assertEquals(settleConvertedCurrency(people), "INR");
+  assertEquals(settleHero(people), { kind: "split", mutedLine: "Also USD, EUR · mixed totals converted to INR" });
+});
+
+Deno.test("settle: lower-case currency codes are upper-cased, deduped and the target dropped", () => {
+  const people: { netsByCurrency: Record<string, number> }[] = [
+    { netsByCurrency: { usd: 40, inr: 1000 } },
+    { netsByCurrency: { eur: -20, USD: 5 } },
+  ];
+  assertEquals(settleHeroFromPeople(people, { convertedInto: "inr" }), {
+    kind: "split",
+    mutedLine: "Also USD, EUR · mixed totals converted to INR",
+  });
+  const rows = [row(40, "usd"), row(1000, "inr"), row(5, "Usd")];
+  assertEquals(homePosition({
+    hasBalances: true,
+    overallBalances: rows,
+    groupsWithBalance: 1,
+    activeGroupCount: 1,
+    convertedInto: "inr",
+  }), { kind: "split", mutedLine: "Also USD · mixed totals converted to INR" });
+});
+
+Deno.test("settle: only the target currency left gives the no-extras line", () => {
+  // settleHeroFromPeople merges codes by upper case, so two rows that are both
+  // the target only reach splitLine through homePosition directly.
+  const rows = [row(1000, "INR"), row(250, "inr")];
+  assertEquals(homePosition({
+    hasBalances: true,
+    overallBalances: rows,
+    groupsWithBalance: 2,
+    activeGroupCount: 2,
+    convertedInto: "INR",
+  }), { kind: "split", mutedLine: "Mixed totals converted to INR" });
+  // Without a conversion the same rows keep today's line.
+  assertEquals(homePosition({
+    hasBalances: true,
+    overallBalances: rows,
+    groupsWithBalance: 2,
+    activeGroupCount: 2,
+  }), { kind: "split", mutedLine: "They don’t combine" });
 });
