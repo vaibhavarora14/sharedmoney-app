@@ -101,6 +101,10 @@ export interface Group {
   default_split_mode?: "equal" | "weights";
   /** Participant id to share count. Used only when default_split_mode is weights. */
   default_split_weights?: Record<string, number>;
+  /** Group spending limit; all three are null when the group has no budget. */
+  budget_amount?: number | string | null;
+  budget_currency?: string | null;
+  budget_period?: "total" | "monthly" | null;
   /**
    * standard groups are listed. direct is a hidden 1:1 ledger; oneoff is a
    * hidden ledger for a bill with two or more other people.

@@ -1,7 +1,8 @@
 export type NotificationRoute =
   | { screen: "notifications" }
   | { screen: "notification-detail"; notificationId: string }
-  | { screen: "settle"; groupId: string };
+  | { screen: "settle"; groupId: string }
+  | { screen: "group"; groupId: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -28,6 +29,14 @@ export function resolveNotificationRoute(data: Record<string, unknown>): Notific
     UUID.test(data.group_id)
   ) {
     return { screen: "settle", groupId: data.group_id };
+  }
+  if (
+    isSchemaVersion1(data) &&
+    data.route === "group" &&
+    typeof data.group_id === "string" &&
+    UUID.test(data.group_id)
+  ) {
+    return { screen: "group", groupId: data.group_id };
   }
   return null;
 }

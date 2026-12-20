@@ -38,6 +38,10 @@ import { GroupDashboard } from "../components/GroupDashboard";
 import { SettlePayStep } from "../components/SettlePayStep";
 import { SettleUpPlan } from "../components/SettleUpPlan";
 import { GroupDefaultSplitSheet } from "../components/GroupDefaultSplitSheet";
+import { GroupBudgetCard } from "../components/GroupBudgetCard";
+import { GroupBudgetSheet } from "../components/GroupBudgetSheet";
+import { useGroupBudget, useUpdateGroupBudget } from "../hooks/useGroupBudget";
+import { readGroupBudget, type GroupBudget } from "../utils/groupBudget";
 import { RecurringDueBanners, RecurringTemplatesSheet } from "../components/RecurringTemplatesSheet";
 import { BalanceShareLinkSheet } from "../components/BalanceShareLinkSheet";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
@@ -336,6 +340,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const [showCurrencySettings, setShowCurrencySettings] = useState<boolean>(false);
   const [showDefaultSplit, setShowDefaultSplit] = useState(false);
   const [defaultSplitError, setDefaultSplitError] = useState<string | null>(null);
+  const [showBudget, setShowBudget] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [editDialogVisible, setEditDialogVisible] = useState(false);
   const [editName, setEditName] = useState(initialGroup.name);
   const [editDescription, setEditDescription] = useState(
@@ -728,6 +734,10 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
   });
   const updateDefaultSplitMutation = useUpdateGroupDefaultSplit();
+  const updateBudgetMutation = useUpdateGroupBudget();
+  const { data: budgetStatus } = useGroupBudget(initialGroup.id, {
+    enabled: !isHiddenLedger(initialGroup.kind),
+  });
   const updateGroupMutation = useUpdateGroup(() => {
     void refetchGroup();
   });
@@ -2042,6 +2052,21 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
   };
 
+  const handleSaveBudget = async (budget: GroupBudget | null) => {
+    setBudgetError(null);
+    try {
+      await updateBudgetMutation.mutate({ groupId: group.id, budget });
+      setShowBudget(false);
+    } catch (err) {
+      setBudgetError(getUserFriendlyErrorMessage(err));
+    }
+  };
+
+  const openBudgetSheet = () => {
+    setBudgetError(null);
+    setShowBudget(true);
+  };
+
   const handleCancelInvitation = async (invitationId: string) => {
     const performCancel = async () => {
       try {
@@ -2997,6 +3022,12 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                 }}
                 onOpenCurrencySettings={() => setShowCurrencySettings(true)}
               />
+              {budgetStatus && !isHiddenLedger(group.kind) ? (
+                <GroupBudgetCard
+                  status={budgetStatus}
+                  onPress={isActiveMember ? openBudgetSheet : undefined}
+                />
+              ) : null}
               </>
               )}
 
@@ -3293,6 +3324,27 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         }}
         onSave={(mode, weights) => {
           void handleSaveDefaultSplit(mode, weights);
+        }}
+      />
+
+      <GroupBudgetSheet
+        visible={showBudget}
+        groupName={group.name}
+        budget={readGroupBudget(group)}
+        defaultCurrency={
+          groupSettings?.settlementCurrency || preferredCurrency || getDefaultCurrency()
+        }
+        saving={updateBudgetMutation.isLoading}
+        error={budgetError}
+        onDismiss={() => {
+          setShowBudget(false);
+          setBudgetError(null);
+        }}
+        onSave={(budget) => {
+          void handleSaveBudget(budget);
+        }}
+        onRemove={() => {
+          void handleSaveBudget(null);
         }}
       />
 
