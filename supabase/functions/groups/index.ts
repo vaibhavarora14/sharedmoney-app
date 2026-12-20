@@ -5,6 +5,7 @@ import { createEmptyResponse, createSuccessResponse } from '../_shared/response.
 import { fetchUserEmails } from '../_shared/user-email.ts';
 import { fetchUserProfiles } from '../_shared/user-profiles.ts';
 import { parseGroupDefaultSplitUpdate } from '../_shared/groupDefaultSplit.ts';
+import { loadGroupBudgetStatus, parseGroupBudgetUpdate, readGroupBudget } from '../_shared/groupBudget.ts';
 import { isBalanceNudgeCadence } from '../_shared/balance-nudges.ts';
 import { handleRecurringTemplateRequest, loadRecurringTemplateViews } from '../_shared/recurring-template-api.ts';
 import { normalizeOptionalCurrency } from '../_shared/rates.ts';
@@ -19,7 +20,8 @@ import { attachBalanceNudgeMutes, loadGroupsListFromTables } from './list-groups
  * - GET /groups - List groups for the current user (excludes per-user hidden)
  * - GET /groups/:id - Get group details with members
  * - POST /groups - Create new group
- * - PATCH /groups/:id - Update name/description (owners), settlement currency settings, default split (active members), balance nudge cadence (owners), and mute (active members)
+ * - PATCH /groups/:id - Update name/description (owners), settlement currency settings, default split (active members), budget (active members), balance nudge cadence (owners), and mute (active members)
+ * - GET /groups/:id/budget - The group's budget and spending for the current period, or null
  * - POST /groups/:id/archive | /unarchive | /hide - Per-user list visibility (no hard delete)
  * 
  * Group hard-delete is disabled (DB prevent_group_delete). Use Leave / Archive / Hide instead.
@@ -29,7 +31,7 @@ import { attachBalanceNudgeMutes, loadGroupsListFromTables } from './list-groups
  */
 
 const GROUP_COLUMNS =
-  'id, name, description, created_by, created_at, updated_at, settlement_currency, unify_balances, default_split_mode, default_split_weights, kind, balance_nudge_cadence';
+  'id, name, description, created_by, created_at, updated_at, settlement_currency, unify_balances, default_split_mode, default_split_weights, kind, balance_nudge_cadence, budget_amount, budget_currency, budget_period';
 
 interface Group {
   id: string;
@@ -42,6 +44,9 @@ interface Group {
   unify_balances?: boolean;
   default_split_mode?: 'equal' | 'weights';
   default_split_weights?: Record<string, number>;
+  budget_amount?: number | string | null;
+  budget_currency?: string | null;
+  budget_period?: 'total' | 'monthly' | null;
   balance_nudge_cadence?: 'off' | 'weekly' | 'monthly';
   balance_nudge_muted?: boolean;
 }
@@ -112,6 +117,35 @@ Deno.serve(async (req: Request) => {
         return createSuccessResponse(listed, 200, 0, req); // No caching - real-time data
       } catch (error) {
         return handleError(error, 'fetching groups', req);
+      }
+    }
+
+    // Handle GET /groups/:id/budget - budget and spending for the current period.
+    // RLS limits the group row and expenses to members; null when no budget.
+    if (httpMethod === 'GET' && groupId && parsedPath.action === 'budget') {
+      if (!isValidUUID(groupId)) {
+        return createErrorResponse(400, 'Invalid group_id format. Expected UUID.', 'VALIDATION_ERROR', undefined, req);
+      }
+      const { data: budgetGroup, error: budgetGroupError } = await supabase
+        .from('groups')
+        .select('id, budget_amount, budget_currency, budget_period')
+        .eq('id', groupId)
+        .maybeSingle();
+      if (budgetGroupError) {
+        return handleError(budgetGroupError, 'fetching group budget', req);
+      }
+      if (!budgetGroup) {
+        return createErrorResponse(404, 'Group not found', 'NOT_FOUND', undefined, req);
+      }
+      const budget = readGroupBudget(budgetGroup);
+      if (!budget) {
+        return createSuccessResponse({ budget: null }, 200, 0, req);
+      }
+      try {
+        const status = await loadGroupBudgetStatus(supabase, groupId, budget);
+        return createSuccessResponse({ budget: status }, 200, 0, req);
+      } catch (error) {
+        return handleError(error, 'calculating group budget', req);
       }
     }
 
@@ -259,6 +293,7 @@ Deno.serve(async (req: Request) => {
         unify_balances?: boolean;
         default_split_mode?: unknown;
         default_split_weights?: unknown;
+        budget?: unknown;
         balance_nudge_cadence?: unknown;
         mute_balance_nudges?: unknown;
       };
@@ -276,16 +311,22 @@ Deno.serve(async (req: Request) => {
         || updates.default_split_weights !== undefined;
       const hasCadence = updates.balance_nudge_cadence !== undefined;
       const hasMute = updates.mute_balance_nudges !== undefined;
+      const hasBudget = updates.budget !== undefined;
       const defaultSplit = hasDefaultSplit
         ? parseGroupDefaultSplitUpdate(updates)
         : null;
+      const budgetUpdate = hasBudget ? parseGroupBudgetUpdate(updates.budget) : null;
 
-      if (!hasName && !hasDescription && !hasCurrency && !hasUnify && !hasDefaultSplit && !hasCadence && !hasMute) {
+      if (!hasName && !hasDescription && !hasCurrency && !hasUnify && !hasDefaultSplit && !hasBudget && !hasCadence && !hasMute) {
         return createErrorResponse(400, 'Provide at least one field to update', 'VALIDATION_ERROR', undefined, req);
       }
 
       if (defaultSplit && !defaultSplit.ok) {
         return createErrorResponse(400, defaultSplit.error, 'VALIDATION_ERROR', undefined, req);
+      }
+
+      if (budgetUpdate && !budgetUpdate.ok) {
+        return createErrorResponse(400, budgetUpdate.error, 'VALIDATION_ERROR', undefined, req);
       }
 
       const { data: existing, error: existingError } = await supabase
@@ -427,6 +468,33 @@ Deno.serve(async (req: Request) => {
         }
 
         group = splitGroup;
+      }
+
+      // Budget: any active member. The RPC also clears sent alerts so a new
+      // limit re-arms the 80% and 100% pushes.
+      if (budgetUpdate?.ok) {
+        const { data: budgetGroup, error } = await supabase.rpc('update_group_budget', {
+          p_group_id: groupId,
+          p_amount: budgetUpdate.value?.amount ?? null,
+          p_currency: budgetUpdate.value?.currency ?? null,
+          p_period: budgetUpdate.value?.period ?? null,
+        });
+
+        if (error || !budgetGroup) {
+          const message = (error?.message || '').toLowerCase();
+          if (message.includes('not an active group member')) {
+            return createErrorResponse(403, 'Not an active group member', 'PERMISSION_DENIED', undefined, req);
+          }
+          if (message.includes('not authenticated')) {
+            return createErrorResponse(401, 'Unauthorized', 'AUTH_ERROR', undefined, req);
+          }
+          if (message.includes('budget') || message.includes('group not found')) {
+            return createErrorResponse(400, error?.message || 'Invalid budget', 'VALIDATION_ERROR', undefined, req);
+          }
+          return handleError(error || new Error('Group not found after budget update'), 'updating group budget', req);
+        }
+
+        group = budgetGroup;
       }
 
       if (hasCadence) {

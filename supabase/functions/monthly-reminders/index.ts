@@ -4,6 +4,7 @@ import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from '../_shared/env.ts';
 import { loadLastSeenByUserId } from '../_shared/last-seen-app.ts';
 import { fetchUserEmails } from '../_shared/user-email.ts';
 import { log } from '../_shared/logger.ts';
+import { sendExpoPush } from '../_shared/expo-push.ts';
 import {
   aggregateMonthlyReminderEmails,
   buildGroupSettlementEdges,
@@ -677,51 +678,7 @@ async function sendBalanceNudgePush(
   tokens: string[],
   push: { title: string; body: string; data: Record<string, string | number> },
 ): Promise<boolean> {
-  const provider = Deno.env.get('PUSH_PROVIDER')?.toLowerCase();
-  if (provider === 'console' || provider === 'local') {
-    log.info('Console balance nudge push', 'monthly-reminders', {
-      tokens: tokens.length,
-      title: push.title,
-      body: push.body,
-    });
-    return true;
-  }
-
-  try {
-    const headers: Record<string, string> = {
-      'Accept': 'application/json',
-      'Accept-Encoding': 'gzip, deflate',
-      'Content-Type': 'application/json',
-    };
-    const accessToken = Deno.env.get('EXPO_ACCESS_TOKEN');
-    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-
-    const response = await fetch('https://exp.host/--/api/v2/push/send', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(tokens.map((to) => ({
-        to,
-        title: push.title,
-        body: push.body,
-        sound: 'default',
-        data: push.data,
-      }))),
-    });
-    if (!response.ok) {
-      const text = await response.text();
-      log.error('Expo balance nudge push failed', 'monthly-reminders', {
-        status: response.status,
-        error: text.slice(0, 500),
-      });
-      return false;
-    }
-    return true;
-  } catch (error) {
-    log.error('Expo balance nudge push threw', 'monthly-reminders', {
-      error: sanitizeError(error),
-    });
-    return false;
-  }
+  return await sendExpoPush(tokens, push, 'monthly-reminders');
 }
 
 // POST body { job: 'balance_nudges' } sends #417 per-group balance nudge

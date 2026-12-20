@@ -30,6 +30,8 @@ import {
   parseCustomPayers,
 } from '../_shared/payers.ts';
 import { broadcastToGroup } from '../_shared/realtime-broadcast.ts';
+import { scheduleBackgroundWork } from '../_shared/background.ts';
+import { safelyCheckGroupBudgetAlerts } from '../_shared/group-budget-alerts.ts';
 import {
   type PayerRow,
   replacePayers,
@@ -575,6 +577,12 @@ Deno.serve(async (req: Request) => {
           action: 'create',
           transactionId: transaction.id,
         }).catch(() => {});
+        if (transaction.type === 'expense') {
+          scheduleBackgroundWork(
+            safelyCheckGroupBudgetAlerts({ groupId: transaction.group_id, actorUserId: user.id }),
+            'group-budget',
+          );
+        }
       }
 
       return createSuccessResponse(attachReceipts(responseTransaction), 201, 0, req);
@@ -961,6 +969,11 @@ Deno.serve(async (req: Request) => {
           action: 'update',
           transactionId: transaction.id,
         }).catch(() => {});
+        // An edit can raise the amount or move the date into this month.
+        scheduleBackgroundWork(
+          safelyCheckGroupBudgetAlerts({ groupId: existingTransaction.group_id, actorUserId: user.id }),
+          'group-budget',
+        );
       }
 
       return createSuccessResponse(attachReceipts(responseTransaction), 200, 0, req);

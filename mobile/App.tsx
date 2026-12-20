@@ -782,6 +782,10 @@ function AppContent() {
       void openGroupDeepLink(destination.groupId);
       return;
     }
+    if (destination.screen === "group") {
+      void openGroupDeepLink(destination.groupId);
+      return;
+    }
     if (!notificationFeatureEnabled) return;
     closeFirstRun();
     setSelectedGroup(null);

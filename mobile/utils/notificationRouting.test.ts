@@ -49,3 +49,15 @@ Deno.test("balance nudge payloads open the group settle list", () => {
     group_id: "not-an-id",
   }), null);
 });
+
+Deno.test("budget alert payloads open the group", () => {
+  assertEquals(resolveNotificationRoute({
+    schema_version: 1,
+    route: "group",
+    group_id: "12345678-1234-4123-8123-123456789abc",
+  }), {
+    screen: "group",
+    groupId: "12345678-1234-4123-8123-123456789abc",
+  });
+  assertEquals(resolveNotificationRoute({ schema_version: 1, route: "group", group_id: "nope" }), null);
+});
