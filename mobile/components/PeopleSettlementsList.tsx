@@ -1,7 +1,6 @@
 import React from "react";
 import { Platform, Pressable, StyleSheet, View } from "react-native";
 import {
-  Avatar,
   Button,
   Surface,
   Text,
@@ -17,13 +16,12 @@ import {
   personSettlePlan,
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
-import { personInitials } from "../utils/personInitials";
+import { PersonAvatar } from "./PersonAvatar";
 
 interface PeopleSettlementsListProps {
   people: PersonSettlementView[];
   confirmingPerson: PersonSettlementView | null;
   submitting?: boolean;
-  preview?: boolean;
   onSettlePerson: (person: PersonSettlementView) => void;
   onConfirmPerson: () => void;
   onCancelPerson: () => void;
@@ -41,7 +39,6 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
   people,
   confirmingPerson,
   submitting = false,
-  preview = false,
   onSettlePerson,
   onConfirmPerson,
   onCancelPerson,
@@ -77,17 +74,12 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
             elevation={0}
           >
             <View style={styles.personHeader}>
-              {person.avatarUrl ? (
-                <Avatar.Image source={{ uri: person.avatarUrl }} size={44} />
-              ) : (
-                <Avatar.Text
-                  size={44}
-                  label={personInitials(person.displayName)}
-                  style={{ backgroundColor: theme.colors.surfaceVariant }}
-                  color={theme.colors.onSurfaceVariant}
-                  labelStyle={{ fontWeight: "700" }}
-                />
-              )}
+              <PersonAvatar
+                name={person.displayName}
+                uri={person.avatarUrl}
+                personKey={person.key}
+                size={44}
+              />
               <View style={styles.personInfo}>
                 <Text variant="titleMedium" style={{ fontWeight: "700", color: theme.colors.onSurface }}>
                   {person.displayName}
@@ -161,14 +153,9 @@ export const PeopleSettlementsList: React.FC<PeopleSettlementsListProps> = ({
               <View testID="settle-person-sheet" style={styles.confirm}>
                 <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
                   {plan.groupCount > 1
-                    ? `This records a payment in each of ${plan.groupCount} groups. Cash between you is the net.`
+                    ? `This records a payment in each of ${plan.places}. Cash between you is the net.`
                     : "This records the payment in that group."}
                 </Text>
-                {preview ? (
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    Preview only — nothing is written until you do this on a real account.
-                  </Text>
-                ) : null}
                 <Button
                   mode="contained"
                   testID="confirm-settle-person"

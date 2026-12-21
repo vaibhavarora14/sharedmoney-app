@@ -31,7 +31,6 @@ function components(preferences = {}, theme = { colors: {} }, dimensions = { wid
       if (id === "./Skeleton") return { Skeleton: "Skeleton", SkeletonGroup: "SkeletonGroup" };
       if (id === "@expo/vector-icons/MaterialCommunityIcons") return "Icon";
       if (id === "../hooks/useCurrencyPreferences") return { useCurrencyPreferences: () => ({ rateBook: {}, ...preferences }) };
-      if (["./UnifiedBalanceHero", "./UnifyPromptCard"].includes(id)) return { [id.slice(2)]: id.slice(2) };
       if (id.startsWith(".")) {
         const resolved = path.resolve(path.dirname(filename), id);
         const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
@@ -46,6 +45,9 @@ function components(preferences = {}, theme = { colors: {} }, dimensions = { wid
     ...load(path.join(__dirname, "GroupDashboard.tsx")),
     ...load(path.join(__dirname, "BalancesSection.tsx")),
   };
+}
+function realize(node) {
+  return node && typeof node.type === "function" ? node.type(node.props) : node;
 }
 function nodes(tree) {
   if (!tree || typeof tree !== "object") return [];
@@ -194,7 +196,6 @@ test("dashboard unification renders compact viewer-involved rows in the settleme
   assert.match(text(byId(tree, "group-position-number")), /\$25/);
   assert.match(text(byId(tree, "group-position-label")), /You're owed/);
   assert.doesNotMatch(text(tree), /Rates ›/);
-  assert.equal(nodes(tree).some(node => node.type === "UnifiedBalanceHero"), false);
 });
 
 test("dashboard unification preserves original-currency missing-rate leftovers without false settled", () => {
@@ -350,7 +351,7 @@ test("one active member + person without account shows two-line settle row", () 
   const line1 = nodes(tree).find(n => n.props?.testID === "settlement-row-line1");
   assert.match(text(line1), /Sheeba owes you/);
   assert.doesNotMatch(text(line1), /Not on SharedMoney|·/);
-  const caption = nodes(tree).find(n => n.props?.testID === "settlement-row-presence");
+  const caption = realize(nodes(tree).find(n => n.props?.testID === "settlement-row-presence"));
   assert.equal(text(caption), "Not on SharedMoney");
   assert.equal(caption.props.style.fontSize, 13);
   const amountNode = nodes(tree).find(n => n.props?.testID === "settlement-row-amount");
@@ -396,7 +397,7 @@ test("no-account settle row resolves typed name from participants when balance f
   const nameNode = nodes(tree).find(n => n.props?.testID === "settlement-row-name");
   assert.equal(text(nameNode), "Sheeba");
   assert.doesNotMatch(text(tree), /sheeba@example\.com|\+919876543210/);
-  assert.equal(text(nodes(tree).find(n => n.props?.testID === "settlement-row-presence")), "Not on SharedMoney");
+  assert.equal(text(realize(nodes(tree).find(n => n.props?.testID === "settlement-row-presence"))), "Not on SharedMoney");
 });
 
 test("pending-invite settle row shows Invited caption on line 2", () => {
@@ -420,7 +421,7 @@ test("pending-invite settle row shows Invited caption on line 2", () => {
     },
   );
   assert.match(text(nodes(tree).find(n => n.props?.testID === "settlement-row-line1")), /Riya owes you/);
-  assert.equal(text(nodes(tree).find(n => n.props?.testID === "settlement-row-presence")), "Invited");
+  assert.equal(text(realize(nodes(tree).find(n => n.props?.testID === "settlement-row-presence"))), "Invited");
 });
 
 test("solo count with non-zero balance still shows settle chrome", () => {

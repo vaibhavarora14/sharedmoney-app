@@ -1,0 +1,560 @@
+const assert = require('node:assert/strict');
+const { readFileSync, existsSync, statSync } = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const ts = require('typescript');
+const React = require('react');
+
+// Activity across groups (redesign slice 6). Real components
+// run with native views as opaque strings; our own function components expand.
+
+const flatten = value => Object.assign({}, ...[value].flat(Infinity).filter(Boolean));
+function nodes(tree) {
+  if (!tree || typeof tree !== 'object') return [];
+  return [tree, ...React.Children.toArray(tree.props?.children).flatMap(nodes)];
+}
+function text(tree) {
+  if (typeof tree === 'string' || typeof tree === 'number') return String(tree);
+  return React.Children.toArray(tree?.props?.children).map(text).join('');
+}
+const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
+
+function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
+  let stateIndex = 0;
+  const state = [];
+  const paper = Object.fromEntries(['Button', 'Icon', 'Text'].map(key => [key, key]));
+  Object.assign(paper, {
+    MD3LightTheme: { dark: false, colors: {} },
+    MD3DarkTheme: { dark: true, colors: {} },
+    configureFonts: () => ({}),
+    Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content' },
+    Menu: Object.assign(({ anchor, visible, children }) => React.createElement('Menu', null, anchor, visible && children), { Item: 'Menu.Item' }),
+  });
+  const overrides = {
+    '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    '../components/SafetyActionModal': { SafetyActionModal: 'SafetyActionModal' },
+    '../hooks/useModeration': { useModeration: () => ({}) },
+    '../components/FloatingNavBar': { floatingNavListClearance: () => 100 },
+    '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me' } }) },
+    '../hooks/useMyActivity': { useMyActivity: () => { throw new Error('stub useMyActivity per test'); } },
+    ...extra,
+  };
+  const cache = new Map();
+  function load(filename) {
+    if (cache.has(filename)) return cache.get(filename);
+    const module = { exports: {} };
+    cache.set(filename, module.exports);
+    const code = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: {
+      target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
+    }}).outputText;
+    new Function('require', 'module', 'exports', code)(id => {
+      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
+        const index = stateIndex++;
+        if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
+        return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
+      }};
+      if (id === 'react-native') return {
+        Alert: { alert() {} },
+        View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
+        Platform: { OS: 'android', select: o => o.default },
+        useWindowDimensions: () => ({ width, height: 800, fontScale }),
+        StyleSheet: { create: x => x, flatten, hairlineWidth: 1 },
+      };
+      if (id === 'react-native-paper') return paper;
+      if (id in overrides) return overrides[id];
+      if (id.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find(c => existsSync(c) && statSync(c).isFile());
+        return load(hit || `${resolved}.ts`);
+      }
+      return require(id);
+    }, module, module.exports);
+    cache.set(filename, module.exports);
+    return module.exports;
+  }
+  const themeModule = load(path.join(__dirname, '..', 'theme.ts'));
+  const theme = dark ? themeModule.darkTheme : themeModule.lightTheme;
+  paper.useTheme = () => theme;
+  function expand(element) {
+    if (Array.isArray(element)) return element.map(expand);
+    if (!element || typeof element !== 'object' || !element.props) return element;
+    if (typeof element.type === 'function') return expand(element.type(element.props));
+    const children = element.props.children;
+    if (children === undefined) return element;
+    const next = Array.isArray(children) ? children.map(expand) : expand(children);
+    return { ...element, props: { ...element.props, children: next } };
+  }
+  return {
+    theme,
+    expand,
+    render(name, props) {
+      stateIndex = 0;
+      return expand(React.createElement(load(path.join(__dirname, 'PeopleActivityScreen.tsx'))[name], props));
+    },
+  };
+}
+
+// Local times on Thu 17 Dec 2026 sent as zone-less UTC, the way the API does.
+const NOW = new Date(2026, 11, 17, 12, 0, 0);
+const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).toISOString().replace('Z', '');
+function activity(id, overrides = {}) {
+  return {
+    id,
+    type: 'transaction_created',
+    group_id: `g-${id}`,
+    group_name: 'Goa trip',
+    group_kind: 'standard',
+    changed_by: { id: 'u-sam', email: 'sam@example.com', full_name: 'Sam Lee', avatar_url: null },
+    changed_at: at(17, 9, 5),
+    description: `₹300 - Bill ${id}`,
+    details: { action: 'created', transaction: { description: `Bill ${id}`, amount: 300, currency: 'INR' } },
+    payment: null,
+    ...overrides,
+  };
+}
+const ROWS = [
+  activity('a1'),
+  activity('a2', {
+    type: 'settlement_created', group_id: 'g-direct', group_kind: 'direct', group_name: 'internal ledger', changed_at: at(17, 8),
+    description: 'Bob paid Me ₹25,000 - Paid via UPI', details: { action: 'created' },
+    payment: { from: { user_id: 'u-bob', name: 'Bob' }, to: { user_id: 'me', name: 'Me' }, amount: 25000, currency: 'INR', method: 'UPI' },
+  }),
+  activity('a3', { type: 'transaction_updated', group_name: 'Flat 4B', changed_at: at(16, 20) }),
+  activity('a4', { type: 'transaction_deleted', changed_at: at(15, 10), changed_by: { id: 'me', email: 'me@example.com', full_name: 'Me' } }),
+];
+
+function viewProps(overrides = {}) {
+  const calls = [];
+  const record = name => (...args) => calls.push([name, ...args]);
+  return {
+    calls,
+    props: {
+      kind: 'all',
+      onKindChange: record('kind'),
+      activities: ROWS,
+      currentUserId: 'me',
+      loading: false,
+      loadFailed: false,
+      refreshFailed: false,
+      refreshing: false,
+      loadingMore: false,
+      loadMoreFailed: false,
+      hasMore: false,
+      onRefresh: record('refresh'),
+      onRetry: record('retry'),
+      onLoadMore: record('more'),
+      onOpenActivity: record('open'),
+      onSplitPress: record('split'),
+      now: NOW,
+      ...overrides,
+    },
+  };
+}
+
+// FlatList is opaque: expand its header, empty, footer and every rendered item.
+function list(app, tree) {
+  const flat = nodes(tree).find(n => n.type === 'FlatList');
+  assert.ok(flat, 'renders a FlatList');
+  const items = flat.props.data.map((item, index) => app.expand(flat.props.renderItem({ item, index })));
+  const header = app.expand(flat.props.ListHeaderComponent);
+  const empty = flat.props.ListEmptyComponent ? app.expand(flat.props.ListEmptyComponent) : null;
+  const footer = app.expand(flat.props.ListFooterComponent);
+  const all = { type: 'View', props: { children: [header, ...(flat.props.data.length ? items : [empty]), footer] } };
+  return { flat, items, header, empty, footer, all };
+}
+
+test('chips: All · Bills · Payments as tabs, selection announced, 44 pt, server-side filter', () => {
+  const app = harness();
+  const { props, calls } = viewProps({ kind: 'bills' });
+  const { header } = list(app, app.render('PeopleActivityView', props));
+  assert.equal(byTestId(header, 'activity-chips').props.accessibilityRole, 'tablist');
+  for (const [kind, label] of [['all', 'All'], ['bills', 'Bills'], ['payments', 'Payments']]) {
+    const chip = byTestId(header, `activity-chip-${kind}`);
+    assert.equal(chip.props.accessibilityRole, 'tab');
+    assert.equal(chip.props.accessibilityState.selected, kind === 'bills');
+    assert.equal(chip.props.accessibilityLabel, kind === 'bills' ? `${label}, selected` : label);
+    assert.equal(text(chip), label);
+    assert.ok(flatten(chip.props.style).minHeight >= 44, `${kind} chip is a 44 pt target`);
+    chip.props.onPress();
+  }
+  // Tapping the selected chip does nothing; the others ask for that kind.
+  assert.deepEqual(calls, [['kind', 'all'], ['kind', 'payments']]);
+});
+
+test('rows: date headers, avatar badge, actor title and "Group · time", tap opens the group', () => {
+  const app = harness();
+  const { props, calls } = viewProps();
+  const { items, flat } = list(app, app.render('PeopleActivityView', props));
+  const headers = flat.props.data.filter(e => e.kind === 'header').map(e => e.title);
+  assert.deepEqual(headers, ['Today', 'Yesterday', 'Tue 15 Dec']);
+  assert.equal(items[0].props.accessibilityRole, 'header');
+  const all = { type: 'View', props: { children: items } };
+
+  assert.equal(text(byTestId(all, 'activity-title-a1')), 'Sam Lee added Bill a1\u00a0·\u00a0₹300');
+  assert.equal(text(byTestId(all, 'activity-title-a2')), 'Bob paid you ₹25,000');
+  assert.equal(text(byTestId(all, 'activity-title-a3')), 'Sam Lee edited Bill a3\u00a0·\u00a0₹300');
+  assert.equal(text(byTestId(all, 'activity-title-a4')), 'You deleted Bill a4\u00a0·\u00a0₹300');
+  assert.doesNotMatch(text(all), / - /, 'no " - " joined descriptions');
+  assert.equal(text(byTestId(all, 'activity-subtitle-a1')), 'Goa trip · 9:05 AM');
+  assert.ok(byTestId(all, 'activity-badge-a1-bill'));
+  assert.ok(byTestId(all, 'activity-badge-a2-payment'));
+  assert.ok(byTestId(all, 'activity-badge-a3-edit'));
+  assert.ok(byTestId(all, 'activity-badge-a4-delete'));
+  // Direct ledgers never show their internal name.
+  assert.equal(text(byTestId(all, 'activity-subtitle-a2')), 'UPI · Direct · 8:00 AM');
+  assert.doesNotMatch(JSON.stringify(flat.props.data.length) + text(all), /internal ledger/);
+
+  const row = byTestId(all, 'activity-row-a1');
+  assert.equal(row.props.accessibilityRole, 'button');
+  assert.equal(row.props.accessibilityLabel, 'Bill: Sam Lee added Bill a1, ₹300. Group Goa trip. Today at 9:05 AM');
+  assert.match(byTestId(all, 'activity-row-a4').props.accessibilityLabel, /^Deleted: You deleted /);
+  assert.ok(flatten(row.props.style({ pressed: false })).minHeight >= 44);
+  row.props.onPress();
+  assert.equal(calls[0][0], 'open');
+  assert.equal(calls[0][1].group_id, 'g-a1');
+  // The amount sits in the title ("… · ₹300"); the right side stays free for a later "you owe".
+  assert.equal(nodes(all).some(n => /amount/i.test(n.props?.testID ?? '')), false);
+});
+
+test('loading is announced; empty All offers Split, filtered empty says what is missing', () => {
+  const app = harness();
+  let { props } = viewProps({ activities: [], loading: true });
+  let view = list(app, app.render('PeopleActivityView', props));
+  const loading = byTestId(view.empty, 'activity-loading');
+  assert.equal(loading.props.accessibilityLabel, 'Loading activity');
+  assert.equal(loading.props.accessibilityLiveRegion, 'polite');
+
+  const empty = viewProps({ activities: [] });
+  view = list(app, app.render('PeopleActivityView', empty.props));
+  assert.match(text(view.empty), /No activity yet/);
+  byTestId(view.empty, 'activity-empty-split').props.onPress();
+  assert.deepEqual(empty.calls, [['split']]);
+  assert.equal(byTestId(view.footer, 'activity-end'), undefined, 'no end-of-list line on an empty feed');
+
+  // Nothing at all to filter: no chips.
+  assert.equal(byTestId(view.header, 'activity-chips'), undefined);
+
+  for (const [kind, title, split] of [['bills', 'No bills yet', true], ['payments', 'No payments yet', false]]) {
+    const model = viewProps({ activities: [], kind });
+    view = list(app, app.render('PeopleActivityView', model.props));
+    assert.match(text(view.empty), new RegExp(title));
+    // Filtered views keep the chips so the user can go back to All.
+    assert.ok(byTestId(view.header, 'activity-chips'), `${kind} keeps the chips`);
+    const button = byTestId(view.empty, 'activity-empty-split');
+    assert.equal(!!button, split, `${kind} ${split ? 'offers' : 'does not offer'} Split a bill`);
+    if (button) {
+      button.props.onPress();
+      assert.deepEqual(model.calls, [['split']]);
+    }
+  }
+  // Loading and error on All keep the chips (the feed may not be empty).
+  for (const state of [{ loading: true }, { loadFailed: true }]) {
+    ({ props } = viewProps({ activities: [], ...state }));
+    view = list(app, app.render('PeopleActivityView', props));
+    assert.ok(byTestId(view.header, 'activity-chips'));
+  }
+});
+
+test('ListEmptyComponent is a View element, not a fragment (FlatList clones it with onLayout)', () => {
+  const app = harness();
+  for (const state of [{ loading: true }, { loadFailed: true }, {}]) {
+    const { props } = viewProps({ activities: [], ...state });
+    const flat = nodes(app.render('PeopleActivityView', props)).find(n => n.type === 'FlatList');
+    const empty = flat.props.ListEmptyComponent;
+    assert.ok(React.isValidElement(empty));
+    assert.notEqual(empty.type, React.Fragment);
+    assert.equal(empty.type, 'View');
+  }
+});
+
+test('first-load error offers Try again; a failed refresh keeps the rows with a Retry banner', () => {
+  const app = harness();
+  const failed = viewProps({ activities: [], loadFailed: true });
+  let view = list(app, app.render('PeopleActivityView', failed.props));
+  assert.match(text(view.empty), /Couldn’t load activity/);
+  byTestId(view.empty, 'activity-load-retry').props.onPress();
+  assert.deepEqual(failed.calls, [['retry']]);
+
+  const stale = viewProps({ refreshFailed: true });
+  view = list(app, app.render('PeopleActivityView', stale.props));
+  const banner = byTestId(view.header, 'activity-refresh-error');
+  assert.equal(text(banner), 'Couldn’t refreshTry again', 'one compact line plus Try again');
+  assert.equal(flatten(banner.props.style).backgroundColor, app.theme.colors.surfaceVariant, 'neutral, not the "you owe" red');
+  assert.equal(view.items.length, 7, 'rows stay on screen');
+  byTestId(view.header, 'activity-refresh-retry').props.onPress();
+  assert.deepEqual(stale.calls, [['retry']]);
+
+  // Without rows the banner is not shown (the full-screen error covers it).
+  const none = viewProps({ refreshFailed: true, activities: [], loadFailed: true });
+  view = list(app, app.render('PeopleActivityView', none.props));
+  assert.equal(byTestId(view.header, 'activity-refresh-error'), undefined);
+});
+
+test('paging: end reached loads more only when there is more; footer shows loading, retry and the end', () => {
+  const app = harness();
+  let model = viewProps({ hasMore: true });
+  let view = list(app, app.render('PeopleActivityView', model.props));
+  view.flat.props.onEndReached();
+  assert.deepEqual(model.calls, [['more']]);
+
+  model = viewProps({ hasMore: true, loadingMore: true });
+  view = list(app, app.render('PeopleActivityView', model.props));
+  view.flat.props.onEndReached();
+  assert.deepEqual(model.calls, []);
+  assert.ok(byTestId(view.footer, 'activity-loading-more'));
+
+  model = viewProps({ hasMore: true, loadMoreFailed: true });
+  view = list(app, app.render('PeopleActivityView', model.props));
+  view.flat.props.onEndReached();
+  assert.deepEqual(model.calls, [], 'a failed page waits for an explicit retry');
+  byTestId(view.footer, 'activity-load-more-retry').props.onPress();
+  assert.deepEqual(model.calls, [['more']]);
+
+  model = viewProps({ hasMore: false });
+  view = list(app, app.render('PeopleActivityView', model.props));
+  view.flat.props.onEndReached();
+  assert.deepEqual(model.calls, []);
+  assert.match(text(byTestId(view.footer, 'activity-end')), /That’s everything/);
+  assert.equal(flatten(byTestId(view.footer, 'activity-list-clearance').props.style).height, 100);
+});
+
+test('pull to refresh and scroll position are reported', () => {
+  const app = harness();
+  const offsets = [];
+  const model = viewProps({ refreshing: true, onScrollOffsetChange: y => offsets.push(y) });
+  const view = list(app, app.render('PeopleActivityView', model.props));
+  const refresh = view.flat.props.refreshControl;
+  assert.equal(refresh.props.refreshing, true);
+  refresh.props.onRefresh();
+  assert.deepEqual(model.calls, [['refresh']]);
+  view.flat.props.onScroll({ nativeEvent: { contentOffset: { y: 240 } } });
+  assert.deepEqual(offsets, [240]);
+});
+
+test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
+  const app = harness({ width: 320, fontScale: 2 });
+  const { props } = viewProps();
+  const view = list(app, app.render('PeopleActivityView', props));
+  const all = { type: 'View', props: { children: view.items } };
+  assert.equal(byTestId(all, 'activity-title-a1').props.numberOfLines, undefined);
+  assert.equal(byTestId(all, 'activity-subtitle-place-a1').props.numberOfLines, undefined);
+  assert.equal(flatten(byTestId(all, 'activity-subtitle-a1').props.style).flexWrap, 'wrap', 'large text wraps the time under the group');
+  assert.equal(flatten(byTestId(view.header, 'activity-chips').props.style).flexWrap, 'wrap');
+  const body = nodes(all).find(n => n.props?.testID === 'activity-title-a1');
+  assert.ok(body);
+  // At default size the title still never truncates; only the subtitle keeps to one line.
+  const normal = harness({ width: 320 });
+  const small = list(normal, normal.render('PeopleActivityView', props));
+  const rows = { type: 'View', props: { children: small.items } };
+  assert.equal(byTestId(rows, 'activity-title-a1').props.numberOfLines, undefined);
+  // Q2: the group name (and method) shrink with an ellipsis; the time is never cut.
+  const place = byTestId(rows, 'activity-subtitle-place-a2');
+  assert.equal(place.props.numberOfLines, 1);
+  assert.equal(place.props.ellipsizeMode, 'tail');
+  assert.equal(flatten(place.props.style).flexShrink, 1);
+  const time = byTestId(rows, 'activity-subtitle-time-a2');
+  assert.equal(time.props.numberOfLines, undefined);
+  assert.equal(flatten(time.props.style).flexShrink, 0);
+  assert.equal(text(time), ' · 8:00 AM');
+  const subtitle = flatten(byTestId(rows, 'activity-subtitle-a2').props.style);
+  assert.equal(subtitle.flexDirection, 'row');
+  assert.notEqual(subtitle.flexWrap, 'wrap');
+});
+
+test('type badges: bills on a receipt, payments as in/out arrows with success / accent tints, others neutral', () => {
+  for (const dark of [false, true]) {
+    const app = harness({ dark });
+    const c = app.theme.colors;
+    const out = activity('p-out', { type: 'settlement_created', payment: { from: { user_id: 'me', name: 'Me' }, to: { user_id: 'u-bob', name: 'Bob' }, amount: 5, currency: 'USD', method: null } });
+    const { props } = viewProps({ activities: [...ROWS, out] });
+    const view = list(app, app.render('PeopleActivityView', props));
+    const all = { type: 'View', props: { children: view.items } };
+    const badge = (id, kind) => {
+      const node = byTestId(all, `activity-badge-${id}-${kind}`);
+      const icon = nodes(node).find(n => n.type === 'Icon');
+      return { fill: flatten(node.props.style).backgroundColor, icon: icon.props.source, ink: icon.props.color };
+    };
+    assert.deepEqual(badge('a1', 'bill'), { fill: c.onSurfaceVariant, icon: 'receipt-text-outline', ink: c.surface });
+    assert.deepEqual(badge('a2', 'payment'), { fill: c.tertiary, icon: 'arrow-bottom-left', ink: c.onTertiary });
+    assert.deepEqual(badge('p-out', 'payment'), { fill: c.primary, icon: 'arrow-top-right', ink: c.onPrimary });
+    assert.deepEqual(badge('a4', 'delete'), { fill: c.onSurfaceVariant, icon: 'delete-outline', ink: c.surface }, 'deletes stay neutral, never red');
+    const other = activity('p-other', { type: 'settlement_created', payment: { from: { user_id: 'u-diana', name: 'Diana' }, to: { user_id: 'u-charlie', name: 'Charlie' }, amount: 5, currency: 'USD', method: null } });
+    const otherView = list(app, app.render('PeopleActivityView', viewProps({ activities: [...ROWS, other] }).props));
+    const otherNode = byTestId({ type: 'View', props: { children: otherView.items } }, 'activity-badge-p-other-payment');
+    assert.equal(flatten(otherNode.props.style).backgroundColor, c.onSurfaceVariant, 'payments between other people stay neutral');
+    assert.notEqual(badge('a1', 'bill').fill, badge('a2', 'payment').fill, 'bills and payments look different');
+  }
+});
+
+test('dark theme: chips, rows and banner use the dark palette', () => {
+  const app = harness({ dark: true });
+  const { props } = viewProps({ refreshFailed: true });
+  const view = list(app, app.render('PeopleActivityView', props));
+  const selected = flatten(byTestId(view.header, 'activity-chip-all').props.style);
+  assert.equal(selected.backgroundColor, app.theme.colors.onSurface);
+  const label = nodes(byTestId(view.header, 'activity-chip-all')).find(n => n.type === 'Text');
+  assert.equal(flatten(label.props.style).color, app.theme.colors.surface);
+  const idle = flatten(byTestId(view.header, 'activity-chip-bills').props.style);
+  assert.equal(idle.backgroundColor, app.theme.colors.surface);
+  const container = nodes(app.render('PeopleActivityView', props)).find(n => n.props?.testID === 'people-activity');
+  assert.equal(flatten(container.props.style).backgroundColor, app.theme.colors.background);
+  const card = view.items.find(item => item.type === 'View' && byTestId(item, 'activity-row-a1'));
+  assert.equal(flatten(card.props.style).backgroundColor, app.theme.colors.elevation.level2);
+  assert.equal(flatten(byTestId(view.header, 'activity-refresh-error').props.style).backgroundColor, app.theme.colors.surfaceVariant);
+});
+
+function feed(overrides = {}) {
+  return {
+    activities: [], hasData: false, isLoading: false, isRefetching: false, isFetchingNextPage: false,
+    hasNextPage: false, fetchNextPage: async () => {}, error: null, isRefetchError: false,
+    isFetchNextPageError: false, refetch: async () => {}, ...overrides,
+  };
+}
+
+test('screen: fetches for the chosen kind while shown and hands the tapped row to App', () => {
+  const seen = [];
+  const app = harness({ overrides: {
+    '../hooks/useMyActivity': { useMyActivity: (kind, options) => { seen.push([kind, options]); return feed({ activities: ROWS, hasData: true, hasNextPage: true }); } },
+  }});
+  const opened = [];
+  const tree = app.render('PeopleActivityScreen', {
+    kind: 'payments', onKindChange: () => {}, onOpenActivity: row => opened.push(row.id),
+  });
+  assert.deepEqual(seen, [['payments', { enabled: true }]]);
+  const view = list(app, tree);
+  const all = { type: 'View', props: { children: view.items } };
+  byTestId(all, 'activity-row-a3').props.onPress();
+  assert.deepEqual(opened, ['a3']);
+  assert.match(byTestId(all, 'activity-row-a3').props.accessibilityHint ?? '', /Opens the bill or payment/);
+  assert.equal(view.flat.props.data.length, 7);
+});
+
+test('Activity moderates the event actor, even when someone else owns the bill or the payment is gone', async () => {
+  const calls = [];
+  const activities = [
+    activity('edit', { type: 'transaction_updated', transaction_id: 123, details: { action: 'updated', transaction: { user_id: 'me' } } }),
+    activity('gone', { type: 'settlement_deleted', details: { action: 'deleted' } }),
+    activity('self', { changed_by: { id: 'me', email: '' } }),
+    activity('unknown', { changed_by: null }),
+  ];
+  const app = harness({ width: 320, overrides: {
+    '../hooks/useMyActivity': { useMyActivity: () => feed({ activities }) },
+    '../hooks/useModeration': { useModeration: group => ({
+      report: async target => calls.push(['report', group, target]),
+      block: async target => calls.push(['block', group, target]),
+    }) },
+  }});
+  const render = () => app.render('PeopleActivityScreen', { kind: 'all', onOpenActivity: () => assert.fail('opened the bill') });
+  const rows = () => list(app, render()).all;
+  assert.equal(byTestId(rows(), 'activity-safety-self'), undefined);
+  assert.equal(byTestId(rows(), 'activity-safety-unknown'), undefined);
+  for (const [id, action, title] of [['edit', 'report', 'Report this activity'], ['gone', 'block', 'Block Sam Lee everywhere']]) {
+    const button = byTestId(rows(), 'activity-safety-' + id);
+    assert.equal(button.props.accessibilityLabel, 'Safety options for Sam Lee');
+    assert.ok(flatten(button.props.style).width >= 44 && flatten(button.props.style).height >= 44);
+    button.props.onPress();
+    nodes(rows()).find(n => n.props.title === title).props.onPress();
+    const modal = nodes(render()).find(n => n.type === 'SafetyActionModal');
+    assert.equal(modal.props.action, action);
+    assert.deepEqual(calls, [], 'requires confirmation');
+    if (action === 'report') await modal.props.onReport('spam', 'detail');
+    else await modal.props.onBlock();
+    assert.deepEqual(calls.pop(), [action, 'g-' + id, {
+      targetUserId: 'u-sam', targetName: 'Sam Lee', contentType: 'activity', contentId: id,
+      ...(action === 'report' ? { reason: 'spam', details: 'detail' } : {}),
+    }]);
+    assert.equal(nodes(render()).find(n => n.type === 'SafetyActionModal'), undefined);
+  }
+});
+
+test('Activity hides event moderation from guests', () => {
+  const app = harness({ overrides: {
+    '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'guest', is_anonymous: true } }) },
+    '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS }) },
+  }});
+  const tree = app.render('PeopleActivityScreen', { kind: 'all' });
+  assert.equal(byTestId(list(app, tree).all, 'activity-safety-a1'), undefined);
+});
+
+test('screen: errors show the error state for members and guests; only a real empty response is empty', () => {
+  const failing = feed({ error: new Error('Failed to fetch activity: 403') });
+  const empty = feed({ hasData: true });
+  for (const user of [{ id: 'me' }, { id: 'guest', is_anonymous: true }]) {
+    for (const [state, expected, missing] of [[failing, 'activity-load-error', 'activity-empty-all'], [empty, 'activity-empty-all', 'activity-load-error']]) {
+      const app = harness({ overrides: {
+        '../contexts/AuthContext': { useAuth: () => ({ user }) },
+        '../hooks/useMyActivity': { useMyActivity: () => state },
+      }});
+      const view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenActivity: () => {}, onSplitPress: () => {} }));
+      assert.ok(byTestId(view.empty, expected), `${user.id}: ${expected}`);
+      assert.equal(byTestId(view.empty, missing), undefined, `${user.id}: no ${missing}`);
+    }
+  }
+});
+
+test('screen: a failed refresh with rows shows the banner; a failed next page shows only the footer retry', () => {
+  let app = harness({ overrides: { '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS, hasData: true, error: new Error('offline') }) } } });
+  let view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenActivity: () => {} }));
+  assert.ok(byTestId(view.header, 'activity-refresh-error'));
+  app = harness({ overrides: { '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS, hasData: true, hasNextPage: true, error: new Error('x'), isFetchNextPageError: true }) } } });
+  view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenActivity: () => {} }));
+  assert.equal(byTestId(view.header, 'activity-refresh-error'), undefined);
+  assert.ok(byTestId(view.footer, 'activity-load-more-error'));
+});
+
+// --- App wiring --------------------------------------------------------------
+
+const appText = () => readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
+
+test('App: an Activity row opens its bill or payment; nothing to open lands on the group page', () => {
+  const source = appText();
+  const start = source.indexOf('<PeopleActivityScreen');
+  const branch = source.slice(start, source.indexOf('/>', source.indexOf('onOpenActivity', start)) + 2);
+  assert.match(branch, /kind=\{activityKind\}/);
+  assert.match(branch, /initialScrollOffset=\{activityScrollOffsetRef\.current\}/);
+  assert.match(branch, /onSplitPress=\{openGlobalExpense\}/);
+  assert.match(branch, /const target = activityOpenTarget\(activity\);/);
+  assert.match(branch, /if \(!group\) \{\s+selectPeopleTab\("groups"\);/);
+  assert.match(branch, /handleGroupPress\(group\);\s+if \(target\.kind === "expense"\) \{\s+setGroupInitialDetail\(\{ kind: "expense", id: target\.id, snapshot: target\.snapshot \}\);/);
+  assert.match(branch, /target\.kind === "payment"\) \{\s+setGroupInitialDetail\(\{ kind: "payment", id: target\.id, snapshot: target\.snapshot \}\);/);
+  // The filter lives in App state, so returning from the bill restores it.
+  assert.match(source, /const \[activityKind, setActivityKind\] = useState<MyActivityKind>\("all"\);/);
+});
+
+test('the cross-group hook is only reachable through the shell Activity tab', () => {
+  const source = appText();
+  assert.doesNotMatch(source, /useMyActivity/);
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  const users = execFileSync('git', ['grep', '--untracked', '-l', 'useMyActivity', '--', '*.ts', '*.tsx'], { cwd: root, encoding: 'utf8' })
+    .trim().split('\n').filter(f => !/\.test\./.test(f)).sort();
+  assert.deepEqual(users, ['hooks/useMyActivity.ts', 'screens/PeopleActivityScreen.tsx']);
+  // PeopleActivityScreen renders only in the shell Activity tab.
+  assert.match(source, /peopleTab === "activity" \? \(\s+<PeopleActivityScreen/);
+});
+
+test('no code path opens a group activity list any more', () => {
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  let hits = '';
+  try {
+    hits = execFileSync('git', ['grep', '--untracked', '-n', '-E',
+      'initialListMode|setGroupInitialListMode|historyTitleShowsGroup|onOpenGroupActivity|listMode|ActivityFeed\\b',
+      '--', '*.ts', '*.tsx'], { cwd: root, encoding: 'utf8' }).trim();
+  } catch (error) {
+    // git grep exits 1 when nothing matches.
+    if (error.status !== 1) throw error;
+  }
+  assert.equal(hits, '', 'the activity list mode is gone');
+});
+
+test('back from a bill or group opened on Activity returns to the Activity tab', () => {
+  const source = appText();
+  // handleGroupPress resets the entry detail and the back route; the shell tab is kept.
+  assert.match(source, /setSelectedGroup\(group\);\s+setGroupInitialDetail\(null\);\s+setGroupBackRoute\("groups"\);/);
+  const goToGroups = source.slice(source.indexOf('const goToGroups = () => {'), source.indexOf('const goToSettlements'));
+  assert.doesNotMatch(goToGroups, /selectPeopleTab|setPeopleTab/, 'back keeps the tab the user came from');
+  const screen = readFileSync(path.join(__dirname, 'GroupDetailsScreen.tsx'), 'utf8');
+  // A bill opened from outside closes straight back to where it came from.
+  assert.match(screen, /if \(detailFromEntry\) \{\s+setDetailFromEntry\(false\);\s+onBack\(\);/);
+});

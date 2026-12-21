@@ -58,21 +58,22 @@ function getCurrencyDecimals(currencyCode: string): number {
 
 /**
  * Formats currency amount for display with thousands separators
- * Uses en-US locale for comma formatting (e.g., 1000 -> 1,000.00)
+ * INR uses en-IN grouping and omits zero paise; other currencies use en-US.
  * Handles currencies without decimals (JPY, KRW, VND, ...) and negative amounts
  * @param amount - Amount to format (number)
  * @param currencyCode - Currency code (e.g., 'USD', 'INR'). Defaults to default currency
- * @returns Formatted currency string (e.g., "$1,000.00" or "₹1,000.00")
+ * @returns Formatted currency string (e.g., "$1,000.00" or "₹1,000")
  */
 export function formatCurrency(amount: number, currencyCode: string = getDefaultCurrency()): string {
   const normalizedCode = currencyCode.toUpperCase();
   const symbol = getCurrencySymbol(normalizedCode);
   const decimals = getCurrencyDecimals(normalizedCode);
-  const formattedAmount = Math.abs(amount).toLocaleString('en-US', {
+  const isInr = normalizedCode === 'INR';
+  const formattedAmount = Math.abs(amount).toLocaleString(isInr ? 'en-IN' : 'en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
-  return `${symbol}${formattedAmount}`;
+  return `${symbol}${isInr ? formattedAmount.replace(/\.00$/, '') : formattedAmount}`;
 }
 
 export const formatTotals = (

@@ -1,3 +1,4 @@
+import { emailLocalPart } from "./memberDisplayName";
 export type SettlementPersonRef = {
   id?: string;
   user_id?: string | null;
@@ -35,7 +36,7 @@ export function exportPersonName(person: {
   if (full && full.toLowerCase() !== "you") return full;
   const email = person?.email?.trim() ?? "";
   if (email.includes("@")) {
-    const local = email.split("@")[0]?.trim();
+    const local = emailLocalPart(email);
     if (local) return local;
   }
   return full || "Member";

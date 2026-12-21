@@ -1,5 +1,6 @@
 import { isUniqueViolation } from './clientRequestId.ts';
 import { createErrorResponse, handleError } from './error-handler.ts';
+import { isHiddenLedger } from './groupKind.ts';
 import { createSuccessResponse } from './response.ts';
 import { isValidUUID } from './validation.ts';
 import {
@@ -126,8 +127,11 @@ export async function handleRecurringTemplateRequest(params: {
     .maybeSingle();
   if (groupError) return handleError(groupError, 'loading group for recurring templates', req);
   if (!group) return createErrorResponse(404, 'Group not found', 'NOT_FOUND', undefined, req);
-  if (group.kind === 'direct') {
-    return createErrorResponse(400, 'Recurring templates are for shared groups, not 1:1 ledgers.', 'VALIDATION_ERROR', undefined, req);
+  if (isHiddenLedger(group.kind)) {
+    const message = group.kind === 'direct'
+      ? 'Recurring templates are for shared groups, not 1:1 ledgers.'
+      : 'Recurring templates are for named groups. Keep these people as a group first.';
+    return createErrorResponse(400, message, 'VALIDATION_ERROR', undefined, req);
   }
 
   try {

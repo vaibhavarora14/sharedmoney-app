@@ -77,6 +77,12 @@ node -e '
     } else if (req.url === "/repos/baddraft/repo/pulls/103") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ number: 103, draft: "true" }));
+    } else if (req.url === "/repos/badjson/repo/pulls/104") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{invalid-json");
+    } else if (req.url === "/repos/ratelimit/repo/pulls/105") {
+      res.writeHead(429, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ message: "API rate limit exceeded" }));
     } else {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ message: "Not Found" }));
@@ -147,6 +153,9 @@ record_result() {
 
 BASH_BIN="$(command -v bash)"
 
+# expected_log is one or more substrings separated by '|'; all must appear.
+# The log must also agree with the exit code: a skip (0) never says
+# "building", a build (1) never says "skipping".
 run_case_with_path() {
   local name="$1"
   local expected_exit="$2"
@@ -163,9 +172,21 @@ run_case_with_path() {
     action="skip"
   fi
 
-  if [ "$actual_exit" -eq "$expected_exit" ] && [[ "$output" != *"$expected_log"* ]]; then
-    record_result "$name" "$expected_exit" 99 "$action" "expected log substring '$expected_log' missing in output: $output"
-    return
+  if [ "$actual_exit" -eq "$expected_exit" ]; then
+    local -a wanted=()
+    local want=""
+    IFS='|' read -r -a wanted <<< "$expected_log"
+    for want in "${wanted[@]}"; do
+      if [[ "$output" != *"$want"* ]]; then
+        record_result "$name" "$expected_exit" 99 "$action" "expected log substring '$want' missing in output: $output"
+        return
+      fi
+    done
+    if { [ "$actual_exit" -eq 0 ] && [[ "$output" == *"building"* ]]; } ||
+       { [ "$actual_exit" -eq 1 ] && [[ "$output" == *"skipping"* ]]; }; then
+      record_result "$name" "$expected_exit" 99 "$action" "log wording contradicts exit $actual_exit: $output"
+      return
+    fi
   fi
 
   record_result "$name" "$expected_exit" "$actual_exit" "$action" "$output"
@@ -209,6 +230,69 @@ run_case "production ignores draft PR id" 1 "matches tip of main" \
   VERCEL_GIT_COMMIT_SHA="$MAIN_SHA" \
   VERCEL_GIT_PULL_REQUEST_ID=101
 
+# --- production: fail-open (API/tool/env errors still BUILD) ---
+
+run_case "API failure (bad host)" 1 "GitHub API request failed|building (fail-open)" \
+  GITHUB_API_BASE="https://127.0.0.1:1" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+run_case "missing env (production without SHA)" 1 "missing VERCEL_GIT_COMMIT_SHA|building (fail-open)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app
+
+run_case "missing env (missing repo owner/slug)" 1 "missing VERCEL_GIT_REPO_OWNER|building (fail-open)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+run_case "HTTP 429 rate limit" 1 "returned HTTP 429|building (fail-open)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=ratelimit \
+  VERCEL_GIT_REPO_SLUG=repo \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+run_case "malformed JSON" 1 "failed to parse commits/main JSON|building (fail-open)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=badjson \
+  VERCEL_GIT_REPO_SLUG=repo \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+run_case "malformed SHA in API response" 1 "malformed sha from GitHub API|building (fail-open)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=badsha \
+  VERCEL_GIT_REPO_SLUG=repo \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+run_case "unknown/development VERCEL_ENV" 1 "is not production or preview|building (fail-open)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=development \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app
+
+run_case_with_path "missing node on PATH" 1 "node not found in PATH|building (fail-open)" "$NO_NODE_BIN" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+run_case_with_path "missing curl on PATH" 1 "curl not found in PATH|building (fail-open)" "$NO_CURL_BIN" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=production \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app \
+  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+
+# --- preview: only a confirmed ready PR builds; everything else fails closed ---
+
 run_case "draft PR" 0 "is a draft" \
   GITHUB_API_BASE="$API_BASE" \
   VERCEL_ENV=preview \
@@ -223,77 +307,79 @@ run_case "ready (non-draft) PR" 1 "is ready (draft=false)" \
   VERCEL_GIT_REPO_SLUG=sharedmoney-app \
   VERCEL_GIT_PULL_REQUEST_ID=102
 
-run_case "preview without PR id" 1 "without VERCEL_GIT_PULL_REQUEST_ID" \
+run_case "preview without PR id" 0 "without VERCEL_GIT_PULL_REQUEST_ID|skipping (fail-closed)" \
   GITHUB_API_BASE="$API_BASE" \
   VERCEL_ENV=preview \
   VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
   VERCEL_GIT_REPO_SLUG=sharedmoney-app
 
-run_case "API failure (bad host)" 1 "GitHub API request failed" \
-  GITHUB_API_BASE="https://127.0.0.1:1" \
-  VERCEL_ENV=production \
+run_case "preview whitespace-only PR id" 0 "without VERCEL_GIT_PULL_REQUEST_ID|skipping (fail-closed)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=preview \
   VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
   VERCEL_GIT_REPO_SLUG=sharedmoney-app \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+  VERCEL_GIT_PULL_REQUEST_ID="   "
 
-run_case "missing env (production without SHA)" 1 "missing VERCEL_GIT_COMMIT_SHA" \
+run_case "preview invalid PR id" 0 "invalid VERCEL_GIT_PULL_REQUEST_ID|skipping (fail-closed)" \
   GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
+  VERCEL_ENV=preview \
   VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
-  VERCEL_GIT_REPO_SLUG=sharedmoney-app
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app \
+  VERCEL_GIT_PULL_REQUEST_ID="102abc"
 
-run_case "missing env (missing repo owner/slug)" 1 "missing VERCEL_GIT_REPO_OWNER" \
-  GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
-
-run_case "HTTP 429 rate limit" 1 "returned HTTP 429" \
-  GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
-  VERCEL_GIT_REPO_OWNER=ratelimit \
-  VERCEL_GIT_REPO_SLUG=repo \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
-
-run_case "malformed JSON" 1 "failed to parse commits/main JSON" \
-  GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
-  VERCEL_GIT_REPO_OWNER=badjson \
-  VERCEL_GIT_REPO_SLUG=repo \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
-
-run_case "malformed SHA in API response" 1 "malformed sha from GitHub API" \
-  GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
-  VERCEL_GIT_REPO_OWNER=badsha \
-  VERCEL_GIT_REPO_SLUG=repo \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
-
-run_case "non-boolean draft field in PR response" 1 "missing or non-boolean draft field" \
+run_case "non-boolean draft field in PR response" 0 "missing or non-boolean draft field in PR #103 response; skipping (fail-closed)" \
   GITHUB_API_BASE="$API_BASE" \
   VERCEL_ENV=preview \
   VERCEL_GIT_REPO_OWNER=baddraft \
   VERCEL_GIT_REPO_SLUG=repo \
   VERCEL_GIT_PULL_REQUEST_ID=103
 
-run_case "unknown/development VERCEL_ENV" 1 "is not production or preview" \
+run_case "preview malformed PR JSON" 0 "failed to parse PR #104 JSON|skipping (fail-closed)" \
   GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=development \
-  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
-  VERCEL_GIT_REPO_SLUG=sharedmoney-app
+  VERCEL_ENV=preview \
+  VERCEL_GIT_REPO_OWNER=badjson \
+  VERCEL_GIT_REPO_SLUG=repo \
+  VERCEL_GIT_PULL_REQUEST_ID=104
 
-run_case_with_path "missing node on PATH" 1 "node not found in PATH" "$NO_NODE_BIN" \
-  GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
+run_case "preview API failure (bad host)" 0 "GitHub API request failed|skipping (fail-closed)" \
+  GITHUB_API_BASE="https://127.0.0.1:1" \
+  VERCEL_ENV=preview \
   VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
   VERCEL_GIT_REPO_SLUG=sharedmoney-app \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+  VERCEL_GIT_PULL_REQUEST_ID=102
 
-run_case_with_path "missing curl on PATH" 1 "curl not found in PATH" "$NO_CURL_BIN" \
+run_case "preview HTTP 404 (unknown PR)" 0 "returned HTTP 404|skipping (fail-closed)" \
   GITHUB_API_BASE="$API_BASE" \
-  VERCEL_ENV=production \
+  VERCEL_ENV=preview \
   VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
   VERCEL_GIT_REPO_SLUG=sharedmoney-app \
-  VERCEL_GIT_COMMIT_SHA="$MAIN_SHA"
+  VERCEL_GIT_PULL_REQUEST_ID=999
+
+run_case "preview HTTP 429 rate limit" 0 "returned HTTP 429|skipping (fail-closed)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=preview \
+  VERCEL_GIT_REPO_OWNER=ratelimit \
+  VERCEL_GIT_REPO_SLUG=repo \
+  VERCEL_GIT_PULL_REQUEST_ID=105
+
+run_case "preview missing repo owner/slug" 0 "missing VERCEL_GIT_REPO_OWNER|skipping (fail-closed)" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=preview \
+  VERCEL_GIT_PULL_REQUEST_ID=102
+
+run_case_with_path "preview missing node on PATH" 0 "node not found in PATH|skipping (fail-closed)" "$NO_NODE_BIN" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=preview \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app \
+  VERCEL_GIT_PULL_REQUEST_ID=102
+
+run_case_with_path "preview missing curl on PATH" 0 "curl not found in PATH|skipping (fail-closed)" "$NO_CURL_BIN" \
+  GITHUB_API_BASE="$API_BASE" \
+  VERCEL_ENV=preview \
+  VERCEL_GIT_REPO_OWNER=vaibhavarora14 \
+  VERCEL_GIT_REPO_SLUG=sharedmoney-app \
+  VERCEL_GIT_PULL_REQUEST_ID=102
 
 # Verify no temporary files were leaked by vercel-ignore.sh.
 leftover_tmp="$(find "$SCRIPT_TMP" -mindepth 1 -print 2>/dev/null || true)"

@@ -1,8 +1,13 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { isUniqueViolation, isoDateWithinHorizon, parseClientRequestId } from '../_shared/clientRequestId.ts';
+import { canWriteGroupRecord, loadCallerMembership } from '../_shared/active-membership.ts';
 import { classifyDatabaseWriteError } from '../_shared/database-write-error.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
+import {
+  reportPostHogServerError,
+  type PostHogErrorOperation,
+} from '../_shared/posthog-error-reporting.ts';
 import { fetchUserEmails } from '../_shared/user-email.ts';
 import { isValidDate, isValidUUID, validateBodySize, validateSettlementData } from '../_shared/validation.ts';
 import { broadcastToGroup } from '../_shared/realtime-broadcast.ts';
@@ -62,25 +67,50 @@ interface UpdateSettlementRequest {
   group_id?: string;
 }
 
+function reportSettlementFailure(
+  userId: string | undefined,
+  operation: PostHogErrorOperation,
+  httpStatus: number,
+  errorCode?: unknown,
+): void {
+  reportPostHogServerError({
+    function: 'settlements',
+    operation,
+    userId,
+    httpStatus,
+    errorCode,
+  });
+}
+
+function reportSettlementErrorResponse(
+  response: Response,
+  userId: string | undefined,
+  operation: PostHogErrorOperation,
+  error?: unknown,
+): void {
+  if (response.status < 500) return;
+  const errorCode = error && typeof error === 'object'
+    ? (error as { code?: unknown }).code
+    : undefined;
+  reportSettlementFailure(userId, operation, response.status, errorCode);
+}
+
 async function canManageGroupSettlement(
   supabase: any,
   groupId: string,
   createdBy: string,
   currentUserId: string
 ): Promise<boolean> {
-  // Match expense update/delete: creator OR any group member
-  if (createdBy === currentUserId) {
-    return true;
-  }
-
-  const { data: groupMember, error: memberError } = await supabase
-    .from('group_members')
-    .select('user_id')
-    .eq('group_id', groupId)
-    .eq('user_id', currentUserId)
-    .maybeSingle();
-
-  return !memberError && !!groupMember;
+  // Match expense update/delete: a group settlement needs an active
+  // membership of the group; without a group, the creator.
+  return canWriteGroupRecord({
+    groupId,
+    ownerId: createdBy,
+    currentUserId,
+    membership: groupId
+      ? await loadCallerMembership(supabase, groupId, currentUserId)
+      : null,
+  });
 }
 
 function parseSettlementDateToCreatedAt(date: string): string | null {
@@ -145,6 +175,7 @@ Deno.serve(async (req: Request) => {
     return createEmptyResponse(200, req);
   }
 
+  let authenticatedUserId: string | undefined;
   try {
     const body = await req.text().catch(() => null);
     const bodySizeValidation = validateBodySize(body);
@@ -160,6 +191,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { user, supabase } = authResult;
+    authenticatedUserId = user.id;
     const currentUserId = user.id;
     const currentUserEmail = user.email;
 
@@ -255,7 +287,9 @@ Deno.serve(async (req: Request) => {
           .eq('client_request_id', requestId.id)
           .maybeSingle();
         if (existingError) {
-          return handleError(existingError, 'checking settlement idempotency', req);
+          const response = handleError(existingError, 'checking settlement idempotency', req);
+          reportSettlementErrorResponse(response, currentUserId, 'settle_create', existingError);
+          return response;
         }
         if (existing) {
           const replay = existing as Settlement;
@@ -294,7 +328,9 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
 
       if (membershipError) {
-        return handleError(membershipError, 'checking settlement membership', req);
+        const response = handleError(membershipError, 'checking settlement membership', req);
+        reportSettlementErrorResponse(response, currentUserId, 'settle_create', membershipError);
+        return response;
       }
       if (!activeMembership) {
         return createErrorResponse(403, 'Not an active group member', 'PERMISSION_DENIED', undefined, req);
@@ -333,6 +369,9 @@ Deno.serve(async (req: Request) => {
       if (error) {
         const classified = classifyDatabaseWriteError(error);
         if (classified) {
+          if (classified.status >= 500) {
+            reportSettlementFailure(currentUserId, 'settle_create', classified.status, classified.code);
+          }
           return createErrorResponse(
             classified.status,
             classified.error,
@@ -341,7 +380,9 @@ Deno.serve(async (req: Request) => {
             req,
           );
         }
-        return handleError(error, 'creating settlement', req);
+        const response = handleError(error, 'creating settlement', req);
+        reportSettlementErrorResponse(response, currentUserId, 'settle_create', error);
+        return response;
       }
 
       const enrichedSettlement = settlement as Settlement;
@@ -450,7 +491,9 @@ Deno.serve(async (req: Request) => {
           .in('id', participantIds);
 
         if (participantsError) {
-          return handleError(participantsError, 'validating settlement participants', req);
+          const response = handleError(participantsError, 'validating settlement participants', req);
+          reportSettlementErrorResponse(response, currentUserId, 'settle_edit', participantsError);
+          return response;
         }
 
         if (!participants || participants.length !== 2) {
@@ -494,7 +537,9 @@ Deno.serve(async (req: Request) => {
         .single();
 
       if (updateError) {
-        return handleError(updateError, 'updating settlement', req);
+        const response = handleError(updateError, 'updating settlement', req);
+        reportSettlementErrorResponse(response, currentUserId, 'settle_edit', updateError);
+        return response;
       }
 
       const enrichedSettlement = updatedSettlement as Settlement;
@@ -560,7 +605,9 @@ Deno.serve(async (req: Request) => {
         .eq('id', settlementId);
 
       if (deleteError) {
-        return handleError(deleteError, 'deleting settlement', req);
+        const response = handleError(deleteError, 'deleting settlement', req);
+        reportSettlementErrorResponse(response, currentUserId, 'settle_delete', deleteError);
+        return response;
       }
 
       if (existingSettlement?.group_id) {
@@ -576,6 +623,17 @@ Deno.serve(async (req: Request) => {
 
     return createErrorResponse(405, 'Method not allowed', 'METHOD_NOT_ALLOWED', undefined, req);
   } catch (error: unknown) {
-    return handleError(error, 'settlements handler', req);
+    const response = handleError(error, 'settlements handler', req);
+    const operation: PostHogErrorOperation | undefined = req.method === 'POST'
+      ? 'settle_create'
+      : req.method === 'PUT'
+        ? 'settle_edit'
+        : req.method === 'DELETE'
+          ? 'settle_delete'
+          : undefined;
+    if (operation) {
+      reportSettlementErrorResponse(response, authenticatedUserId, operation, error);
+    }
+    return response;
   }
 });

@@ -1,8 +1,10 @@
 // In-memory checks for #524: caps, invite-link gate, transactional merge,
-// discard, delete-guest-data, and the disabled 60-day purge.
+// discard, delete-guest-data, the disabled 60-day purge, and the
+// server-side guest start (gate, rate limits, single-use sign-up ticket).
 // No network, no production database, no personal data.
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash, randomBytes } = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { PGlite } = require("@electric-sql/pglite");
@@ -28,7 +30,8 @@ async function boot() {
       id uuid PRIMARY KEY,
       email text,
       is_anonymous boolean NOT NULL DEFAULT false,
-      raw_app_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb
+      raw_app_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb,
+      raw_user_meta_data jsonb
     );
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -863,5 +866,281 @@ test("deleting a guest removes their hidden direct group and not the account's",
   assert.equal(keptRow.name, "Rahul");
   assert.equal(keptRow.owner_user_id, OWNER);
   assert.equal(keptRow.name_key, "rahul");
+  await db.close();
+});
+
+// ---------------------------------------------------------------------------
+// Server-side guest start (20261203120000_guest_start.sql)
+// ---------------------------------------------------------------------------
+
+const GUEST_START_MIGRATION = "20261203120000_guest_start.sql";
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+/** Stand-in for hashRequestIp output: 64 hex chars, never a raw IP. */
+function ipHash(label) {
+  return sha256Hex(`test-salt:ip:${label}`);
+}
+
+function newTicket() {
+  return randomBytes(32).toString("hex");
+}
+
+async function bootGuestStart({ enabled }) {
+  const db = await boot();
+  await db.exec(`CREATE ROLE service_role;`);
+  await db.exec(migrationSql(GUEST_START_MIGRATION));
+  if (enabled) {
+    await db.query(`UPDATE public.guest_runtime_config SET start_enabled = true WHERE singleton`);
+  }
+  return db;
+}
+
+async function reserve(db, ip, ticketHash, { maxPerIp = 5, maxGlobal = 300, ttl = 120 } = {}) {
+  const result = await db.query(
+    `SELECT public.reserve_guest_start($1, $2, $3, $4, $5) AS status`,
+    [ip, ticketHash, maxPerIp, maxGlobal, ttl],
+  );
+  return result.rows[0].status;
+}
+
+async function insertAnonymous(db, id, metadata) {
+  await db.query(
+    `INSERT INTO auth.users (id, is_anonymous, raw_app_meta_data, raw_user_meta_data)
+     VALUES ($1, true, '{"provider":"anonymous"}'::jsonb, $2::jsonb)`,
+    [id, metadata === null ? null : JSON.stringify(metadata)],
+  );
+}
+
+test("guest start migration is inert: gate defaults off and nothing is reserved", async () => {
+  const db = await bootGuestStart({ enabled: false });
+  const config = (await db.query(
+    `SELECT start_enabled, cleanup_enabled FROM public.guest_runtime_config`,
+  )).rows[0];
+  assert.equal(config.start_enabled, false);
+  assert.equal(config.cleanup_enabled, false);
+  assert.equal((await db.query(`SELECT public.guest_start_enabled() AS on`)).rows[0].on, false);
+
+  assert.equal(await reserve(db, ipHash("a"), sha256Hex(newTicket())), "disabled");
+  const rows = (await db.query(`SELECT count(*)::int AS n FROM public.guest_start_attempts`)).rows[0];
+  assert.equal(rows.n, 0);
+
+  // With the gate off no ticket exists, so no anonymous user can be created.
+  await assert.rejects(
+    insertAnonymous(db, GUEST, { guest_start_ticket: newTicket() }),
+    /GUEST_START_TICKET_INVALID/,
+  );
+  await db.close();
+});
+
+test("guest start allows 5 starts per IP hash per hour, then refuses that IP only", async () => {
+  const db = await bootGuestStart({ enabled: true });
+  const ip = ipHash("198.51.100.7");
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(await reserve(db, ip, sha256Hex(newTicket())), "ok", `start ${i + 1}`);
+  }
+  assert.equal(await reserve(db, ip, sha256Hex(newTicket())), "ip_limited");
+  assert.equal(await reserve(db, ipHash("198.51.100.8"), sha256Hex(newTicket())), "ok");
+  await db.close();
+});
+
+test("guest start enforces the global hourly cap across IPs", async () => {
+  const db = await bootGuestStart({ enabled: true });
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal(
+      await reserve(db, ipHash(`ip-${i}`), sha256Hex(newTicket()), { maxGlobal: 3 }),
+      "ok",
+    );
+  }
+  assert.equal(
+    await reserve(db, ipHash("ip-fresh"), sha256Hex(newTicket()), { maxGlobal: 3 }),
+    "global_limited",
+  );
+  await db.close();
+});
+
+test("guest start counts only the last hour and prunes rows older than 2 hours", async () => {
+  const db = await bootGuestStart({ enabled: true });
+  const ip = ipHash("203.0.113.9");
+  for (const minutesAgo of [70, 80, 90, 100, 110]) {
+    await db.query(
+      `INSERT INTO public.guest_start_attempts (ip_hash, ticket_hash, created_at, ticket_expires_at)
+       VALUES ($1, $2, now() - make_interval(mins => $3), now() - make_interval(mins => $3 - 2))`,
+      [ip, sha256Hex(newTicket()), minutesAgo],
+    );
+  }
+  await db.query(
+    `INSERT INTO public.guest_start_attempts (ip_hash, ticket_hash, created_at, ticket_expires_at)
+     VALUES ($1, $2, now() - interval '3 hours', now() - interval '3 hours')`,
+    [ip, sha256Hex(newTicket())],
+  );
+  // Five rows sit between 1 and 2 hours old: they no longer count.
+  assert.equal(await reserve(db, ip, sha256Hex(newTicket())), "ok");
+  const ages = (await db.query(
+    `SELECT count(*)::int AS total,
+            count(*) FILTER (WHERE created_at < now() - interval '2 hours')::int AS stale
+     FROM public.guest_start_attempts`,
+  )).rows[0];
+  assert.equal(ages.stale, 0, "rows older than 2 hours are pruned");
+  assert.equal(ages.total, 6);
+  await db.close();
+});
+
+test("guest start stores only hashes: raw IPs and bad inputs are refused", async () => {
+  const db = await bootGuestStart({ enabled: true });
+  await assert.rejects(
+    reserve(db, "203.0.113.10", sha256Hex(newTicket())),
+    /GUEST_START_INVALID_INPUT/,
+  );
+  await assert.rejects(
+    reserve(db, ipHash("a"), "not-a-hash"),
+    /GUEST_START_INVALID_INPUT/,
+  );
+  await assert.rejects(
+    reserve(db, ipHash("a"), sha256Hex(newTicket()), { ttl: 3600 }),
+    /GUEST_START_INVALID_INPUT/,
+  );
+  await assert.rejects(
+    db.query(
+      `INSERT INTO public.guest_start_attempts (ip_hash, ticket_hash, ticket_expires_at)
+       VALUES ('203.0.113.10', $1, now())`,
+      [sha256Hex(newTicket())],
+    ),
+    /check constraint/i,
+  );
+  const columns = (await db.query(
+    `SELECT column_name FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'guest_start_attempts'
+     ORDER BY ordinal_position`,
+  )).rows.map((row) => row.column_name);
+  assert.deepEqual(columns, [
+    "id",
+    "ip_hash",
+    "ticket_hash",
+    "created_at",
+    "ticket_expires_at",
+    "ticket_used_at",
+  ]);
+  await db.close();
+});
+
+test("guest start RPCs and ledger are service-role only", async () => {
+  const db = await bootGuestStart({ enabled: false });
+  const fns = [
+    "public.guest_start_enabled()",
+    "public.reserve_guest_start(text, text, integer, integer, integer)",
+    "public.require_guest_start_ticket()",
+  ];
+  for (const role of ["anon", "authenticated"]) {
+    for (const fn of fns) {
+      const ok = (await db.query(
+        `SELECT has_function_privilege($1, $2, 'execute') AS ok`,
+        [role, fn],
+      )).rows[0].ok;
+      assert.equal(ok, false, `${role} ${fn}`);
+    }
+    const table = (await db.query(
+      `SELECT has_table_privilege($1, 'public.guest_start_attempts', 'select')
+           OR has_table_privilege($1, 'public.guest_start_attempts', 'insert') AS ok`,
+      [role],
+    )).rows[0].ok;
+    assert.equal(table, false, `${role} table`);
+  }
+  for (const fn of fns.slice(0, 2)) {
+    const ok = (await db.query(
+      `SELECT has_function_privilege('service_role', $1, 'execute') AS ok`,
+      [fn],
+    )).rows[0].ok;
+    assert.equal(ok, true, `service_role ${fn}`);
+  }
+  const rls = (await db.query(
+    `SELECT relrowsecurity FROM pg_class WHERE oid = 'public.guest_start_attempts'::regclass`,
+  )).rows[0].relrowsecurity;
+  assert.equal(rls, true);
+  await db.close();
+});
+
+test("anonymous user needs a valid ticket; the ticket is single use and stripped", async () => {
+  const db = await bootGuestStart({ enabled: true });
+
+  await assert.rejects(insertAnonymous(db, GUEST, null), /GUEST_START_TICKET_REQUIRED/);
+  await assert.rejects(insertAnonymous(db, GUEST, {}), /GUEST_START_TICKET_REQUIRED/);
+  await assert.rejects(
+    insertAnonymous(db, GUEST, { guest_start_ticket: "short" }),
+    /GUEST_START_TICKET_REQUIRED/,
+  );
+  await assert.rejects(
+    insertAnonymous(db, GUEST, { guest_start_ticket: newTicket() }),
+    /GUEST_START_TICKET_INVALID/,
+  );
+
+  const ticket = newTicket();
+  assert.equal(await reserve(db, ipHash("a"), sha256Hex(ticket)), "ok");
+  await insertAnonymous(db, GUEST, { guest_start_ticket: ticket, locale: "en" });
+
+  const user = (await db.query(
+    `SELECT is_anonymous, raw_user_meta_data FROM auth.users WHERE id = $1`,
+    [GUEST],
+  )).rows[0];
+  assert.equal(user.is_anonymous, true);
+  assert.deepEqual(user.raw_user_meta_data, { locale: "en" });
+  const used = (await db.query(
+    `SELECT ticket_used_at IS NOT NULL AS used FROM public.guest_start_attempts WHERE ticket_hash = $1`,
+    [sha256Hex(ticket)],
+  )).rows[0].used;
+  assert.equal(used, true);
+
+  // Still a guest for the existing guest code paths.
+  assert.equal(
+    (await db.query(`SELECT public.user_is_anonymous($1) AS anon`, [GUEST])).rows[0].anon,
+    true,
+  );
+  const profile = (await db.query(
+    `SELECT last_guest_activity_at IS NOT NULL AS stamped FROM public.profiles WHERE id = $1`,
+    [GUEST],
+  )).rows[0];
+  assert.equal(profile.stamped, true);
+  await become(db, GUEST, true);
+  const token = (await db.query(`SELECT public.mint_guest_merge_token() AS t`)).rows[0].t;
+  assert.equal(typeof token, "string");
+  await db.query(`RESET ALL`);
+
+  // Replay of the same ticket is refused.
+  await assert.rejects(
+    insertAnonymous(db, OTHER, { guest_start_ticket: ticket }),
+    /GUEST_START_TICKET_INVALID/,
+  );
+  await db.close();
+});
+
+test("an expired guest start ticket is refused", async () => {
+  const db = await bootGuestStart({ enabled: true });
+  const ticket = newTicket();
+  await db.query(
+    `INSERT INTO public.guest_start_attempts (ip_hash, ticket_hash, created_at, ticket_expires_at)
+     VALUES ($1, $2, now() - interval '5 minutes', now() - interval '3 minutes')`,
+    [ipHash("a"), sha256Hex(ticket)],
+  );
+  await assert.rejects(
+    insertAnonymous(db, GUEST, { guest_start_ticket: ticket }),
+    /GUEST_START_TICKET_INVALID/,
+  );
+  await db.close();
+});
+
+test("the ticket gate does not touch email, OAuth, or admin-created users", async () => {
+  const db = await bootGuestStart({ enabled: false });
+  await db.query(
+    `INSERT INTO auth.users (id, email, is_anonymous, raw_app_meta_data, raw_user_meta_data)
+     VALUES ($1, 'owner@example.com', false, '{"provider":"email"}'::jsonb, '{"full_name":"Owner"}'::jsonb)`,
+    [OWNER],
+  );
+  const row = (await db.query(
+    `SELECT raw_user_meta_data FROM auth.users WHERE id = $1`,
+    [OWNER],
+  )).rows[0];
+  assert.deepEqual(row.raw_user_meta_data, { full_name: "Owner" });
   await db.close();
 });

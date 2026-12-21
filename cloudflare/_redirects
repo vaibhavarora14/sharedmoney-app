@@ -1,0 +1,13 @@
+# Mirrors vercel.json redirects (permanent). Host-based www -> apex is NOT expressible
+# here; it is a Cloudflare Redirect Rule at cutover (see PLAN.md).
+/join/* /app/join/:splat 308
+/profile /app/profile 308
+/privacy.html /privacy 308
+/terms.html /terms 308
+/delete-account.html /delete-account 308
+/support.html /support 308
+/account-deletion /delete-account 308
+/help /support 308
+/help/ /support 308
+/faq /#faq 308
+/faq/ /#faq 308

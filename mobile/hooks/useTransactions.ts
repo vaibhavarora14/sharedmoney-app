@@ -6,6 +6,13 @@ import { GroupWithMembers, Participant, Transaction } from "../types";
 import { fetchWithAuth } from "../utils/api";
 import { getDefaultCurrency } from "../utils/currency";
 import {
+  createTransactionResponseError,
+  readTransactionResponseJson,
+  runMutationFailureEffects,
+} from "../utils/expenseFailureAnalytics";
+import { buildExpenseCreatedDetails } from "../utils/expenseCreatedAnalytics";
+import { readExpenseRuntime, reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
+import {
   normalizeGroupCurrency,
   resolveGroupDefaultCurrency,
 } from "../utils/groupCurrency";
@@ -177,6 +184,7 @@ function invalidateTransactionAdjacents(queryClient: QueryClient, groupId?: stri
   queryClient.invalidateQueries({ queryKey: ["balances"] }); // Invalidate all balances (including global)
   queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
 }
 
 function resolveActiveGroupMemberCount(
@@ -297,7 +305,10 @@ type CreateTransactionInput = Omit<BaseTransactionInput, "id"> & {
   /** Stripped before the request. Debts from quick settle set source and group_kind. */
   analytics?: Record<string, string | number | boolean>;
 };
-type UpdateTransactionInput = BaseTransactionInput;
+type UpdateTransactionInput = BaseTransactionInput & {
+  /** Stripped before the request. */
+  analytics?: Record<string, string | number | boolean>;
+};
 
 // Mutation hooks
 export function useCreateTransaction(onSuccess?: () => void) {
@@ -324,10 +335,15 @@ export function useCreateTransaction(onSuccess?: () => void) {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to create transaction");
+        throw await createTransactionResponseError(
+          response,
+          "Failed to create transaction",
+        );
       }
 
-      return response.status === 204 ? null : await response.json();
+      return response.status === 204
+        ? null
+        : await readTransactionResponseJson<Transaction>(response);
     },
     onMutate: async (variables) => {
       const groupId = variables.group_id;
@@ -403,22 +419,31 @@ export function useCreateTransaction(onSuccess?: () => void) {
         optimisticId,
       };
     },
-    onError: (_error, _variables, context) => {
-      if (!context?.groupId) return;
-      if (context.previous) {
+    onError: (error, _variables, context) => {
+      if (context?.groupId) {
+        if (context.previous) {
+          queryClient.setQueryData(
+            queryKeys.transactionsFeed(context.groupId),
+            context.previous
+          );
+        }
         queryClient.setQueryData(
-          queryKeys.transactionsFeed(context.groupId),
-          context.previous
+          queryKeys.lastGroupTransactionCurrency(context.groupId),
+          context.previousLatestCurrency
+        );
+        queryClient.setQueryData(
+          queryKeys.lastGroupExpenseSplitAmong(context.groupId),
+          context.previousLatestSplitAmong
         );
       }
-      queryClient.setQueryData(
-        queryKeys.lastGroupTransactionCurrency(context.groupId),
-        context.previousLatestCurrency
-      );
-      queryClient.setQueryData(
-        queryKeys.lastGroupExpenseSplitAmong(context.groupId),
-        context.previousLatestSplitAmong
-      );
+
+      // React Query calls this once per failed mutation before mutateAsync
+      // rejects to the expense form, quick-settle debt, or recurring add.
+      reportExpenseSaveFailure({
+        user,
+        operation: "create",
+        error,
+      });
     },
     onSuccess: (data, variables, context) => {
       const groupId = variables.group_id || context?.groupId;
@@ -440,11 +465,20 @@ export function useCreateTransaction(onSuccess?: () => void) {
           queryKey: queryKeys.transactionsFeed(groupId),
         });
       }
+      const details = variables.type === "expense"
+        ? buildExpenseCreatedDetails(
+            created ?? variables,
+            variables.analytics?.split_type,
+            readExpenseRuntime(),
+            variables.analytics?.intentional_solo,
+          )
+        : {};
       captureIdentifiedAnalyticsEvent(user?.id, ANALYTICS_EVENTS.EXPENSE_CREATED, {
         currency: variables.currency,
         split_count: extractSplitAmongParticipantIds(variables).length,
         ...(groupId ? { group_id: groupId } : {}),
         ...variables.analytics,
+        ...details,
         ...guestEventProps(user),
       });
       onSuccess?.();
@@ -489,6 +523,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
 
 export function useUpdateTransaction(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   const mutation = useMutation<
     Transaction | null,
@@ -497,16 +532,22 @@ export function useUpdateTransaction(onSuccess?: () => void) {
     { previous?: InfiniteData<TransactionsPageResponse>; groupId: string }
   >({
     mutationFn: async (transactionData) => {
+      const { analytics: _analytics, ...payload } = transactionData;
       const response = await fetchWithAuth("/transactions", {
         method: "PUT",
-        body: JSON.stringify(transactionData),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
-        throw new Error("Failed to update transaction");
+        throw await createTransactionResponseError(
+          response,
+          "Failed to update transaction",
+        );
       }
 
-      return response.status === 204 ? null : await response.json();
+      return response.status === 204
+        ? null
+        : await readTransactionResponseJson<Transaction>(response);
     },
     onMutate: async (variables) => {
       const groupId = variables.group_id;
@@ -517,23 +558,30 @@ export function useUpdateTransaction(onSuccess?: () => void) {
         queryKeys.transactionsFeed(groupId)
       );
 
+      const { analytics: _ignoredAnalytics, ...optimisticPatch } = variables;
       queryClient.setQueryData<InfiniteData<TransactionsPageResponse>>(
         queryKeys.transactionsFeed(groupId),
         (old) => mapInfiniteTransactions(
           old,
-          (tx) => tx.id === variables.id ? { ...tx, ...variables } : tx
+          (tx) => tx.id === variables.id ? { ...tx, ...optimisticPatch } : tx
         )
       );
 
       return { previous, groupId };
     },
-    onError: (_error, _variables, context) => {
+    onError: (error, _variables, context) => {
       if (context?.groupId && context.previous) {
         queryClient.setQueryData(
           queryKeys.transactionsFeed(context.groupId),
           context.previous
         );
       }
+
+      reportExpenseSaveFailure({
+        user,
+        operation: "edit",
+        error,
+      });
     },
     onSuccess: (_data, variables, context) => {
       const groupId = variables.group_id;
@@ -556,6 +604,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
 
 export function useDeleteTransaction(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   const mutation = useMutation<
     { id: number; group_id?: string },
@@ -592,13 +641,24 @@ export function useDeleteTransaction(onSuccess?: () => void) {
 
       return { previous, groupId };
     },
-    onError: (_error, _variables, context) => {
-      if (context?.groupId && context.previous) {
-        queryClient.setQueryData(
-          queryKeys.transactionsFeed(context.groupId),
-          context.previous
-        );
-      }
+    onError: (error, _variables, context) => {
+      runMutationFailureEffects({
+        operation: "delete",
+        error,
+        rollback: () => {
+          if (context?.groupId && context.previous) {
+            queryClient.setQueryData(
+              queryKeys.transactionsFeed(context.groupId),
+              context.previous
+            );
+          }
+        },
+        report: (operation, failure) => reportExpenseSaveFailure({
+          user,
+          operation,
+          error: failure,
+        }),
+      });
     },
     onSuccess: (_data, variables, context) => {
       const groupId = variables.group_id;

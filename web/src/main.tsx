@@ -34,8 +34,15 @@ const app = (
 
 // The homepage document already contains the painted hero. Hydrate so React
 // reuses that lead node instead of painting a new one after the bundle.
-if (rootEl.dataset.hydrate === "home") {
+// Only do this on "/". Other routes (historically /split) were served the
+// homepage HTML via rewrite and must not hydrate that tree (#593).
+const isHomePath = window.location.pathname === "/" || window.location.pathname === "";
+if (rootEl.dataset.hydrate === "home" && isHomePath) {
   hydrateRoot(rootEl, app);
 } else {
+  if (rootEl.dataset.hydrate === "home") {
+    delete rootEl.dataset.hydrate;
+    rootEl.replaceChildren();
+  }
   createRoot(rootEl).render(app);
 }

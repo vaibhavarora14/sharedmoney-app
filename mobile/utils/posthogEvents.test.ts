@@ -37,6 +37,16 @@ Deno.test("expense event is expense_created, not expense_added", () => {
   assertEquals(ANALYTICS_EVENTS.EXPENSE_CREATED, "expense_created");
 });
 
+Deno.test("failed expense and settlement mutations share one event name", () => {
+  assertEquals(ANALYTICS_EVENTS.EXPENSE_SAVE_FAILED, "expense_save_failed");
+  assertEquals(
+    Object.values(ANALYTICS_EVENTS).filter((name) =>
+      name.startsWith("expense_") && name.endsWith("_failed")
+    ),
+    [ANALYTICS_EVENTS.EXPENSE_SAVE_FAILED],
+  );
+});
+
 Deno.test("group list perf event names are stable and PII-safe keys", () => {
   assertEquals(ANALYTICS_EVENTS.GROUP_LIST_SCROLL, "group_list_scroll");
   assertEquals(ANALYTICS_EVENTS.GROUP_LIST_PAGE_LOADED, "group_list_page_loaded");
@@ -83,4 +93,9 @@ Deno.test("first-run onboarding event names stay stable and PII-free", () => {
     ANALYTICS_EVENTS.FIRST_RUN_ONBOARDING_COMPLETED,
     "first_run_onboarding_completed",
   );
+});
+
+Deno.test("first-expense onboarding step event names are stable", () => {
+  assertEquals(ANALYTICS_EVENTS.ONBOARDING_STEP_VIEWED, "onboarding_step_viewed");
+  assertEquals(ANALYTICS_EVENTS.ONBOARDING_STEP_COMPLETED, "onboarding_step_completed");
 });

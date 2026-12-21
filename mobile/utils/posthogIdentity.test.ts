@@ -24,27 +24,33 @@ Deno.test("real auth user ids are not treated as seed identities", () => {
   assertEquals(isSeedAuthUserId(""), false);
 });
 
-Deno.test("buildAnalyticsPersonProperties keeps trimmed email and name", () => {
+Deno.test("buildAnalyticsPersonProperties drops email and name, keeps is_guest", () => {
   assertEquals(
     buildAnalyticsPersonProperties({
       email: " peter.yillen@example.com ",
       name: " Peter Yillen ",
+      is_guest: false,
     }),
-    {
-      email: "peter.yillen@example.com",
-      name: "Peter Yillen",
-    },
+    { is_guest: false },
+  );
+  assertEquals(
+    buildAnalyticsPersonProperties({ is_guest: true }),
+    { is_guest: true },
   );
 });
 
-Deno.test("buildAnalyticsPersonProperties omits empty fields", () => {
+Deno.test("buildAnalyticsPersonProperties is undefined when only email or name are present", () => {
   assertEquals(
     buildAnalyticsPersonProperties({ email: "  ", name: undefined }),
     undefined,
   );
   assertEquals(
     buildAnalyticsPersonProperties({ email: "a@b.com" }),
-    { email: "a@b.com" },
+    undefined,
+  );
+  assertEquals(
+    buildAnalyticsPersonProperties({ name: "Ada" }),
+    undefined,
   );
 });
 

@@ -33,6 +33,7 @@ import {
 } from "../components/WhatsAppReminderToggle";
 import { WHATSAPP_REMINDER_SAVED_HIDE_MS } from "../utils/whatsappReminderToggle";
 import { useAuth } from "../contexts/AuthContext";
+import { GuestIdRow } from "../components/guest/GuestChrome";
 import { requestGuestSignIn } from "../utils/guestGate";
 import { guestSignInCopy, isGuestUser } from "../utils/guestMode";
 import { deleteOwnGuestData } from "../utils/guestUpgrade";
@@ -84,11 +85,11 @@ import {
   writeWebProfileHero,
 } from "../utils/webProfileShell";
 import { SplitBillScreen } from "./SplitBillScreen";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface ProfileSetupScreenProps {
   onComplete: () => void;
   onBack?: () => void;
-  onOpenCurrencyPreview?: () => void;
   /** Opens the one-time bill split screen (Recent bills live there). */
   onOpenOneTimeBills?: () => void;
 }
@@ -96,7 +97,6 @@ interface ProfileSetupScreenProps {
 export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   onComplete,
   onBack,
-  onOpenCurrencyPreview,
   onOpenOneTimeBills,
 }) => {
   const [fullName, setFullName] = useState("");
@@ -140,7 +140,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   });
   const updateBalanceNudges = useUpdateGroupBalanceNudges();
   const muteableGroups = (groupsQuery.data || []).filter((group) =>
-    group.kind !== "direct" && group.user_status !== "left"
+    !isHiddenLedger(group.kind) && group.user_status !== "left"
   );
 
   useEffect(() => {
@@ -648,18 +648,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
               </Button>
             </View>
 
-            {onOpenCurrencyPreview ? (
-              <Button
-                mode="text"
-                icon="eye-outline"
-                onPress={onOpenCurrencyPreview}
-                style={{ alignSelf: "flex-start", marginBottom: 8 }}
-                testID="currency-merge-preview-button"
-              >
-                Preview unified balances
-              </Button>
-            ) : null}
-
             {!isGuest ? (<>
             <Pressable
               testID="profile-one-time-bills"
@@ -1002,6 +990,7 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
                 </Text>
               </View>
             </View>
+            {isGuest && user?.id ? <GuestIdRow guestId={user.id} /> : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Delete your SharedMoney account"
@@ -1404,25 +1393,3 @@ const styles = StyleSheet.create({
   },
 });
 
-/** App-bar and avatar geometry shared with the static profile hero. */
-export function ProfileBootSkeleton() {
-  const theme = useTheme();
-  return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
-        <Appbar.Content title="Profile" titleStyle={{ fontWeight: "bold" }} />
-      </Appbar.Header>
-      <View style={styles.scrollContent}>
-        <View style={styles.header}>
-          <View
-            style={[
-              styles.avatarContainer,
-              { backgroundColor: theme.colors.primaryContainer },
-            ]}
-          />
-          <View style={styles.shellHeroSlot} />
-        </View>
-      </View>
-    </View>
-  );
-}

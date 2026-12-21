@@ -12,9 +12,10 @@ import { getDefaultCurrency } from "../utils/currency";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import { formatBreakdown } from "../utils/currencyMerge";
 import { DENSE_CARD_GAP } from "../utils/denseListTokens";
-import { personDisplayName } from "../utils/memberDisplayName";
+import { resolveParticipantDisplayName, resolveParticipantNameString } from "../utils/memberDisplayName";
 import { DenseListCard } from "./DenseListCard";
 import { PersonAvatar } from "./PersonAvatar";
+import { PresenceCaption } from "./PresenceCaption";
 import { styles } from "./BalancesSection.styles";
 
 interface BalancesSectionProps {
@@ -28,9 +29,12 @@ interface BalancesSectionProps {
   currentUserId?: string;
   groupMembers?: Array<{
     user_id: string;
+    id?: string | null;
+    participant_id?: string | null;
     email?: string;
     full_name?: string | null;
     avatar_url?: string | null;
+    status?: string | null;
   }>;
   participants?: Participant[];
   /** When true, hide the dual summary + rows chrome (solo / all-zero). */
@@ -103,14 +107,34 @@ export const BalancesSection: React.FC<BalancesSectionProps> = ({
     );
 
     const member = groupMembers.find((m) => m.user_id === balance.user_id);
-    const id = balance.user_id || balance.participant_id || "???";
-    return personDisplayName(
-      {
+    return resolveParticipantNameString({
+      participantId: balance.participant_id,
+      userId: balance.user_id,
+      row: {
         full_name: participant?.full_name || balance.full_name || member?.full_name,
         email: participant?.email || balance.email || member?.email,
+        type: participant?.type,
+        status: member?.status,
       },
-      `User ${id.substring(0, 8)}...`,
+      participants,
+      members: groupMembers,
+    });
+  };
+
+  /** "Invited" for pending invitees; null for everyone else. */
+  const getPresenceCaption = (balance: Balance): string | null => {
+    const participant = participants.find(
+      (p: Participant) =>
+        p.id === balance.participant_id ||
+        (p.user_id && p.user_id === balance.user_id),
     );
+    if (!participant) return null;
+    return resolveParticipantDisplayName({
+      participantId: balance.participant_id,
+      userId: balance.user_id,
+      row: participant,
+      participants,
+    }).hint;
   };
 
   const getUserAvatar = (balance: Balance): string | null => {
@@ -273,9 +297,18 @@ export const BalancesSection: React.FC<BalancesSectionProps> = ({
                 size={36}
               />
               <View style={styles.balanceLeft}>
-                <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
+                <Text
+                  variant="bodyLarge"
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={{ color: theme.colors.onSurface }}
+                >
                   {name}
                 </Text>
+                <PresenceCaption
+                  caption={getPresenceCaption(balance)}
+                  testID="balance-row-presence"
+                />
                 <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant, marginTop: 2 }}>
                   {subline}
                 </Text>

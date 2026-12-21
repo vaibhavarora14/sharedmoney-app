@@ -1,11 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient } from "@tanstack/react-query";
-import React, { useEffect, useMemo, useState } from "react";
-import { Modal, Platform, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { Platform, ScrollView, StyleSheet, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import {
   ActivityIndicator,
-  Appbar,
   Button,
+  Icon,
   Text,
   useTheme,
 } from "react-native-paper";
@@ -14,13 +14,16 @@ import {
   GuestDeviceLine,
   GuestSaveChip,
   GuestSnackbar,
+  useGuestCleanupBannerDismiss,
 } from "../components/guest/GuestChrome";
 import { DenseAvatarSlot } from "../components/AvatarStack";
 import { DenseListCard } from "../components/DenseListCard";
+import { FLOATING_NAV_LIST_GAP } from "../components/FloatingNavBar";
 import { GroupBalanceBadge } from "../components/GroupBalanceBadge";
 import { GroupDenseCard } from "../components/GroupDenseCard";
 import { SettledFoldRow } from "../components/SettledFoldRow";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { ShellHeader } from "../components/ShellHeaderTitle";
 import { NotificationBell } from "../components/NotificationBell";
 import { useAuth } from "../contexts/AuthContext";
 import { useGuestFlags } from "../hooks/useGuestFlags";
@@ -33,9 +36,8 @@ import {
   useUpdateNotificationPreference,
 } from "../hooks/useNotifications";
 import { enablePushNotifications } from "../services/pushNotifications";
-import { useCreateSettlement } from "../hooks/useSettlements";
 import { supabase } from "../supabase";
-import { Balance, Group, Participant } from "../types";
+import { Group } from "../types";
 import { showErrorAlert } from "../utils/errorHandling";
 import {
   getUserFriendlyErrorMessage,
@@ -52,7 +54,10 @@ import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { getSeenGroupIds, markGroupSeen } from "../utils/seenGroups";
 import { rememberAllBalances } from "../utils/groupOpenCache";
 import { partitionGroupsBySection } from "../utils/groupListSections";
-import { partitionActiveGroupsBySettlement } from "../utils/groupListBalanceDisplay";
+import {
+  partitionActiveGroupsBySettlement,
+  shellGroupsWithoutBills,
+} from "../utils/groupListBalanceDisplay";
 import { fallbackDensePerson } from "../utils/denseListPeople";
 import {
   DENSE_AVATAR_SIZE,
@@ -67,7 +72,8 @@ import {
 } from "../utils/denseListTokens";
 import { recordSentryListCounts } from "../utils/sentryTelemetry";
 import { balanceAmountColor, groupListBalanceWords } from "../utils/balanceRowLabels";
-import { countGroupsWithViewerBalance, homeBothPartsMutedLine, homeDirectionParts, homePosition, viewerOverallBalances, type HomePosition } from "../utils/homePosition";
+import { BALANCE_ROW_LAYOUT } from "../utils/balanceRowLayout";
+import { type HomePosition } from "../utils/homePosition";
 import { groupRecencyLine } from "../utils/groupRecency";
 import { groupsListStatusLine } from "../utils/groupsListStatus";
 import { isBenignConnectivityError } from "../utils/networkErrors";
@@ -78,23 +84,16 @@ import {
   type OneTimeBillsHomeSummary,
   type RecentBillSplit,
 } from "../utils/recentBillSplits";
-import { HomeSettleUpList } from "../components/HomeSettleUpList";
-import { QuickSettleSheet, type QuickSettleSource } from "../components/QuickSettleSheet";
-import { SettlePayStep } from "../components/SettlePayStep";
-import { SettleUpPlan } from "../components/SettleUpPlan";
-import { getDefaultCurrency } from "../utils/currency";
-import { homeSettleGroups, type HomeSettleGroupPlan } from "../utils/homeSettleGroups";
-import { buildDirectHomeRows, directPeopleForHome, type DirectBalanceTone } from "../utils/quickSettle";
+import { buildDirectHomeRows, type DirectBalanceTone } from "../utils/quickSettle";
 import {
-  paymentInvolvement,
-  settlementInputFromPayment,
-  settlePayMethodNote,
-  type SettlementPayment,
-  type SettlePayMethod,
-} from "../utils/simplestSettlementPlan";
+  directSublineMaxChars,
+  fitDirectRowSubline,
+  splitDirectActivity,
+} from "../utils/directRowSubline";
+import { WEB_MAX_WIDTH } from "../constants/layout";
 import { CreateGroupScreen } from "./CreateGroupScreen";
-import { SettlementFormScreen } from "./SettlementFormScreen";
 import { SplitBillScreen } from "./SplitBillScreen";
+import { isHiddenLedger } from "../../shared/groupKind";
 
 interface GroupsListScreenProps {
   onGroupPress: (group: Group) => void;
@@ -110,6 +109,35 @@ interface GroupsListScreenProps {
   homeLoadStartedAtMs: number;
   /** Groups query was in the empty loading state during this visit. */
   homeSawInitialLoading: boolean;
+  /**
+   * Extra header control (the shell puts the Profile avatar here). The Groups
+   * tab (13-groups) has no balance header or Settle up (the People tab owns
+   * both), a "New group" card and a "Former groups" section.
+   */
+  headerAccessory?: React.ReactNode;
+  /** Space under the list; the shell's floating nav needs nav height + 16. */
+  listBottomPadding?: number;
+  /**
+   * The People tab's Settle up entry: direct rows with no group go there, so
+   * People stays the one entry.
+   */
+  onSettleUp?: () => void;
+  /**
+   * Design Q5: "Add the first bill" on a group with no
+   * bills opens the existing add-expense form for that group.
+   */
+  onAddFirstBill?: (group: Group) => void;
+}
+
+/** 13-groups subtitle under the Groups title. */
+export const PEOPLE_SHELL_GROUPS_SUBTITLE =
+  "Trips, flats and teams. Each group keeps its own balances and currency.";
+
+/** Second line of the Former groups row: left groups never feed Settle up. */
+export function formerGroupsSubline(count: number): string {
+  return count === 1
+    ? "You left this group. Not in Settle up."
+    : "You left these groups. Not in Settle up.";
 }
 
 function spokenGroupBalance(
@@ -127,17 +155,6 @@ function spokenGroupBalance(
     formatShareCurrency(Math.abs(main.amount), main.currency),
   );
   return material.length > 1 ? `${words} (+)` : words;
-}
-
-function participantsFromBalances(groupId: string, balances: Balance[]): Participant[] {
-  return balances.map((row, index) => ({
-    id: row.participant_id || `p-${index}`,
-    group_id: groupId,
-    user_id: row.user_id,
-    type: "member",
-    full_name: row.full_name ?? null,
-    avatar_url: row.avatar_url ?? null,
-  }));
 }
 
 function directRowSubline(tone: DirectBalanceTone): "You're owed" | "You owe" | "Settled" | "Mixed" {
@@ -260,16 +277,12 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   onNotificationsPress,
   homeLoadStartedAtMs,
   homeSawInitialLoading,
+  headerAccessory,
+  listBottomPadding = 32,
+  onSettleUp,
+  onAddFirstBill,
 }) => {
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
-  const [quickSettleOpen, setQuickSettleOpen] = useState(false);
-  const [quickSettleSource, setQuickSettleSource] = useState<QuickSettleSource>("home_header");
-  const [homeSettleOpen, setHomeSettleOpen] = useState(false);
-  const [homePlan, setHomePlan] = useState<HomeSettleGroupPlan | null>(null);
-  const [homeTickedKeys, setHomeTickedKeys] = useState<Set<string>>(() => new Set());
-  const [homeSettlePay, setHomeSettlePay] = useState<SettlementPayment | null>(null);
-  const [homeRecordingKey, setHomeRecordingKey] = useState<string | null>(null);
-  const [homeUpiBalance, setHomeUpiBalance] = useState<Balance | null>(null);
   const [showSplitBill, setShowSplitBill] = useState(false);
   const [splitBillToken, setSplitBillToken] = useState<string | undefined>();
   const [recentBills, setRecentBills] = useState<RecentBillSplit[]>([]);
@@ -278,12 +291,13 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const [settledGroupsExpanded, setSettledGroupsExpanded] = useState<boolean>(false);
   const [seenGroupIds, setSeenGroupIds] = useState<Set<string> | null>(null);
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width: windowWidth } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const queryClient = useQueryClient();
   const { signOut, user } = useAuth();
   const isGuest = isGuestUser(user);
   const { cleanupEnabled } = useGuestFlags();
+  const [cleanupDismissed, dismissCleanupBanner] = useGuestCleanupBannerDismiss();
   const guestProfile = useProfile();
   const [guestDeviceSnack, setGuestDeviceSnack] = useState(false);
   const notifications = useNotifications();
@@ -300,9 +314,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     hasData: balancesHaveData,
     refetch: refetchBalances,
   } = useBalances();
-  const createSettlement = useCreateSettlement(() => {
-    void refetchBalances();
-  });
   useEffect(() => {
     if (!user?.id || !balancesHaveData) return;
     void rememberAllBalances(AsyncStorage, user.id, balancesData);
@@ -380,7 +391,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   };
   const oneTimeSummary: OneTimeBillsHomeSummary | null = summarizeUnsettledOneTimeBills(recentBills);
 
-  const handleGroupPress = (group: Group) => {
+  const markGroupOpened = (group: Group) => {
     if (user?.id) {
       // Clear the NEW badge as soon as the group is opened.
       setSeenGroupIds((prev) => {
@@ -391,7 +402,20 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
       });
       markGroupSeen(user.id, group.id);
     }
+  };
+
+  const handleGroupPress = (group: Group) => {
+    markGroupOpened(group);
     onGroupPress(group);
+  };
+
+  const handleAddFirstBill = (group: Group) => {
+    if (!onAddFirstBill) {
+      handleGroupPress(group);
+      return;
+    }
+    markGroupOpened(group);
+    onAddFirstBill(group);
   };
 
   // Expose refetch functions to parent component
@@ -427,15 +451,18 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     hasError: !!error && !sessionExpired,
   });
 
-  const standardGroups = groups.filter((group) => group.kind !== "direct");
+  const standardGroups = groups.filter((group) => !isHiddenLedger(group.kind));
   const { activeGroups, archivedGroups, formerGroups } =
     partitionGroupsBySection(standardGroups);
-  const { openGroups, settledGroups } = partitionActiveGroupsBySettlement(
+  const settlementPartition = partitionActiveGroupsBySettlement(
     activeGroups,
     balancesData?.group_balances,
     user?.id,
     balancesReady,
   );
+  // Design Q5: a group with no bills is new, not settled.
+  const { openGroups, settledGroups, noBillGroupIds } =
+    shellGroupsWithoutBills(activeGroups, settlementPartition, balancesReady);
   const directRows = buildDirectHomeRows({
     groups,
     groupBalances: balancesData?.group_balances ?? [],
@@ -447,80 +474,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     formerGroups.length > 0 ||
     directRows.length > 0;
 
-  const openQuickSettle = (source: QuickSettleSource) => {
-    setQuickSettleSource(source);
-    setQuickSettleOpen(true);
-  };
-
-  const homeSettleRows = useMemo(
-    () => homeSettleGroups(
-      (balancesData?.group_balances ?? [])
-        .filter((entry) => entry.group_kind !== "direct")
-        .map((entry) => ({
-          groupId: entry.group_id,
-          groupName: entry.group_name,
-          balances: entry.balances,
-        })),
-      user?.id,
-    ),
-    [balancesData?.group_balances, user?.id],
-  );
-
-  const closeHomeSettle = () => {
-    setHomeSettleOpen(false);
-    setHomePlan(null);
-    setHomeSettlePay(null);
-    setHomeUpiBalance(null);
-    setHomeTickedKeys(new Set());
-  };
-
-  const recordHomePayment = async (payment: SettlementPayment, notes?: string) => {
-    if (!homePlan) return;
-    const payload = settlementInputFromPayment(homePlan.groupId, payment, notes);
-    if (!payload) {
-      showErrorAlert(new Error("Missing people on this payment"), signOut, "Could not record settlement");
-      return;
-    }
-    setHomeRecordingKey(payment.key);
-    try {
-      await createSettlement.mutate(payload);
-      setHomeTickedKeys((current) => new Set(current).add(payment.key));
-      setHomeSettlePay(null);
-    } catch (error) {
-      showErrorAlert(error, signOut, "Could not record settlement");
-    } finally {
-      setHomeRecordingKey(null);
-    }
-  };
-
-  const handleHomePlanAction = (payment: SettlementPayment) => {
-    const involvement = paymentInvolvement(payment, user?.id);
-    if (involvement === "pay") {
-      setHomeSettlePay(payment);
-      return;
-    }
-    void recordHomePayment(payment);
-  };
-
-  const handleHomePayMethod = (method: SettlePayMethod) => {
-    const payment = homeSettlePay;
-    if (!payment) return;
-    if (method === "upi") {
-      const involvement = paymentInvolvement(payment, user?.id);
-      const counterparty = involvement === "pay" ? payment.to : payment.from;
-      setHomeUpiBalance({
-        user_id: counterparty.userId || "",
-        participant_id: counterparty.participantId || undefined,
-        full_name: counterparty.name,
-        avatar_url: counterparty.avatarUrl,
-        amount: -payment.amount,
-        currency: payment.currency,
-      });
-      return;
-    }
-    void recordHomePayment(payment, settlePayMethodNote(method));
-  };
-
   useEffect(() => {
     if (!isGuest || !user?.id || !hasAnyVisibleGroups) return;
     const key = `guest-device-warning-shown:${user.id}`;
@@ -531,7 +484,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     });
   }, [hasAnyVisibleGroups, isGuest, user?.id]);
   const guestActivity = guestProfile.data?.last_guest_activity_at;
-  const cleanupBanner = isGuest && cleanupEnabled && guestActivity
+  const cleanupBanner = isGuest && cleanupEnabled && guestActivity && !cleanupDismissed
     ? guestCleanupBanner(new Date(guestActivity), new Date())
     : null;
   const openGuestSave = () => {
@@ -554,21 +507,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
       itemCount: groups.length,
     });
   }, [loading, groups.length]);
-
-  const groupBalances = balancesData?.group_balances ?? [];
-  const fromGroups = viewerOverallBalances(groupBalances, user?.id);
-  const position = homePosition({
-    hasBalances: balancesReady,
-    overallBalances: fromGroups.length > 0 ? fromGroups : (balancesData?.overall_balances ?? []),
-    groupsWithBalance: countGroupsWithViewerBalance(
-      groupBalances,
-      activeGroups.map((group) => group.id),
-      user?.id,
-    ),
-    activeGroupCount: activeGroups.length,
-    directPeople: directPeopleForHome(directRows),
-    bothPartsLine: homeBothPartsMutedLine(homeDirectionParts(groupBalances, user?.id)),
-  });
 
   useEffect(() => {
     if (!isInitialLoading) {
@@ -601,6 +539,9 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
         expandedText={expandedText}
         onPress={() => handleGroupPress(group)}
         accessibilityExtra={`${group.archived_at ? ", archived" : ""}${group.user_status === "left" ? ", former member" : ""}`}
+        onAddFirstBill={noBillGroupIds.has(group.id)
+          ? () => handleAddFirstBill(group)
+          : undefined}
       />
     );
   };
@@ -679,19 +620,16 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     <View
       style={[styles.container, { backgroundColor: theme.colors.background }]}
     >
-      <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
-        <Appbar.Content
-          title="Groups"
-          titleStyle={{ fontWeight: "bold" }}
-        />
-        {isGuest ? <GuestSaveChip onPress={openGuestSave} /> : null}
+      <ShellHeader title="Groups" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
+        {isGuest && !guestDeviceSnack ? <GuestSaveChip onPress={openGuestSave} /> : null}
         {notificationsEnabled && !isGuest ? (
           <NotificationBell
             unreadCount={notifications.data?.unread_count ?? 0}
             onPress={onNotificationsPress}
           />
         ) : null}
-      </Appbar.Header>
+        {headerAccessory}
+      </ShellHeader>
 
       {listStatus ? (
         <Text
@@ -744,7 +682,9 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             <GuestCleanupBanner
               title={cleanupBanner.title}
               body={cleanupBanner.body}
+              showNotNow={cleanupBanner.showNotNow}
               onSignIn={() => requestGuestSignIn(guestSignInCopy("cleanup_banner"))}
+              onDismiss={dismissCleanupBanner}
             />
           ) : null}
           {!hasAnyVisibleGroups && !listStatus ? (
@@ -769,17 +709,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               >
                 Create a group
               </Button>
-              <Button
-                mode="contained-tonal"
-                buttonColor={theme.colors.primaryContainer}
-                textColor={theme.colors.onPrimaryContainer}
-                onPress={() => openQuickSettle("home_empty")}
-                testID="home-empty-settle"
-                style={{ marginTop: 12 }}
-                contentStyle={{ minHeight: 44 }}
-              >
-                Settle up with someone
-              </Button>
               <Text
                 onPress={() => openSplitBill()}
                 testID="home-empty-one-time-split"
@@ -792,25 +721,13 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             </View>
           ) : (
             <>
-              <HomePositionView position={position} />
-              <Button
-                mode="contained-tonal"
-                buttonColor={theme.colors.primaryContainer}
-                textColor={theme.colors.onPrimaryContainer}
-                onPress={() => {
-                  setHomePlan(null);
-                  setHomeSettlePay(null);
-                  setHomeUpiBalance(null);
-                  setHomeTickedKeys(new Set());
-                  setHomeSettleOpen(true);
-                }}
-                testID="home-settle-pill"
-                style={styles.settlePill}
-                contentStyle={{ minHeight: 44 }}
-                labelStyle={{ fontWeight: "700" }}
+              <Text
+                variant="bodyLarge"
+                testID="groups-shell-subtitle"
+                style={[styles.shellSubtitle, { color: theme.colors.onSurfaceVariant }]}
               >
-                Settle up
-              </Button>
+                {PEOPLE_SHELL_GROUPS_SUBTITLE}
+              </Text>
 
               <View style={styles.denseList}>
                 {openGroups.map((group) => renderDenseGroupCard(group))}
@@ -828,10 +745,55 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       formatShareCurrency(Math.abs(row.amount), row.currency),
                     );
                   const subline = directRowSubline(row.tone);
+                  const sublineText = row.subtitle || subline;
+                  // Same cut-off as groupListBalanceWords, so the amount shows
+                  // exactly when `words` carries one.
+                  const hasAmount = row.tone !== "mixed"
+                    && row.amount != null
+                    && Boolean(row.currency)
+                    && Math.abs(signed) > 0.01;
+                  // Like the group cards: the right side is only the amount. With
+                  // no amount (Even / Mixed) it stays empty when the subline
+                  // already says so; otherwise the word shows in the muted colour.
+                  const rightText = hasAmount
+                    ? formatShareCurrency(Math.abs(row.amount ?? 0), row.currency as string)
+                    : sublineText === subline ? "" : words;
+                  // With an amount the subline must still say who owes whom in
+                  // words, not by colour alone (WCAG 1.4.1). Activity sublines
+                  // ("Dinner · 2d ago") get the direction first, so it survives
+                  // the one-line tail ellipsis at 320 px.
+                  // The subtitle can hold a user-typed note ("You owe me for
+                  // cab"), so only an exact match skips the prefix (#745). No
+                  // generated subtitle starts with the direction: they begin with
+                  // the note or the actor, and rows without activity have a null
+                  // subtitle, which falls back to the bare direction.
+                  // #744: a short activity that fits ("You edited · now"),
+                  // or none ("You're owed · now"), never "You e…". The
+                  // accessibility label below keeps the full subtitle.
+                  const visibleSubline = hasAmount
+                    && row.subtitle
+                    && row.subtitle !== subline
+                    ? (() => {
+                      const pieces = row.activityShort ?? splitDirectActivity(row.subtitle);
+                      return fitDirectRowSubline({
+                        direction: subline,
+                        what: pieces?.what ?? null,
+                        when: pieces?.when ?? null,
+                        maxChars: directSublineMaxChars({
+                          rowWidth: Platform.OS === "web" ? Math.min(windowWidth, WEB_MAX_WIDTH) : windowWidth,
+                          fontScale,
+                          amountText: rightText,
+                          stacked: expandedText,
+                        }),
+                      });
+                    })()
+                    : sublineText;
                   const group = row.kind === "person"
                     ? groups.find((item) => item.id === row.groupIds[0])
                     : undefined;
-                  const amountColor = balanceAmountColor(signed, theme.colors, { dark: theme.dark });
+                  const rightColor = hasAmount
+                    ? balanceAmountColor(signed, theme.colors, { dark: theme.dark })
+                    : theme.colors.onSurfaceVariant;
                   const person = fallbackDensePerson(
                     row.groupIds[0] || row.title,
                     row.name || row.title,
@@ -842,7 +804,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       testID={row.kind === "grouped" ? "direct-grouped-row" : `direct-row-${row.groupIds[0]}`}
                       onPress={() => {
                         if (group) handleGroupPress(group);
-                        else openQuickSettle("home_header");
+                        else onSettleUp?.();
                       }}
                       accessibilityLabel={`${row.title}${row.subtitle ? `, ${row.subtitle}` : ""}, ${words}`}
                     >
@@ -853,22 +815,59 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                           size={DENSE_AVATAR_SIZE}
                         />
                       </DenseAvatarSlot>
-                      <View style={styles.groupInfo}>
-                        <Text variant="titleMedium" style={[styles.groupName, { color: theme.colors.onSurface }]} numberOfLines={1}>
-                          {row.title}
-                        </Text>
-                        <Text
-                          variant="bodySmall"
-                          style={{
-                            color: theme.colors.onSurfaceVariant,
-                            marginTop: DENSE_TITLE_SUBLINE_GAP,
-                            lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
-                          }}
+                      {/*
+                        Reads like the group cards above it (#717): the subline
+                        carries the direction, the right side is only the bold
+                        amount, and the title wraps to 2 lines. The name column
+                        keeps the width the amount does not use (amount capped at
+                        half the row), and at large text the amount moves below
+                        the name instead of breaking a word.
+                      */}
+                      <View style={BALANCE_ROW_LAYOUT.rowMain}>
+                        <View
+                          testID={`direct-row-body-${row.groupIds[0]}`}
+                          style={[BALANCE_ROW_LAYOUT.rowBody, expandedText ? BALANCE_ROW_LAYOUT.rowBodyStacked : null]}
                         >
-                          {row.subtitle || subline}
-                        </Text>
+                          <View style={[BALANCE_ROW_LAYOUT.rowText, styles.directRowText, expandedText ? BALANCE_ROW_LAYOUT.rowTextStacked : null]}>
+                            <Text
+                              variant="titleMedium"
+                              testID={`direct-row-title-${row.groupIds[0]}`}
+                              style={[styles.groupName, { color: theme.colors.onSurface }]}
+                              numberOfLines={expandedText ? undefined : 2}
+                              ellipsizeMode="tail"
+                            >
+                              {row.title}
+                            </Text>
+                            <Text
+                              variant="bodySmall"
+                              testID={`direct-row-subline-${row.groupIds[0]}`}
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                              style={{
+                                color: theme.colors.onSurfaceVariant,
+                                marginTop: DENSE_TITLE_SUBLINE_GAP,
+                                lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
+                              }}
+                            >
+                              {visibleSubline}
+                            </Text>
+                          </View>
+                          {rightText ? (
+                            <View
+                              testID={`direct-row-amounts-${row.groupIds[0]}`}
+                              style={[BALANCE_ROW_LAYOUT.rowAmounts, expandedText ? BALANCE_ROW_LAYOUT.rowAmountsStacked : null]}
+                            >
+                              <Text
+                                variant="titleSmall"
+                                testID={`direct-row-amount-${row.groupIds[0]}`}
+                                style={{ color: rightColor, fontWeight: "700", textAlign: expandedText ? "left" : "right" }}
+                              >
+                                {rightText}
+                              </Text>
+                            </View>
+                          ) : null}
+                        </View>
                       </View>
-                      <Text variant="titleSmall" style={{ color: amountColor, fontWeight: "700" }}>{words}</Text>
                     </DenseListCard>
                   );
                 })}
@@ -906,50 +905,84 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                 </TouchableOpacity>
               ) : null}
 
-              <View style={styles.footerLine} testID="groups-footer-line">
-                <View style={styles.footerLinks}>
-                  {archivedGroups.length > 0 ? (
-                    <Text
-                      onPress={() => setArchivedGroupsExpanded(!archivedGroupsExpanded)}
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: archivedGroupsExpanded }}
-                      testID="archived-groups-accordion"
-                      style={[styles.footerText, { color: theme.colors.onSurfaceVariant }]}
-                    >
-                      {`Archived ${archivedGroups.length}`}
-                    </Text>
-                  ) : null}
-                  {archivedGroups.length > 0 && formerGroups.length > 0 ? (
-                    <Text style={[styles.footerText, { color: theme.colors.onSurfaceVariant }]}>·</Text>
-                  ) : null}
-                  {formerGroups.length > 0 ? (
-                    <Text
-                      onPress={() => setFormerGroupsExpanded(!formerGroupsExpanded)}
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: formerGroupsExpanded }}
-                      testID="former-groups-accordion"
-                      style={[styles.footerText, { color: theme.colors.onSurfaceVariant }]}
-                    >
-                      {`Former ${formerGroups.length}`}
-                    </Text>
-                  ) : null}
+              <DenseListCard
+                testID="groups-new-group-card"
+                accessibilityLabel="New group. Add people first, then bills"
+                onPress={() => setShowCreateGroup(true)}
+                style={styles.shellCard}
+              >
+                <View style={[styles.shellIcon, { backgroundColor: theme.colors.primaryContainer }]}>
+                  <Icon source="plus" size={24} color={theme.colors.onPrimaryContainer} />
                 </View>
-                <Text
-                  onPress={() => setShowCreateGroup(true)}
-                  accessibilityRole="button"
-                  accessibilityLabel="New group"
-                  testID="new-group-action"
-                  style={[styles.footerText, { color: theme.colors.onSurfaceVariant }]}
-                >
-                  New group
-                </Text>
-              </View>
+                <View style={styles.groupInfo}>
+                  <Text variant="titleMedium" style={[styles.groupName, { color: theme.colors.primary }]}>
+                    New group
+                  </Text>
+                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                    Add people first, then bills
+                  </Text>
+                </View>
+              </DenseListCard>
 
-              {archivedGroupsExpanded
-                ? archivedGroups.map((group) => renderGroupItem(group, { nested: true }))
-                : null}
+              {formerGroups.length > 0 ? (
+                <View testID="former-groups-section">
+                  <Text
+                    variant="titleSmall"
+                    accessibilityRole="header"
+                    style={[styles.shellSectionTitle, { color: theme.colors.onSurfaceVariant }]}
+                  >
+                    {`Former groups · ${formerGroups.length}`}
+                  </Text>
+                  <DenseListCard
+                    testID="former-groups-row"
+                    accessibilityLabel={`Former groups: ${formerGroups.map((group) => group.name).join(", ")}. ${formerGroupsSubline(formerGroups.length)}`}
+                    accessibilityHint={formerGroupsExpanded ? "Hides former groups" : "Shows former groups"}
+                    accessibilityState={{ expanded: formerGroupsExpanded }}
+                    onPress={() => setFormerGroupsExpanded(!formerGroupsExpanded)}
+                    style={styles.shellFormerCard}
+                  >
+                    <View style={[styles.shellIcon, { backgroundColor: theme.colors.surfaceVariant }]}>
+                      <Icon source="clock-outline" size={22} color={theme.colors.onSurfaceVariant} />
+                    </View>
+                    <View style={styles.groupInfo}>
+                      <Text
+                        variant="titleMedium"
+                        numberOfLines={expandedText ? undefined : 2}
+                        style={[styles.groupName, { color: theme.colors.onSurface }]}
+                      >
+                        {formerGroups.map((group) => group.name).join(", ")}
+                      </Text>
+                      <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                        {formerGroupsSubline(formerGroups.length)}
+                      </Text>
+                    </View>
+                    <Icon
+                      source={formerGroupsExpanded ? "chevron-up" : "chevron-right"}
+                      size={22}
+                      color={theme.colors.onSurfaceVariant}
+                    />
+                  </DenseListCard>
+                </View>
+              ) : null}
               {formerGroupsExpanded
                 ? formerGroups.map((group) => renderGroupItem(group, { nested: true }))
+                : null}
+
+              {archivedGroups.length > 0 ? (
+                <View style={styles.footerLine} testID="groups-footer-line">
+                  <Text
+                    onPress={() => setArchivedGroupsExpanded(!archivedGroupsExpanded)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: archivedGroupsExpanded }}
+                    testID="archived-groups-accordion"
+                    style={[styles.footerText, styles.shellFooterHit, { color: theme.colors.onSurfaceVariant }]}
+                  >
+                    {`Archived ${archivedGroups.length}`}
+                  </Text>
+                </View>
+              ) : null}
+              {archivedGroupsExpanded
+                ? archivedGroups.map((group) => renderGroupItem(group, { nested: true }))
                 : null}
 
               {notificationsEnabled && shouldShowNotificationPrimer({
@@ -1005,15 +1038,23 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
           )}
 
           {/* Bottom padding so Archived / Former never sit under chrome. */}
-          <View testID="home-list-clearance" style={{ height: 32 }} />
+          <View testID="home-list-clearance" style={{ height: listBottomPadding }} />
         </ScrollView>
       )}
       {guestDeviceSnack ? (
-        <GuestSnackbar
-          message="Saved on this phone only"
-          actionLabel="Sign in"
-          onAction={openGuestSave}
-        />
+        // The shell's nav floats over this screen: lift the one-time warning
+        // above it (measured nav height) so it and "Sign in" stay visible.
+        <View
+          testID="guest-snackbar-shell-slot"
+          pointerEvents="box-none"
+          style={{ marginBottom: listBottomPadding - FLOATING_NAV_LIST_GAP }}
+        >
+          <GuestSnackbar
+            message="Saved on this phone only"
+            actionLabel="Sign in"
+            onAction={openGuestSave}
+          />
+        </View>
       ) : null}
 
       {showSplitBill ? (
@@ -1034,88 +1075,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
         }}
         onDismiss={() => setShowCreateGroup(false)}
       />
-      <QuickSettleSheet
-        visible={quickSettleOpen}
-        source={quickSettleSource}
-        onDismiss={() => setQuickSettleOpen(false)}
-        onViewGroup={(groupId) => {
-          const group = groups.find((item) => item.id === groupId);
-          if (group) handleGroupPress(group);
-        }}
-      />
-      <Modal
-        visible={homeSettleOpen && !homeUpiBalance}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => {
-          if (homeSettlePay) {
-            setHomeSettlePay(null);
-            return;
-          }
-          if (homePlan) {
-            setHomePlan(null);
-            return;
-          }
-          closeHomeSettle();
-        }}
-      >
-        {homeSettlePay ? (
-          <SettlePayStep
-            payment={homeSettlePay}
-            viewerUserId={user?.id}
-            busy={homeRecordingKey === homeSettlePay.key}
-            onBack={() => setHomeSettlePay(null)}
-            onChoose={handleHomePayMethod}
-          />
-        ) : homePlan ? (
-          <SettleUpPlan
-            groupName={homePlan.groupName}
-            payments={homePlan.payments}
-            currentUserId={user?.id}
-            tickedKeys={homeTickedKeys}
-            recordingKey={homeRecordingKey}
-            onBack={() => setHomePlan(null)}
-            onAction={handleHomePlanAction}
-          />
-        ) : (
-          <HomeSettleUpList
-            rows={homeSettleRows}
-            viewerUserId={user?.id}
-            onBack={closeHomeSettle}
-            onOpenGroup={(groupId) => {
-              const row = homeSettleRows.find((item) => item.groupId === groupId);
-              if (!row) return;
-              setHomePlan(row);
-              setHomeTickedKeys(new Set());
-              setHomeSettlePay(null);
-            }}
-          />
-        )}
-      </Modal>
-      {homePlan ? (
-        <SettlementFormScreen
-          visible={!!homeUpiBalance}
-          balance={homeUpiBalance}
-          groupMembers={[]}
-          participants={participantsFromBalances(
-            homePlan.groupId,
-            balancesData?.group_balances?.find((entry) => entry.group_id === homePlan.groupId)?.balances ?? [],
-          )}
-          currentUserId={user?.id || ""}
-          groupId={homePlan.groupId}
-          groupName={homePlan.groupName}
-          defaultCurrency={getDefaultCurrency()}
-          onSave={async (data) => {
-            await createSettlement.mutate(data);
-            if (homeSettlePay) {
-              setHomeTickedKeys((current) => new Set(current).add(homeSettlePay.key));
-              setHomeSettlePay(null);
-            }
-            setHomeUpiBalance(null);
-          }}
-          onDismiss={() => setHomeUpiBalance(null)}
-        />
-      ) : null}
     </View>
   );
 };
@@ -1125,9 +1084,7 @@ export function GroupsHomeSkeleton() {
   const theme = useTheme();
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
-        <Appbar.Content title="Groups" titleStyle={{ fontWeight: "bold" }} />
-      </Appbar.Header>
+      <ShellHeader title="Groups" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface} />
       <View style={styles.scrollContent} testID="groups-loading-placeholders">
         <View testID="home-position-placeholder" style={styles.positionBlock}>
           <View style={[styles.numberPlaceholder, { backgroundColor: theme.colors.surfaceVariant }]} />
@@ -1189,16 +1146,16 @@ const styles = StyleSheet.create({
     gap: 12,
     marginTop: 8,
   },
-  footerLinks: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexShrink: 1,
-    gap: 8,
-  },
   footerText: {
     fontSize: 14,
     lineHeight: 20,
     fontWeight: "500",
+  },
+  // People shell: 20 pt line + 12 + 12 = a 44 pt tap target.
+  shellFooterHit: {
+    minHeight: 44,
+    minWidth: 44,
+    paddingVertical: 12,
   },
   primerRow: {
     minHeight: 44,
@@ -1212,12 +1169,6 @@ const styles = StyleSheet.create({
     paddingVertical: 64,
     alignItems: "center",
     justifyContent: "center",
-  },
-  settlePill: {
-    alignSelf: "flex-start",
-    marginTop: 0,
-    marginBottom: DENSE_CARD_GAP,
-    borderRadius: 20,
   },
   denseList: {
     gap: DENSE_CARD_GAP,
@@ -1277,6 +1228,11 @@ const styles = StyleSheet.create({
     paddingRight: 8,
     minWidth: 0,
   },
+  // Direct rows: title-to-subline spacing comes from the subline margin only,
+  // same as the group cards.
+  directRowText: {
+    gap: 0,
+  },
   // Give enlarged text the row width instead of competing with the balance.
   groupTouchableExpanded: {
     flexDirection: "column",
@@ -1290,6 +1246,27 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     marginTop: 12,
     maxWidth: "100%",
+  },
+  // People shell (13-groups).
+  shellSubtitle: {
+    marginBottom: 16,
+  },
+  shellCard: {
+    marginTop: 12,
+  },
+  shellFormerCard: {
+    marginBottom: 8,
+  },
+  shellSectionTitle: {
+    marginTop: 24,
+    marginBottom: 8,
+  },
+  shellIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
   },
   // Expanded Archived / Former rows stay open hairlines, not cards.
   nestedGroupRow: {

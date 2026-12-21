@@ -1,9 +1,13 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { guestSignInRequiredResponse } from '../_shared/guest.ts';
+import { ACCOUNT_NOT_ADDABLE_MESSAGE, addGroupMember } from '../_shared/add-group-member.ts';
 import { SUPABASE_SERVICE_ROLE_KEY } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
+import { activeMembershipRefusal, invitationListAccess } from '../_shared/active-membership.ts';
+import { acceptInvitationRefusal } from '../_shared/invitation-accept.ts';
 import { buildInvitationInsert, normalizeInviteIdentity, resolveInviteAction } from '../_shared/invite-identity.ts';
 import { parsePath } from '../_shared/path-parser.ts';
+import { acceptPhoneInviteForExistingUser, PHONE_INVITE_ERROR_CONTEXT } from '../_shared/phone-invite-link.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 import { findUserIdByEmail, findUserIdByPhone } from '../_shared/user-lookup.ts';
 import { isValidUUID, validateBodySize } from '../_shared/validation.ts';
@@ -96,13 +100,17 @@ Deno.serve(async (req: Request) => {
 
       const { data: membership, error: membershipError } = await supabase
         .from('group_members')
-        .select('id')
+        .select('id, status')
         .eq('group_id', requestData.group_id)
         .eq('user_id', currentUser.id)
         .single();
 
-      if (membershipError || !membership) {
-        return createErrorResponse(403, 'You must be a group member to create invitations', 'PERMISSION_DENIED', undefined, req);
+      const createRefusal = activeMembershipRefusal(membershipError ? null : membership, {
+        noRow: 'You must be a group member to create invitations',
+        inactive: 'You must be an active group member to create invitations',
+      });
+      if (createRefusal) {
+        return createErrorResponse(createRefusal.status, createRefusal.message, createRefusal.code, undefined, req);
       }
 
       if (SUPABASE_SERVICE_ROLE_KEY) {
@@ -150,40 +158,29 @@ Deno.serve(async (req: Request) => {
               accepting_user_id: targetUserId,
             });
 
+            // The RPC accepts for another account only when the caller is an
+            // active, non-guest member of the group (#674).
+            if (acceptError?.code === '42501') {
+              return createErrorResponse(403, 'You must be an active group member to create invitations', 'PERMISSION_DENIED', undefined, req);
+            }
             if (acceptError) {
               return handleError(acceptError, 'accepting invitation for existing user', req);
             }
           } else if (pendingInvitation && identity.kind === 'phone') {
-            const acceptedAt = new Date().toISOString();
-            const { error: acceptError } = await supabase
-              .from('group_invitations')
-              .update({
-                status: 'accepted',
-                accepted_at: acceptedAt,
-                accepted_by: targetUserId,
-              })
-              .eq('id', pendingInvitation.id);
+            // One RPC checks the caller, accepts the invitation, links the
+            // placeholder and adds the membership atomically (#673).
+            const linkResult = await acceptPhoneInviteForExistingUser(supabase, {
+              invitationId: pendingInvitation.id,
+              groupId: requestData.group_id,
+              userId: targetUserId as string,
+              role: 'member',
+            }, 'You must be an active group member to create invitations');
 
-            if (acceptError) {
-              return handleError(acceptError, 'accepting phone invitation for existing user', req);
+            if (!linkResult.ok && linkResult.status === 500) {
+              return handleError(linkResult.error, PHONE_INVITE_ERROR_CONTEXT, req);
             }
-
-            const { error: participantUpdateError } = await supabase
-              .from('participants')
-              .update({
-                user_id: targetUserId,
-                phone: null,
-                type: 'member',
-                role: 'member',
-                joined_at: acceptedAt,
-                updated_at: acceptedAt,
-              })
-              .eq('group_id', requestData.group_id)
-              .eq('phone', identity.value)
-              .eq('type', 'invited');
-
-            if (participantUpdateError) {
-              return handleError(participantUpdateError, 'connecting phone invite participant', req);
+            if (!linkResult.ok) {
+              return createErrorResponse(linkResult.status, linkResult.message, linkResult.code, undefined, req);
             }
           } else if (existingMember && existingMember.status === 'left') {
             const { error: reactivateError } = await supabase
@@ -196,16 +193,20 @@ Deno.serve(async (req: Request) => {
               return handleError(reactivateError, 'reactivating member', req);
             }
           } else {
-            const { error: addError } = await supabase
-              .from('group_members')
-              .insert({
-                group_id: requestData.group_id,
-                user_id: targetUserId,
-                role: 'member',
-              });
+            // Checked path: caller rule, then the account must match the
+            // contact that found it, not be a guest and not be blocked.
+            const added = await addGroupMember(supabase, {
+              groupId: requestData.group_id,
+              userId: targetUserId as string,
+              role: 'member',
+              contact: { kind: identity.kind, value: identity.value },
+            });
 
-            if (addError) {
-              return handleError(addError, 'adding member', req);
+            if (!added.ok && added.reason === 'account_refused') {
+              return createErrorResponse(403, ACCOUNT_NOT_ADDABLE_MESSAGE, 'PERMISSION_DENIED', undefined, req);
+            }
+            if (!added.ok) {
+              return handleError(added.error, 'adding member', req);
             }
           }
 
@@ -274,27 +275,37 @@ Deno.serve(async (req: Request) => {
 
       let query = supabase
         .from('group_invitations')
-        .select('id, group_id, email, phone, invited_by, status, token, expires_at, created_at, accepted_at, max_uses, uses_count')
+        .select('id, group_id, email, phone, invited_by, status, token, expires_at, created_at, accepted_at, max_uses, uses_count, target_participant_id, claimed_person_name, accepted_by')
         .order('created_at', { ascending: false });
 
       if (groupId) {
-        const { data: membership, error: membershipError } = await supabase
+        const { data: membership } = await supabase
           .from('group_members')
-          .select('id')
+          .select('id, status')
           .eq('group_id', groupId)
           .eq('user_id', currentUser.id)
           .maybeSingle();
 
-        const { data: group } = await supabase
-          .from('groups')
-          .select('created_by')
-          .eq('id', groupId)
-          .single();
+        let access = invitationListAccess(membership);
+        if (access === 'denied') {
+          // Creator fallback only when the caller has no membership row at
+          // all; a creator who left has a row and gets the empty list.
+          const { data: group } = await supabase
+            .from('groups')
+            .select('created_by')
+            .eq('id', groupId)
+            .single();
+          if (group && group.created_by === currentUser.id) {
+            access = 'list';
+          }
+        }
 
-        const isMember = membership || (group && group.created_by === currentUser.id);
-
-        if (!isMember) {
+        if (access === 'denied') {
           return createErrorResponse(403, 'You must be a member of the group to view invitations', 'PERMISSION_DENIED', undefined, req);
+        }
+
+        if (access === 'empty') {
+          return createSuccessResponse([], 200, 0, req);
         }
 
         query = query.eq('group_id', groupId);
@@ -352,6 +363,10 @@ Deno.serve(async (req: Request) => {
       });
 
       if (rpcError) {
+        const refusal = acceptInvitationRefusal(rpcError);
+        if (refusal) {
+          return createErrorResponse(refusal.status, refusal.message, refusal.code, undefined, req);
+        }
         return handleError(rpcError, 'accepting invitation', req);
       }
 
@@ -372,13 +387,17 @@ Deno.serve(async (req: Request) => {
 
       const { data: membership } = await supabase
         .from('group_members')
-        .select('id')
+        .select('id, status')
         .eq('group_id', invitation.group_id)
         .eq('user_id', currentUser.id)
         .single();
 
-      if (!membership) {
-        return createErrorResponse(403, 'You must be a group member to cancel invitations', 'PERMISSION_DENIED', undefined, req);
+      const cancelRefusal = activeMembershipRefusal(membership, {
+        noRow: 'You must be a group member to cancel invitations',
+        inactive: 'You must be an active group member to cancel invitations',
+      });
+      if (cancelRefusal) {
+        return createErrorResponse(cancelRefusal.status, cancelRefusal.message, cancelRefusal.code, undefined, req);
       }
 
       const { error: updateError } = await supabase

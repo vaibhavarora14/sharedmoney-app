@@ -1,5 +1,6 @@
 import { differenceInDays, format, parseISO, startOfDay } from 'date-fns';
 import { ActivityItem } from '../types';
+import { INVITED_MEMBER_FALLBACK, personDisplayName } from './memberDisplayName';
 
 /**
  * Gets a display name for a user (full_name, email, or "You")
@@ -13,11 +14,7 @@ export function getUserDisplayName(
   if (currentUserId && userId === currentUserId) {
     return 'You';
   }
-  // Priority: full_name → email username part (before @)
-  if (full_name) {
-    return full_name;
-  }
-  return email.split('@')[0] || email;
+  return personDisplayName({ full_name, email }, INVITED_MEMBER_FALLBACK);
 }
 
 /**

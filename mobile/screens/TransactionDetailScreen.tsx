@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { Appbar, Text, useTheme } from "react-native-paper";
+import { Appbar, Menu, Text, useTheme } from "react-native-paper";
 import type { ActivityItem, Participant, Settlement, Transaction } from "../types";
 import type { LedgerNameMember } from "../utils/ledgerNames";
 import type { RateBook } from "../utils/currencyMerge";
@@ -10,6 +10,7 @@ import {
   type TransactionDetailModel,
 } from "../utils/transactionDetail";
 import { ExpenseReceiptGallery } from "../components/ExpenseReceipts";
+import { PresenceCaption } from "../components/PresenceCaption";
 import { normalizeTransactionReceipts } from "../utils/expenseReceipts";
 import { useActivity } from "../hooks/useActivity";
 
@@ -21,6 +22,9 @@ export function TransactionDetailView({
   onToggleHistory,
   historyLines,
   historyLoading,
+  onReport,
+  onBlock,
+  authorName,
 }: {
   model: TransactionDetailModel;
   onBack: () => void;
@@ -29,8 +33,14 @@ export function TransactionDetailView({
   onToggleHistory: () => void;
   historyLines: string[];
   historyLoading: boolean;
+  /** Someone else's bill or payment: report it (moved from the old group activity rows). */
+  onReport?: () => void;
+  /** Someone else's bill or payment: block its author everywhere. */
+  onBlock?: () => void;
+  authorName?: string;
 }) {
   const theme = useTheme();
+  const [safetyMenuOpen, setSafetyMenuOpen] = useState(false);
   const muted = { color: theme.colors.onSurfaceVariant };
   const hairline = {
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -52,6 +62,41 @@ export function TransactionDetailView({
           >
             Edit
           </Text>
+        ) : null}
+        {onReport || onBlock ? (
+          <Menu
+            visible={safetyMenuOpen}
+            onDismiss={() => setSafetyMenuOpen(false)}
+            anchor={(
+              <Appbar.Action
+                icon="dots-vertical"
+                accessibilityLabel={authorName ? `Safety options for ${authorName}` : "Safety options"}
+                testID="transaction-detail-safety"
+                onPress={() => setSafetyMenuOpen(true)}
+              />
+            )}
+          >
+            {onReport ? (
+              <Menu.Item
+                title="Report this content"
+                testID="transaction-detail-report"
+                onPress={() => {
+                  setSafetyMenuOpen(false);
+                  onReport();
+                }}
+              />
+            ) : null}
+            {onBlock ? (
+              <Menu.Item
+                title={authorName ? `Block ${authorName} everywhere` : "Block this user everywhere"}
+                testID="transaction-detail-block"
+                onPress={() => {
+                  setSafetyMenuOpen(false);
+                  onBlock();
+                }}
+              />
+            ) : null}
+          </Menu>
         ) : null}
       </Appbar.Header>
       <ScrollView contentContainerStyle={styles.body}>
@@ -80,8 +125,11 @@ export function TransactionDetailView({
                 style={styles.splitRow}
                 testID="transaction-detail-payer-row"
               >
-                <Text variant="bodyLarge">{person.name}</Text>
-                <Text variant="bodyLarge">{person.amountText}</Text>
+                <View style={styles.splitCopy}>
+                  <Text variant="bodyLarge" numberOfLines={1}>{person.name}</Text>
+                  <PresenceCaption caption={person.hint} testID="detail-row-presence" />
+                </View>
+                <Text variant="bodyLarge" style={styles.splitAmount}>{person.amountText}</Text>
               </View>
             ))}
           </View>
@@ -100,8 +148,11 @@ export function TransactionDetailView({
         {model.split.mode === "equal" ? (
           <View style={styles.splitBlock}>
             <Text variant="bodyMedium" testID="transaction-detail-equal">{model.split.line}</Text>
-            {model.split.names.map((name) => (
-              <Text key={name} variant="bodyLarge" style={styles.splitName}>{name}</Text>
+            {(model.split.people ?? model.split.names.map((name) => ({ name, hint: null }))).map((person, index) => (
+              <View key={`${person.name}-${index}`} style={styles.splitName}>
+                <Text variant="bodyLarge">{person.name}</Text>
+                <PresenceCaption caption={person.hint} testID="detail-row-presence" />
+              </View>
             ))}
           </View>
         ) : null}
@@ -110,8 +161,11 @@ export function TransactionDetailView({
             <Text variant="bodySmall" style={muted}>Split</Text>
             {model.split.people.map((person) => (
               <View key={`${person.name}-${person.amountText}`} style={styles.splitRow}>
-                <Text variant="bodyLarge">{person.name}</Text>
-                <Text variant="bodyLarge">{person.amountText}</Text>
+                <View style={styles.splitCopy}>
+                  <Text variant="bodyLarge" numberOfLines={1}>{person.name}</Text>
+                  <PresenceCaption caption={person.hint} testID="detail-row-presence" />
+                </View>
+                <Text variant="bodyLarge" style={styles.splitAmount}>{person.amountText}</Text>
               </View>
             ))}
           </View>
@@ -169,6 +223,9 @@ export function TransactionDetailScreen({
   unifyEnabled,
   settlementCurrency,
   rateBook,
+  onReport,
+  onBlock,
+  authorName,
 }: {
   transaction?: Transaction | null;
   settlement?: Settlement | null;
@@ -183,6 +240,9 @@ export function TransactionDetailScreen({
   unifyEnabled?: boolean;
   settlementCurrency?: string | null;
   rateBook?: RateBook | null;
+  onReport?: () => void;
+  onBlock?: () => void;
+  authorName?: string;
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const activity = useActivity(groupId, { enabled: historyOpen });
@@ -216,11 +276,16 @@ export function TransactionDetailScreen({
       onToggleHistory={() => setHistoryOpen((open) => !open)}
       historyLines={lines}
       historyLoading={historyOpen && activity.isLoading}
+      onReport={onReport}
+      onBlock={onBlock}
+      authorName={authorName}
     />
   );
 }
 
 const styles = StyleSheet.create({
+  splitCopy: { flex: 1, minWidth: 0, marginRight: 12 },
+  splitAmount: { flexShrink: 0 },
   screen: { flex: 1 },
   body: { paddingHorizontal: 20, paddingBottom: 40 },
   title: { fontWeight: "600", marginTop: 8 },

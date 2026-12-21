@@ -27,23 +27,17 @@ Deno.test("dev resolves preview kinds from path and ?preview= query", () => {
   assertEquals(resolveDevPreview("sharedmoney://dev/crash", true), "crash");
   assertEquals(resolveDevPreview("?preview=bill-dead", true), "bill-dead");
   assertEquals(resolveDevPreview("?preview=bill-offline", true), "bill-offline");
-  assertEquals(resolveDevPreview("?preview=groups-phase1&shot=search", true), "groups-phase1");
-  assertEquals(resolveDevPreview("?preview=groups-phase2&shot=owed", true), "groups-phase2");
-  assertEquals(resolveDevPreview("?preview=groups-phase3&shot=split", true), "groups-phase3");
-  assertEquals(resolveDevPreview("?preview=default-split&shot=settings-weights", true), "default-split");
   assertEquals(resolveDevPreview("?preview=crash-copied", true), "crash-copied");
 });
 
-Deno.test("dev resolves both first-run steps, and the expense step is not read as step 1", () => {
-  assertEquals(resolveDevPreview("sharedmoney://dev/first-run", true), "first-run");
-  assertEquals(resolveDevPreview("sharedmoney://dev/first-run-expense", true), "first-run-expense");
-  assertEquals(resolveDevPreview("exp://127.0.0.1:8082/--/dev/first-run", true), "first-run");
-  assertEquals(
-    resolveDevPreview("exp://127.0.0.1:8082/--/dev/first-run-expense", true),
-    "first-run-expense",
-  );
-  assertEquals(resolveDevPreview("?preview=first-run", true), "first-run");
-  assertEquals(resolveDevPreview("?preview=first-run-expense", true), "first-run-expense");
+Deno.test("removed design-review previews no longer resolve, even in dev", () => {
+  for (const kind of [
+    "groups-phase1", "groups-phase2", "groups-phase3", "default-split",
+    "first-run", "first-run-expense", "currency-merge", "dense-cards", "settle-up",
+  ]) {
+    assertEquals(resolveDevPreview(`?preview=${kind}`, true), null);
+    assertEquals(resolveDevPreview(`sharedmoney://dev/${kind}`, true), null);
+  }
 });
 
 Deno.test("null/empty URLs stay null even in dev", () => {

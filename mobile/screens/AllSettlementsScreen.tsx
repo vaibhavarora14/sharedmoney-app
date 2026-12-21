@@ -9,19 +9,18 @@ import {
   Text,
   useTheme,
 } from "react-native-paper";
+import { isSettlementMembershipError, shouldReportSettlementError } from "../utils/settlementMembership";
 import { PeopleSettlementsList } from "../components/PeopleSettlementsList";
 import { useAuth } from "../contexts/AuthContext";
 import { usePeopleSettlements, type PersonSettlementView } from "../hooks/usePeopleSettlements";
 import { useCreateSettlement, useCreateSettlements } from "../hooks/useSettlements";
 import { useGroups } from "../hooks/useGroups";
 import { HomePositionView } from "./GroupsListScreen";
-import { settleHeroFromPeople } from "../utils/homePosition";
+import { settleConvertedCurrency, settleHeroFromPeople } from "../utils/homePosition";
 import { directRecentTitle } from "../utils/quickSettle";
 import { directActivitySubtitle } from "../utils/groupRecency";
-import { Group } from "../types";
 import { getDefaultCurrency } from "../utils/currency";
 import { showErrorAlert } from "../utils/errorHandling";
-import { createPreviewRateBook } from "../utils/previewRates";
 import { getGroupLinkUrl } from "../utils/inviteLinks";
 import { openSettleRemind, settleRemindLabel } from "../utils/openSettleRemind";
 import {
@@ -30,96 +29,22 @@ import {
   settleModalPersonName,
 } from "../utils/settleShareMessage";
 import {
-  clubPersonSettlements,
   membersFromSettlementLine,
   personSettleNotes,
   personSettlePlan,
-  personSettlementHeadline,
   settleBalanceFromLine,
-  settlementSummary,
-  type GroupSettlementContext,
   type GroupSettlementLine,
 } from "../utils/peopleSettlements";
 import { SettlementFormScreen } from "./SettlementFormScreen";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 interface AllSettlementsScreenProps {
-  onOpenGroup?: (group: Group) => void;
-  preview?: boolean;
-}
-
-const YOU = "you";
-
-function previewPeople(): PersonSettlementView[] {
-  const book = createPreviewRateBook();
-  const groups: GroupSettlementContext[] = [
-    {
-      groupId: "trip",
-      groupName: "Phuket",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-trip", amount: -500, currency: "INR", full_name: "You" },
-        {
-          user_id: "u-maya",
-          participant_id: "p-maya-trip",
-          amount: 500,
-          currency: "INR",
-          full_name: "Maya Kapoor",
-          email: "maya@example.com",
-        },
-      ],
-      unifyEnabled: true,
-      settlementCurrency: "INR",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-    {
-      groupId: "home",
-      groupName: "Roommates",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-home", amount: 200, currency: "INR", full_name: "You" },
-        {
-          user_id: "u-maya",
-          participant_id: "p-maya-home",
-          amount: -200,
-          currency: "INR",
-          full_name: "Maya",
-          email: "maya@example.com",
-        },
-      ],
-      unifyEnabled: true,
-      settlementCurrency: "INR",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-    {
-      groupId: "dinner",
-      groupName: "Dinner club",
-      balances: [
-        { user_id: YOU, participant_id: "p-you-dinner", amount: -80, currency: "USD", full_name: "You" },
-        {
-          user_id: "u-raj",
-          participant_id: "p-raj-dinner",
-          amount: 80,
-          currency: "USD",
-          full_name: "Raj",
-          email: "raj@example.com",
-        },
-      ],
-      unifyEnabled: false,
-      settlementCurrency: "USD",
-      rateBook: book,
-      defaultCurrency: "INR",
-    },
-  ];
-
-  return clubPersonSettlements(groups, YOU).map((person) => ({
-    ...person,
-    headline: personSettlementHeadline(person, "INR", book),
-  }));
+  /** Shows a back arrow (the people shell, where Settle is not a tab). */
+  onBack?: () => void;
 }
 
 export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
-  onOpenGroup,
-  preview = false,
+  onBack,
 }) => {
   const theme = useTheme();
   const { user, signOut } = useAuth();
@@ -130,22 +55,17 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
   const [selectedLine, setSelectedLine] = useState<GroupSettlementLine | null>(null);
   const [selectedPerson, setSelectedPerson] = useState<PersonSettlementView | null>(null);
 
-  const people = preview ? previewPeople() : live.people;
+  const people = live.people;
   const position = people.length > 0
-    ? settleHeroFromPeople(people)
+    ? settleHeroFromPeople(people, { convertedInto: settleConvertedCurrency(people) })
     : { kind: "unknown" as const };
-  const summary = preview ? settlementSummary(people) : live.summary;
-  const isLoading = preview ? false : live.isLoading;
+  const summary = live.summary;
+  const isLoading = live.isLoading;
 
   const selectedMembers = useMemo(() => {
     if (!selectedLine || !user?.id) return { members: [], participants: [] };
     return membersFromSettlementLine(selectedLine, user.id);
   }, [selectedLine, user?.id]);
-
-  const handleOpenGroup = (groupId: string) => {
-    const group = groups.find((item) => item.id === groupId);
-    if (group) onOpenGroup?.(group);
-  };
 
   const buildRemindMessageForLine = (line: GroupSettlementLine) => {
     if (line.direction !== "receive") return "";
@@ -184,6 +104,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
+        {onBack ? <Appbar.BackAction onPress={onBack} accessibilityLabel="Back" /> : null}
         <Appbar.Content title="Settle" titleStyle={{ fontWeight: "bold" }} />
       </Appbar.Header>
 
@@ -200,7 +121,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {!preview && position.kind !== "unknown" ? (
+          {position.kind !== "unknown" ? (
             <HomePositionView position={position} />
           ) : null}
           <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, marginBottom: 16 }}>
@@ -208,20 +129,6 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
             action records a settlement in each group so you only exchange the
             net.
           </Text>
-
-          {preview ? (
-            <Surface
-              style={[styles.previewBanner, { backgroundColor: theme.colors.secondaryContainer }]}
-              elevation={0}
-            >
-              <Text variant="labelLarge" style={{ color: theme.colors.onSecondaryContainer, fontWeight: "700" }}>
-                Preview data
-              </Text>
-              <Text variant="bodySmall" style={{ color: theme.colors.onSecondaryContainer }}>
-                Maya appears in two groups so you can review how one person is clubbed together.
-              </Text>
-            </Surface>
-          ) : null}
 
           {people.length === 0 ? (
             <Surface style={styles.empty} elevation={0}>
@@ -256,35 +163,29 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
                 people={people}
                 confirmingPerson={selectedPerson}
                 submitting={createSettlements.isLoading}
-                preview={preview}
                 onSettlePerson={setSelectedPerson}
                 onCancelPerson={() => setSelectedPerson(null)}
                 onConfirmPerson={async () => {
                   if (!selectedPerson) return;
-                  if (preview) {
-                    setSelectedPerson(null);
-                    return;
-                  }
                   const plan = personSettlePlan(selectedPerson, personSettleNotes(selectedPerson));
                   try {
                     await createSettlements.mutate(plan.recordable);
                     setSelectedPerson(null);
                   } catch (error) {
-                    showErrorAlert(error, signOut, "Couldn’t settle all groups");
+                    if (isSettlementMembershipError(error)) setSelectedPerson(null);
+                    showErrorAlert(error, signOut, "Couldn’t settle all groups", {
+                      skipLog: !shouldReportSettlementError(error),
+                    });
                   }
                 }}
                 onSettleLine={(line) => {
-                  if (preview) {
-                    handleOpenGroup(line.groupId);
-                    return;
-                  }
                   setSelectedLine(line);
                 }}
               />
             </>
           )}
 
-          {!preview && groups.some((group) => group.kind === "direct" && group.last_activity) ? (
+          {groups.some((group) => group.kind === "direct" && group.last_activity) ? (
             <View style={{ marginTop: 8 }}>
               <Text style={{ fontSize: 12, fontWeight: "700", letterSpacing: 0.6, color: theme.colors.onSurfaceVariant, marginBottom: 4 }}>
                 RECENT
@@ -316,7 +217,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
             </View>
           ) : null}
 
-          {live.error && !preview ? (
+          {live.error ? (
             <Button mode="contained" onPress={() => void live.refetch()} style={{ marginTop: 16 }}>
               Retry
             </Button>
@@ -353,7 +254,7 @@ export const AllSettlementsScreen: React.FC<AllSettlementsScreenProps> = ({
                 "share",
                 settleFirstName(
                   selectedLine.other.full_name
-                    || selectedLine.other.email?.split("@")[0]
+                    || emailLocalPart(selectedLine.other.email)
                     || "Someone",
                 ),
               ),
@@ -389,12 +290,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     padding: 16,
     paddingBottom: 32,
-  },
-  previewBanner: {
-    borderRadius: 12,
-    padding: 14,
-    gap: 4,
-    marginBottom: 16,
   },
   summaryCard: {
     borderRadius: 16,

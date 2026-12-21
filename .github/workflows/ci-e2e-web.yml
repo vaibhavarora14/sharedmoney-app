@@ -4,6 +4,8 @@ name: Web E2E
 # Expo web app (/app), served locally with vercel.json routing. Signed-in flows
 # run against a throwaway LOCAL Supabase stack with seeded fake users. Never
 # touches production; no provider keys, so nothing can be sent. Not required.
+# Runs on ready (non-draft) PRs, nightly and on demand. Draft PRs skip every
+# job; marking a PR ready for review runs them.
 
 on:
   pull_request:
@@ -28,6 +30,7 @@ env:
 jobs:
   e2e:
     name: Web E2E - Playwright + axe
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

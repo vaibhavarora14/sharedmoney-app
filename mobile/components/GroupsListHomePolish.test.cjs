@@ -71,20 +71,6 @@ test("Archived and Former children stay compact divider rows, not cards", () => 
   assert.equal(styles.positionNumber.fontSize, 40);
 });
 
-test("preview mirror keeps shared disclosure inset + nested divider chrome", () => {
-  const styles = loadStyles(
-    path.join(__dirname, "../screens/HomePolishPreviewScreen.tsx")
-  );
-  assert.ok((styles.sectionAccordion.minHeight ?? 0) >= 44);
-  assert.equal(styles.nestedGroupRow.marginLeft, undefined);
-  assert.equal(styles.nestedGroupTouchable.paddingHorizontal, 14);
-  assert.equal(styles.nestedGroupRow.borderBottomWidth, 1);
-  assert.equal(styles.groupRow.borderRadius, 14);
-  assert.equal(styles.groupRow.marginBottom, 9);
-  assert.ok((styles.sectionDisclosureHeader.minHeight ?? 0) >= 44);
-  assert.equal(styles.sectionDisclosureHeaderRow.paddingHorizontal, 14);
-});
-
 function harnessWithFormer(loading = false) {
   let stateIndex = 0;
   const state = [];
@@ -227,7 +213,6 @@ function harnessWithFormer(loading = false) {
       GuestSaveChip: "GuestSaveChip",
       GuestSnackbar: "GuestSnackbar",
     },
-    "../components/QuickSettleSheet": { QuickSettleSheet: "QuickSettleSheet" },
     "../hooks/useGuestFlags": { useGuestFlags: () => ({ cleanupEnabled: false }) },
     "../hooks/useProfile": { useProfile: () => ({ data: null }) },
     "../supabase": { supabase: { from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) } },
@@ -322,11 +307,18 @@ function harnessWithFormer(loading = false) {
   };
 }
 
+// The shell title is a wrapping Text node (it clipped to "Grou" at the largest
+// text size as a one-line string title), so read its words.
+function headerTitleText(title) {
+  if (typeof title === "string") return title;
+  return [title?.props?.children].flat().join("");
+}
+
 test("Home list uses Groups header, New group text, and clearance, not a FAB", () => {
   const tree = harnessWithFormer().render();
   assert.equal(nodes(tree).some((n) => n.type === "FAB"), false);
   const header = nodes(tree).find((n) => n.type === "Content");
-  assert.equal(header.props.title, "Groups");
+  assert.equal(headerTitleText(header.props.title), "Groups");
   const action = nodes(tree).find((n) => n.props?.testID === "new-group-action");
   assert.ok(action);
   assert.equal(action.props.mode, undefined);
@@ -385,7 +377,7 @@ test("bootstrap and initial Groups query share a calm placeholder, not a skeleto
   for (const tree of [initial, bootstrap]) {
     assert.ok(nodes(tree).find(node => node.props?.testID === "home-position-placeholder"));
     const header = nodes(tree).find(node => node.type === "Content");
-    assert.equal(header.props.title, "Groups");
+    assert.equal(headerTitleText(header.props.title), "Groups");
     assert.equal(nodes(tree).some(node => node.props?.testID === "group-skeleton-row"), false);
     assert.equal(nodes(tree).some(node => node.type === "ActivityIndicator"), false);
   }
@@ -569,7 +561,6 @@ test("Home empty state: Create a group primary + tertiary one-time split link", 
       if (id === "../utils/quickSettle") {
         return { buildDirectHomeRows: () => [], directPeopleForHome: () => undefined };
       }
-      if (id === "../components/QuickSettleSheet") return { QuickSettleSheet: "QuickSettleSheet" };
       if (id === "../hooks/useGuestFlags") return { useGuestFlags: () => ({ cleanupEnabled: false }) };
       if (id === "../hooks/useProfile") return { useProfile: () => ({ data: null }) };
       if (id === "../supabase") return { supabase: { from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) } };

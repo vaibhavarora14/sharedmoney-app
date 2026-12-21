@@ -7,6 +7,7 @@ import {
   normalizeRedeemInviteLinkResult,
   type RedeemInviteLinkResult,
 } from "../utils/groupJoinedAnalytics";
+import type { InviteClaimPreview, InviteClaimResult } from "../utils/inviteHandoff";
 import { queryKeys } from "./queryKeys";
 
 export interface CreateShareLinkOptions {
@@ -53,6 +54,68 @@ export async function redeemGroupInviteLinkRPC(
   });
   if (error) throw error;
   return normalizeRedeemInviteLinkResult(data);
+}
+
+/**
+ * Creates a single-use, 7-day invite link for one person in the group who has
+ * no account yet. A new link cancels the previous pending one for that person.
+ * Server flag `invite_claim` must be on.
+ * Refusals (error.message): not_authenticated, invite_claim_disabled,
+ * not_allowed, not_claimable.
+ * @returns the secret link token (64 hex chars)
+ */
+export async function createParticipantInviteLinkRPC(
+  participantId: string
+): Promise<string> {
+  const { data, error } = await supabase.rpc("create_participant_invite_link", {
+    p_participant_id: participantId,
+  });
+  if (error) throw error;
+  return data as string;
+}
+
+/**
+ * "Is this you?" details for a link made for one named person, or null when
+ * the link is not a claimable named link (any reason looks the same).
+ */
+export async function getInviteClaimPreviewRPC(
+  token: string
+): Promise<InviteClaimPreview | null> {
+  const { data, error } = await supabase.rpc("get_invite_claim_preview", {
+    p_token: token,
+  });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row || typeof row !== "object") return null;
+  const r = row as Record<string, unknown>;
+  return {
+    group_name: String(r.group_name ?? ""),
+    inviter_first_name: typeof r.inviter_first_name === "string" ? r.inviter_first_name : null,
+    person_name: typeof r.person_name === "string" ? r.person_name : null,
+    member_count: Number(r.member_count ?? 0),
+    claimable: r.claimable === true,
+  };
+}
+
+/**
+ * Joins the group as the named person the link was made for.
+ * Returns { status: "claimed" | "already_member", group_id } or
+ * { status: "expired" }. Refusals (error.message): not_authenticated,
+ * GUEST_SIGNIN_REQUIRED, invalid, used, already_member, not_claimable.
+ */
+export async function claimInviteParticipantRPC(
+  token: string
+): Promise<InviteClaimResult> {
+  const { data, error } = await supabase.rpc("claim_invite_participant", {
+    p_token: token,
+  });
+  if (error) throw error;
+  const r = (data ?? {}) as Record<string, unknown>;
+  if (r.status === "expired") return { status: "expired" };
+  if ((r.status === "claimed" || r.status === "already_member") && typeof r.group_id === "string") {
+    return { status: r.status, group_id: r.group_id };
+  }
+  throw new Error("Unexpected claim response");
 }
 
 /**

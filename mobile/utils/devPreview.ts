@@ -13,12 +13,6 @@ export type DevPreviewKind =
   | "crash-copied"
   | "bill-dead"
   | "bill-offline"
-  | "groups-phase1"
-  | "groups-phase2"
-  | "groups-phase3"
-  | "default-split"
-  | "first-run"
-  | "first-run-expense"
   | null;
 
 const PREVIEW_QUERY_VALUES = new Set([
@@ -28,12 +22,6 @@ const PREVIEW_QUERY_VALUES = new Set([
   "crash-copied",
   "bill-dead",
   "bill-offline",
-  "groups-phase1",
-  "groups-phase2",
-  "groups-phase3",
-  "default-split",
-  "first-run",
-  "first-run-expense",
 ]);
 
 function previewFromPath(haystack: string): DevPreviewKind {
@@ -54,24 +42,6 @@ function previewFromPath(haystack: string): DevPreviewKind {
   }
   if (haystack.includes("dev/bill-dead") || haystack.includes("dev-bill-dead")) {
     return "bill-dead";
-  }
-  if (haystack.includes("dev/groups-phase1") || haystack.includes("dev-groups-phase1")) {
-    return "groups-phase1";
-  }
-  if (haystack.includes("dev/groups-phase2") || haystack.includes("dev-groups-phase2")) {
-    return "groups-phase2";
-  }
-  if (haystack.includes("dev/groups-phase3") || haystack.includes("dev-groups-phase3")) {
-    return "groups-phase3";
-  }
-  if (haystack.includes("dev/default-split") || haystack.includes("dev-default-split")) {
-    return "default-split";
-  }
-  if (haystack.includes("dev/first-run-expense") || haystack.includes("dev-first-run-expense")) {
-    return "first-run-expense";
-  }
-  if (haystack.includes("dev/first-run") || haystack.includes("dev-first-run")) {
-    return "first-run";
   }
   return null;
 }

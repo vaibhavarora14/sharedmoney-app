@@ -108,7 +108,7 @@ Deno.test("/profile stays on Profile after the redirect and /app stays on Groups
       needsTerms: false,
       hasProfile: false,
     }),
-    "groups-skeleton",
+    "spinner",
   );
   assertEquals(
     resolveAppStartupChrome({
@@ -125,7 +125,7 @@ Deno.test("/profile stays on Profile after the redirect and /app stays on Groups
   );
 });
 
-Deno.test("logged-out Profile does not paint the Groups skeleton", () => {
+Deno.test("logged-out Profile waits on a neutral spinner, then sign-in", () => {
   assertEquals(
     resolveAppStartupChrome({
       route: initialRouteFromLocation("/app/profile"),
@@ -137,7 +137,7 @@ Deno.test("logged-out Profile does not paint the Groups skeleton", () => {
       needsTerms: false,
       hasProfile: false,
     }),
-    "profile-skeleton",
+    "spinner",
   );
   assertEquals(
     resolveAppStartupChrome({
@@ -192,5 +192,36 @@ Deno.test("logout leaves Profile, and choosing a tab updates the address bar", (
       hash: "",
     }),
     null,
+  );
+});
+
+Deno.test("startup: a neutral spinner, then the shell or sign-in, with no flag wait", () => {
+  const base = {
+    route: "groups",
+    authLoading: false,
+    hasSession: true,
+    profileLoading: false,
+    profileShellActive: false,
+    profileFailed: false,
+    needsTerms: false,
+    hasProfile: true,
+  };
+  // Cold start, auth restoring: neutral loading, never an old-shell skeleton.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true, hasSession: false }), "spinner");
+  // Signed in, auth still settling or the profile still loading: neutral loading.
+  assertEquals(resolveAppStartupChrome({ ...base, authLoading: true }), "spinner");
+  assertEquals(resolveAppStartupChrome({ ...base, profileLoading: true, hasProfile: false }), "spinner");
+  // Every route uses the same spinner while bootstrapping.
+  for (const route of ["groups", "settlements", "person", "group-details"]) {
+    assertEquals(resolveAppStartupChrome({ ...base, route, authLoading: true }), "spinner");
+  }
+  // Signed in with a profile: the shell renders at once. Nothing waits on flags.
+  assertEquals(resolveAppStartupChrome(base), "ready");
+  // Signed out: sign-in at once.
+  assertEquals(resolveAppStartupChrome({ ...base, hasSession: false, hasProfile: false }), "auth");
+  // Signed-in web /profile paints the real Profile screen straight away.
+  assertEquals(
+    resolveAppStartupChrome({ ...base, route: "profile", profileShellActive: true, authLoading: true }),
+    "profile-screen",
   );
 });

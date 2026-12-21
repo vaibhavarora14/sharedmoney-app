@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { readFileSync, existsSync } = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const ts = require("typescript");
@@ -414,7 +414,11 @@ test("create form wires the mode menu and switches Equal → Shares → Amounts"
       }
       if (id === "react-native") return { View: "View", StyleSheet: { create: (styles) => styles } };
       if (id === "react-native-paper") return paper;
-      if (id.startsWith(".")) return load(path.resolve(path.dirname(filename), `${id}.ts`));
+      if (id.startsWith(".")) {
+        const resolved = path.resolve(path.dirname(filename), id);
+        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
+        return load(hit || `${resolved}.ts`);
+      }
       return require(id);
     }, module, module.exports);
     return module.exports;
@@ -557,13 +561,3 @@ test("splitDraftFromExpense carries the expense form currency, not a stale code"
   assert.equal(splitDraftFromExpense({ amount: "10", currency: "nope" }).currency, undefined);
 });
 
-test("SplitBillFormPreview draft currency matches Add expense carry-over (USD, not EUR)", () => {
-  const source = readFileSync(path.join(__dirname, "HomePolishPreviewScreen.tsx"), "utf8");
-  assert.match(source, /draft=\{\{\s*amount:\s*"36\.00",\s*currency:\s*"USD"\s*\}\}/);
-  assert.doesNotMatch(
-    source,
-    /draft=\{\{\s*amount:\s*"36\.00",\s*currency:\s*"EUR"\s*\}\}/,
-  );
-  const addExpense = source.slice(source.indexOf("function AddExpenseGlobalPreview"));
-  assert.match(addExpense, /\$36\.00/);
-});

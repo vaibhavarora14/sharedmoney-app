@@ -31,6 +31,7 @@ import {
   useAuth,
 } from "../contexts/AuthContext";
 import { useGuestFlags } from "../hooks/useGuestFlags";
+import { canStartGuestSession } from "../utils/guestStart";
 import {
   appleSignInRequestFromNonce,
   takePreparedAppleNonce,
@@ -259,7 +260,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     signInWithWhatsAppOtp,
     signInAnonymously,
   } = useAuth();
-  const { entryEnabled: guestEntryEnabled } = useGuestFlags();
+  const { entryEnabled: guestFlagOn } = useGuestFlags();
+  // Guest start needs a Turnstile token (web + site key). Hide the entry
+  // where it cannot complete instead of failing after the tap.
+  const guestEntryEnabled =
+    guestFlagOn &&
+    canStartGuestSession(process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY, Platform.OS);
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const isDesktopWeb = isAuthDesktopWebViewport(Platform.OS, width);

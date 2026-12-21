@@ -53,14 +53,6 @@ export function estimateTransactionsPageCount(
   return Math.max(1, Math.ceil(itemCount / pageSize));
 }
 
-export function estimateActivityPageCount(
-  itemCount: number,
-  pageSize = 50,
-): number {
-  if (itemCount <= 0) return 0;
-  return Math.max(1, Math.ceil(itemCount / pageSize));
-}
-
 export function computeApproxFps(
   durationMs: number,
   frameCount: number,

@@ -12,7 +12,9 @@ import {
     Pressable,
     ScrollView,
     StyleSheet,
+    type TextStyle,
     View,
+    useWindowDimensions,
 } from "react-native";
 import {
   Appbar,
@@ -26,6 +28,7 @@ import {
   useTheme,
 } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { isSettlementMembershipError } from "../utils/settlementMembership";
 import { Skeleton, SkeletonGroup } from "../components/Skeleton";
 import { UpiQrCode } from "../components/UpiQrCode";
 import { WEB_MAX_WIDTH } from "../constants/layout";
@@ -76,8 +79,40 @@ import {
   type UpiPayUriInput,
 } from "../utils/upi";
 import { detectInstalledUpiApps } from "../utils/upiApps";
+import {
+  payeeUpiLineParts,
+  payeeUpiLinePieces,
+  shouldStackUpiQr,
+  splitUpiIdAtHandle,
+} from "../utils/upiIdLayout";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 type UpiPhase = "idle" | "awaiting_return" | "confirm";
+
+/**
+ * #730: a UPI ID (QR surface, web payee line) as one string. On web a `<wbr>` right before
+ * "@" is the only line-break opportunity; it adds no characters, so selecting
+ * and copying still gives the exact ID. Other platforms get the plain ID.
+ */
+export function upiIdWithBreakBeforeHandle(upiId: string, os: string): React.ReactNode {
+  if (os !== "web") return upiId;
+  const parts = splitUpiIdAtHandle(upiId);
+  if (parts.length < 2) return upiId;
+  return [parts[0], React.createElement("wbr", { key: "wbr" }), parts[1]];
+}
+
+/**
+ * Web only: `keep-all` adds no break points of its own, so the `<wbr>` before
+ * "@" (and spaces in the payee line) are the normal break points. A part that
+ * still cannot fit on a line breaks as a last resort (`anywhere`, used by the
+ * browser only when no `<wbr>`/space break works), so a very long ID never
+ * runs past the card edge. Copying is unaffected.
+ */
+const upiIdKeepPartsWholeWebStyle = {
+  wordWrap: "anywhere",
+  overflowWrap: "anywhere",
+  wordBreak: "keep-all",
+} as unknown as TextStyle;
 
 interface SettlementFormScreenProps {
   visible: boolean;
@@ -124,6 +159,13 @@ interface SettlementFormScreenProps {
   onRemindShareAnotherWay?: () => void;
   /** Group display name for UPI `tn` note (`SharedMoney · {group}`). */
   groupName?: string;
+  /**
+   * People flow only: plain copy shown when you pay in INR
+   * and this form's own lookup finds the payee has an account but no UPI ID,
+   * e.g. "Rohan hasn't added a UPI ID. Record cash or another way."
+   * Omitted everywhere else.
+   */
+  noPayeeUpiIdNote?: string;
   /**
    * @deprecated Presence chrome lives on the group settle row only — the modal
    * header is a single sentence with no suffix. Kept optional for call-site compat.
@@ -183,7 +225,7 @@ function participantLabelBase(
   const name = item.full_name?.trim();
   if (name) return name;
   const local = item.email?.includes("@")
-    ? item.email.split("@")[0]?.trim()
+    ? emailLocalPart(item.email)
     : null;
   if (local) return local;
   return `Member ${item.id.substring(0, 8)}`;
@@ -222,6 +264,7 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
   onRemindPress,
   onRemindShareAnotherWay,
   groupName,
+  noPayeeUpiIdNote,
   previewPayeeUpiId,
   previewUpiPhase,
   previewShowUpiAppPicker,
@@ -355,6 +398,10 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
     );
   }, [previewPayeeUpiId, payeeUserId, payeeProfilesQuery.data]);
 
+  // #730: narrow windows stack the desktop QR above the UPI ID block.
+  const { width: windowWidth, fontScale } = useWindowDimensions();
+  const stackUpiQr = shouldStackUpiQr(windowWidth, fontScale);
+
   const payeeDisplayName = useMemo(() => {
     if (balance) {
       return settlementCounterpartyDisplayName(balance, participants);
@@ -389,6 +436,15 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
     isInrSettle &&
     !!payeeUpiId &&
     effectiveUpiPhase !== "confirm";
+  // Only once the lookup has answered "none": never while loading or failed.
+  const showNoPayeeUpiIdNote =
+    !!noPayeeUpiIdNote &&
+    !isEditing &&
+    isPaying &&
+    shouldFetchPayeeUpi &&
+    !payeeProfilesQuery.isLoading &&
+    !payeeProfilesQuery.error &&
+    !payeeUpiId;
   const showingConfirm =
     !isEditing && isPaying && isInrSettle && effectiveUpiPhase === "confirm";
 
@@ -958,6 +1014,7 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
       setSelectedToParticipantId("");
       setAmountError("");
     } catch (error) {
+      if (isSettlementMembershipError(error)) onDismiss();
       Alert.alert("Error", getUserFriendlyErrorMessage(error));
     } finally {
       setLoading(false);
@@ -1106,6 +1163,19 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                 testID="settle-outside-app-help"
               >
                 {SETTLE_OUTSIDE_APP_HELP}
+              </Text>
+            ) : null}
+            {showNoPayeeUpiIdNote ? (
+              <Text
+                variant="bodyMedium"
+                style={{
+                  color: theme.colors.onSurfaceVariant,
+                  marginBottom: 16,
+                  paddingHorizontal: 4,
+                }}
+                testID="settlement-no-upi-id-note"
+              >
+                {noPayeeUpiIdNote}
               </Text>
             ) : null}
 
@@ -1428,27 +1498,60 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                 </Text>
               ) : null}
               {showPayViaUpi && payeeUpiId ? (
-                <View style={styles.payeeUpiLineSlot}>
-                  <Text
-                    variant="bodySmall"
-                    style={[
-                      styles.payeeUpiLine,
-                      {
-                        color: theme.colors.onSurface,
-                        opacity: upiInlineCopied ? 1 : 0.82,
-                      },
-                    ]}
-                    testID={
-                      upiInlineCopied
-                        ? "settlement-upi-copied-confirm"
-                        : "settlement-payee-upi-line"
-                    }
-                    accessibilityLiveRegion="polite"
-                  >
-                    {upiInlineCopied
-                      ? UPI_ID_COPIED_LABEL
-                      : formatPayeeUpiLine(payeeDisplayName, payeeUpiId)}
-                  </Text>
+                <View style={styles.payeeUpiLineSlot} accessibilityLiveRegion="polite">
+                  {upiInlineCopied ? (
+                    <Text
+                      variant="bodySmall"
+                      style={[
+                        styles.payeeUpiLine,
+                        { color: theme.colors.onSurface, opacity: 1 },
+                      ]}
+                      testID="settlement-upi-copied-confirm"
+                    >
+                      {UPI_ID_COPIED_LABEL}
+                    </Text>
+                  ) : Platform.OS === "web" ? (
+                    // #730 on web: one Text so screen readers read one item
+                    // (react-native-web ignores `accessible` on a View). Text is
+                    // exactly formatPayeeUpiLine; inside the ID the only break
+                    // is the <wbr> before "@".
+                    <Text
+                      variant="bodySmall"
+                      style={[
+                        styles.payeeUpiLine,
+                        { color: theme.colors.onSurface, opacity: 0.82 },
+                        upiIdKeepPartsWholeWebStyle,
+                      ]}
+                      testID="settlement-payee-upi-line"
+                    >
+                      {formatPayeeUpiLine(payeeDisplayName, "")}
+                      {upiIdWithBreakBeforeHandle(payeeUpiId, Platform.OS)}
+                    </Text>
+                  ) : (
+                    // #730 on native: same words as formatPayeeUpiLine; the ID
+                    // only breaks before "@" (large text on a narrow phone).
+                    <View
+                      style={styles.payeeUpiLineRow}
+                      testID="settlement-payee-upi-line"
+                      accessible
+                      accessibilityLabel={formatPayeeUpiLine(payeeDisplayName, payeeUpiId)}
+                    >
+                      {payeeUpiLinePieces(payeeUpiLineParts(payeeDisplayName, payeeUpiId)).map((part, index) => (
+                        <Text
+                          key={index}
+                          variant="bodySmall"
+                          style={[
+                            styles.payeeUpiLine,
+                            styles.upiIdPart,
+                            { color: theme.colors.onSurface, opacity: 0.82 },
+                          ]}
+                          testID={`settlement-payee-upi-line-part-${index}`}
+                        >
+                          {part}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
                 </View>
               ) : null}
             </View>
@@ -1514,27 +1617,40 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                 <View
                   style={[
                     styles.upiDesktopBlock,
+                    stackUpiQr ? styles.upiDesktopBlockStacked : null,
                     { borderColor: theme.colors.outline },
                   ]}
                   testID="settlement-upi-desktop-copy"
                 >
                   {desktopUpiUri ? (
-                    <UpiQrCode value={desktopUpiUri} size={160} />
+                    stackUpiQr ? (
+                      <View style={styles.upiQrStacked} testID="settlement-upi-qr-stacked">
+                        <UpiQrCode value={desktopUpiUri} size={160} />
+                      </View>
+                    ) : (
+                      <UpiQrCode value={desktopUpiUri} size={160} />
+                    )
                   ) : null}
-                  <View style={styles.upiDesktopCopy}>
+                  <View
+                    style={stackUpiQr ? styles.upiDesktopCopyStacked : styles.upiDesktopCopy}
+                  >
                     <Text
                       variant="labelLarge"
                       style={{ color: theme.colors.onSurfaceVariant }}
                     >
                       UPI ID
                     </Text>
+                    {/* #730: one selectable string; on web it only ever breaks before "@". */}
                     <Text
                       variant="titleMedium"
                       selectable
-                      style={{ color: theme.colors.onSurface }}
+                      style={[
+                        { color: theme.colors.onSurface },
+                        Platform.OS === "web" ? upiIdKeepPartsWholeWebStyle : null,
+                      ]}
                       testID="settlement-upi-id-value"
                     >
-                      {payeeUpiId}
+                      {upiIdWithBreakBeforeHandle(payeeUpiId, Platform.OS)}
                     </Text>
                     <Button
                       mode="outlined"
@@ -1552,7 +1668,28 @@ export const SettlementFormScreen: React.FC<SettlementFormScreenProps> = ({
                   </View>
                 </View>
               ) : null}
-              {showPayViaUpi ? (
+              {showPayViaUpi && desktopWebUpi ? (
+                // #731: on the QR surface Record is the only action, so it is the
+                // same filled primary button as the no-UPI form.
+                <Button
+                  mode="contained"
+                  onPress={handleSave}
+                  loading={loading}
+                  disabled={
+                    loading ||
+                    !amount ||
+                    (!isEditing && !isAdminMode && !selectedToParticipantId && !balance)
+                  }
+                  style={[styles.saveButton, { borderRadius: 8 }]}
+                  icon="arrow-right"
+                  contentStyle={{ flexDirection: "row-reverse" }}
+                  testID="settlement-save-button"
+                  accessibilityLabel={RECORD_SETTLEMENT_LABEL}
+                >
+                  {RECORD_SETTLEMENT_LABEL}
+                </Button>
+              ) : showPayViaUpi ? (
+                // Mobile Pay via UPI: "Pay via UPI" is the primary; Record stays quiet.
                 <Button
                   mode="text"
                   onPress={handleSave}
@@ -1921,6 +2058,11 @@ const styles = StyleSheet.create({
   payeeUpiLine: {
     // color/opacity set inline
   },
+  /** Prefix, local part and "@handle" wrap as whole pieces (#730). */
+  payeeUpiLineRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+  },
   upiDesktopBlock: {
     flexDirection: "row",
     alignItems: "center",
@@ -1931,9 +2073,30 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     marginBottom: 8,
   },
+  /** Narrow screens (#730): QR on top, the UPI ID block full width below. */
+  upiDesktopBlockStacked: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 12,
+  },
+  upiQrStacked: {
+    alignSelf: "center",
+  },
   upiDesktopCopy: {
     flex: 1,
     gap: 2,
+  },
+  upiDesktopCopyStacked: {
+    alignSelf: "stretch",
+    gap: 2,
+  },
+  /**
+   * Native payee line pieces may shrink to the row width. A single piece wider
+   * than the whole line can still break inside itself (extreme IDs only).
+   */
+  upiIdPart: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   quietRecordButton: {
     alignSelf: "center",

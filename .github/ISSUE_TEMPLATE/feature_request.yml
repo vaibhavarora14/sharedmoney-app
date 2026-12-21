@@ -5,24 +5,71 @@ body:
   - type: markdown
     attributes:
       value: |
-        We welcome feature ideas and enhancements from the community!
+        We welcome feature ideas and enhancements. The assignee on this ticket is the claim — assign yourself if you are picking it up, and do not start work that is already assigned to someone else.
   - type: textarea
     id: problem
     attributes:
-      label: Problem or Motivation
-      description: Is your feature request related to a problem or user need?
-      placeholder: "I'm always frustrated when..."
+      label: Problem / goal
+      description: What user need or problem should this feature solve?
+      placeholder: I'm always frustrated when...
     validations:
       required: true
   - type: textarea
-    id: proposal
+    id: before
     attributes:
-      label: Proposed Solution
-      description: A clear and concise description of what you want to happen.
+      label: Before
+      description: Current screenshots or behaviour. Use the same screen and state you will show in Expected after; light theme unless the change is about dark mode; 390-wide for mobile.
+      placeholder: Screenshot or a short description of what happens today.
     validations:
       required: true
   - type: textarea
-    id: alternatives
+    id: expected_after
     attributes:
-      label: Alternatives Considered
-      description: Any alternative solutions or features you've considered.
+      label: Expected after
+      description: A mock, annotation, or clear description of the intended UI or behaviour.
+    validations:
+      required: true
+  - type: textarea
+    id: focus
+    attributes:
+      label: Focus areas
+      description: Where a reviewer or implementer should look hardest, including risky files or screens if you know them.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions
+      description: What you are proposing, and the alternatives considered.
+    validations:
+      required: true
+  - type: textarea
+    id: reasoning
+    attributes:
+      label: Reasoning
+      description: Why this is the right approach (or why the problem is worth solving this way).
+    validations:
+      required: true
+  - type: textarea
+    id: research
+    attributes:
+      label: Research
+      description: References, prior art, data, and links. No PII or secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How we will know this is done. Include any screenshot or test expectations.
+      placeholder: |
+        - [ ] The behaviour described in Expected after works
+        - [ ] Before/after screenshots of the same screen and state are on the PR
+    validations:
+      required: true
+  - type: markdown
+    attributes:
+      value: |
+        ## Owner
+
+        The issue assignee is the claim. Assign yourself before you start work, or leave it unassigned until someone claims it.

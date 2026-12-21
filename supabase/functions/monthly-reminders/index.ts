@@ -10,6 +10,7 @@ import {
   buildMemberOwedTotals,
   getDeliveryReservationMode,
   getPreviousMonthPeriodKey,
+  resolveReminderFromEmail,
   type ReminderEmail,
   type ReminderLastSeenApp,
   type ReminderGroup,
@@ -366,7 +367,7 @@ export class ResendEmailProvider implements EmailProvider {
 
 export class LocalEmailProvider implements EmailProvider {
   async send(email: ReminderEmail, fromEmail: string): Promise<string | null> {
-    log.info(`[LocalEmailProvider] Sent reminder to ${email.to} from ${fromEmail}: ${email.subject}`, 'monthly-reminders');
+    log.info('local_reminder_attempt', 'monthly-reminders');
     try {
       await fetch('http://127.0.0.1:54324/api/v1/message', {
         method: 'POST',
@@ -672,17 +673,13 @@ async function runBalanceNudges(
   };
 }
 
-async function sendBalanceNudgePush(
+export async function sendBalanceNudgePush(
   tokens: string[],
   push: { title: string; body: string; data: Record<string, string | number> },
 ): Promise<boolean> {
   const provider = Deno.env.get('PUSH_PROVIDER')?.toLowerCase();
   if (provider === 'console' || provider === 'local') {
-    log.info('Console balance nudge push', 'monthly-reminders', {
-      tokens: tokens.length,
-      title: push.title,
-      body: push.body,
-    });
+    log.info('local_balance_nudge_simulated', 'monthly-reminders');
     return true;
   }
 
@@ -783,11 +780,10 @@ Deno.serve(async (req: Request) => {
     const logoUrl = getOptionalSecret('REMINDER_LOGO_URL');
 
     const emailProvider = getEmailProvider();
-    const fromEmail = getOptionalSecret('REMINDER_FROM_EMAIL') || 'SharedMoney <reminders@sharedmoney.app>';
+    const fromEmail = resolveReminderFromEmail(getOptionalSecret('REMINDER_FROM_EMAIL'));
 
     if (!dryRun && emailProvider instanceof ResendEmailProvider) {
       requireSecret('RESEND_API_KEY');
-      requireSecret('REMINDER_FROM_EMAIL');
     }
 
     const inputs = await fetchReminderInputs(supabase);

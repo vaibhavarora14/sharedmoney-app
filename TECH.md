@@ -212,11 +212,11 @@ supabase start
 
 ### Mobile analytics (PostHog)
 
-The Expo app (iOS, Android, and Expo web) uses `posthog-react-native`, gated on
+The Expo app (iOS, Android, and the Expo web `/app` export) uses `posthog-react-native`, gated on
 `EXPO_PUBLIC_POSTHOG_KEY` (host defaults to `https://us.i.posthog.com`). Point
-builds at the dedicated **SharedMoney Production** PostHog project (`563625`) —
-not Paisewise/Glass Money. First enablement requires a new store/dev-client
-binary (native Expo peer modules); see `mobile/EXPO_PUBLISH.md`.
+builds at the dedicated **SharedMoney Production** PostHog project (`563625`).
+First enablement requires a new store/dev-client binary with the Expo peer
+modules. See `mobile/EXPO_PUBLISH.md`.
 
 Canonical product event names for project `563625` (see
 `mobile/utils/posthogEvents.ts`):
@@ -227,6 +227,7 @@ Canonical product event names for project `563625` (see
 | `group_created` | User creates a group |
 | `group_joined` | User joins via invite link redeem (`join_method=invite_link`) or email invite accepted at signup (`join_method=email_invite`) |
 | `expense_created` | User creates an expense (**not** `expense_added`) |
+| `expense_save_failed` | Once when Save shows a form validation error or a create/edit mutation fails. Includes `operation`, `step`, `error_code` and/or `http_status`, `app_version`, `platform`, and optional Expo Updates runtime metadata. |
 | `settlement_recorded` | User records a settlement |
 | `invite_link_created` | Shareable group invite link is minted |
 | `invite_link_shared` | User shares/copies the invite link |
@@ -283,7 +284,7 @@ Set these in Supabase Dashboard > Project Settings > Edge Functions > Environmen
 - `APP_URL` - App URL used for links in reminder emails
 - `REMINDER_CRON_SECRET` - Random shared secret required to invoke `monthly-reminders`
 - `RESEND_API_KEY` - Resend API key
-- `REMINDER_FROM_EMAIL` - Verified Resend sender, e.g. `SharedMoney <reminders@sharedmoney.app>`
+- `REMINDER_FROM_EMAIL` - Verified Resend sender. Production must use exactly `SharedMoney <reminders@sharedmoney.app>` (also the code default). Issue #612 requires updating the hosted Supabase secret from the legacy sender; code changes do not update this setting. The issue's 10 Dec 2026 approval confirms the `sharedmoney.app` Resend DKIM and `send.sharedmoney.app` MX/SPF DNS records are configured.
 - `REMINDER_LOGO_URL` - Optional hosted logo URL for reminder emails; falls back to `${APP_URL}/icon.png`
 
 **Transaction notification Edge Function configuration:**
@@ -345,7 +346,7 @@ On a new project or restore, apply the `realtime.messages` policy in `supabase/m
 
 #### Vercel preview deployments (Hobby quota)
 
-Vercel Hobby caps the whole account at 100 deployments per rolling 24h, shared with glassmoney and statements-ai. `vercel.json` sets `git.deploymentEnabled` so `cursor/**` (cloud-agent) branches do not create Vercel deployments, unless the branch name contains `preview` (for example `cursor/preview-settle-ab12`), and `dependabot/**` branches are also skipped. `main`, `ci/*`, `ota/*`, and other branches still trigger deployments. `vercel.json` also sets `"ignoreCommand": "bash scripts/vercel-ignore.sh"` (Vercel's Ignored Build Step: exit `0` skips, exit `1` builds), which skips stale `production` builds whose `VERCEL_GIT_COMMIT_SHA` is not the current tip of `main` and skips `preview` builds for draft PRs (`draft == true`), failing open (exit `1`) on any API error, timeout, or missing env var. Because Vercel counts canceled/ignored builds against the Hobby 100/24h quota, `git.deploymentEnabled` remains the way to prevent a deployment from being created for `cursor/**` and `dependabot/**` branches, while `scripts/vercel-ignore.sh` still avoids doing the actual build work for stale or draft builds. Need a preview for a `cursor/*` branch? Rename it to include `preview`, or run `vercel deploy` from the repo root (never `--prod`).
+Vercel Hobby caps the whole account at 100 deployments per rolling 24h, shared with glassmoney and statements-ai. `vercel.json` sets `git.deploymentEnabled` so `cursor/**` (cloud-agent) branches do not create Vercel deployments, unless the branch name contains `preview` (for example `cursor/preview-settle-ab12`), and `dependabot/**` branches are also skipped. `main`, `ci/*`, `ota/*`, and other branches still trigger deployments. `vercel.json` also sets `"ignoreCommand": "bash scripts/vercel-ignore.sh"` (Vercel's Ignored Build Step: exit `0` skips, exit `1` builds), which skips stale `production` builds whose `VERCEL_GIT_COMMIT_SHA` is not the current tip of `main` (failing open, exit `1`, on any API error, timeout, or missing env var, so tip-of-`main` always deploys) and builds a `preview` only for a confirmed ready (non-draft) PR. Previews fail closed (exit `0`): draft PRs, branch pushes with no PR yet (`VERCEL_GIT_PULL_REQUEST_ID` is empty, and Vercel does not redeploy when the PR is opened or marked ready later), and any API error, timeout, missing tool, or unexpected payload are all skipped. Push a new commit after opening or readying a PR to get its preview, or redeploy from the Vercel dashboard with **Use project's Ignore Build Step** unchecked. Because Vercel counts canceled/ignored builds against the Hobby 100/24h quota, `git.deploymentEnabled` remains the way to prevent a deployment from being created for `cursor/**` and `dependabot/**` branches, while `scripts/vercel-ignore.sh` still avoids doing the actual build work for stale, draft, or PR-less builds. Need a preview for a `cursor/*` branch? Rename it to include `preview` and open a ready PR, or use the dashboard redeploy above. `vercel deploy` from the repo root (never `--prod`) has no PR id, so it is skipped too if Vercel runs the ignore step for CLI deploys.
 
 Canonical app links must use `https://sharedmoney.app/app`. The Expo redirect workflow (`.github/workflows/deploy-web.yml`), the `mobile/expo-redirect` artifact, and the redirect deploy scripts have been removed from this repo. Do not generate invite, group, reminder, or support links from any other host.
 

@@ -39,9 +39,9 @@ function loadTurnstile(): Promise<void> {
 }
 
 /**
- * Invisible Turnstile token for anonymous sign-in on web.
- * Returns undefined when no site key is configured, so local and native
- * sign-in are unchanged until the owner sets EXPO_PUBLIC_TURNSTILE_SITE_KEY.
+ * Invisible Turnstile token for the guest-start Edge Function on web.
+ * Returns undefined on native or when no site key is configured; the caller
+ * then refuses to start a guest (the server always requires a token).
  */
 export async function anonymousCaptchaToken(): Promise<string | undefined> {
   const siteKey = process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY;

@@ -1,12 +1,10 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
-# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+# Dependabot version updates, grouped weekly per ecosystem to limit Vercel
+# deploys from merges. /web and /mobile stay at open-pull-requests-limit: 0
+# so they only carry ignore rules (which also apply to security updates);
+# routine version PRs come from the root workspace lockfile (covers mobile +
+# web). xcode major is held until Expo moves.
 #
-# The npm entries below exist to carry `ignore` rules (which also apply to
-# Dependabot security updates). `open-pull-requests-limit: 0` keeps routine
-# version-update PRs disabled, so behaviour is otherwise unchanged.
-# - xcode major: pulled in via @expo/config-plugins; held until Expo moves.
+# https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 version: 2
 updates:
   # Root workspace lockfile (covers mobile + web workspaces).
@@ -14,10 +12,23 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 0
+    open-pull-requests-limit: 5
     ignore:
       - dependency-name: "xcode"
         update-types: ["version-update:semver-major"]
+    groups:
+      npm-patch:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+      npm-minor:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
 
   - package-ecosystem: "npm"
     directory: "/web"

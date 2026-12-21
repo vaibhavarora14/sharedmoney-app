@@ -1,3 +1,5 @@
+import type { GroupKind } from "../shared/groupKind";
+
 export interface Participant {
   id: string;
   group_id: string;
@@ -99,8 +101,11 @@ export interface Group {
   default_split_mode?: "equal" | "weights";
   /** Participant id to share count. Used only when default_split_mode is weights. */
   default_split_weights?: Record<string, number>;
-  /** standard groups are listed. direct is a hidden 1:1 ledger. */
-  kind?: "standard" | "direct";
+  /**
+   * standard groups are listed. direct is a hidden 1:1 ledger; oneoff is a
+   * hidden ledger for a bill with two or more other people.
+   */
+  kind?: GroupKind;
   /** Automatic balance nudge cadence. Default off. */
   balance_nudge_cadence?: "off" | "weekly" | "monthly";
   /** Whether the current user muted balance nudges for this group. */
@@ -146,6 +151,15 @@ export interface GroupInvitation {
   max_uses?: number | null;
   /** Link invites: how many users have joined through the link */
   uses_count?: number | null;
+  /** A link made for one named person (invite claim); null otherwise */
+  target_participant_id?: string | null;
+  /**
+   * A claimed link for one named person: the name it was claimed as. Null
+   * otherwise; missing from older servers.
+   */
+  claimed_person_name?: string | null;
+  /** User id of the account that used the invite; missing from older servers. */
+  accepted_by?: string | null;
 }
 
 export type RecurringCadence = "weekly" | "monthly" | "yearly";
@@ -191,7 +205,7 @@ export interface Balance {
 export interface GroupBalance {
   group_id: string;
   group_name: string;
-  group_kind?: "standard" | "direct";
+  group_kind?: GroupKind;
   balances: Balance[];
 }
 
@@ -297,4 +311,36 @@ export interface ActivityFeedResponse {
   activities: ActivityItem[];
   total: number;
   has_more: boolean;
+}
+
+/** Activity across every group the user is active in (GET /activity without group_id). */
+export type MyActivityKind = 'all' | 'bills' | 'payments';
+
+/** One side of a payment on the cross-group feed, named as the group feed names people. */
+export interface MyActivityPaymentParty {
+  user_id: string | null;
+  name: string;
+}
+
+/** Structured payment parts (payment rows only); `method` is the payment note as typed. */
+export interface MyActivityPayment {
+  from: MyActivityPaymentParty;
+  to: MyActivityPaymentParty;
+  amount: number;
+  currency: string;
+  method: string | null;
+}
+
+export interface MyActivityItem extends ActivityItem {
+  group_name: string | null;
+  group_kind: string | null;
+  /** Payment rows only; older servers may leave it out. */
+  payment?: MyActivityPayment | null;
+}
+
+export interface MyActivityPage {
+  activities: MyActivityItem[];
+  has_more: boolean;
+  /** Opaque keyset cursor for the next page; null on the last page. */
+  next_cursor: string | null;
 }

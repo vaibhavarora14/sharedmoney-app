@@ -143,10 +143,17 @@ refresh_token_reuse_interval = 10
 enable_signup = true
 # Allow/disallow anonymous sign-ins to your project.
 # Repo mirror for guest mode (#524). This file does not change the hosted
-# project. Turn the same switch on in the Supabase dashboard before the
-# guest_mode flag is enabled. See the pull request for the full list.
+# project. Guests start only through the guest-start Edge Function
+# (Turnstile + rate limits), which calls anonymous sign-up server-side, so
+# the hosted switch must be ON at launch (GoTrue has no admin or
+# service-role path for anonymous users). Direct client calls are refused by
+# the auth.users ticket trigger (20261203120000_guest_start.sql). Refresh,
+# updateUser, and linkIdentity do not check this switch, so turning it off
+# later stops new guests only. See docs/guest-start.md.
 enable_anonymous_sign_ins = true
-# Required for linkIdentity (Google/Apple) to attach to an anonymous user.
+# Required for linkIdentity (Google/Apple) to attach to an anonymous user
+# (GoTrue returns 404 manual_linking_disabled otherwise). Supabase docs also
+# list it as a prerequisite for converting an anonymous user.
 enable_manual_linking = true
 # Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
 minimum_password_length = 6
@@ -160,6 +167,10 @@ email_sent = 2
 # Number of SMS messages that can be sent per hour. Requires auth.sms to be enabled.
 sms_sent = 30
 # Number of anonymous sign-ins that can be made per hour per IP address. Requires enable_anonymous_sign_ins = true.
+# Guest start (#524): every guest sign-up comes from the guest-start Edge
+# Function, so Auth sees the function's egress address, not the visitor's.
+# On the hosted project set this at or above the function's global cap
+# (300/hour) or guests hit 429 first. Per-visitor limits live in guest-start.
 anonymous_users = 30
 # Number of sessions that can be refreshed in a 5 minute interval per IP address.
 token_refresh = 150
@@ -171,8 +182,10 @@ token_verifications = 30
 web3 = 30
 
 # Configure one of the supported captcha providers: `hcaptcha`, `turnstile`.
-# Guest anonymous sign-in should use Cloudflare Turnstile on the hosted project
-# before guest_mode is turned on. The secret stays in the dashboard, not here.
+# Keep Auth captcha OFF (hosted and here). It would apply to password
+# sign-in and sign-up too, and those clients send no captcha token. Guest
+# start verifies Cloudflare Turnstile itself in the guest-start Edge
+# Function (secret TURNSTILE_SECRET_KEY). See docs/guest-start.md.
 # [auth.captcha]
 # enabled = true
 # provider = "turnstile"
@@ -277,6 +290,11 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.whatsapp-otp]
+verify_jwt = false
+
+# Guest start (#524): callers have no session yet. Inert until
+# public.guest_runtime_config.start_enabled is true.
+[functions.guest-start]
 verify_jwt = false
 
 [functions.whatsapp-monthly-reminders]

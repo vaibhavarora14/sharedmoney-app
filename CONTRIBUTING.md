@@ -137,6 +137,28 @@ When submitting a PR, make sure:
 
 ---
 
+## 📋 PR and issue descriptions
+
+Use the [pull request template](.github/pull_request_template.md) and the bug / feature issue forms under [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/). Every ticket and PR should include:
+
+- **Before / After** — required to understand the change. For UI work, screenshots of the **same screen and state**, in **light theme** unless the change is about dark mode, **390-wide** for mobile. For non-UI work, before/after behaviour (logs, output, or a test), or write `No UI change` with a reason.
+- **Focus areas** — where reviewers should look hardest, including risky files.
+- **Decisions** — what was chosen and the alternatives considered.
+- **Reasoning** — why.
+- **Research** — references, prior art, data, and links. No PII or secrets.
+
+A non-draft PR that is missing the Before / After section gets a CI **warning** only. That reminder is not a required check and will not fail the PR.
+
+### Who is working on what
+
+The issue **assignee is the claim**. Check it before you start:
+
+- Assigned to someone else: do not start it; comment on the issue if you want to help.
+- Unassigned: assign yourself and comment that you are picking it up before you write code, then open a draft PR with `Fixes #N`.
+- If you drop an issue, unassign yourself and leave a short comment.
+
+---
+
 ## 🛡️ Community & Code of Conduct
 
 All contributors are expected to uphold our [Code of Conduct](./CODE_OF_CONDUCT.md). Please report any unacceptable behavior to [contact@sharedmoney.app](mailto:contact@sharedmoney.app).

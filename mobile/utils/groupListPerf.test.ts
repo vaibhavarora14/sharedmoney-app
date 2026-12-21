@@ -3,7 +3,6 @@ import {
   buildGroupListPageLoadedProperties,
   buildGroupListScrollProperties,
   computeApproxFps,
-  estimateActivityPageCount,
   estimateTransactionsPageCount,
   isSlowGroupListLoadMore,
   isSlowGroupListScroll,
@@ -15,8 +14,6 @@ Deno.test("page count estimates follow page sizes", () => {
   assertEquals(estimateTransactionsPageCount(1), 1);
   assertEquals(estimateTransactionsPageCount(30), 1);
   assertEquals(estimateTransactionsPageCount(31), 2);
-  assertEquals(estimateActivityPageCount(100), 2);
-  assertEquals(estimateActivityPageCount(101), 3);
 });
 
 Deno.test("approx fps and slow-scroll heuristics", () => {

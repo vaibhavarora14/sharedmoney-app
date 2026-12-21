@@ -41,7 +41,10 @@ import {
   type AuthFunnelMethod,
 } from "../utils/authFunnelEvents";
 import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../utils/posthogAnalytics";
+import { setRemoteFlagUserId } from "../utils/remoteFlags";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
+import { requestGuestStart, startGuestSession } from "../utils/guestStart";
+import { APP_VERSION } from "../constants/version";
 import {
   INVALID_CREDENTIALS_USER_MESSAGE,
   isExpectedAuthError,
@@ -316,7 +319,10 @@ interface AuthContextType {
     phoneE164: string,
     code: string,
   ) => Promise<{ error: Error | null }>;
-  /** Starts a Supabase anonymous session. The guest_mode flag gates the button. */
+  /**
+   * Starts a guest (anonymous) session via the guest-start Edge Function
+   * (Turnstile, web only). The guest_mode flag and platform gate the button.
+   */
   signInAnonymously: () => Promise<{ error: Error | null }>;
   /** Signs out the current user */
   signOut: () => void | Promise<void>;
@@ -384,13 +390,15 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         : null
     );
 
-    // Sync with PostHog: auth user id as distinct_id + email/name person props
-    // so support can search persons by email in SharedMoney Production.
+    // Sync with PostHog: auth user id as distinct_id. Email and name may
+    // still be passed here, but identify() drops them (keeps is_guest only).
     const appProvider = user?.app_metadata?.provider;
     const pendingMethod = pendingAuthMethodRef.current;
     if (user) {
       pendingAuthMethodRef.current = null;
     }
+    // Feature flags follow the same account, so account cohorts can target them.
+    setRemoteFlagUserId(user?.id ?? null);
     syncAnalyticsAuth(user?.id ?? null, {
       auth_provider: resolveAuthProvider({
         appProvider: typeof appProvider === "string" ? appProvider : undefined,
@@ -650,12 +658,25 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
    */
   const signInAnonymously = useCallback(async () => {
     try {
-      const captchaToken = await anonymousCaptchaToken();
-      const { error } = await supabase.auth.signInAnonymously(
-        captchaToken ? { options: { captchaToken } } : undefined,
-      );
-      if (error) {
-        return { error: mapAuthError(error, "signIn") };
+      // Server-side start behind Turnstile (#524). Web only; see guestStart.ts.
+      const result = await startGuestSession({
+        platform: Platform.OS,
+        siteKey: process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY,
+        getCaptchaToken: anonymousCaptchaToken,
+        postGuestStart: (captchaToken) =>
+          requestGuestStart({
+            apiUrl: process.env.EXPO_PUBLIC_API_URL,
+            captchaToken,
+            appVersion: APP_VERSION,
+          }),
+        setSession: (tokens) => supabase.auth.setSession(tokens),
+      });
+      if (!result.ok) {
+        return {
+          error: result.stage === "session"
+            ? mapAuthError(result.error, "signIn")
+            : result.error,
+        };
       }
       captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_STARTED, { platform: Platform.OS });
       return { error: null };

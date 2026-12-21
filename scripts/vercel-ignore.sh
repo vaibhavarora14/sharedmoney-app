@@ -5,8 +5,16 @@
 #   0 -> skip the build
 #   1 -> run the build
 #
-# Fails open (exit 1) on any error, timeout, non-200 HTTP response, missing
-# dependency, missing env var, or unexpected payload.
+# production: builds only when VERCEL_GIT_COMMIT_SHA is the tip of main.
+#   Fails OPEN (exit 1, build) on any error, timeout, non-200 HTTP response,
+#   missing dependency, missing env var, or unexpected payload, so a real
+#   production deploy is never lost.
+# preview: builds only for a ready (non-draft) pull request.
+#   Fails CLOSED (exit 0, skip) whenever a ready PR cannot be confirmed: no
+#   VERCEL_GIT_PULL_REQUEST_ID (branch push before the PR exists), draft PR,
+#   invalid PR id, API error, timeout, non-200 HTTP response, missing
+#   dependency, or unexpected payload.
+# Any other VERCEL_ENV: builds (fail-open), as before.
 
 log() {
   echo "[vercel-ignore] $*"
@@ -17,6 +25,19 @@ trim() {
   s="${s#"${s%%[![:space:]]*}"}"
   s="${s%"${s##*[![:space:]]}"}"
   printf '%s' "$s"
+}
+
+# "open" builds on failure; "closed" skips on failure. Set per VERCEL_ENV below.
+fail_mode="open"
+
+# Log why a decision could not be made, then exit per fail_mode.
+fail() {
+  if [ "$fail_mode" = "closed" ]; then
+    log "$*; skipping (fail-closed)"
+    exit 0
+  fi
+  log "$*; building (fail-open)"
+  exit 1
 }
 
 TMP_FILE=""
@@ -31,14 +52,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Fetches $1 into $TMP_FILE. Returns only on HTTP 200; otherwise exits via fail.
 fetch_github_json() {
   local url="$1"
 
   TMP_FILE="$(mktemp "${TMPDIR:-/tmp}/vercel-ignore.XXXXXX" 2>/dev/null || true)"
   ERR_FILE="$(mktemp "${TMPDIR:-/tmp}/vercel-ignore-err.XXXXXX" 2>/dev/null || true)"
   if [ -z "$TMP_FILE" ] || [ ! -f "$TMP_FILE" ] || [ -z "$ERR_FILE" ] || [ ! -f "$ERR_FILE" ]; then
-    log "failed to create temp file; building (fail-open)"
-    return 1
+    fail "failed to create temp file"
   fi
 
   local http_code=""
@@ -58,16 +79,12 @@ fetch_github_json() {
     local err_msg=""
     err_msg="$(tr '\n' ' ' < "$ERR_FILE" 2>/dev/null || true)"
     err_msg="$(trim "$err_msg")"
-    log "GitHub API request failed (curl exit $curl_rc, http=${http_code:-none}) for $url${err_msg:+: $err_msg}; building (fail-open)"
-    return 1
+    fail "GitHub API request failed (curl exit $curl_rc, http=${http_code:-none}) for $url${err_msg:+: $err_msg}"
   fi
 
   if [ "$http_code" != "200" ]; then
-    log "GitHub API returned HTTP ${http_code:-unknown} for $url; building (fail-open)"
-    return 1
+    fail "GitHub API returned HTTP ${http_code:-unknown} for $url"
   fi
-
-  return 0
 }
 
 handle_decision() {
@@ -75,8 +92,7 @@ handle_decision() {
   local decision="$2"
 
   if [ "$node_rc" -ne 0 ]; then
-    log "node exited with status $node_rc while parsing API response; building (fail-open)"
-    exit 1
+    fail "node exited with status $node_rc while parsing API response"
   fi
 
   case "$decision" in
@@ -88,33 +104,27 @@ handle_decision() {
       log "${decision#BUILD:}"
       exit 1
       ;;
-    FAILOPEN:*)
-      log "${decision#FAILOPEN:}; building (fail-open)"
-      exit 1
+    FAIL:*)
+      fail "${decision#FAIL:}"
       ;;
     *)
-      log "unexpected parser result; building (fail-open)"
-      exit 1
+      fail "unexpected parser result"
       ;;
   esac
 }
 
 require_repo_and_tools() {
   if [ -z "$owner" ] || [ -z "$slug" ]; then
-    log "missing VERCEL_GIT_REPO_OWNER or VERCEL_GIT_REPO_SLUG; building (fail-open)"
-    exit 1
+    fail "missing VERCEL_GIT_REPO_OWNER or VERCEL_GIT_REPO_SLUG"
   fi
   if [[ "$owner" =~ [[:space:]/?#] ]] || [[ "$slug" =~ [[:space:]/?#] ]] || [ "$owner" = "." ] || [ "$owner" = ".." ] || [ "$slug" = "." ] || [ "$slug" = ".." ]; then
-    log "invalid VERCEL_GIT_REPO_OWNER or VERCEL_GIT_REPO_SLUG; building (fail-open)"
-    exit 1
+    fail "invalid VERCEL_GIT_REPO_OWNER or VERCEL_GIT_REPO_SLUG"
   fi
   if ! command -v curl >/dev/null 2>&1; then
-    log "curl not found in PATH; building (fail-open)"
-    exit 1
+    fail "curl not found in PATH"
   fi
   if ! command -v node >/dev/null 2>&1; then
-    log "node not found in PATH; building (fail-open)"
-    exit 1
+    fail "node not found in PATH"
   fi
 }
 
@@ -130,21 +140,19 @@ fi
 api_base="${api_base%/}"
 
 if [ "$vercel_env" = "production" ]; then
+  fail_mode="open"
+
   if [ -z "$commit_sha" ]; then
-    log "missing VERCEL_GIT_COMMIT_SHA for production build; building (fail-open)"
-    exit 1
+    fail "missing VERCEL_GIT_COMMIT_SHA for production build"
   fi
   if [[ ! "$commit_sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
-    log "invalid VERCEL_GIT_COMMIT_SHA '$commit_sha'; building (fail-open)"
-    exit 1
+    fail "invalid VERCEL_GIT_COMMIT_SHA '$commit_sha'"
   fi
 
   require_repo_and_tools
 
   url="$api_base/repos/$owner/$slug/commits/main"
-  if ! fetch_github_json "$url"; then
-    exit 1
-  fi
+  fetch_github_json "$url"
 
   decision=""
   node_rc=0
@@ -157,16 +165,16 @@ if [ "$vercel_env" = "production" ]; then
       try {
         data = JSON.parse(fs.readFileSync(file, "utf8"));
       } catch (err) {
-        console.log("FAILOPEN:failed to parse commits/main JSON (" + (err && err.message ? err.message : err) + ")");
+        console.log("FAIL:failed to parse commits/main JSON (" + (err && err.message ? err.message : err) + ")");
         process.exit(0);
       }
       if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.sha !== "string") {
-        console.log("FAILOPEN:missing sha field in GitHub commits/main response");
+        console.log("FAIL:missing sha field in GitHub commits/main response");
         process.exit(0);
       }
       const actual = data.sha.trim().toLowerCase();
       if (!/^[0-9a-f]{40}$/.test(actual)) {
-        console.log("FAILOPEN:malformed sha from GitHub API (" + actual + ")");
+        console.log("FAIL:malformed sha from GitHub API (" + actual + ")");
         process.exit(0);
       }
       if (actual === expected) {
@@ -179,21 +187,19 @@ if [ "$vercel_env" = "production" ]; then
 
   handle_decision "$node_rc" "$decision"
 elif [ "$vercel_env" = "preview" ]; then
+  fail_mode="closed"
+
   if [ -z "$pr_id" ]; then
-    log "preview build without VERCEL_GIT_PULL_REQUEST_ID; building"
-    exit 1
+    fail "preview build without VERCEL_GIT_PULL_REQUEST_ID (branch push with no PR yet; cannot confirm a ready PR)"
   fi
-  if [[ "$pr_id" =~ [[:space:]/?#] ]] || [ "$pr_id" = "." ] || [ "$pr_id" = ".." ]; then
-    log "invalid VERCEL_GIT_PULL_REQUEST_ID '$pr_id'; building (fail-open)"
-    exit 1
+  if [[ ! "$pr_id" =~ ^[0-9]+$ ]]; then
+    fail "invalid VERCEL_GIT_PULL_REQUEST_ID '$pr_id'"
   fi
 
   require_repo_and_tools
 
   url="$api_base/repos/$owner/$slug/pulls/$pr_id"
-  if ! fetch_github_json "$url"; then
-    exit 1
-  fi
+  fetch_github_json "$url"
 
   decision=""
   node_rc=0
@@ -206,11 +212,11 @@ elif [ "$vercel_env" = "preview" ]; then
       try {
         data = JSON.parse(fs.readFileSync(file, "utf8"));
       } catch (err) {
-        console.log("FAILOPEN:failed to parse PR #" + prId + " JSON (" + (err && err.message ? err.message : err) + ")");
+        console.log("FAIL:failed to parse PR #" + prId + " JSON (" + (err && err.message ? err.message : err) + ")");
         process.exit(0);
       }
       if (!data || typeof data !== "object" || Array.isArray(data) || typeof data.draft !== "boolean") {
-        console.log("FAILOPEN:missing or non-boolean draft field in PR #" + prId + " response");
+        console.log("FAIL:missing or non-boolean draft field in PR #" + prId + " response");
         process.exit(0);
       }
       if (data.draft === true) {
@@ -223,9 +229,8 @@ elif [ "$vercel_env" = "preview" ]; then
 
   handle_decision "$node_rc" "$decision"
 else
-  log "VERCEL_ENV='${vercel_env}' is not production or preview; building (fail-open)"
-  exit 1
+  fail_mode="open"
+  fail "VERCEL_ENV='${vercel_env}' is not production or preview"
 fi
 
-log "unexpected fallthrough; building (fail-open)"
-exit 1
+fail "unexpected fallthrough"

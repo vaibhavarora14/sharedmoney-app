@@ -44,6 +44,7 @@ function invalidateImportAdjacents(queryClient: QueryClient, groupId: string) {
   queryClient.invalidateQueries({ queryKey: ["balances"] }); // includes global balances
   queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
   queryClient.invalidateQueries({ queryKey: queryKeys.settlements(groupId) });
 }
 

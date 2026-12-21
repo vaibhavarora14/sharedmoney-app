@@ -1,0 +1,101 @@
+appId: com.vaibhavarora.sharemoney
+---
+# Smoke: people-first navigation shell (redesign slice 4).
+# Prerequisites:
+#   - Local Supabase seeded (alice@test.com / testpassword123 has groups with balances)
+#   - App already launched, as in the other flows in this folder
+# Kept in a subfolder so `npm run test:e2e` (top-level flows) skips it.
+# Run: maestro test .maestro/people_home/shell-smoke.yaml
+
+- waitForAnimationToEnd
+
+# Sign in if needed
+- runFlow:
+    when:
+      visible: "Continue with email"
+    commands:
+      - tapOn: "Continue with email"
+      - waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Sign In"
+    commands:
+      - tapOn: "Email"
+      - inputText: "alice@test.com"
+      - tapOn: "Password"
+      - inputText: "testpassword123"
+      - hideKeyboard
+      - tapOn: "Sign In"
+      - waitForAnimationToEnd
+
+# People home is the first tab
+- extendedWaitUntil:
+    visible:
+      id: "people-home"
+    timeout: 20000
+- assertVisible:
+    id: "floating-nav"
+- assertVisible:
+    id: "nav-tab-people"
+- assertVisible:
+    id: "nav-tab-groups"
+- assertVisible:
+    id: "nav-tab-activity"
+
+# Balance card and Settle up open the existing Settle screen
+- extendedWaitUntil:
+    visible:
+      id: "people-balance-card"
+    timeout: 20000
+- tapOn:
+    id: "people-settle-up"
+- waitForAnimationToEnd
+- assertVisible: "Settle"
+- tapOn: "Back"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "people-home"
+
+# Groups tab shows today's groups list
+- tapOn:
+    id: "nav-tab-groups"
+- waitForAnimationToEnd
+- assertVisible: "Groups"
+- assertVisible:
+    id: "new-group-action"
+
+# Activity tab is a placeholder for now
+- tapOn:
+    id: "nav-tab-activity"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "people-activity"
+- tapOn:
+    id: "activity-open-groups"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "new-group-action"
+
+# Split opens the existing expense form, which asks for a group first
+- tapOn:
+    id: "nav-tab-people"
+- waitForAnimationToEnd
+- tapOn:
+    id: "nav-split"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "global-expense-group-picker"
+- pressKey: "Back"
+- waitForAnimationToEnd
+
+# Avatar opens Profile
+- tapOn:
+    id: "header-profile-avatar"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "floating-nav"
+- tapOn:
+    id: "nav-tab-people"
+- waitForAnimationToEnd
+- assertVisible:
+    id: "people-home"

@@ -26,6 +26,7 @@ import { personInitials } from "../utils/personInitials";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 import { formatBreakdown, formatDisplayTotals, simplifyUnifiedDebts, unifyPeopleNets, type ConvertedPart, type UnifiedPersonNet } from "../utils/currencyMerge";
 import { SettlementFormScreen } from "./SettlementFormScreen";
+import { emailLocalPart } from "../utils/memberDisplayName";
 
 export type GroupStatsMode = "my-costs" | "total-costs" | "settlement-plan" | "i-owe" | "im-owed";
 
@@ -576,8 +577,8 @@ export const GroupStatsScreen: React.FC<GroupStatsScreenProps> = ({
                     ? theme.colors.onSecondaryContainer
                     : theme.colors.onSurface;
 
-                const fromName = isFromMe ? "You" : (edge.fromUser.full_name || edge.fromUser.email?.split("@")[0] || "User");
-                const toName = isToMe ? "You" : (edge.toUser.full_name || edge.toUser.email?.split("@")[0] || "User");
+                const fromName = isFromMe ? "You" : (edge.fromUser.full_name || emailLocalPart(edge.fromUser.email) || "User");
+                const toName = isToMe ? "You" : (edge.toUser.full_name || emailLocalPart(edge.toUser.email) || "User");
 
                 // If involved, show the "other" person's avatar to match dashboard feel
                 const otherUser = isToMe ? edge.fromUser : edge.toUser;

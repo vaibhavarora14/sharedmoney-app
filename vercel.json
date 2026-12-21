@@ -180,11 +180,11 @@
   "rewrites": [
     {
       "source": "/split/:path*",
-      "destination": "/index.html"
+      "destination": "/split.html"
     },
     {
       "source": "/split",
-      "destination": "/index.html"
+      "destination": "/split.html"
     },
     {
       "source": "/owe/:path*",

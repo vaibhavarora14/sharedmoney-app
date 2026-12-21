@@ -43,12 +43,14 @@ export const styles = StyleSheet.create({
   },
   balanceLeft: {
     flex: 1,
+    minWidth: 0,
     marginRight: 16,
   },
   balanceName: {
     fontWeight: "600",
   },
   balanceRight: {
+    flexShrink: 0,
     alignItems: "flex-end",
   },
   balanceAmount: {

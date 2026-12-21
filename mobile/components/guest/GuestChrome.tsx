@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useCallback, useState } from "react";
 import {
+  Clipboard,
   Modal,
   Pressable,
   ScrollView,
@@ -8,6 +9,7 @@ import {
 } from "react-native";
 import { Button, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { guestMergeCopy, shortGuestId, type GuestMergeCounts } from "../../utils/guestMode";
 
 export function GuestSaveChip({ onPress }: { onPress: () => void }) {
   const theme = useTheme();
@@ -68,14 +70,31 @@ export function GuestSnackbar({
   );
 }
 
+// In memory only, so the cleanup banner comes back after an app restart.
+let cleanupBannerDismissed = false;
+
+/** "Not now" on the cleanup banner hides it for this app session only. */
+export function useGuestCleanupBannerDismiss(): [boolean, () => void] {
+  const [dismissed, setDismissed] = useState(cleanupBannerDismissed);
+  const dismiss = useCallback(() => {
+    cleanupBannerDismissed = true;
+    setDismissed(true);
+  }, []);
+  return [dismissed, dismiss];
+}
+
 export function GuestCleanupBanner({
   title,
   body,
   onSignIn,
+  onDismiss,
+  showNotNow = false,
 }: {
   title: string;
   body: string;
   onSignIn: () => void;
+  onDismiss?: () => void;
+  showNotNow?: boolean;
 }) {
   const theme = useTheme();
   const background = theme.dark ? "#3A2E14" : "#FFF4E0";
@@ -84,11 +103,63 @@ export function GuestCleanupBanner({
     <View testID="guest-cleanup-banner" style={[styles.warn, { backgroundColor: background }]}>
       <View style={{ flex: 1 }}>
         <Text style={{ color: ink, fontWeight: "700", fontSize: 14 }}>{title}</Text>
-        <Text style={{ color: ink, fontSize: 13, marginTop: 2 }}>{body}</Text>
+        <Text style={{ color: ink, fontSize: 13, marginTop: 2, opacity: 0.85 }}>{body}</Text>
       </View>
-      <Pressable accessibilityRole="button" onPress={onSignIn} style={styles.hit}>
-        <Text style={{ color: theme.colors.primary, fontWeight: "600" }}>Sign in</Text>
+      <View style={styles.warnActions}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Sign in"
+          onPress={onSignIn}
+          style={styles.hit}
+          testID="guest-cleanup-sign-in"
+        >
+          <Text style={{ color: theme.colors.primary, fontWeight: "600", fontSize: 15 }}>Sign in</Text>
+        </Pressable>
+        {showNotNow && onDismiss ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onDismiss}
+            style={styles.hit}
+            testID="guest-cleanup-not-now"
+          >
+            <Text style={{ color: ink, fontWeight: "600", fontSize: 15 }}>Not now</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** Quiet Profile row: short guest ID, tap to copy the full id. */
+export function GuestIdRow({ guestId }: { guestId: string }) {
+  const theme = useTheme();
+  const [copied, setCopied] = useState(false);
+  const short = shortGuestId(guestId);
+  const onCopy = () => {
+    try {
+      Clipboard.setString(guestId);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard can be unavailable in some web previews.
+    }
+  };
+  return (
+    <View testID="guest-profile-id" style={{ marginTop: 8, marginBottom: 8 }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Guest ID ${short}, tap to copy`}
+        onPress={onCopy}
+        style={styles.guestIdHit}
+      >
+        <Text variant="labelMedium" style={{ color: theme.colors.onSurfaceVariant }}>Guest ID</Text>
+        <Text style={{ color: theme.colors.onSurface, fontVariant: ["tabular-nums"] }}>
+          {copied ? "Copied" : short}
+        </Text>
       </Pressable>
+      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+        Include this ID if you email us to delete your guest data.
+      </Text>
     </View>
   );
 }
@@ -170,9 +241,16 @@ export interface GuestMergeGroup {
   note?: string | null;
 }
 
+export interface GuestMergeAccount {
+  email?: string | null;
+  provider?: string | null;
+}
+
 export function GuestMergeSheet({
   visible,
   groups,
+  account,
+  counts,
   busy,
   failed,
   onBringIn,
@@ -181,6 +259,8 @@ export function GuestMergeSheet({
 }: {
   visible: boolean;
   groups: GuestMergeGroup[];
+  account?: GuestMergeAccount;
+  counts?: GuestMergeCounts;
   busy?: boolean;
   failed?: boolean;
   onBringIn: () => void;
@@ -189,18 +269,19 @@ export function GuestMergeSheet({
 }) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const copy = guestMergeCopy({ ...account, ...counts });
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={() => undefined}>
       <View style={styles.scrim} />
       <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 28 + insets.bottom }]} testID="guest-merge-sheet">
         <View style={[styles.handle, { backgroundColor: theme.colors.outline }]} />
         <Text variant="titleLarge" style={{ fontWeight: "700", marginBottom: 6 }}>
-          {failed ? "We couldn't move your guest data" : "You already have an account"}
+          {failed ? "We couldn't move your guest data" : copy.title}
         </Text>
         <Text style={{ color: theme.colors.onSurfaceVariant, marginBottom: 16 }}>
           {failed
             ? "Nothing was lost. Your guest data is still here. Please try again."
-            : "Bring this phone's data into it? Nothing in your account is changed or removed."}
+            : copy.body}
         </Text>
         {failed ? null : (
           <ScrollView style={{ maxHeight: 180, marginBottom: 16 }}>
@@ -270,6 +351,17 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+  },
+  warnActions: {
+    alignItems: "flex-end",
+    justifyContent: "center",
+  },
+  guestIdHit: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
   },
   scrim: {
     ...StyleSheet.absoluteFill,

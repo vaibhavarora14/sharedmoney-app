@@ -1,7 +1,12 @@
 import { verifyAuth } from '../_shared/auth.ts';
 import { isUniqueViolation, parseClientRequestId } from '../_shared/clientRequestId.ts';
+import { canWriteGroupRecord, loadCallerMembership } from '../_shared/active-membership.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { log } from '../_shared/logger.ts';
+import {
+  reportPostHogServerError,
+  type PostHogErrorOperation,
+} from '../_shared/posthog-error-reporting.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 import {
   loadGroupTransactionsPage,
@@ -161,6 +166,34 @@ function resolveWritePayers(
   return { present: false, payers: [] };
 }
 
+function reportTransactionFailure(
+  userId: string | undefined,
+  operation: PostHogErrorOperation,
+  httpStatus: number,
+  errorCode?: unknown,
+): void {
+  reportPostHogServerError({
+    function: 'transactions',
+    operation,
+    userId,
+    httpStatus,
+    errorCode,
+  });
+}
+
+function reportTransactionErrorResponse(
+  response: Response,
+  userId: string | undefined,
+  operation: PostHogErrorOperation,
+  error?: unknown,
+): void {
+  if (response.status < 500) return;
+  const errorCode = error && typeof error === 'object'
+    ? (error as { code?: unknown }).code
+    : undefined;
+  reportTransactionFailure(userId, operation, response.status, errorCode);
+}
+
 interface TransactionCursor {
   date: string;
   id: number;
@@ -183,6 +216,7 @@ Deno.serve(async (req: Request) => {
     return createEmptyResponse(200, req);
   }
 
+  let authenticatedUserId: string | undefined;
   try {
     // Validate request body size
     const body = await req.text().catch(() => null);
@@ -200,6 +234,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { user, supabase } = authResult;
+    authenticatedUserId = user.id;
     const httpMethod = req.method;
     const url = new URL(req.url);
 
@@ -246,7 +281,9 @@ Deno.serve(async (req: Request) => {
           .eq('client_request_id', requestId.id)
           .maybeSingle();
         if (existingError) {
-          return handleError(existingError, 'checking transaction idempotency', req);
+          const response = handleError(existingError, 'checking transaction idempotency', req);
+          reportTransactionErrorResponse(response, user.id, 'create', existingError);
+          return response;
         }
         if (existing) {
           return createSuccessResponse(existing, 200, 0, req);
@@ -386,7 +423,9 @@ Deno.serve(async (req: Request) => {
       }
 
       if (error) {
-        return handleError(error, 'creating transaction', req);
+        const response = handleError(error, 'creating transaction', req);
+        reportTransactionErrorResponse(response, user.id, 'create', error);
+        return response;
       }
 
       if (transaction && participantIds.length > 0) {
@@ -437,6 +476,7 @@ Deno.serve(async (req: Request) => {
             });
           }
 
+          reportTransactionFailure(user.id, 'create', 500, 'TRANSACTION_SPLIT_ERROR');
           return createErrorResponse(500, 'Failed to create transaction splits', 'TRANSACTION_SPLIT_ERROR', undefined, req);
         }
       }
@@ -485,6 +525,7 @@ Deno.serve(async (req: Request) => {
               code: rollbackError.code,
             });
           }
+          reportTransactionFailure(user.id, 'create', 500, 'TRANSACTION_PAYER_ERROR');
           return createErrorResponse(500, 'Failed to create transaction payers', 'TRANSACTION_PAYER_ERROR', undefined, req);
         }
       }
@@ -570,18 +611,16 @@ Deno.serve(async (req: Request) => {
         return createErrorResponse(404, 'Transaction not found', 'NOT_FOUND', undefined, req);
       }
 
-      let canUpdate = existingTransaction.user_id === user.id;
-      
-      if (!canUpdate && existingTransaction.group_id) {
-        const { data: groupMember, error: memberError } = await supabase
-          .from('group_members')
-          .select('user_id')
-          .eq('group_id', existingTransaction.group_id)
-          .eq('user_id', user.id)
-          .single();
-        
-        canUpdate = !memberError && !!groupMember;
-      }
+      // Group transactions: active membership of the group. Personal
+      // transactions (no group): the owner.
+      const canUpdate = canWriteGroupRecord({
+        groupId: existingTransaction.group_id,
+        ownerId: existingTransaction.user_id,
+        currentUserId: user.id,
+        membership: existingTransaction.group_id
+          ? await loadCallerMembership(supabase, existingTransaction.group_id, user.id)
+          : null,
+      });
 
       if (!canUpdate) {
         return createErrorResponse(403, 'You can only update transactions you own or transactions in groups you belong to', 'PERMISSION_DENIED', undefined, req);
@@ -727,7 +766,9 @@ Deno.serve(async (req: Request) => {
       });
 
       if (error) {
-        return handleError(error, 'updating transaction', req);
+        const response = handleError(error, 'updating transaction', req);
+        reportTransactionErrorResponse(response, user.id, 'edit', error);
+        return response;
       }
 
       if (!transaction) {
@@ -761,6 +802,7 @@ Deno.serve(async (req: Request) => {
               error: splitsError.message,
               code: splitsError.code,
             });
+            reportTransactionFailure(user.id, 'edit', 500, 'TRANSACTION_SPLIT_ERROR');
             return createErrorResponse(500, 'Failed to update transaction splits', 'TRANSACTION_SPLIT_ERROR', undefined, req);
           }
         }
@@ -806,6 +848,7 @@ Deno.serve(async (req: Request) => {
               error: insertError.message,
               code: insertError.code,
             });
+            reportTransactionFailure(user.id, 'edit', 500, 'TRANSACTION_SPLIT_ERROR');
             return createErrorResponse(500, 'Failed to update transaction splits', 'TRANSACTION_SPLIT_ERROR', undefined, req);
           }
         }
@@ -841,6 +884,7 @@ Deno.serve(async (req: Request) => {
             error: payersError.message,
             code: payersError.code,
           });
+          reportTransactionFailure(user.id, 'edit', 500, 'TRANSACTION_PAYER_ERROR');
           return createErrorResponse(500, 'Failed to update transaction payers', 'TRANSACTION_PAYER_ERROR', undefined, req);
         }
       } else if (transactionData.amount !== undefined) {
@@ -877,6 +921,7 @@ Deno.serve(async (req: Request) => {
               error: insertPayersError.message,
               code: insertPayersError.code,
             });
+            reportTransactionFailure(user.id, 'edit', 500, 'TRANSACTION_PAYER_ERROR');
             return createErrorResponse(500, 'Failed to update transaction payers', 'TRANSACTION_PAYER_ERROR', undefined, req);
           }
         }
@@ -945,18 +990,16 @@ Deno.serve(async (req: Request) => {
         return createErrorResponse(404, 'Transaction not found', 'NOT_FOUND', undefined, req);
       }
 
-      let canDelete = transaction.user_id === user.id;
-      
-      if (!canDelete && transaction.group_id) {
-        const { data: groupMember, error: memberError } = await supabase
-          .from('group_members')
-          .select('user_id')
-          .eq('group_id', transaction.group_id)
-          .eq('user_id', user.id)
-          .single();
-        
-        canDelete = !memberError && !!groupMember;
-      }
+      // Group transactions: active membership of the group. Personal
+      // transactions (no group): the owner.
+      const canDelete = canWriteGroupRecord({
+        groupId: transaction.group_id,
+        ownerId: transaction.user_id,
+        currentUserId: user.id,
+        membership: transaction.group_id
+          ? await loadCallerMembership(supabase, transaction.group_id, user.id)
+          : null,
+      });
 
       if (!canDelete) {
         return createErrorResponse(403, 'Forbidden: You can only delete transactions you own or transactions in groups you belong to', 'PERMISSION_DENIED', undefined, req);
@@ -971,7 +1014,9 @@ Deno.serve(async (req: Request) => {
         .select();
 
       if (deleteError) {
-        return handleError(deleteError, 'deleting transaction', req);
+        const response = handleError(deleteError, 'deleting transaction', req);
+        reportTransactionErrorResponse(response, user.id, 'delete', deleteError);
+        return response;
       }
 
       if (!deletedData || deletedData.length === 0) {
@@ -999,6 +1044,17 @@ Deno.serve(async (req: Request) => {
 
     return createErrorResponse(405, 'Method not allowed', 'METHOD_NOT_ALLOWED', undefined, req);
   } catch (error: unknown) {
-    return handleError(error, 'transactions handler', req);
+    const response = handleError(error, 'transactions handler', req);
+    const operation: PostHogErrorOperation | undefined = req.method === 'POST'
+      ? 'create'
+      : req.method === 'PUT'
+        ? 'edit'
+        : req.method === 'DELETE'
+          ? 'delete'
+          : undefined;
+    if (operation) {
+      reportTransactionErrorResponse(response, authenticatedUserId, operation, error);
+    }
+    return response;
   }
 });

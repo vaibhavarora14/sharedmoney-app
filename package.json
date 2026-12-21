@@ -27,7 +27,8 @@
     "verify:google-branding": "node scripts/verify-google-branding.mjs"
   },
   "overrides": {
-    "undici": "6.28.1"
+    "undici": "6.28.1",
+    "cross-spawn": "7.1.2"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.3.14",
@@ -35,7 +36,7 @@
     "imagemin-pngquant": "^10.0.0",
     "patch-package": "^8.0.1",
     "postinstall-postinstall": "^2.1.0",
-    "sharp": "^0.35.4",
+    "sharp": "^0.35.6",
     "supabase": "^2.117.0"
   }
 }

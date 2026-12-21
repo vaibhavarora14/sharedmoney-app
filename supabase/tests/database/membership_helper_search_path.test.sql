@@ -258,11 +258,11 @@ SELECT ok(
 );
 
 SELECT ok(
-  public.is_user_group_owner(
+  NOT public.is_user_group_owner(
     '77777777-7777-4777-8777-777777777777',
     '11111111-1111-4111-8111-111111111111'
   ),
-  'creator remains an owner after leaving'
+  'creator who left is not an owner (no creator fallback, #675)'
 );
 
 SELECT ok(
@@ -314,11 +314,11 @@ SELECT ok(
 );
 
 SELECT ok(
-  public.is_user_active_group_member(
+  NOT public.is_user_active_group_member(
     '77777777-7777-4777-8777-777777777777',
     '11111111-1111-4111-8111-111111111111'
   ),
-  'creator remains an active member after leaving'
+  'creator who left is not an active member (no creator fallback, #675)'
 );
 
 SELECT ok(

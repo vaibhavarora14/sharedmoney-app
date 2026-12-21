@@ -10,7 +10,10 @@ import { guestEventProps, isGuestUser } from "../utils/guestMode";
 import { maybeRequestInAppReviewAfterSettlement } from "../utils/inAppReviewPrompt";
 import { captureIdentifiedAnalyticsEvent } from "../utils/posthogAnalytics";
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
+import { blockedSettlementGroupsKey, recordWithMembershipRecovery } from "../utils/settlementMembership";
 import { queryKeys } from "./queryKeys";
+import { reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
+import { runMutationFailureEffects } from "../utils/expenseFailureAnalytics";
 
 export async function fetchSettlements(groupId: string): Promise<SettlementsResponse> {
   const response = await fetchWithAuth(`/settlements?group_id=${groupId}`);
@@ -27,6 +30,7 @@ function invalidateSettlementAdjacents(queryClient: QueryClient, groupId?: strin
   queryClient.invalidateQueries({ queryKey: queryKeys.balances(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.groupStats(groupId) });
   queryClient.invalidateQueries({ queryKey: queryKeys.activity(groupId) });
+  queryClient.invalidateQueries({ queryKey: queryKeys.myActivityRoot });
 }
 
 export function useSettlements(
@@ -59,28 +63,47 @@ export function useSettlements(
   };
 }
 
+export function useBlockedSettlementGroups() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const queryKey = blockedSettlementGroupsKey(user?.id);
+  return useQuery<string[]>({
+    queryKey,
+    // Written only by setQueryData (recordWithMembershipRecovery). useQuery logs
+    // "No queryFn was passed" on every dev render without one, so this keeps the
+    // cached list: a refetch never changes it.
+    queryFn: () => queryClient.getQueryData<string[]>(queryKey) ?? [],
+    initialData: [],
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  }).data;
+}
+
 export function useCreateSettlements(onSuccess?: () => void) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
   const mutation = useMutation<SettlementsResponse[], Error, SettlementCreateInput[]>({
-    mutationFn: (settlements) => recordSettlementBatch(settlements, async (settlementData) => {
-      const response = await fetchWithAuth("/settlements", {
-        method: "POST",
-        body: JSON.stringify({
-          group_id: settlementData.group_id,
-          from_participant_id: settlementData.from_participant_id,
-          to_participant_id: settlementData.to_participant_id,
-          amount: settlementData.amount,
-          currency: settlementData.currency,
-          notes: settlementData.notes,
-        }),
-      });
-      if (!response.ok) {
-        throw new Error("Failed to record settlements");
-      }
-      return response.json() as Promise<SettlementsResponse>;
-    }),
+    retry: false,
+    mutationFn: (settlements) => recordSettlementBatch(settlements, (settlementData) =>
+      recordWithMembershipRecovery(queryClient, user?.id, settlementData.group_id, async () => {
+        const response = await fetchWithAuth("/settlements", {
+          method: "POST",
+          body: JSON.stringify({
+            group_id: settlementData.group_id,
+            from_participant_id: settlementData.from_participant_id,
+            to_participant_id: settlementData.to_participant_id,
+            amount: settlementData.amount,
+            currency: settlementData.currency,
+            notes: settlementData.notes,
+          }),
+        });
+        if (!response.ok) {
+          throw new Error("Failed to record settlements");
+        }
+        return response.json() as Promise<SettlementsResponse>;
+      })),
     onSuccess: (_data, settlements) => {
       const groupIds = [...new Set(settlements.map((item) => item.group_id))];
       for (const groupId of groupIds) {
@@ -126,6 +149,13 @@ export function useCreateSettlements(onSuccess?: () => void) {
         });
       }
     },
+    onError: (error) => {
+      reportExpenseSaveFailure({
+        user,
+        operation: "settle_create",
+        error,
+      });
+    },
   });
 
   return {
@@ -153,19 +183,21 @@ export function useCreateSettlement(onSuccess?: () => void) {
   }
 
   const mutation = useMutation<SettlementsResponse, Error, CreateSettlementInput>({
-    mutationFn: async (settlementData) => {
-      const { analytics: _analytics, ...payload } = settlementData;
-      const response = await fetchWithAuth("/settlements", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
+    retry: false,
+    mutationFn: (settlementData) => recordWithMembershipRecovery(
+      queryClient, user?.id, settlementData.group_id, async () => {
+        const { analytics: _analytics, ...payload } = settlementData;
+        const response = await fetchWithAuth("/settlements", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
 
-      if (!response.ok) {
-        throw new Error("Failed to create settlement");
-      }
+        if (!response.ok) {
+          throw new Error("Failed to create settlement");
+        }
 
-      return response.json();
-    },
+        return response.json();
+      }),
     onSuccess: (data, variables) => {
       const created =
         data && typeof data === "object" && "settlement" in data
@@ -206,6 +238,13 @@ export function useCreateSettlement(onSuccess?: () => void) {
         isGuest: isGuestUser(user),
       });
     },
+    onError: (error) => {
+      reportExpenseSaveFailure({
+        user,
+        operation: "settle_create",
+        error,
+      });
+    },
   });
 
   return {
@@ -217,6 +256,7 @@ export function useCreateSettlement(onSuccess?: () => void) {
 
 export function useUpdateSettlement(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   interface UpdateSettlementInput {
     id: string;
@@ -265,6 +305,13 @@ export function useUpdateSettlement(onSuccess?: () => void) {
       invalidateSettlementAdjacents(queryClient, groupId);
       onSuccess?.();
     },
+    onError: (error) => {
+      reportExpenseSaveFailure({
+        user,
+        operation: "settle_edit",
+        error,
+      });
+    },
   });
 
   return {
@@ -276,6 +323,7 @@ export function useUpdateSettlement(onSuccess?: () => void) {
 
 export function useDeleteSettlement(onSuccess?: () => void) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
 
   interface DeleteSettlementInput {
     id: string;
@@ -315,13 +363,24 @@ export function useDeleteSettlement(onSuccess?: () => void) {
 
       return { groupId, previous };
     },
-    onError: (_error, _variables, context: any) => {
-      if (context?.groupId && context.previous) {
-        queryClient.setQueryData(
-          queryKeys.settlements(context.groupId),
-          context.previous
-        );
-      }
+    onError: (error, _variables, context: any) => {
+      runMutationFailureEffects({
+        operation: "settle_delete",
+        error,
+        rollback: () => {
+          if (context?.groupId && context.previous) {
+            queryClient.setQueryData(
+              queryKeys.settlements(context.groupId),
+              context.previous
+            );
+          }
+        },
+        report: (operation, failure) => reportExpenseSaveFailure({
+          user,
+          operation,
+          error: failure,
+        }),
+      });
     },
     onSuccess: (_data, variables, context: any) => {
       invalidateSettlementAdjacents(queryClient, variables.groupId);

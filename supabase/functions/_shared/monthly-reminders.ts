@@ -4,6 +4,10 @@ import { VERSION_CONFIG } from './version-config.ts';
 
 export const MIN_ACTIONABLE_BALANCE = 0.01;
 
+export function resolveReminderFromEmail(configured?: string | null): string {
+  return configured?.trim() || 'SharedMoney <reminders@sharedmoney.app>';
+}
+
 export interface ReminderGroup {
   id: string;
   name: string;
@@ -62,6 +66,7 @@ export interface ReminderAction {
   group_id: string;
   group_name: string;
   counterparty_name: string;
+  counterparty_user_id?: string;
   counterparty_email: string;
   amount: number;
   currency: string;
@@ -231,10 +236,10 @@ function normalizedEmail(value: string | null | undefined): string | null {
   return trimmed ? trimmed : null;
 }
 
-function displayName(participant: ReminderParticipant, email: string): string {
-  const name = participant.full_name?.trim();
-  if (name) return name;
-  return email;
+function displayName(fullName: string | null | undefined): string {
+  const name = fullName?.trim();
+  // Some imported profiles have an email saved as their name as well.
+  return name && !name.includes('@') ? name : 'Group member';
 }
 
 function escapeHtml(value: string): string {
@@ -320,6 +325,14 @@ function activeRecipientMap(
   canonicalParticipantId: (participantId: string) => string,
 ): Map<string, ActiveRecipient> {
   const recipients = new Map<string, ActiveRecipient>();
+  const names = new Map<string, string>();
+  for (const participant of participants) {
+    const canonicalId = canonicalParticipantId(participant.id);
+    const name = displayName(participant.full_name);
+    if (name !== 'Group member' && (!names.has(canonicalId) || canonicalId === participant.id)) {
+      names.set(canonicalId, name);
+    }
+  }
 
   for (const participant of participants) {
     const canonicalId = canonicalParticipantId(participant.id);
@@ -335,7 +348,7 @@ function activeRecipientMap(
       participant_id: participant.id,
       user_id: participant.user_id,
       email,
-      name: displayName(participant, email),
+      name: names.get(canonicalId) || 'Group member',
     });
   }
 
@@ -536,7 +549,25 @@ function addAction(
     });
   }
 
-  emails.get(userId)!.actions.push(action);
+  const email = emails.get(userId)!;
+  action.counterparty_name = displayName(action.counterparty_name);
+  const existing = email.actions.find((entry) => {
+    const samePerson = entry.counterparty_user_id && action.counterparty_user_id
+      ? entry.counterparty_user_id === action.counterparty_user_id
+      : !!normalizedEmail(entry.counterparty_email) &&
+        normalizedEmail(entry.counterparty_email) === normalizedEmail(action.counterparty_email);
+    return samePerson && entry.group_id === action.group_id &&
+      entry.currency === action.currency && entry.direction === action.direction;
+  });
+  if (existing) {
+    existing.amount = roundMoney(existing.amount + action.amount);
+    existing.counterparty_user_id ||= action.counterparty_user_id;
+    if (existing.counterparty_name === 'Group member') {
+      existing.counterparty_name = action.counterparty_name;
+    }
+  } else {
+    email.actions.push(action);
+  }
   const updateNudge = buildUpdateNudge(lastSeenByUserId?.get(userId) ?? null);
   renderReminderEmail(emails.get(userId)!, periodKey, appUrl, logoUrl, updateNudge);
 }
@@ -667,6 +698,7 @@ export function aggregateMonthlyReminderEmails(
         group_id: edge.group_id,
         group_name: edge.group_name,
         counterparty_name: edge.to_name,
+        counterparty_user_id: edge.to_user_id,
         counterparty_email: edge.to_email,
         amount: edge.amount,
         currency: edge.currency,
@@ -685,6 +717,7 @@ export function aggregateMonthlyReminderEmails(
         group_id: edge.group_id,
         group_name: edge.group_name,
         counterparty_name: edge.from_name,
+        counterparty_user_id: edge.from_user_id,
         counterparty_email: edge.from_email,
         amount: edge.amount,
         currency: edge.currency,

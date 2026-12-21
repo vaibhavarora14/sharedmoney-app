@@ -54,6 +54,8 @@ export interface LedgerRowProps {
   onOpenPayment?: (s: Settlement) => void;
   /** Preview and tests can pin the viewer without a session. */
   viewerUserId?: string | null;
+  /** Invite claim: show the viewer's own face on rows added under another name. */
+  showOwnFace?: boolean;
 }
 
 export function LedgerDateLabel({ label }: { label: string }) {
@@ -89,6 +91,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = ({
   onOpenExpense,
   onOpenPayment,
   viewerUserId,
+  showOwnFace = false,
 }) => {
   const theme = useTheme();
   const { session } = useAuth();
@@ -205,6 +208,7 @@ export const LedgerRow: React.FC<LedgerRowProps> = ({
     splits: transaction.splits,
     participants,
     members,
+    ownFaceUserId: showOwnFace ? currentUserId : null,
   });
 
   return (

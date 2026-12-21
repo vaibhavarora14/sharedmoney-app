@@ -169,12 +169,11 @@ export class ExpoPushProvider implements PushProvider {
 
 export class ConsolePushProvider implements PushProvider {
   send(
-    notification: NotificationRow,
-    token: PushTokenRow,
-    unreadCount: number,
+    _notification: NotificationRow,
+    _token: PushTokenRow,
+    _unreadCount: number,
   ): Promise<ExpoResult> {
-    const content = composeNotificationPush(notification, unreadCount);
-    log.info(`[ConsolePushProvider] Push to token ${token.expo_push_token} (${token.platform}): ${content.title} - ${content.body}`, 'notification-worker');
+    log.info('local_push_simulated', 'notification-worker');
     return Promise.resolve({
       status: 'ok',
       id: `local-ticket-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`,

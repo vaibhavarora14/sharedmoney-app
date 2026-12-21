@@ -5,18 +5,19 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report an issue! Please search existing issues first before creating a new report.
+        Thanks for taking the time to report an issue. Please search existing issues first. The assignee on this ticket is the claim — assign yourself if you are picking it up, and do not start work that is already assigned to someone else.
   - type: textarea
-    id: description
+    id: problem
     attributes:
-      label: Bug Description
-      description: A clear and concise description of what the bug is.
+      label: Problem / goal
+      description: What is broken, and what should be true instead?
+      placeholder: When I add an expense with two payers, the group balance still shows me as the only payer.
     validations:
       required: true
   - type: dropdown
     id: component
     attributes:
-      label: Component Affected
+      label: Component affected
       description: Which part of the platform is affected?
       options:
         - Mobile App (iOS)
@@ -27,10 +28,25 @@ body:
     validations:
       required: true
   - type: textarea
+    id: before
+    attributes:
+      label: Before
+      description: Current behaviour, with screenshots if this is a UI bug. Use the same screen and state you will show in Expected after; light theme unless the bug is about dark mode; 390-wide for mobile.
+      placeholder: Screenshot or a short description of what happens today.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_after
+    attributes:
+      label: Expected after
+      description: What the correct behaviour or UI should look like. A mock, annotation, or clear description is fine.
+    validations:
+      required: true
+  - type: textarea
     id: reproduction
     attributes:
-      label: Steps to Reproduce
-      description: Step-by-step instructions to reproduce the behavior.
+      label: Steps to reproduce
+      description: Step-by-step instructions to reproduce the behaviour.
       placeholder: |
         1. Open group '...'
         2. Tap '+' to add expense
@@ -39,18 +55,56 @@ body:
     validations:
       required: true
   - type: textarea
-    id: expected
+    id: focus
     attributes:
-      label: Expected Behavior
-      description: What did you expect to happen instead?
+      label: Focus areas
+      description: Where a reviewer or implementer should look hardest, including risky files or screens if you know them.
+      placeholder: mobile/screens/AddExpense.tsx and the multi-payer split list.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decisions
+      description: What you already chose or ruled out, and the alternatives considered. If this is still open, say so.
+    validations:
+      required: true
+  - type: textarea
+    id: reasoning
+    attributes:
+      label: Reasoning
+      description: Why this is a bug (or why the expected behaviour is right).
+    validations:
+      required: true
+  - type: textarea
+    id: research
+    attributes:
+      label: Research
+      description: Links, similar issues, docs, or prior art. No PII or secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: How we will know this is fixed. Include any screenshot or test expectations.
+      placeholder: |
+        - [ ] Repro steps no longer fail
+        - [ ] Before/after screenshots of the same screen and state are on the PR
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
-      label: Environment Info
+      label: Environment
       description: Device model, OS version, app version, or browser if relevant.
       placeholder: |
         - OS: iOS 18 / Android 14 / macOS Sonoma
-        - App Version: 2.25.2
+        - App Version: 2.76.2
         - Node Version: 22.x
+  - type: markdown
+    attributes:
+      value: |
+        ## Owner
+
+        The issue assignee is the claim. Assign yourself before you start work, or leave it unassigned until someone claims it.

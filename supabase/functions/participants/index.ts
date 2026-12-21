@@ -8,14 +8,34 @@ import {
 } from "../_shared/response.ts";
 import { fetchUserEmails } from "../_shared/user-email.ts";
 import { fetchUserProfiles } from "../_shared/user-profiles.ts";
-import { findUserIdByEmail } from "../_shared/user-lookup.ts";
+import {
+  findUserIdByEmail,
+  findUserIdByPhone,
+  isGuestAccount,
+  isMutuallyBlocked,
+} from "../_shared/user-lookup.ts";
+import {
+  CONNECT_CODES,
+  isUniqueViolation,
+  noAccountCodeFor,
+  normalizeOptionalPhoneInput,
+  resolveConnectCandidates,
+  uniqueViolationField,
+} from "../_shared/connect-identity.ts";
 import {
   buildReusablePeopleDirectory,
+  directoryWantsAccounts,
   isReusableParticipantType,
   REUSABLE_PARTICIPANT_TYPES,
   resolveReuseSourceName,
   type ReusablePerson,
 } from "../_shared/reusable-people.ts";
+import {
+  addExistingAccountErrorContext,
+  addExistingAccountParticipant,
+  reuseAccountAllowed,
+  canManageGroupParticipants,
+} from "../_shared/participant-permissions.ts";
 import {
   isMissingTargetMembershipError,
   planPersonRemoval,
@@ -24,6 +44,7 @@ import {
   EMAIL_FORMAT_ERROR,
   isValidEmail,
   isValidUUID,
+  PHONE_FORMAT_ERROR,
   validateBodySize,
 } from "../_shared/validation.ts";
 
@@ -41,11 +62,16 @@ import {
  * @requires Authentication
  */
 
+/** Same text connect_group_participant raises for a refused account. */
+const ACCOUNT_NOT_CONNECTABLE_MESSAGE =
+  "This account can't be connected to this participant";
+
 interface Participant {
   id: string;
   group_id: string;
   user_id?: string | null;
   email?: string | null;
+  phone?: string | null;
   type: "member" | "invited" | "former";
   role?: "owner" | "member";
   full_name?: string | null;
@@ -67,6 +93,8 @@ interface CreateParticipantRequest {
 interface UpdateParticipantRequest {
   full_name?: string;
   email?: string | null;
+  phone?: string | null;
+  country_code?: string | null;
 }
 
 interface ParticipantIdentity {
@@ -95,28 +123,8 @@ async function requireCanManageParticipants(
   groupId: string,
   userId: string,
 ): Promise<boolean> {
-  const { data: membership, error: membershipError } = await supabase
-    .from("group_members")
-    .select("id, status")
-    .eq("group_id", groupId)
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (
-    !membershipError && membership &&
-    ((membership as { status?: string }).status ?? "active") === "active"
-  ) {
-    return true;
-  }
-
-  const { data: group, error: groupError } = await supabase
-    .from("groups")
-    .select("created_by")
-    .eq("id", groupId)
-    .maybeSingle();
-
-  return !groupError && !!group &&
-    (group as { created_by: string }).created_by === userId;
+  // Active membership only. A group creator who left is refused (#677).
+  return await canManageGroupParticipants(supabase, groupId, userId);
 }
 
 async function hasBeenGroupedIn(
@@ -178,6 +186,7 @@ async function fetchReusablePeople(
   targetGroupId: string | null,
   userId: string,
   currentUserEmail: string | null,
+  includeUserId = false,
 ): Promise<ReusablePerson[]> {
   const [membershipsResult, ownedGroupsResult] = await Promise.all([
     supabase
@@ -242,6 +251,7 @@ async function fetchReusablePeople(
   return buildReusablePeopleDirectory(candidates, {
     excludeUserId: userId,
     excludePeople: alreadyInTarget,
+    includeUserId,
   });
 }
 
@@ -467,39 +477,50 @@ Deno.serve(async (req: Request) => {
               return createSuccessResponse(existingByUser, 200, 0, req);
             }
 
-            const { data: pendingParticipant, error: pendingInsertError } =
-              await supabase
-                .from("participants")
-                .insert({
-                  group_id: groupId,
-                  type: "member",
-                  role: "member",
-                  full_name: fullName,
-                  avatar_url: source.avatar_url || sourceProfile?.avatar_url ||
-                    null,
-                  joined_at: new Date().toISOString(),
-                })
-                .select()
-                .single();
+            // Caller check first (link rule), then the account rule (no
+            // guest account, no block either way; a failed lookup refuses),
+            // both before the placeholder insert.
+            const added = await addExistingAccountParticipant(supabase, {
+              groupId,
+              accountUserId: source.user_id,
+              fullName,
+              avatarUrl: source.avatar_url || sourceProfile?.avatar_url ||
+                null,
+              joinedAt: new Date().toISOString(),
+              accountAllowed: () =>
+                reuseAccountAllowed(
+                  { isGuestAccount, isMutuallyBlocked },
+                  user.id,
+                  source.user_id as string,
+                ),
+            });
 
-            if (pendingInsertError) {
-              return handleError(
-                pendingInsertError,
-                "preparing existing account",
+            if (!added.ok && added.reason === "not_allowed") {
+              return createErrorResponse(
+                403,
+                "You must be an active group member to add an existing account",
+                "PERMISSION_DENIED",
+                undefined,
                 req,
               );
             }
-
-            const { data: canonicalParticipantId, error: connectError } =
-              await supabase.rpc("connect_group_participant", {
-                p_participant_id: (pendingParticipant as Participant).id,
-                p_user_id: source.user_id,
-                p_role: "member",
-              });
-
-            if (connectError) {
-              return handleError(connectError, "adding existing account", req);
+            if (!added.ok && added.reason === "account_refused") {
+              return createErrorResponse(
+                403,
+                ACCOUNT_NOT_CONNECTABLE_MESSAGE,
+                "PERMISSION_DENIED",
+                undefined,
+                req,
+              );
             }
+            if (!added.ok) {
+              return handleError(
+                added.error,
+                addExistingAccountErrorContext[added.stage],
+                req,
+              );
+            }
+            const canonicalParticipantId = added.participantId;
             const connectedParticipant = await fetchParticipantById(
               supabase,
               canonicalParticipantId as string,
@@ -557,6 +578,20 @@ Deno.serve(async (req: Request) => {
             400,
             "Name is required and must be 255 characters or fewer",
             "VALIDATION_ERROR",
+            undefined,
+            req,
+          );
+        }
+
+        if (
+          createData.email !== undefined &&
+          createData.email !== null &&
+          typeof createData.email !== "string"
+        ) {
+          return createErrorResponse(
+            400,
+            EMAIL_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_EMAIL,
             undefined,
             req,
           );
@@ -840,6 +875,10 @@ Deno.serve(async (req: Request) => {
         const email = updateData.email === undefined
           ? undefined
           : normalizeOptionalEmail(updateData.email);
+        const phoneNormalized = normalizeOptionalPhoneInput(
+          updateData.phone,
+          updateData.country_code,
+        );
 
         if (updateData.full_name !== undefined && !fullName) {
           return createErrorResponse(
@@ -851,11 +890,65 @@ Deno.serve(async (req: Request) => {
           );
         }
 
+        if (
+          updateData.email !== undefined &&
+          updateData.email !== null &&
+          typeof updateData.email !== "string"
+        ) {
+          return createErrorResponse(
+            400,
+            EMAIL_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_EMAIL,
+            undefined,
+            req,
+          );
+        }
+
         if (email && !isValidEmail(email)) {
           return createErrorResponse(
             400,
             EMAIL_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_EMAIL,
+            undefined,
+            req,
+          );
+        }
+
+        if (phoneNormalized.kind === "invalid") {
+          return createErrorResponse(
+            400,
+            PHONE_FORMAT_ERROR,
+            CONNECT_CODES.INVALID_PHONE,
+            undefined,
+            req,
+          );
+        }
+
+        if (
+          participant.user_id &&
+          (updateData.email !== undefined || updateData.phone !== undefined)
+        ) {
+          return createErrorResponse(
+            400,
+            "Linked members manage their own contact details.",
             "VALIDATION_ERROR",
+            undefined,
+            req,
+          );
+        }
+
+        const nextEmail = email !== undefined
+          ? email
+          : participant.email ?? null;
+        const nextPhone = phoneNormalized.kind === "value"
+          ? (phoneNormalized.value === "" ? null : phoneNormalized.value)
+          : participant.phone ?? null;
+
+        if (participant.type === "invited" && !nextEmail && !nextPhone) {
+          return createErrorResponse(
+            400,
+            "An invited person needs an email or phone number.",
+            CONNECT_CODES.MEMBER_MISSING_CONTACT,
             undefined,
             req,
           );
@@ -867,6 +960,9 @@ Deno.serve(async (req: Request) => {
 
         if (fullName !== undefined) patch.full_name = fullName;
         if (email !== undefined && !participant.user_id) patch.email = email;
+        if (phoneNormalized.kind === "value" && !participant.user_id) {
+          patch.phone = phoneNormalized.value === "" ? null : phoneNormalized.value;
+        }
 
         const { data: updatedParticipant, error: updateError } = await supabase
           .from("participants")
@@ -876,6 +972,27 @@ Deno.serve(async (req: Request) => {
           .single();
 
         if (updateError) {
+          if (isUniqueViolation(updateError)) {
+            const field = uniqueViolationField(updateError);
+            if (field === "phone") {
+              return createErrorResponse(
+                409,
+                "Another person in this group already has that phone number.",
+                CONNECT_CODES.PHONE_IN_USE,
+                undefined,
+                req,
+              );
+            }
+            if (field === "email") {
+              return createErrorResponse(
+                409,
+                "Another person in this group already has that email address.",
+                CONNECT_CODES.EMAIL_IN_USE,
+                undefined,
+                req,
+              );
+            }
+          }
           return handleError(updateError, "updating participant", req);
         }
 
@@ -915,32 +1032,32 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const emailFromBody = normalizeOptionalEmail(
-          (requestData as UpdateParticipantRequest).email,
-        );
-        const email = emailFromBody || participant.email;
-
-        if (!email) {
-          return createErrorResponse(
-            400,
-            "Add an email address before inviting.",
-            "VALIDATION_ERROR",
-            undefined,
-            req,
-          );
-        }
-
-        if (!isValidEmail(email)) {
-          return createErrorResponse(
-            400,
-            EMAIL_FORMAT_ERROR,
-            "VALIDATION_ERROR",
-            undefined,
-            req,
-          );
-        }
+        const connectBody = requestData as UpdateParticipantRequest;
 
         if (action === "invite") {
+          const emailFromBody = normalizeOptionalEmail(connectBody.email);
+          const email = emailFromBody || participant.email;
+
+          if (!email) {
+            return createErrorResponse(
+              400,
+              "Add an email address before inviting.",
+              "VALIDATION_ERROR",
+              undefined,
+              req,
+            );
+          }
+
+          if (!isValidEmail(email)) {
+            return createErrorResponse(
+              400,
+              EMAIL_FORMAT_ERROR,
+              "VALIDATION_ERROR",
+              undefined,
+              req,
+            );
+          }
+
           try {
             const invitation = await createInvitation(
               supabase,
@@ -978,22 +1095,139 @@ Deno.serve(async (req: Request) => {
             );
           }
 
-          let targetUserId: string | null;
+          const hasBodyEmail =
+            typeof connectBody.email === "string" &&
+            connectBody.email.trim().length > 0;
+          const hasBodyPhone =
+            typeof connectBody.phone === "string" &&
+            connectBody.phone.trim().length > 0;
+          if (participant.user_id && !hasBodyEmail && !hasBodyPhone) {
+            return createSuccessResponse(
+              {
+                participant,
+                connected: true,
+                already_connected: true,
+                code: CONNECT_CODES.ALREADY_CONNECTED,
+                message: "This person is already connected to that account.",
+              },
+              200,
+              0,
+              req,
+            );
+          }
+
+          const candidatesResult = resolveConnectCandidates({
+            bodyEmail: connectBody.email,
+            bodyPhone: connectBody.phone,
+            bodyCountryCode: connectBody.country_code,
+            storedEmail: participant.email,
+            storedPhone: participant.phone,
+          });
+
+          if (candidatesResult.error || candidatesResult.candidates.length === 0) {
+            const err = candidatesResult.error!;
+            return createErrorResponse(
+              err.status,
+              err.message,
+              err.code,
+              undefined,
+              req,
+            );
+          }
+
+          const candidates = candidatesResult.candidates;
+          const primaryIdentity = candidates[0];
+
+          let targetUserId: string | null = null;
+          // The contact that found the account; sent to the RPC so it can
+          // check the account against the same contact.
+          let matchedIdentity: (typeof candidates)[number] | null = null;
           try {
-            targetUserId = await findUserIdByEmail(email);
+            for (const candidate of candidates) {
+              const foundUserId = candidate.kind === "email"
+                ? await findUserIdByEmail(candidate.value)
+                : await findUserIdByPhone(candidate.value);
+              if (!foundUserId) continue;
+
+              if (await isMutuallyBlocked(user.id, foundUserId)) {
+                // Neutral: do not reveal the block to either side, and do not
+                // fall through to a second contact identifier on a blocked match.
+                targetUserId = null;
+                break;
+              }
+              targetUserId = foundUserId;
+              matchedIdentity = candidate;
+              break;
+            }
           } catch (error: unknown) {
             return handleError(error, "searching for user", req);
           }
 
           if (!targetUserId) {
-            return createErrorResponse(404, 'No SharedMoney account was found for this email yet', 'NOT_FOUND', undefined, req);
+            return createErrorResponse(
+              404,
+              primaryIdentity.kind === "email"
+                ? "No SharedMoney account was found for this email yet."
+                : "No SharedMoney account was found for this phone number yet.",
+              noAccountCodeFor(primaryIdentity.kind),
+              undefined,
+              req,
+            );
+          }
+
+          // Idempotent success when this participant is already the target.
+          if (participant.user_id && participant.user_id === targetUserId) {
+            return createSuccessResponse(
+              {
+                participant,
+                connected: true,
+                already_connected: true,
+                code: CONNECT_CODES.ALREADY_CONNECTED,
+                message: "This person is already connected to that account.",
+              },
+              200,
+              0,
+              req,
+            );
+          }
+
+          if (participant.user_id && participant.user_id !== targetUserId) {
+            return createErrorResponse(
+              409,
+              "This person is already connected to another account.",
+              "CONFLICT",
+              undefined,
+              req,
+            );
+          }
+
+          const { data: existingTargetParticipant, error: existingTargetError } =
+            await supabase
+              .from("participants")
+              .select("id")
+              .eq("group_id", participant.group_id)
+              .eq("user_id", targetUserId)
+              .maybeSingle();
+
+          if (existingTargetError) {
+            return handleError(
+              existingTargetError,
+              "checking existing group member",
+              req,
+            );
           }
 
           const { data: canonicalParticipantId, error: connectError } =
             await supabase.rpc("connect_group_participant", {
               p_participant_id: participant.id,
               p_user_id: targetUserId,
-              p_role: participant.role || "member",
+              p_role: "member",
+              p_contact_email: matchedIdentity?.kind === "email"
+                ? matchedIdentity.value
+                : null,
+              p_contact_phone: matchedIdentity?.kind === "phone"
+                ? matchedIdentity.value
+                : null,
             });
 
           if (connectError) {
@@ -1004,7 +1238,23 @@ Deno.serve(async (req: Request) => {
             supabase,
             canonicalParticipantId as string,
           );
-          return createSuccessResponse(connectedParticipant, 200, 0, req);
+          const merged = Boolean(
+            existingTargetParticipant &&
+              existingTargetParticipant.id !== participant.id,
+          );
+          return createSuccessResponse(
+            {
+              participant: connectedParticipant,
+              connected: true,
+              merged,
+              message: merged
+                ? "Their history was merged into their existing account in this group."
+                : "Their history is now connected to their account.",
+            },
+            200,
+            0,
+            req,
+          );
         }
       }
 
@@ -1019,8 +1269,17 @@ Deno.serve(async (req: Request) => {
 
     // One-time bill creation reuses the same known-people directory without a
     // target group. The source groups remain scoped to the authenticated user.
+    // `with_accounts=1` (sent only by the Split fast path) adds each person's
+    // account id so a known person is added as themselves, not as a new name.
+    // Without it the response is unchanged for existing clients.
     if (url.searchParams.get("directory") === "true") {
-      const people = await fetchReusablePeople(supabase, null, user.id, user.email);
+      const people = await fetchReusablePeople(
+        supabase,
+        null,
+        user.id,
+        user.email,
+        directoryWantsAccounts(url.searchParams),
+      );
       return createSuccessResponse(people, 200, 0, req);
     }
 

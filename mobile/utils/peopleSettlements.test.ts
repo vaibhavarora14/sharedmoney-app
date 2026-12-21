@@ -13,6 +13,7 @@ import {
   canRecordSettlementLine,
   settlementCreateFromLine,
   settlementSummary,
+  settlePlacesLabel,
   type GroupSettlementContext,
 } from "./peopleSettlements.ts";
 
@@ -321,6 +322,7 @@ Deno.test("groupContextsFromBalances uses each group's own unify setting", () =>
     created_by: YOU,
     created_at: "",
     updated_at: "",
+    user_status: "active",
     unify_balances: true,
     settlement_currency: "INR",
   }];
@@ -386,6 +388,7 @@ Deno.test("groupContextsFromBalances applies per-group custom rates like the gro
     created_by: YOU,
     created_at: "",
     updated_at: "",
+    user_status: "active",
     unify_balances: true,
     settlement_currency: "INR",
   }];
@@ -476,4 +479,59 @@ Deno.test("groupContextsFromBalances omits groups the viewer has left", () => {
   const plan = personSettlePlan(maya, personSettleNotes(maya));
   assertEquals(plan.canSettleAll, true);
   assertEquals(plan.recordable.map((item) => item.group_id), ["home"]);
+});
+
+Deno.test("cross-group settle-all only records confirmed active memberships, including direct groups", () => {
+  const groups = (["active", "left", "invited", undefined] as const).map((user_status) => ({
+    id: String(user_status), name: String(user_status), user_status,
+    created_by: YOU, created_at: "", updated_at: "", kind: "direct" as const,
+  }));
+  const groupBalances = [...groups, { id: "missing", name: "Missing" }].map((group) => ({
+    group_id: group.id, group_name: group.name,
+    balances: [
+      balance(YOU, -25, { participant_id: "p-you" }),
+      balance(MAYA, 25, { participant_id: "p-maya", full_name: "Maya" }),
+    ],
+  }));
+  const contexts = groupContextsFromBalances({
+    groupBalances, groups, prefsGroups: {}, marketBook: book, preferredCurrency: "INR",
+  });
+  assertEquals(contexts.map((context) => context.groupId), ["active"]);
+  const [person] = clubPersonSettlements(contexts, YOU);
+  assertEquals(personSettlePlan(person).recordable.map((row) => row.group_id), ["active"]);
+  assertEquals(groupBalances.length, 5);
+});
+
+Deno.test("settle wording counts one-off ledgers as shared bills, not groups", () => {
+  const oneoff = (id: string, name: string, balances: Balance[]): GroupSettlementContext => ({
+    ...group(id, name, balances),
+    kind: "oneoff",
+  });
+  const [maya] = clubPersonSettlements([
+    group("trip", "Phuket", [
+      balance(YOU, -500, { participant_id: "p-you-trip" }),
+      balance(MAYA, 500, { participant_id: "p-maya-trip", full_name: "Maya", user_id: "u-maya" }),
+    ]),
+    oneoff("bill", "Maya, Dev", [
+      balance(YOU, -100, { participant_id: "p-you-bill" }),
+      balance(MAYA, 100, { participant_id: "p-maya-bill", full_name: "Maya", user_id: "u-maya" }),
+    ]),
+  ], YOU);
+  const plan = personSettlePlan(maya);
+  assertEquals(plan.groupCount, 2);
+  assertEquals(plan.places, "1 group and 1 shared bill");
+  assertEquals(personSettleNotes(maya), "Settled with Maya across 1 group and 1 shared bill");
+  assertEquals(
+    personSettleActionLabel(maya, personSettlementHeadline(maya, "INR", book)),
+    "Pay ₹600 and close 1 group and 1 shared bill",
+  );
+  assertEquals(settlePlacesLabel([
+    { groupId: "a", kind: "oneoff" },
+    { groupId: "b", kind: "oneoff" },
+  ]), "2 shared bills");
+});
+
+Deno.test("settle wording with no one-off ledger is exactly as before", () => {
+  assertEquals(settlePlacesLabel([{ groupId: "a", kind: "standard" }, { groupId: "b" }]), "2 groups");
+  assertEquals(settlePlacesLabel([{ groupId: "a", kind: "direct" }, { groupId: "a", kind: "direct" }]), "1 groups");
 });

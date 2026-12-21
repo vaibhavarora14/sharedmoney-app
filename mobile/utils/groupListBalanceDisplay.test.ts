@@ -6,6 +6,7 @@ import {
   isViewerGroupSettled,
   partitionActiveGroupsBySettlement,
   resolveGroupListBalanceDisplay,
+  shellGroupsWithoutBills,
 } from "./groupListBalanceDisplay.ts";
 
 function balance(
@@ -78,4 +79,47 @@ Deno.test("settled groups fold only after balances are ready", () => {
   const ready = partitionActiveGroupsBySettlement(groups, balances, "me", true);
   assertEquals(ready.openGroups.map((group) => group.id), ["open"]);
   assertEquals(ready.settledGroups.map((group) => group.id), ["even"]);
+});
+
+Deno.test("shell: a group with no bills stays active; settled needs bills", () => {
+  const activity = { action: "added" };
+  const groups = [
+    { id: "empty", last_activity: null },
+    { id: "open", last_activity: activity },
+    { id: "settled", last_activity: activity },
+    { id: "unknown" },
+  ];
+  const balances = [
+    { group_id: "empty", balances: [] },
+    { group_id: "open", balances: [balance("me", 25)] },
+    { group_id: "settled", balances: [balance("me", 0)] },
+    { group_id: "unknown", balances: [balance("me", 0)] },
+  ];
+  const ready = shellGroupsWithoutBills(
+    groups,
+    partitionActiveGroupsBySettlement(groups, balances, "me", true),
+    true,
+  );
+  assertEquals(ready.openGroups.map((group) => group.id), ["empty", "open"]);
+  assertEquals(ready.settledGroups.map((group) => group.id), ["settled", "unknown"]);
+  assertEquals([...ready.noBillGroupIds], ["empty"]);
+
+  const waiting = shellGroupsWithoutBills(
+    groups,
+    partitionActiveGroupsBySettlement(groups, balances, "me", false),
+    false,
+  );
+  assertEquals(waiting.openGroups.map((group) => group.id), ["empty", "open", "settled", "unknown"]);
+  assertEquals(waiting.settledGroups.length, 0);
+  assertEquals([...waiting.noBillGroupIds], ["empty"]);
+
+  // Stale cache: no history yet, but a balance already shows. Keep the balance row.
+  const stale = [{ id: "fresh", last_activity: null }];
+  const staleResult = shellGroupsWithoutBills(
+    stale,
+    partitionActiveGroupsBySettlement(stale, [{ group_id: "fresh", balances: [balance("me", -10)] }], "me", true),
+    true,
+  );
+  assertEquals(staleResult.openGroups.map((group) => group.id), ["fresh"]);
+  assertEquals(staleResult.noBillGroupIds.size, 0);
 });

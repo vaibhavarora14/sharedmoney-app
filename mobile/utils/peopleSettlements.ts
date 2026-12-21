@@ -1,8 +1,9 @@
+import { type GroupKind, isHiddenLedger, normalizeGroupKind } from "../../shared/groupKind";
+import { hasActiveSettlementMembership } from "./settlementMembership";
 import { Balance, Group, GroupBalance, GroupMember, Participant } from "../types";
 import { formatCurrency, getDefaultCurrency } from "./currency";
 import { formatShareCurrency } from "./settleShareMessage";
 import {
-  formatBreakdown,
   formatUnifiedHeadline,
   simplifyUnifiedDebts,
   unifyTotals,
@@ -11,13 +12,14 @@ import {
   type UnifiedTotal,
 } from "./currencyMerge";
 import { simplifyDebts, type DebtEdge } from "./debt";
-import { personDisplayName } from "./memberDisplayName";
+import { INVITED_MEMBER_FALLBACK, personDisplayName } from "./memberDisplayName";
 import { groupSettingsFromGroup, resolveRateBook } from "./rateBook";
+import { formatSettleBreakdown } from "./settleBreakdown";
 
 export type GroupSettlementContext = {
   groupId: string;
   groupName: string;
-  kind?: "standard" | "direct";
+  kind?: GroupKind;
   balances: Balance[];
   unifyEnabled: boolean;
   settlementCurrency: string;
@@ -28,7 +30,7 @@ export type GroupSettlementContext = {
 export type GroupSettlementLine = {
   groupId: string;
   groupName: string;
-  kind?: "standard" | "direct";
+  kind?: GroupKind;
   amount: number;
   currency: string;
   direction: "pay" | "receive";
@@ -204,7 +206,7 @@ export function buildGroupSettlementLines(
     lines.push({
       groupId: group.groupId,
       groupName: group.groupName,
-      kind: group.kind === "direct" ? "direct" : "standard",
+      kind: normalizeGroupKind(group.kind),
       amount: edge.amount,
       currency: edge.currency,
       direction,
@@ -253,7 +255,7 @@ export function clubPersonSettlements(
     const tokens = crossGroupIdentityTokens(richest);
     return {
       key: tokens[0],
-      displayName: personDisplayName(richest),
+      displayName: personDisplayName(richest, INVITED_MEMBER_FALLBACK),
       email: normalizeEmail(richest.email),
       avatarUrl: richest.avatar_url || null,
       userId: hasUserId(richest.user_id) ? richest.user_id : null,
@@ -327,7 +329,7 @@ export function personSettlementHeadline(
         ...unified,
         leftover: leftover ? unified.leftover : [],
       }),
-    breakdown: formatBreakdown(unified.parts),
+    breakdown: formatSettleBreakdown(unified.parts, unified.amount),
     leftover,
     unified,
   };
@@ -380,15 +382,15 @@ export function groupContextsFromBalances(options: {
     // inserts require group_members.status = 'active'. Including a left group
     // in settle-all makes Postgres reject the row and the client report
     // "Couldn't settle all groups" (Sentry REACT-NATIVE-22).
-    if (group?.user_status === "left") return [];
+    if (!hasActiveSettlementMembership(group)) return [];
     const stored = options.prefsGroups[groupBalance.group_id];
     const settings = stored || groupSettingsFromGroup(group, fallback);
     const customRates = options.groupCustomRates?.[groupBalance.group_id]
       ?? settings.customRates
       ?? {};
-    const kind = groupBalance.group_kind === "direct" || group?.kind === "direct"
-      ? "direct"
-      : "standard";
+    const kind = normalizeGroupKind(
+      isHiddenLedger(groupBalance.group_kind) ? groupBalance.group_kind : group?.kind,
+    );
     return [{
       groupId: groupBalance.group_id,
       groupName: groupBalance.group_name || group?.name || "Group",
@@ -494,8 +496,29 @@ export type PersonSettlePlan = {
   recordable: SettlementCreateInput[];
   skipped: GroupSettlementLine[];
   groupCount: number;
+  /**
+   * Wording for the groupCount places: "2 groups", or "1 group and 1 shared
+   * bill" when some are one-off ledgers (a one-off bill is not a group).
+   */
+  places: string;
   canSettleAll: boolean;
 };
+
+/**
+ * "N groups" for the places a person's lines are in. One-off ledgers read as
+ * shared bills: "1 group and 2 shared bills", "2 shared bills". Wording only;
+ * with no one-off ledger it is exactly "N groups".
+ */
+export function settlePlacesLabel(lines: ReadonlyArray<Pick<GroupSettlementLine, "groupId" | "kind">>): string {
+  const all = new Set(lines.map((line) => line.groupId)).size;
+  const bills = new Set(lines.filter((line) => line.kind === "oneoff").map((line) => line.groupId)).size;
+  if (bills === 0) return `${all} groups`;
+  const groups = all - bills;
+  const parts: string[] = [];
+  if (groups > 0) parts.push(`${groups} ${groups === 1 ? "group" : "groups"}`);
+  parts.push(`${bills} shared ${bills === 1 ? "bill" : "bills"}`);
+  return parts.join(" and ");
+}
 
 export function personSettlePlan(
   person: PersonSettlement,
@@ -512,6 +535,7 @@ export function personSettlePlan(
     recordable,
     skipped,
     groupCount: new Set(person.lines.map((line) => line.groupId)).size,
+    places: settlePlacesLabel(person.lines),
     canSettleAll: recordable.length > 0 && skipped.length === 0,
   };
 }
@@ -519,6 +543,9 @@ export function personSettlePlan(
 export function personSettleNotes(person: PersonSettlement): string {
   const groups = new Set(person.lines.map((line) => line.groupName));
   if (groups.size <= 1) return `Settled with ${person.displayName}`;
+  if (person.lines.some((line) => line.kind === "oneoff")) {
+    return `Settled with ${person.displayName} across ${settlePlacesLabel(person.lines)}`;
+  }
   return `Settled with ${person.displayName} across ${groups.size} groups`;
 }
 
@@ -531,21 +558,21 @@ export function personSettleActionLabel(
   if (options?.compact) {
     if (headline.verb === "pay") return `Pay ${headline.headline}`;
     if (headline.verb === "receive") return `Record ${headline.headline}`;
-    if (headline.verb === "mixed") return `Settle ${plan.groupCount} groups`;
+    if (headline.verb === "mixed") return `Settle ${plan.places}`;
     return "Settled";
   }
   if (headline.verb === "pay") {
     return plan.groupCount > 1
-      ? `Pay ${headline.headline} and close ${plan.groupCount} groups`
+      ? `Pay ${headline.headline} and close ${plan.places}`
       : `Pay ${headline.headline}`;
   }
   if (headline.verb === "receive") {
     return plan.groupCount > 1
-      ? `Record ${headline.headline} and close ${plan.groupCount} groups`
+      ? `Record ${headline.headline} and close ${plan.places}`
       : `Record ${headline.headline}`;
   }
   if (headline.verb === "mixed") {
-    return `Settle ${plan.groupCount} groups`;
+    return `Settle ${plan.places}`;
   }
   return "Settled";
 }
