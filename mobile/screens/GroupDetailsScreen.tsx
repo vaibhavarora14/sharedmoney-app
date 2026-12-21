@@ -591,26 +591,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     );
   }, [txFetched, txLoading, txError, initialGroup.id, session?.user?.id]);
 
-  const openDetailSafetyAction = (
-    action: SafetyAction,
-    target: { kind: "expense"; transaction: Transaction } | { kind: "payment"; settlement: Settlement },
-  ) => {
-    const targetUserId = target.kind === "expense"
-      ? target.transaction.user_id
-      : target.settlement.created_by;
-    if (!targetUserId) return;
-    const author = participants.find((participant) => participant.user_id === targetUserId);
-    setSafetyTarget({
-      targetUserId,
-      targetName: author ? personDisplayName(author, "this user") : "this user",
-      contentType: target.kind === "expense" ? "transaction" : "settlement",
-      contentId: target.kind === "expense"
-        ? String(target.transaction.id)
-        : target.settlement.id,
-    });
-    setSafetyAction(action);
-  };
-
   const openParticipantBlock = (participant: Participant, claimedTitle?: string) => {
     if (!participant.user_id) return;
     setSafetyTarget({
@@ -2466,7 +2446,26 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     const author = authorUserId
       ? participants.find((participant) => participant.user_id === authorUserId)
       : undefined;
+    // A participant can retain the placeholder name. Blocking acts on their
+    // account, so the menu and confirmation must name that same account.
+    const accountName = authorUserId ? memberAccountNames[authorUserId]?.trim() : null;
+    const authorName = personDisplayName({
+      full_name: accountName || author?.full_name,
+      email: author?.email,
+    }, "this user");
     const canReportDetail = !guest && !!authorUserId && authorUserId !== session?.user?.id;
+    const openDetailSafetyAction = (action: SafetyAction) => {
+      if (!canReportDetail || !authorUserId) return;
+      setSafetyTarget({
+        targetUserId: authorUserId,
+        targetName: authorName,
+        contentType: safetySubject.kind === "expense" ? "transaction" : "settlement",
+        contentId: safetySubject.kind === "expense"
+          ? String(safetySubject.transaction.id)
+          : safetySubject.settlement.id,
+      });
+      setSafetyAction(action);
+    };
     return (
       <>
       <TransactionDetailScreen
@@ -2485,9 +2484,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           if (detailItem.kind === "expense") onEditTransaction(liveExpense ?? detailItem.transaction);
           else if (livePayment) handleEditSettlement(livePayment);
         } : undefined}
-        authorName={author ? personDisplayName(author, "this user") : undefined}
-        onReport={canReportDetail ? () => openDetailSafetyAction("report", safetySubject) : undefined}
-        onBlock={canReportDetail ? () => openDetailSafetyAction("block", safetySubject) : undefined}
+        authorName={authorName}
+        onReport={canReportDetail ? () => openDetailSafetyAction("report") : undefined}
+        onBlock={canReportDetail ? () => openDetailSafetyAction("block") : undefined}
       />
       {livePayment ? settlementForm : null}
       <SafetyActionModal

@@ -231,12 +231,9 @@ test('bill and payment detail carry Report and Block for someone else\'s entry',
   assert.match(detail, /testID="transaction-detail-safety"/);
   assert.match(detail, /title="Report this content"\s+testID="transaction-detail-report"/);
   assert.match(detail, /testID="transaction-detail-block"/);
-  assert.match(screen, /contentType: target\.kind === "expense" \? "transaction" : "settlement",/);
-  assert.match(screen, /onReport=\{canReportDetail \? \(\) => openDetailSafetyAction\("report", safetySubject\) : undefined\}/);
-  assert.match(screen, /onBlock=\{canReportDetail \? \(\) => openDetailSafetyAction\("block", safetySubject\) : undefined\}/);
 });
 
-test('payment detail mounts its edit form, refreshes after save and closes only after successful delete', async () => {
+function detailHarness() {
   // Exercise the actual early return and handlers, with query and modal boundaries stubbed.
   const handlers = screen.slice(screen.indexOf('const handleSettlementUpdate'), screen.indexOf('const currentUserId = session'));
   const detail = screen.slice(screen.indexOf('const settlementForm ='), screen.indexOf('if (pendingEntryDetail)', screen.indexOf('const settlementForm =')));
@@ -251,6 +248,10 @@ test('payment detail mounts its edit form, refreshes after save and closes only 
     detailItem: { kind: 'payment', settlement: { ...saved, amount: 100 } },
     group: { id: 'g' }, session: { user: { id: 'me' } }, guest: false, isActiveMember: true,
     participants: [], groupSettings: null, rateBook: null, settlements, settlementsData: { settlements },
+    memberAccountNames: {}, personDisplayName: loadTs('utils/memberDisplayName.ts').personDisplayName,
+    transactions: [], resolveExpenseDetailTransaction: bill => bill,
+    setSafetyTarget: target => { state.safetyTarget = target; },
+    setSafetyAction: action => { state.safetyAction = action; },
     settlingBalance: null, editingSettlement: null, showSettlementForm: false, getDefaultCurrency: () => 'INR',
     settlingCounterpartyPresence: null, settlementRemindProps: {}, safetyAction: null, safetyTarget: null,
     isReporting: false, isBlocking: false, dismissSafetyAction() {}, handleReportContent() {}, handleBlockUser() {},
@@ -263,6 +264,37 @@ test('payment detail mounts its edit form, refreshes after save and closes only 
   };
   const render = new Function(...Object.keys(state), code + '\nreturn render();');
   const props = type => render(...Object.values(state)).props.children.find(node => node?.type === type)?.props;
+  return { state, props, getCloses: () => closes };
+}
+
+test('claimed bill and payment authors use their account in both the safety menu and confirmation', () => {
+  for (const [detailItem, contentType, contentId] of [
+    [{ kind: 'expense', transaction: { id: 42, user_id: 'bob' } }, 'transaction', '42'],
+    [{ kind: 'payment', settlement: { id: 'payment-7', created_by: 'bob' } }, 'settlement', 'payment-7'],
+  ]) {
+    const { state, props } = detailHarness();
+    state.detailItem = detailItem;
+    state.participants = [{ id: 'placeholder', user_id: 'bob', full_name: 'Ravi Kumar' }];
+    state.memberAccountNames = { bob: ' Bob ', me: 'Viewer' };
+    for (const [callback, action] of [['onBlock', 'block'], ['onReport', 'report']]) {
+      assert.equal(props('Detail').authorName, 'Bob');
+      props('Detail')[callback]();
+      assert.equal(props('Safety').action, action);
+      assert.deepEqual(props('Safety').target, { targetName: 'Bob', targetUserId: 'bob', contentType, contentId });
+    }
+    state.memberAccountNames.bob = ' ';
+    assert.equal(props('Detail').authorName, 'Ravi Kumar');
+    props('Detail').onBlock();
+    assert.equal(props('Safety').target.targetName, 'Ravi Kumar');
+    state.guest = true;
+    assert.equal(props('Detail').onBlock, undefined);
+    assert.equal(props('Detail').onReport, undefined);
+  }
+});
+
+test('payment detail mounts its edit form, refreshes after save and closes only after successful delete', async () => {
+  const { state, props, getCloses } = detailHarness();
+  assert.equal(props('Detail').onBlock, undefined, 'no self-blocking');
   assert.equal(props('Detail').settlement.amount, 150);
   props('Detail').onEdit();
   assert.equal(props('Form').visible, true);
@@ -276,11 +308,11 @@ test('payment detail mounts its edit form, refreshes after save and closes only 
   props('Detail').onEdit();
   await assert.rejects(props('Form').onDelete(), /offline/);
   assert.equal(props('Form').visible, true);
-  assert.equal(closes, 0);
+  assert.equal(getCloses(), 0);
   state.deleteSettlement.mutate = async data => assert.deepEqual(data, { id: 'p1', groupId: 'g' });
   await props('Form').onDelete();
   assert.equal(props('Form').visible, false);
-  assert.equal(closes, 1);
+  assert.equal(getCloses(), 1);
   state.isActiveMember = false;
   assert.equal(props('Detail').onEdit, undefined);
 });
