@@ -482,12 +482,11 @@ Deno.test("claimedAsLine: newest claimed link with a name for this person", () =
 });
 
 Deno.test("claimedMemberRow (#742): account name title, one Joined as line, both names for screen readers", () => {
-  const when = shortDate(claimedLink.accepted_at);
   const link = { ...claimedLink, claimed_person_name: "Ravi Kumar" };
   assertEquals(claimedMemberRow([link], { id: "p-ravi", user_id: "u-bob" }, "Bob Sharma"), {
     title: "Bob Sharma",
-    detail: `Joined as Ravi · ${when}`,
-    accessibilityLabel: `Bob Sharma, joined as Ravi Kumar on ${when}`,
+    detail: "Joined as Ravi Kumar",
+    accessibilityLabel: "Bob Sharma, joined as Ravi Kumar",
   });
   // Unclaimed named person (no account), never a named person, or no account name: today's row.
   assertStrictEquals(claimedMemberRow([link], { id: "p-ravi", user_id: null }, "Bob Sharma"), null);

@@ -279,6 +279,7 @@ interface GroupDetailsScreenProps {
   initialDetail?: GroupDetailsInitialDetail | null;
   highlightedTransactionId?: number | null;
   onHighlightedTransactionShown?: (transactionId: number) => void;
+  deletedTransactionId?: number;
   captureHardwareBack?: boolean;
   expenseSavedSummary?: ExpenseSaveSummary | null;
   onExpenseSavedDismiss?: () => void;
@@ -305,6 +306,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   initialDetail = null,
   highlightedTransactionId = null,
   onHighlightedTransactionShown,
+  deletedTransactionId,
   captureHardwareBack = true,
   expenseSavedSummary,
   onExpenseSavedDismiss,
@@ -672,6 +674,14 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
     setDetailItem(null);
   }, [detailFromEntry, onBack]);
+
+  // Removing a row from the feed is optimistic. Wait for the editor's
+  // confirmation before closing its detail and returning to the right origin.
+  React.useLayoutEffect(() => {
+    if (detailItem?.kind === "expense" && detailItem.transaction.id === deletedTransactionId) {
+      closeDetail();
+    }
+  }, [deletedTransactionId, detailItem, closeDetail]);
 
   const handleChromeBack = useCallback(() => {
     if (pendingEntryDetail) {

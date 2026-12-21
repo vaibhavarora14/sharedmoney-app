@@ -505,6 +505,10 @@ function AppContent() {
     useState<number>(0);
   const [groupRefreshTrigger, setGroupRefreshTrigger] = useState<number>(0);
   const [editingTransaction, setEditingTransaction] = useState<any>(null);
+  const [confirmedDelete, setConfirmedDelete] = useState<{ id: number; group_id?: string } | null>(null);
+  useEffect(() => {
+    if (confirmedDelete) setConfirmedDelete(null);
+  }, [confirmedDelete]);
   const [transactionReturnRoute, setTransactionReturnRoute] = useState<string>("group-details");
   const [expenseSavedFeedback, setExpenseSavedFeedback] = useState<{
     groupId: string; summary: ExpenseSaveSummary;
@@ -1402,14 +1406,9 @@ function AppContent() {
   const removeMemberMutation = useRemoveMember(refetchSelectedGroup);
 
   // Transaction mutations
-  const onTransactionSuccess = () => {
-    setCurrentRoute(transactionReturnRoute || "group-details");
-    setEditingTransaction(null);
-  };
-
   const createTx = useCreateTransaction();
   const updateTx = useUpdateTransaction();
-  const deleteTx = useDeleteTransaction(onTransactionSuccess);
+  const deleteTx = useDeleteTransaction();
 
   // Reset navigation on logout, and on a login that did not open Profile.
   // A signed-in reload of /app/profile restores the session from null and must
@@ -1900,10 +1899,13 @@ function AppContent() {
 
   const handleDeleteTransaction = async () => {
     if (!editingTransaction || !selectedGroup) return;
-    await deleteTx.mutate({
+    const deleted = await deleteTx.mutate({
       id: editingTransaction.id,
       group_id: selectedGroup.id,
     });
+    setCurrentRoute(transactionReturnRoute || "group-details");
+    setEditingTransaction(null);
+    setConfirmedDelete(deleted);
   };
 
   const desktopNotificationPanel = usesDesktopNotificationPanel && notificationFeatureEnabled ? (
@@ -2252,6 +2254,7 @@ function AppContent() {
               refreshTrigger={invitationsRefreshTrigger}
               groupRefreshTrigger={groupRefreshTrigger}
               captureHardwareBack={!transactionFormVisible}
+              deletedTransactionId={confirmedDelete?.group_id === groupToDisplay.id ? confirmedDelete.id : undefined}
               expenseSavedSummary={!transactionFormVisible && expenseSavedFeedback?.groupId === groupToDisplay.id
                 ? expenseSavedFeedback.summary : null}
               onExpenseSavedDismiss={() => setExpenseSavedFeedback(null)}

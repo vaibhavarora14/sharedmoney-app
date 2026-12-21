@@ -154,7 +154,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           detail: claimed.detail,
           detailAccessibilityLabel: claimed.detail,
           rowAccessibilityLabel: isCurrentUser
-            ? claimed.accessibilityLabel.replace(claimed.title, "You")
+            ? `You, ${claimed.accessibilityLabel}`
             : claimed.accessibilityLabel,
         };
       }
@@ -277,6 +277,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                     variant="titleMedium"
                     style={[
                       styles.memberName,
+                      rowAccessibilityLabel ? { flexShrink: 1 } : null,
                       isRemoving && { opacity: 0.6 },
                     ]}
                   >
@@ -285,14 +286,11 @@ export const MembersList: React.FC<MembersListProps> = ({
                   </Text>
                 </View>
                 {detail ? (
-                  // #741: one line at 320 px. An email no longer breaks
-                  // mid-address; it ends in "…" (tail: react-native-web only
-                  // does tail, and the start of the address names the person).
-                  // Screen readers get the full email / full date.
+                  // Let claimed names wrap. Keep emails and dates on one line (#741).
                   <Text
                     testID={`member-detail-${person.id}`}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
+                    numberOfLines={rowAccessibilityLabel ? undefined : 1}
+                    ellipsizeMode={rowAccessibilityLabel ? undefined : "tail"}
                     accessibilityLabel={detailAccessibilityLabel || detail}
                     variant="bodyMedium"
                     style={{

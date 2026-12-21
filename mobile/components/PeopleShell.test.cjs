@@ -411,7 +411,10 @@ test('People home in dark mode keeps card and row ink readable', () => {
 });
 
 test('Activity tab is the cross-group feed now, not the placeholder (slice 6)', () => {
-  const app = harness({ stub: id => id === '../contexts/AuthContext' || id === '../hooks/useMyActivity' });
+  const app = harness({ stub: id => [
+    '../contexts/AuthContext', '../hooks/useMyActivity',
+    '../hooks/useModeration', '../components/SafetyActionModal',
+  ].includes(id) });
   const tree = app.render('screens/PeopleActivityScreen.tsx', 'PeopleActivityView', {
     kind: 'all', onKindChange: () => {}, activities: [], loading: true, loadFailed: false, refreshFailed: false,
     refreshing: false, loadingMore: false, loadMoreFailed: false, hasMore: false,

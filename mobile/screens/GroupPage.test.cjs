@@ -284,3 +284,41 @@ test('payment detail mounts its edit form, refreshes after save and closes only 
   state.isActiveMember = false;
   assert.equal(props('Detail').onEdit, undefined);
 });
+
+test('bill deletion closes only the matching detail after success and follows the original back path', async () => {
+  const handler = app.slice(app.indexOf('const handleDeleteTransaction ='), app.indexOf('const desktopNotificationPanel ='));
+  const onDelete = new Function('editingTransaction', 'selectedGroup', 'deleteTx', 'transactionReturnRoute',
+    'setCurrentRoute', 'setEditingTransaction', 'setConfirmedDelete', handler + '\nreturn handleDeleteTransaction();');
+  const close = screen.slice(screen.indexOf('const closeDetail ='), screen.indexOf('const handleChromeBack ='));
+  const notify = new Function('React', 'useCallback', 'detailItem', 'detailFromEntry', 'onBack',
+    'setDetailFromEntry', 'setDetailItem', 'deletedTransactionId', close);
+  const confirmedId = new Function('confirmedDelete', 'groupToDisplay',
+    'return ' + app.match(/deletedTransactionId=\{([^}]+)\}/)[1]);
+  const bill = { id: 7 };
+  const group = { id: 'g' };
+  const events = [];
+  const remove = mutate => onDelete(bill, group, { mutate }, 'group-details',
+    route => events.push(route), value => events.push(value), result => events.push(result));
+
+  await assert.rejects(remove(async () => { throw new Error('offline'); }), /offline/);
+  assert.deepEqual(events, []);
+  let confirm;
+  const pending = remove(data => new Promise(resolve => { confirm = () => resolve(data); }));
+  assert.deepEqual(events, []);
+  confirm();
+  await pending;
+  assert.deepEqual(events, ['group-details', null, { id: 7, group_id: 'g' }]);
+  const deleted = events.pop();
+  events.length = 0;
+  const opened = (id, fromEntry, selected = group) => notify(
+    { useLayoutEffect: fn => fn() }, fn => fn, { kind: 'expense', transaction: { id } }, fromEntry,
+    () => events.push('back'), () => {}, item => events.push(item), confirmedId(deleted, selected),
+  );
+  opened(8, true);
+  opened(7, true, { id: 'another' });
+  assert.deepEqual(events, []);
+  opened(7, true);
+  assert.deepEqual(events, ['back']);
+  opened(7, false);
+  assert.deepEqual(events, ['back', null]);
+});

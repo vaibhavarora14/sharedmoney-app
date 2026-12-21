@@ -525,10 +525,10 @@ function claimMembers({ width = 393, people = CLAIM_MEMBERS, accountNames = ACCO
 test('#742: a claimed member is titled with the account name and one "Joined as" line', () => {
   const tree = claimMembers();
   assert.equal(text(byTestId(tree, 'member-name-p-ravi')), 'Ravindra Kumar');
-  assert.equal(text(byTestId(tree, 'member-detail-p-ravi')), 'Joined as Ravi · 18 Dec');
+  assert.equal(text(byTestId(tree, 'member-detail-p-ravi')), 'Joined as Ravi Kumar');
   const left = byTestId(tree, 'member-left-p-ravi');
   assert.equal(left.props.accessible, true, 'one stop for the row');
-  assert.equal(left.props.accessibilityLabel, 'Ravindra Kumar, joined as Ravi Kumar on 18 Dec', 'both full names');
+  assert.equal(left.props.accessibilityLabel, 'Ravindra Kumar, joined as Ravi Kumar', 'both full names');
   assert.doesNotMatch(text(tree), /Activity/, 'no Activity line');
 });
 
@@ -566,10 +566,10 @@ test('#742: avatar initials follow the claimed account even for You, and preserv
 test('#742: the viewer who claimed sees "You"; screen readers still hear the claimed name', () => {
   const tree = claimMembers({ currentUserId: 'u-ravi' });
   assert.equal(text(byTestId(tree, 'member-name-p-ravi')), 'You');
-  assert.equal(byTestId(tree, 'member-left-p-ravi').props.accessibilityLabel, 'You, joined as Ravi Kumar on 18 Dec');
+  assert.equal(byTestId(tree, 'member-left-p-ravi').props.accessibilityLabel, 'You, Ravindra Kumar, joined as Ravi Kumar');
 });
 
-test('#742: long names at 320 px wrap the title and keep "Joined as" to one ellipsized line', () => {
+test('#742: long names at 320 px wrap both names without a competing date', () => {
   const long = 'Ravindranath Venkataraman Subramaniam Iyer';
   const tree = claimMembers({
     width: 320,
@@ -580,13 +580,13 @@ test('#742: long names at 320 px wrap the title and keep "Joined as" to one elli
   assert.equal(text(title), long);
   assert.equal(title.props.numberOfLines, undefined, 'the account name wraps, never clips');
   const detail = byTestId(tree, 'member-detail-p-ravi');
-  assert.equal(text(detail), 'Joined as Ravichandran · 18 Dec');
-  assert.equal(detail.props.numberOfLines, 1);
-  assert.equal(detail.props.ellipsizeMode, 'tail');
+  assert.equal(text(detail), 'Joined as Ravichandran Balasubramanian');
+  assert.equal(detail.props.numberOfLines, undefined);
+  assert.equal(detail.props.ellipsizeMode, undefined);
   const left = byTestId(tree, 'member-left-p-ravi');
   assert.equal(flatten(left.props.style).minWidth, 0, 'the text column can shrink at 320 px');
   assert.equal(flatten(left.props.style).flex, 1);
-  assert.equal(left.props.accessibilityLabel, `${long}, joined as Ravichandran Balasubramanian on 18 Dec`);
+  assert.equal(left.props.accessibilityLabel, `${long}, joined as Ravichandran Balasubramanian`);
 });
 
 test('#742: GroupDetailsScreen passes the People page invitations and account names, not for guests', () => {
