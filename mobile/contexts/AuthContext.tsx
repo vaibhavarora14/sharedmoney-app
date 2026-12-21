@@ -60,6 +60,7 @@ import {
 import {
   classifyGoogleAuthSessionResult,
   openGoogleAuthSession,
+  reportAndroidGoogleDismissal,
 } from "../utils/googleBrowserAuth";
 import { parseOAuthCallbackUrl } from "../utils/oauthCallback";
 import {
@@ -946,6 +947,13 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
         return { error: null };
       }
+
+      const dismissal = reportAndroidGoogleDismissal(
+        Platform.OS,
+        result.type,
+        captureAnalyticsEvent,
+      );
+      if (dismissal) return { error: dismissal };
 
       const sessionKind = classifyGoogleAuthSessionResult(result.type);
       if (sessionKind === "cancelled") {

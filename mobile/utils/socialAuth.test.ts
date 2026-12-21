@@ -44,10 +44,7 @@ Deno.test("telemetry payload is grouped and excludes raw auth material", () => {
   assertEquals(telemetry.tags.auth_code, "ERR_REQUEST_UNKNOWN");
   assertEquals(telemetry.extra.auth_attempt_id, "attempt-123");
   assertEquals(telemetry.extra.auth_retry_count, 1);
-  assertEquals(
-    telemetry.extra.provider_message,
-    "unknown reason identity_token=[redacted]",
-  );
+  assertEquals("provider_message" in telemetry.extra, false);
   assertEquals(JSON.stringify(telemetry).includes(jwt), false);
 });
 Deno.test("sanitizer redacts JWTs, hex nonces, and labeled tokens", () => {
@@ -234,17 +231,18 @@ Deno.test("provider configuration failures are separated from unexpected failure
   );
 });
 
-Deno.test("classified failure carries sanitized provider message for extras", () => {
-  const jwt =
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature";
-  const failure = classifySocialAuthFailure({
-    provider: "apple",
-    stage: "native_request",
-    code: "ERR_REQUEST_UNKNOWN",
-    message: `ERR_REQUEST_UNKNOWN ${jwt}`,
-  });
-  const telemetry = buildSocialAuthTelemetry(failure, "attempt-9", {});
-
-  assertEquals(telemetry.extra.provider_message?.includes(jwt), false);
-  assertEquals(telemetry.extra.provider_message?.includes("[redacted-jwt]"), true);
+Deno.test("social telemetry never forwards provider text or arbitrary codes", () => {
+  for (const code of ["fake-account-123", "ERR_REQUEST_UNKNOWN", "WEB_BROWSER_DISMISS"]) {
+    const failure = classifySocialAuthFailure({
+      provider: "google",
+      stage: "callback_parse",
+      code,
+      message: "sample@example.invalid opaque-user-value token=fixture",
+    });
+    const telemetry = buildSocialAuthTelemetry(failure, "attempt-9", {});
+    assertEquals("provider_message" in telemetry.extra, false);
+    assertEquals(JSON.stringify(telemetry).includes(code), false);
+    assertEquals(JSON.stringify(telemetry).includes("sample@"), false);
+    assertEquals(JSON.stringify(telemetry).includes("opaque-user-value"), false);
+  }
 });
