@@ -240,6 +240,7 @@ import {
   type GroupMenuAccess,
   type GroupSettingsRowId,
 } from "../utils/groupMenu";
+import { resolveGroupEntry } from "../utils/resolveGroupEntry";
 
 type GroupDetailsListRow =
   | { kind: "section"; key: string; label: string }
@@ -461,7 +462,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     data: txData,
     isLoading: txLoading,
     isFetched: txFetched,
-    isFetching: txFetching,
     error: txError,
     hasNextPage: txHasNextPage,
     isFetchingNextPage: txIsFetchingNextPage,
@@ -488,7 +488,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const {
     data: settlementsData,
     isLoading: settlementsLoading,
-    isFetching: settlementsFetching,
     refetch: refetchSettlements,
   } = useSettlements(initialGroup.id);
   const {
@@ -1677,6 +1676,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     setShowSettlementForm(false);
     setEditingSettlement(null);
     setSettlingBalance(null);
+    if (detailItem?.kind === "payment" && detailItem.settlement.id === editingSettlement.id) {
+      closeDetail();
+    }
   };
 
   const handleEditSettlement = (settlement: Settlement) => {
@@ -1890,55 +1892,40 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   // A new entry bill (another Activity or person-history tap) replaces the old one.
   const initialDetailKey = initialDetail ? `${initialDetail.kind}:${initialDetail.id}` : null;
   useEffect(() => {
-    if (!initialDetail) return;
+    setDetailItem(null);
     setDetailFromEntry(false);
     setPendingEntryDetail(initialDetail);
     // initialDetailKey identifies the request; the object itself may be rebuilt.
   }, [initialDetailKey, initialGroup.id]);
 
-  // Open the entry bill or payment once the ledger can say whether it still
-  // exists. The live row wins over the snapshot; a deleted one falls back to
-  // the group page.
+  // A paused offline query may never settle. Back, a different entry or a
+  // timeout must prevent late results from opening a detail over another view.
   useEffect(() => {
     if (!pendingEntryDetail) return;
-    if (pendingEntryDetail.kind === "expense") {
-      const live = transactions.find((tx) => tx.id === pendingEntryDetail.id);
-      if (live) {
-        setDetailItem({ kind: "expense", transaction: live });
-        setDetailFromEntry(true);
-        setPendingEntryDetail(null);
-        return;
-      }
-      // A cached page may predate the bill: wait for the refetch before
-      // deciding it is gone.
-      if (txLoading || txFetching) return;
-      // Older than the loaded pages: the snapshot is the best copy we have.
-      if (txHasNextPage && pendingEntryDetail.snapshot) {
-        setDetailItem({ kind: "expense", transaction: pendingEntryDetail.snapshot });
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cancelled = true;
+      setPendingEntryDetail(null);
+    }, 15_000);
+    void resolveGroupEntry(pendingEntryDetail, {
+      refetchTx,
+      fetchNextTransactionsPage,
+      refetchSettlements,
+      cancelled: () => cancelled,
+    }).then((detail) => {
+      if (cancelled) return;
+      clearTimeout(timer);
+      if (detail) {
+        setDetailItem(detail);
         setDetailFromEntry(true);
       }
       setPendingEntryDetail(null);
-      return;
-    }
-    const live = settlements.find((settlement) => settlement.id === pendingEntryDetail.id);
-    if (live) {
-      setDetailItem({ kind: "payment", settlement: live });
-      setDetailFromEntry(true);
-      setPendingEntryDetail(null);
-      return;
-    }
-    if (settlementsLoading || settlementsFetching) return;
-    setPendingEntryDetail(null);
-  }, [
-    pendingEntryDetail,
-    settlements,
-    settlementsFetching,
-    settlementsLoading,
-    transactions,
-    txFetching,
-    txHasNextPage,
-    txLoading,
-  ]);
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pendingEntryDetail, refetchTx, fetchNextTransactionsPage, refetchSettlements]);
 
   useEffect(() => {
     const userId = session?.user?.id;
@@ -2409,13 +2396,60 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     );
   }
 
+  // A payment opened from Activity or the ledger renders its own detail
+  // screen. Keep the same edit form and callbacks on both return paths.
+  const settlementForm = (
+    <SettlementFormScreen
+      visible={showSettlementForm}
+      balance={settlingBalance}
+      settlement={editingSettlement}
+      groupMembers={group.members || []}
+      participants={participants}
+      currentUserId={session?.user?.id || ""}
+      groupId={group.id}
+      groupName={group.name}
+      defaultCurrency={getDefaultCurrency()}
+      counterpartyPresence={settlingCounterpartyPresence}
+      {...settlementRemindProps}
+      onSave={async (data) => {
+        if (editingSettlement) {
+          await handleSettlementUpdate({
+            id: editingSettlement.id,
+            group_id: editingSettlement.group_id || group.id,
+            amount: data.amount,
+            currency: data.currency,
+            notes: data.notes,
+            from_participant_id: data.from_participant_id,
+            to_participant_id: data.to_participant_id,
+          });
+        } else {
+          await handleSettlementSave(data);
+        }
+      }}
+      onUpdate={handleSettlementUpdate}
+      onDelete={editingSettlement ? handleSettlementDelete : undefined}
+      onDismiss={() => {
+        // Hide first so the closing frame keeps edit chrome (avoids a
+        // one-frame flash of the create "Select a member" UI).
+        setShowSettlementForm(false);
+        setTimeout(() => {
+          setSettlingBalance(null);
+          setEditingSettlement(null);
+        }, SCREEN_TRANSITION_MS);
+      }}
+    />
+  );
+
   if (detailItem) {
     const liveExpense = detailItem.kind === "expense"
       ? resolveExpenseDetailTransaction(detailItem.transaction, transactions)
       : null;
+    const livePayment = detailItem.kind === "payment"
+      ? settlements.find((item) => item.id === detailItem.settlement.id) ?? detailItem.settlement
+      : null;
     const safetySubject = detailItem.kind === "expense"
       ? { kind: "expense" as const, transaction: liveExpense ?? detailItem.transaction }
-      : detailItem;
+      : { kind: "payment" as const, settlement: livePayment ?? detailItem.settlement };
     const authorUserId = safetySubject.kind === "expense"
       ? safetySubject.transaction.user_id
       : safetySubject.settlement.created_by;
@@ -2427,7 +2461,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       <>
       <TransactionDetailScreen
         transaction={liveExpense}
-        settlement={detailItem.kind === "payment" ? detailItem.settlement : null}
+        settlement={livePayment}
         groupId={group.id}
         viewerUserId={session?.user?.id}
         viewerParticipantId={participants.find((person) => person.user_id === session?.user?.id)?.id}
@@ -2439,12 +2473,13 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         onBack={closeDetail}
         onEdit={isActiveMember ? () => {
           if (detailItem.kind === "expense") onEditTransaction(liveExpense ?? detailItem.transaction);
-          else handleEditSettlement(detailItem.settlement);
+          else if (livePayment) handleEditSettlement(livePayment);
         } : undefined}
         authorName={author ? personDisplayName(author, "this user") : undefined}
         onReport={canReportDetail ? () => openDetailSafetyAction("report", safetySubject) : undefined}
         onBlock={canReportDetail ? () => openDetailSafetyAction("block", safetySubject) : undefined}
       />
+      {livePayment ? settlementForm : null}
       <SafetyActionModal
         action={safetyAction}
         target={safetyTarget}
@@ -3162,47 +3197,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           />
         )}
       </Modal>
-      {/* Settlement form modal — Remind lives here for owes-you creates only */}
-      <SettlementFormScreen
-        visible={showSettlementForm}
-        balance={settlingBalance}
-        settlement={editingSettlement}
-        groupMembers={group.members || []}
-        participants={participants}
-        currentUserId={session?.user?.id || ""}
-        groupId={group.id}
-        groupName={group.name}
-        defaultCurrency={getDefaultCurrency()}
-        counterpartyPresence={settlingCounterpartyPresence}
-        {...settlementRemindProps}
-        onSave={async (data) => {
-          if (editingSettlement) {
-            await handleSettlementUpdate({
-              id: editingSettlement.id,
-              group_id: editingSettlement.group_id || group.id,
-              amount: data.amount,
-              currency: data.currency,
-              notes: data.notes,
-              from_participant_id: data.from_participant_id,
-              to_participant_id: data.to_participant_id,
-            });
-          } else {
-            await handleSettlementSave(data);
-          }
-        }}
-        onUpdate={handleSettlementUpdate}
-        onDelete={editingSettlement ? handleSettlementDelete : undefined}
-        onDismiss={() => {
-          // Hide first so the closing frame keeps edit chrome (avoids a
-          // one-frame flash of the create "Select a member" UI).
-          setShowSettlementForm(false);
-          setTimeout(() => {
-            setSettlingBalance(null);
-            setEditingSettlement(null);
-          }, SCREEN_TRANSITION_MS);
-        }}
-      />
-
+      {settlementForm}
 
       <Portal>
         <Dialog

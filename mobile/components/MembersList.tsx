@@ -139,6 +139,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         return {
           person,
           personName: title,
+          avatarName: claimed.title,
           isCurrentUser,
           isActive,
           canRemove,
@@ -254,9 +255,9 @@ export const MembersList: React.FC<MembersListProps> = ({
               ]}
             >
               <PersonAvatar
-                name={person.full_name?.trim() && !isYouLabel(person.full_name)
+                name={row.avatarName ?? (person.full_name?.trim() && !isYouLabel(person.full_name)
                   ? person.full_name.trim()
-                  : (person.email || personName)}
+                  : (person.email || personName))}
                 uri={person.avatar_url}
                 personKey={person.id}
                 style={{ opacity: isActive ? 1 : 0.7 }}

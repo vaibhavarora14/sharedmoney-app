@@ -141,10 +141,69 @@ test('entry detail: a bill or payment opened from outside closes back to where i
   assert.match(back, /if \(pendingEntryDetail\) \{\s+setPendingEntryDetail\(null\);\s+onBack\(\);/);
   assert.match(back, /if \(detailItem\) \{\s+closeDetail\(\);/);
   assert.match(screen, /testID="group-entry-detail-loading"/);
-  // Live row first; only once fetching is done does a missing bill fall back
-  // (snapshot only when it may sit on an unloaded page, else the group page).
-  assert.match(screen, /if \(txLoading \|\| txFetching\) return;\s+\/\/ Older than the loaded pages[^\n]*\n\s+if \(txHasNextPage && pendingEntryDetail\.snapshot\)/);
-  assert.match(screen, /if \(settlementsLoading \|\| settlementsFetching\) return;\s+setPendingEntryDetail\(null\);/);
+  assert.match(screen, /resolveGroupEntry\(pendingEntryDetail,/);
+  assert.doesNotMatch(screen, /pendingEntryDetail\.snapshot/);
+});
+
+const { resolveGroupEntry } = loadTs('utils/resolveGroupEntry.ts');
+const bill = { kind: 'expense', id: 7, snapshot: { id: 7, amount: 10 } };
+const first = { items: [{ id: 8 }], has_more: true, next_cursor: { date: '2026-10-01', id: 8 } };
+const feed = (...pages) => ({
+  isSuccess: true, data: { pages },
+});
+const entryQueries = {
+  refetchTx: async () => feed(first),
+  cancelled: () => false,
+};
+
+test('entry detail: a bill on a later page uses the refreshed splits and payers', async () => {
+  const row = { id: 7, amount: 40, splits: [{ amount: 40 }], payers: [{ amount: 40 }] };
+  const result = await resolveGroupEntry(bill, {
+    ...entryQueries,
+    fetchNextTransactionsPage: async () => feed(first, { items: [row] }),
+  });
+  assert.deepEqual(result, { kind: 'expense', transaction: row });
+});
+
+test('entry detail: deletion, failed refresh and cancellation never open a historical bill', async () => {
+  const stale = feed({ items: [bill.snapshot] });
+  for (const overrides of [
+    { refetchTx: async () => ({ ...stale, isSuccess: false }) },
+    { refetchTx: async () => ({ ...stale, isFetching: true }) },
+    { refetchTx: async () => stale, cancelled: () => true },
+    { fetchNextTransactionsPage: async () => feed(first, { items: [] }) },
+    { fetchNextTransactionsPage: async () => { throw new Error('offline'); } },
+  ]) {
+    assert.equal(await resolveGroupEntry(bill, { ...entryQueries, ...overrides }), null);
+  }
+});
+
+test('entry detail: a repeated page or cursor stops pagination immediately', async () => {
+  for (const result of [feed(first), feed(first, first)]) {
+    let calls = 0;
+    const detail = await resolveGroupEntry(bill, {
+      ...entryQueries,
+      fetchNextTransactionsPage: async () => {
+        if (++calls > 1) throw new Error('pagination loop');
+        return result;
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(detail, null);
+  }
+});
+
+test('entry detail: a payment opens only from a completed, successful refresh', async () => {
+  const entry = { kind: 'payment', id: 's', snapshot: { id: 's', amount: 10 } };
+  const settlement = { id: 's', amount: 20 };
+  const refreshed = { isSuccess: true, data: { settlements: [settlement] } };
+  const open = result => resolveGroupEntry(entry, {
+    ...entryQueries, refetchSettlements: async () => result,
+  });
+  assert.deepEqual(await open(refreshed), { kind: 'payment', settlement });
+  assert.equal(await open({ ...refreshed, isFetching: true }), null);
+  assert.equal(await open({ ...refreshed, isSuccess: false }), null);
+  assert.equal(await open({ ...refreshed, data: { settlements: [] } }), null);
 });
 
 test('back stack: Person → group returns to Person; the other entries return to their tab', () => {
@@ -175,4 +234,53 @@ test('bill and payment detail carry Report and Block for someone else\'s entry',
   assert.match(screen, /contentType: target\.kind === "expense" \? "transaction" : "settlement",/);
   assert.match(screen, /onReport=\{canReportDetail \? \(\) => openDetailSafetyAction\("report", safetySubject\) : undefined\}/);
   assert.match(screen, /onBlock=\{canReportDetail \? \(\) => openDetailSafetyAction\("block", safetySubject\) : undefined\}/);
+});
+
+test('payment detail mounts its edit form, refreshes after save and closes only after successful delete', async () => {
+  // Exercise the actual early return and handlers, with query and modal boundaries stubbed.
+  const handlers = screen.slice(screen.indexOf('const handleSettlementUpdate'), screen.indexOf('const currentUserId = session'));
+  const detail = screen.slice(screen.indexOf('const settlementForm ='), screen.indexOf('if (pendingEntryDetail)', screen.indexOf('const settlementForm =')));
+  const code = ts.transpileModule(`function render() { ${handlers} ${detail} }`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  }).outputText;
+  const saved = { id: 'p1', group_id: 'g', amount: 150, created_by: 'me' };
+  const settlements = [saved];
+  let closes = 0;
+  const state = {
+    React: require('react'), TransactionDetailScreen: 'Detail', SettlementFormScreen: 'Form', SafetyActionModal: 'Safety',
+    detailItem: { kind: 'payment', settlement: { ...saved, amount: 100 } },
+    group: { id: 'g' }, session: { user: { id: 'me' } }, guest: false, isActiveMember: true,
+    participants: [], groupSettings: null, rateBook: null, settlements, settlementsData: { settlements },
+    settlingBalance: null, editingSettlement: null, showSettlementForm: false, getDefaultCurrency: () => 'INR',
+    settlingCounterpartyPresence: null, settlementRemindProps: {}, safetyAction: null, safetyTarget: null,
+    isReporting: false, isBlocking: false, dismissSafetyAction() {}, handleReportContent() {}, handleBlockUser() {},
+    SCREEN_TRANSITION_MS: 0, setTimeout: fn => fn(), setSettlingBalance() {},
+    setShowSettlementForm: visible => { state.showSettlementForm = visible; },
+    setEditingSettlement: payment => { state.editingSettlement = payment; },
+    updateSettlement: { mutate: async data => { settlements[0] = { ...saved, ...data }; } },
+    deleteSettlement: { mutate: async () => { throw new Error('offline'); } },
+    closeDetail: () => { closes++; },
+  };
+  const render = new Function(...Object.keys(state), code + '\nreturn render();');
+  const props = type => render(...Object.values(state)).props.children.find(node => node?.type === type)?.props;
+  assert.equal(props('Detail').settlement.amount, 150);
+  props('Detail').onEdit();
+  assert.equal(props('Form').visible, true);
+  assert.equal(props('Form').settlement.id, 'p1');
+  props('Form').onDismiss();
+  assert.equal(props('Form').visible, false);
+  props('Detail').onEdit();
+  await props('Form').onUpdate({ id: 'p1', amount: 175 });
+  assert.equal(props('Form').visible, false);
+  assert.equal(props('Detail').settlement.amount, 175);
+  props('Detail').onEdit();
+  await assert.rejects(props('Form').onDelete(), /offline/);
+  assert.equal(props('Form').visible, true);
+  assert.equal(closes, 0);
+  state.deleteSettlement.mutate = async data => assert.deepEqual(data, { id: 'p1', groupId: 'g' });
+  await props('Form').onDelete();
+  assert.equal(props('Form').visible, false);
+  assert.equal(closes, 1);
+  state.isActiveMember = false;
+  assert.equal(props('Detail').onEdit, undefined);
 });

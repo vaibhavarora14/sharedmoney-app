@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -8,13 +9,17 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import { Button, Icon, Text, useTheme, type MD3Theme } from "react-native-paper";
+import { Button, Icon, Menu, Text, useTheme, type MD3Theme } from "react-native-paper";
 import { floatingNavListClearance } from "../components/FloatingNavBar";
 import { PersonAvatar } from "../components/PersonAvatar";
+import { SafetyActionModal, type SafetyAction } from "../components/SafetyActionModal";
 import { ShellHeader } from "../components/ShellHeaderTitle";
 import { useAuth } from "../contexts/AuthContext";
+import { useModeration, type SafetyTarget } from "../hooks/useModeration";
 import { useMyActivity } from "../hooks/useMyActivity";
 import type { MyActivityItem, MyActivityKind } from "../types";
+import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
+import { isGuestUser } from "../utils/guestMode";
 import {
   DENSE_AVATAR_SIZE,
   DENSE_AVATAR_TITLE_GAP,
@@ -49,6 +54,8 @@ const EMPTY_COPY: Record<MyActivityKind, { title: string; body: string }> = {
 const TOUCH_TARGET = 44;
 const BADGE_SIZE = 18;
 
+type ActivitySafety = { action: SafetyAction; groupId: string; target: SafetyTarget };
+
 export type PeopleActivityViewProps = {
   kind: MyActivityKind;
   onKindChange: (kind: MyActivityKind) => void;
@@ -69,6 +76,7 @@ export type PeopleActivityViewProps = {
   onRetry: () => void;
   onLoadMore: () => void;
   onOpenActivity: (activity: MyActivityItem) => void;
+  onSafety?: (selection: ActivitySafety) => void;
   onSplitPress?: () => void;
   headerRight?: React.ReactNode;
   /** Space under the list so it scrolls clear of the floating nav (nav height + 16). */
@@ -173,6 +181,7 @@ export function MyActivityRow({
   expandedText,
   now,
   onPress,
+  onSafety,
 }: {
   activity: MyActivityItem;
   currentUserId?: string;
@@ -181,11 +190,31 @@ export function MyActivityRow({
   expandedText: boolean;
   now?: Date;
   onPress: (activity: MyActivityItem) => void;
+  onSafety?: PeopleActivityViewProps["onSafety"];
 }) {
   const theme = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
   const surface = denseCardSurface(theme);
   const model = myActivityRowModel(activity, currentUserId, now);
   const badge = badgeColors(model, theme.colors);
+  // The person who edited or deleted a bill can differ from its creator.
+  const actorId = activity.changed_by?.id;
+  const canModerate = !!onSafety && !!currentUserId && !!actorId && actorId !== currentUserId
+    && !!activity.id && !!activity.group_id;
+  const select = (action: SafetyAction) => {
+    setMenuOpen(false);
+    if (!canModerate) return;
+    onSafety({
+      action,
+      groupId: activity.group_id,
+      target: {
+        contentType: "activity",
+        contentId: String(activity.id),
+        targetUserId: actorId,
+        targetName: model.actorName,
+      },
+    });
+  };
   return (
     <View
       style={[
@@ -198,66 +227,89 @@ export function MyActivityRow({
       {first ? null : (
         <View style={[styles.divider, { backgroundColor: theme.colors.outlineVariant }]} />
       )}
-      <Pressable
-        testID={`activity-row-${activity.id}`}
-        accessibilityRole="button"
-        accessibilityLabel={model.accessibilityLabel}
-        accessibilityHint="Opens the bill or payment"
-        onPress={() => onPress(activity)}
-        style={({ pressed }) => [
-          styles.row,
-          pressed ? { backgroundColor: theme.colors.surfaceVariant } : null,
-        ]}
-      >
-        <View style={styles.avatarWrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-          <PersonAvatar
-            name={model.avatarName}
-            uri={model.avatarUri}
-            personKey={model.actorKey}
-            size={DENSE_AVATAR_SIZE + 4}
-          />
-          <View
-            testID={`activity-badge-${activity.id}-${model.badge}`}
-            style={[styles.badge, { backgroundColor: badge.fill, borderColor: surface.backgroundColor }]}
-          >
-            <Icon source={model.badgeIcon} size={11} color={badge.ink} />
-          </View>
-        </View>
-        <View style={styles.rowText}>
-          {/* Titles wrap; at large text nothing is cut. */}
-          <Text
-            variant="titleMedium"
-            testID={`activity-title-${activity.id}`}
-            style={[styles.rowTitle, { color: theme.colors.onSurface }]}
-          >
-            {model.title}
-          </Text>
-          {/* "UPI · Goa trip" shrinks with an ellipsis; the time never does. Large text wraps instead. */}
-          <View
-            testID={`activity-subtitle-${activity.id}`}
-            style={[styles.subtitle, expandedText ? styles.subtitleWrap : null]}
-          >
-            <Text
-              variant="bodyMedium"
-              testID={`activity-subtitle-place-${activity.id}`}
-              numberOfLines={expandedText ? undefined : 1}
-              ellipsizeMode="tail"
-              style={[styles.subtitlePlace, { color: theme.colors.onSurfaceVariant }]}
+      <View style={styles.rowBody}>
+        <Pressable
+          testID={`activity-row-${activity.id}`}
+          accessibilityRole="button"
+          accessibilityLabel={model.accessibilityLabel}
+          accessibilityHint="Opens the bill or payment"
+          onPress={() => onPress(activity)}
+          style={({ pressed }) => [
+            styles.row,
+            canModerate ? styles.rowWithMenu : null,
+            pressed ? { backgroundColor: theme.colors.surfaceVariant } : null,
+          ]}
+        >
+          <View style={styles.avatarWrap} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <PersonAvatar
+              name={model.avatarName}
+              uri={model.avatarUri}
+              personKey={model.actorKey}
+              size={DENSE_AVATAR_SIZE + 4}
+            />
+            <View
+              testID={`activity-badge-${activity.id}-${model.badge}`}
+              style={[styles.badge, { backgroundColor: badge.fill, borderColor: surface.backgroundColor }]}
             >
-              {model.place}
+              <Icon source={model.badgeIcon} size={11} color={badge.ink} />
+            </View>
+          </View>
+          <View style={styles.rowText}>
+            {/* Titles wrap; at large text nothing is cut. */}
+            <Text
+              variant="titleMedium"
+              testID={`activity-title-${activity.id}`}
+              style={[styles.rowTitle, { color: theme.colors.onSurface }]}
+            >
+              {model.title}
             </Text>
-            {model.time ? (
+            {/* "UPI · Goa trip" shrinks with an ellipsis; the time never does. Large text wraps instead. */}
+            <View
+              testID={`activity-subtitle-${activity.id}`}
+              style={[styles.subtitle, expandedText ? styles.subtitleWrap : null]}
+            >
               <Text
                 variant="bodyMedium"
-                testID={`activity-subtitle-time-${activity.id}`}
-                style={[styles.subtitleTime, { color: theme.colors.onSurfaceVariant }]}
+                testID={`activity-subtitle-place-${activity.id}`}
+                numberOfLines={expandedText ? undefined : 1}
+                ellipsizeMode="tail"
+                style={[styles.subtitlePlace, { color: theme.colors.onSurfaceVariant }]}
               >
-                {` · ${model.time}`}
+                {model.place}
               </Text>
-            ) : null}
+              {model.time ? (
+                <Text
+                  variant="bodyMedium"
+                  testID={`activity-subtitle-time-${activity.id}`}
+                  style={[styles.subtitleTime, { color: theme.colors.onSurfaceVariant }]}
+                >
+                  {` · ${model.time}`}
+                </Text>
+              ) : null}
+            </View>
           </View>
-        </View>
-      </Pressable>
+        </Pressable>
+        {canModerate ? (
+          <Menu
+            visible={menuOpen}
+            onDismiss={() => setMenuOpen(false)}
+            anchor={
+              <Pressable
+                testID={`activity-safety-${activity.id}`}
+                accessibilityRole="button"
+                accessibilityLabel={`Safety options for ${model.actorName}`}
+                onPress={() => setMenuOpen(true)}
+                style={styles.safetyButton}
+              >
+                <Icon source="dots-vertical" size={20} color={theme.colors.onSurfaceVariant} />
+              </Pressable>
+            }
+          >
+            <Menu.Item title="Report this activity" onPress={() => select("report")} />
+            <Menu.Item title={`Block ${model.actorName} everywhere`} onPress={() => select("block")} />
+          </Menu>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -342,6 +394,7 @@ export function PeopleActivityView({
   onRetry,
   onLoadMore,
   onOpenActivity,
+  onSafety,
   onSplitPress,
   headerRight,
   listBottomPadding = floatingNavListClearance(),
@@ -390,6 +443,7 @@ export function PeopleActivityView({
         expandedText={expandedText}
         now={now}
         onPress={onOpenActivity}
+        onSafety={onSafety}
       />
     );
   };
@@ -550,6 +604,9 @@ export function PeopleActivityScreen({
 }: PeopleActivityScreenProps) {
   const { user } = useAuth();
   const [pulled, setPulled] = useState(false);
+  const [selection, setSelection] = useState<ActivitySafety | null>(null);
+  const moderation = useModeration(selection?.groupId ?? "");
+  const submitting = moderation.isReporting || moderation.isBlocking;
   // Mounted only while the Activity tab is shown, so this never fetches off-tab.
   const feed = useMyActivity(kind, { enabled: true });
   const hasRows = feed.activities.length > 0;
@@ -557,30 +614,59 @@ export function PeopleActivityScreen({
   // only a real empty response shows the empty state.
   const firstLoadFailed = !hasRows && !!feed.error && !feed.isLoading;
   return (
-    <PeopleActivityView
-      {...props}
-      kind={kind}
-      onKindChange={onKindChange}
-      activities={feed.activities}
-      currentUserId={user?.id}
-      loading={feed.isLoading}
-      loadFailed={firstLoadFailed}
-      refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
-      refreshing={pulled && feed.isRefetching}
-      loadingMore={feed.isFetchingNextPage}
-      loadMoreFailed={feed.isFetchNextPageError}
-      hasMore={!!feed.hasNextPage}
-      onRefresh={() => {
-        setPulled(true);
-        void feed.refetch().finally(() => setPulled(false));
-      }}
-      onRetry={() => {
-        void feed.refetch();
-      }}
-      onLoadMore={() => {
-        void feed.fetchNextPage();
-      }}
-    />
+    <>
+      <PeopleActivityView
+        {...props}
+        kind={kind}
+        onKindChange={onKindChange}
+        activities={feed.activities}
+        currentUserId={user?.id}
+        onSafety={isGuestUser(user) ? undefined : setSelection}
+        loading={feed.isLoading}
+        loadFailed={firstLoadFailed}
+        refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
+        refreshing={pulled && feed.isRefetching}
+        loadingMore={feed.isFetchingNextPage}
+        loadMoreFailed={feed.isFetchNextPageError}
+        hasMore={!!feed.hasNextPage}
+        onRefresh={() => {
+          setPulled(true);
+          void feed.refetch().finally(() => setPulled(false));
+        }}
+        onRetry={() => {
+          void feed.refetch();
+        }}
+        onLoadMore={() => {
+          void feed.fetchNextPage();
+        }}
+      />
+      {selection ? (
+        <SafetyActionModal
+          action={selection.action}
+          target={selection.target}
+          submitting={submitting}
+          onDismiss={() => { if (!submitting) setSelection(null); }}
+          onReport={async (reason, details) => {
+            try {
+              await moderation.report({ ...selection.target, reason, details });
+              setSelection(null);
+              Alert.alert("Report submitted", "Thank you. The SharedMoney team will review this content.");
+            } catch (error) {
+              Alert.alert("Could not submit report", getUserFriendlyErrorMessage(error));
+            }
+          }}
+          onBlock={async () => {
+            try {
+              await moderation.block(selection.target);
+              setSelection(null);
+              Alert.alert("User blocked", `${selection.target.targetName}'s activity has been removed from your feed.`);
+            } catch (error) {
+              Alert.alert("Could not block user", getUserFriendlyErrorMessage(error));
+            }
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -646,7 +732,16 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginLeft: DENSE_CARD_PADDING_H + DENSE_AVATAR_SIZE + 4 + DENSE_AVATAR_TITLE_GAP,
   },
+  rowBody: { flexDirection: "row", alignItems: "center" },
+  rowWithMenu: { paddingRight: 0 },
+  safetyButton: {
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   row: {
+    flex: 1,
     minHeight: DENSE_ROW_MIN_HEIGHT,
     paddingHorizontal: DENSE_CARD_PADDING_H,
     paddingVertical: DENSE_CARD_PADDING_V,

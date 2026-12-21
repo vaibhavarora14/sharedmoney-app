@@ -552,6 +552,17 @@ test('#742: unclaimed named people and never-named members stay exactly as befor
   assert.equal(byTestId(noName, 'member-left-p-ravi').props.accessibilityLabel, undefined);
 });
 
+test('#742: avatar initials follow the claimed account even for You, and preserve other names', () => {
+  for (const currentUserId of [YOU, 'u-ravi']) {
+    const tree = claimMembers({ currentUserId, accountNames: { ...ACCOUNT_NAMES, 'u-ravi': 'Sam Lee' } });
+    const avatars = byType(tree, 'PersonAvatar');
+    const name = id => avatars.find(node => node.props.personKey === id).props.name;
+    assert.equal(name('p-ravi'), 'Sam Lee');
+    assert.equal(name('p-dev'), 'Dev Mehta');
+    assert.equal(name('p-asha'), 'Asha');
+  }
+});
+
 test('#742: the viewer who claimed sees "You"; screen readers still hear the claimed name', () => {
   const tree = claimMembers({ currentUserId: 'u-ravi' });
   assert.equal(text(byTestId(tree, 'member-name-p-ravi')), 'You');
