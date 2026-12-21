@@ -70,23 +70,29 @@ BEGIN ISOLATION LEVEL REPEATABLE READ;
 DO $$ BEGIN ASSERT purge_inactive_guests() = 0; END $$;
 COMMIT;
 
--- Stop inside the first real DELETE, after the candidate snapshot. Use an
--- advisory lock as a signal and a committed row as the release barrier.
+-- Stop after the explicit locks but BEFORE the DELETE locks its first row.
+-- A row-level trigger would mask an insufficient parent lock.
 CREATE TABLE resume_purge (ready boolean);
-CREATE TABLE effects (account uuid);
-CREATE FUNCTION pause_or_suppress() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$
+CREATE FUNCTION pause_before_rows() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$
 BEGIN
-  INSERT INTO effects VALUES (OLD.id);
-  IF OLD.id=fixture(1) THEN
+  IF NOT EXISTS (SELECT FROM resume_purge) THEN
     PERFORM pg_advisory_xact_lock(441);
     WHILE NOT EXISTS (SELECT FROM resume_purge) LOOP PERFORM pg_sleep(0.01); END LOOP;
-  ELSIF OLD.id=fixture(9) THEN
-    RETURN NULL;
   END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER pause_before_rows BEFORE DELETE ON auth.users
+  FOR EACH STATEMENT EXECUTE FUNCTION pause_before_rows();
+
+CREATE TABLE effects (account uuid);
+CREATE FUNCTION suppress_one() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$
+BEGIN
+  INSERT INTO effects VALUES (OLD.id);
+  IF OLD.id=fixture(9) THEN RETURN NULL; END IF;
   RETURN OLD;
 END $$;
-CREATE TRIGGER pause_or_suppress BEFORE DELETE ON auth.users
-  FOR EACH ROW EXECUTE FUNCTION pause_or_suppress();
+CREATE TRIGGER suppress_one BEFORE DELETE ON auth.users
+  FOR EACH ROW EXECUTE FUNCTION suppress_one();
 SQL
 
 sql -c "SELECT purge_inactive_guests(now()+interval '1 year')" > /tmp/deleted &
@@ -101,6 +107,16 @@ SET lock_timeout='200ms';
 DO $$ BEGIN
   INSERT INTO auth.identities VALUES (fixture(1));
   RAISE EXCEPTION 'identity crossed the locked parent';
+EXCEPTION WHEN lock_not_available THEN NULL;
+END $$;
+DO $$ BEGIN
+  UPDATE profiles SET last_guest_activity_at=now() WHERE id=fixture(1);
+  RAISE EXCEPTION 'activity crossed the locked profile';
+EXCEPTION WHEN lock_not_available THEN NULL;
+END $$;
+DO $$ BEGIN
+  UPDATE auth.users SET is_anonymous=false WHERE id=fixture(1);
+  RAISE EXCEPTION 'conversion crossed the locked parent';
 EXCEPTION WHEN lock_not_available THEN NULL;
 END $$;
 RESET lock_timeout;
