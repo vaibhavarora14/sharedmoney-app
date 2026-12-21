@@ -143,22 +143,24 @@ function harness(fontScale = 1) {
   };
 }
 
-test('group ledger filters grow with text while retaining their compact minimum', () => {
+test('group page keeps no activity filter chips once the activity list is gone', () => {
   const file = path.join(__dirname, '../screens/GroupDetailsScreen.tsx');
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  let style;
+  let styles;
   function visit(node) {
     if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'styles' &&
         ts.isCallExpression(node.initializer) && node.initializer.expression.getText(source) === 'StyleSheet.create') {
-      style = new Function(`return (${node.initializer.arguments[0].getText(source)});`)().filterChip;
+      styles = new Function(`return (${node.initializer.arguments[0].getText(source)});`)();
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  assert.ok(style, 'exercise the actual shared ledger/activity filter style');
-  assert.equal(style.height, undefined, '32dp must not clip scaled Paper labels');
-  assert.equal(style.minHeight, 32);
-  assert.equal(style.maxHeight, undefined);
+  assert.ok(styles, 'exercise the actual group page styles');
+  assert.equal(styles.filterChip, undefined, 'the activity filter chips went with the activity list');
+  assert.equal(styles.settingsRow.minHeight, 56, 'Group settings rows keep a 56dp minimum and grow with text');
+  assert.equal(styles.settingsRow.height, undefined);
+  assert.equal(styles.headerAction.width, 44);
+  assert.equal(styles.headerAction.height, 44);
 });
 
 test('New group is a Groups-header text action with list clearance, not a FAB', () => {

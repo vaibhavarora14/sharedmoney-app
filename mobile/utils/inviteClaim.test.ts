@@ -5,6 +5,7 @@ import {
   CLAIM_LINK_HISTORY_MS,
   CLAIM_LINK_REUSE_MS,
   claimedAsLine,
+  claimedMemberRow,
   claimLinkHistoryRow,
   claimLinkCopy,
   claimLinkInvitationRow,
@@ -478,4 +479,19 @@ Deno.test("claimedAsLine: newest claimed link with a name for this person", () =
   assertStrictEquals(claimedAsLine([{ ...claimedLink, status: "cancelled" }], "p-ravi"), null);
   assertStrictEquals(claimedAsLine(undefined, "p-ravi"), null);
   assertStrictEquals(claimedAsLine([claimedLink], null), null);
+});
+
+Deno.test("claimedMemberRow (#742): account name title, one Joined as line, both names for screen readers", () => {
+  const link = { ...claimedLink, claimed_person_name: "Ravi Kumar" };
+  assertEquals(claimedMemberRow([link], { id: "p-ravi", user_id: "u-bob" }, "Bob Sharma"), {
+    title: "Bob Sharma",
+    detail: "Joined as Ravi Kumar",
+    accessibilityLabel: "Bob Sharma, joined as Ravi Kumar",
+  });
+  // Unclaimed named person (no account), never a named person, or no account name: today's row.
+  assertStrictEquals(claimedMemberRow([link], { id: "p-ravi", user_id: null }, "Bob Sharma"), null);
+  assertStrictEquals(claimedMemberRow([link], { id: "p-asha", user_id: "u-asha" }, "Asha"), null);
+  assertStrictEquals(claimedMemberRow([link], { id: "p-ravi", user_id: "u-bob" }, "  "), null);
+  assertStrictEquals(claimedMemberRow(undefined, { id: "p-ravi", user_id: "u-bob" }, "Bob Sharma"), null);
+  assertStrictEquals(claimedMemberRow([{ ...link, status: "pending" }], { id: "p-ravi", user_id: "u-bob" }, "Bob Sharma"), null);
 });

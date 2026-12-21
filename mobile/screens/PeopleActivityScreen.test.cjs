@@ -28,9 +28,12 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
     MD3DarkTheme: { dark: true, colors: {} },
     configureFonts: () => ({}),
     Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content' },
+    Menu: Object.assign(({ anchor, visible, children }) => React.createElement('Menu', null, anchor, visible && children), { Item: 'Menu.Item' }),
   });
   const overrides = {
     '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    '../components/SafetyActionModal': { SafetyActionModal: 'SafetyActionModal' },
+    '../hooks/useModeration': { useModeration: () => ({}) },
     '../components/FloatingNavBar': { floatingNavListClearance: () => 100 },
     '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me' } }) },
     '../hooks/useMyActivity': { useMyActivity: () => { throw new Error('stub useMyActivity per test'); } },
@@ -51,6 +54,7 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
       }};
       if (id === 'react-native') return {
+        Alert: { alert() {} },
         View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
         Platform: { OS: 'android', select: o => o.default },
         useWindowDimensions: () => ({ width, height: 800, fontScale }),
@@ -407,21 +411,69 @@ function feed(overrides = {}) {
   };
 }
 
-test('screen: fetches for the chosen kind while shown and opens the row group on Activity', () => {
+test('screen: fetches for the chosen kind while shown and hands the tapped row to App', () => {
   const seen = [];
   const app = harness({ overrides: {
     '../hooks/useMyActivity': { useMyActivity: (kind, options) => { seen.push([kind, options]); return feed({ activities: ROWS, hasData: true, hasNextPage: true }); } },
   }});
   const opened = [];
   const tree = app.render('PeopleActivityScreen', {
-    kind: 'payments', onKindChange: () => {}, onOpenGroupActivity: id => opened.push(id),
+    kind: 'payments', onKindChange: () => {}, onOpenActivity: row => opened.push(row.id),
   });
   assert.deepEqual(seen, [['payments', { enabled: true }]]);
   const view = list(app, tree);
   const all = { type: 'View', props: { children: view.items } };
   byTestId(all, 'activity-row-a3').props.onPress();
-  assert.deepEqual(opened, ['g-a3']);
+  assert.deepEqual(opened, ['a3']);
+  assert.match(byTestId(all, 'activity-row-a3').props.accessibilityHint ?? '', /Opens the bill or payment/);
   assert.equal(view.flat.props.data.length, 7);
+});
+
+test('Activity moderates the event actor, even when someone else owns the bill or the payment is gone', async () => {
+  const calls = [];
+  const activities = [
+    activity('edit', { type: 'transaction_updated', transaction_id: 123, details: { action: 'updated', transaction: { user_id: 'me' } } }),
+    activity('gone', { type: 'settlement_deleted', details: { action: 'deleted' } }),
+    activity('self', { changed_by: { id: 'me', email: '' } }),
+    activity('unknown', { changed_by: null }),
+  ];
+  const app = harness({ width: 320, overrides: {
+    '../hooks/useMyActivity': { useMyActivity: () => feed({ activities }) },
+    '../hooks/useModeration': { useModeration: group => ({
+      report: async target => calls.push(['report', group, target]),
+      block: async target => calls.push(['block', group, target]),
+    }) },
+  }});
+  const render = () => app.render('PeopleActivityScreen', { kind: 'all', onOpenActivity: () => assert.fail('opened the bill') });
+  const rows = () => list(app, render()).all;
+  assert.equal(byTestId(rows(), 'activity-safety-self'), undefined);
+  assert.equal(byTestId(rows(), 'activity-safety-unknown'), undefined);
+  for (const [id, action, title] of [['edit', 'report', 'Report this activity'], ['gone', 'block', 'Block Sam Lee everywhere']]) {
+    const button = byTestId(rows(), 'activity-safety-' + id);
+    assert.equal(button.props.accessibilityLabel, 'Safety options for Sam Lee');
+    assert.ok(flatten(button.props.style).width >= 44 && flatten(button.props.style).height >= 44);
+    button.props.onPress();
+    nodes(rows()).find(n => n.props.title === title).props.onPress();
+    const modal = nodes(render()).find(n => n.type === 'SafetyActionModal');
+    assert.equal(modal.props.action, action);
+    assert.deepEqual(calls, [], 'requires confirmation');
+    if (action === 'report') await modal.props.onReport('spam', 'detail');
+    else await modal.props.onBlock();
+    assert.deepEqual(calls.pop(), [action, 'g-' + id, {
+      targetUserId: 'u-sam', targetName: 'Sam Lee', contentType: 'activity', contentId: id,
+      ...(action === 'report' ? { reason: 'spam', details: 'detail' } : {}),
+    }]);
+    assert.equal(nodes(render()).find(n => n.type === 'SafetyActionModal'), undefined);
+  }
+});
+
+test('Activity hides event moderation from guests', () => {
+  const app = harness({ overrides: {
+    '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'guest', is_anonymous: true } }) },
+    '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS }) },
+  }});
+  const tree = app.render('PeopleActivityScreen', { kind: 'all' });
+  assert.equal(byTestId(list(app, tree).all, 'activity-safety-a1'), undefined);
 });
 
 test('screen: errors show the error state for members and guests; only a real empty response is empty', () => {
@@ -433,7 +485,7 @@ test('screen: errors show the error state for members and guests; only a real em
         '../contexts/AuthContext': { useAuth: () => ({ user }) },
         '../hooks/useMyActivity': { useMyActivity: () => state },
       }});
-      const view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenGroupActivity: () => {}, onSplitPress: () => {} }));
+      const view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenActivity: () => {}, onSplitPress: () => {} }));
       assert.ok(byTestId(view.empty, expected), `${user.id}: ${expected}`);
       assert.equal(byTestId(view.empty, missing), undefined, `${user.id}: no ${missing}`);
     }
@@ -442,10 +494,10 @@ test('screen: errors show the error state for members and guests; only a real em
 
 test('screen: a failed refresh with rows shows the banner; a failed next page shows only the footer retry', () => {
   let app = harness({ overrides: { '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS, hasData: true, error: new Error('offline') }) } } });
-  let view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenGroupActivity: () => {} }));
+  let view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenActivity: () => {} }));
   assert.ok(byTestId(view.header, 'activity-refresh-error'));
   app = harness({ overrides: { '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS, hasData: true, hasNextPage: true, error: new Error('x'), isFetchNextPageError: true }) } } });
-  view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenGroupActivity: () => {} }));
+  view = list(app, app.render('PeopleActivityScreen', { kind: 'all', onKindChange: () => {}, onOpenActivity: () => {} }));
   assert.equal(byTestId(view.header, 'activity-refresh-error'), undefined);
   assert.ok(byTestId(view.footer, 'activity-load-more-error'));
 });
@@ -454,16 +506,18 @@ test('screen: a failed refresh with rows shows the banner; a failed next page sh
 
 const appText = () => readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
 
-test('App: Activity tab opens the group on its Activity list and keeps filter and scroll', () => {
+test('App: an Activity row opens its bill or payment; nothing to open lands on the group page', () => {
   const source = appText();
   const start = source.indexOf('<PeopleActivityScreen');
-  const branch = source.slice(start, source.indexOf('/>', source.indexOf('onOpenGroupActivity', start)) + 2);
+  const branch = source.slice(start, source.indexOf('/>', source.indexOf('onOpenActivity', start)) + 2);
   assert.match(branch, /kind=\{activityKind\}/);
   assert.match(branch, /initialScrollOffset=\{activityScrollOffsetRef\.current\}/);
   assert.match(branch, /onSplitPress=\{openGlobalExpense\}/);
-  assert.match(branch, /handleGroupPress\(group\);\s+setGroupInitialListMode\("activity"\);\s+setGroupHistoryTitleShowsGroup\(true\);/);
+  assert.match(branch, /const target = activityOpenTarget\(activity\);/);
   assert.match(branch, /if \(!group\) \{\s+selectPeopleTab\("groups"\);/);
-  // The filter lives in App state, so returning from the group restores it.
+  assert.match(branch, /handleGroupPress\(group\);\s+if \(target\.kind === "expense"\) \{\s+setGroupInitialDetail\(\{ kind: "expense", id: target\.id, snapshot: target\.snapshot \}\);/);
+  assert.match(branch, /target\.kind === "payment"\) \{\s+setGroupInitialDetail\(\{ kind: "payment", id: target\.id, snapshot: target\.snapshot \}\);/);
+  // The filter lives in App state, so returning from the bill restores it.
   assert.match(source, /const \[activityKind, setActivityKind\] = useState<MyActivityKind>\("all"\);/);
 });
 
@@ -479,23 +533,28 @@ test('the cross-group hook is only reachable through the shell Activity tab', ()
   assert.match(source, /peopleTab === "activity" \? \(\s+<PeopleActivityScreen/);
 });
 
-test('History title: only the Activity tab titles it with the group name', () => {
+test('no code path opens a group activity list any more', () => {
+  const root = path.join(__dirname, '..');
+  const { execFileSync } = require('node:child_process');
+  let hits = '';
+  try {
+    hits = execFileSync('git', ['grep', '--untracked', '-n', '-E',
+      'initialListMode|setGroupInitialListMode|historyTitleShowsGroup|onOpenGroupActivity|listMode|ActivityFeed\\b',
+      '--', '*.ts', '*.tsx'], { cwd: root, encoding: 'utf8' }).trim();
+  } catch (error) {
+    // git grep exits 1 when nothing matches.
+    if (error.status !== 1) throw error;
+  }
+  assert.equal(hits, '', 'the activity list mode is gone');
+});
+
+test('back from a bill or group opened on Activity returns to the Activity tab', () => {
   const source = appText();
-  // The only `true` is the Activity tab branch.
-  const trues = source.match(/setGroupHistoryTitleShowsGroup\(true\)/g) || [];
-  assert.equal(trues.length, 1);
-  const trueAt = source.indexOf('setGroupHistoryTitleShowsGroup(true)');
-  const branchStart = source.indexOf('<PeopleActivityScreen');
-  assert.ok(trueAt > branchStart && trueAt < source.indexOf('/>', source.indexOf('onOpenGroupActivity', branchStart)));
-  // Every other way into a group (tap, notification, create, first run) resets it.
-  const modeSets = (source.match(/setGroupInitialListMode\((?:initialMode|"transactions")\);/g) || []).length;
-  const resets = (source.match(/setGroupInitialListMode\((?:initialMode|"transactions")\);\s+setGroupHistoryTitleShowsGroup\(false\);/g) || []).length;
-  assert.ok(modeSets > 0);
-  assert.equal(resets, modeSets, 'each other entry point resets the title');
-  assert.match(source, /const \[groupHistoryTitleShowsGroup, setGroupHistoryTitleShowsGroup\] = useState\(false\);/);
-  assert.match(source, /historyTitleShowsGroup=\{groupHistoryTitleShowsGroup\}/);
-  // The screen uses the title helper (utils/groupDetailsTitle.test.ts); its default keeps "History".
+  // handleGroupPress resets the entry detail and the back route; the shell tab is kept.
+  assert.match(source, /setSelectedGroup\(group\);\s+setGroupInitialDetail\(null\);\s+setGroupBackRoute\("groups"\);/);
+  const goToGroups = source.slice(source.indexOf('const goToGroups = () => {'), source.indexOf('const goToSettlements'));
+  assert.doesNotMatch(goToGroups, /selectPeopleTab|setPeopleTab/, 'back keeps the tab the user came from');
   const screen = readFileSync(path.join(__dirname, 'GroupDetailsScreen.tsx'), 'utf8');
-  assert.match(screen, /historyTitleShowsGroup = false,/);
-  assert.match(screen, /title=\{groupDetailsTitle\(\{ showMembers, listMode, historyTitleShowsGroup, group \}\)\}/);
+  // A bill opened from outside closes straight back to where it came from.
+  assert.match(screen, /if \(detailFromEntry\) \{\s+setDetailFromEntry\(false\);\s+onBack\(\);/);
 });

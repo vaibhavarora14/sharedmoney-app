@@ -13,6 +13,8 @@ import { formatDayMonthYear, formatShortDate } from "../utils/date";
 import {
   canSendClaimLinkToParticipant,
   claimLinkCopy,
+  claimedMemberRow,
+  type ClaimLinkHistoryInvitation,
 } from "../utils/inviteClaim";
 import {
   DENSE_AVATAR_SIZE,
@@ -40,11 +42,11 @@ interface MembersListProps {
   canManageMembers: boolean;
   removingMemberId: string | null;
   workingParticipantId?: string | null;
-  onRemove: (participant: Participant) => void;
+  onRemove: (participant: Participant, claimedTitle?: string) => void;
   onInvite?: (participant: Participant) => void;
   onConnect?: (participant: Participant) => void;
   onEditContact?: (participant: Participant) => void;
-  onBlock?: (participant: Participant) => void;
+  onBlock?: (participant: Participant, claimedTitle?: string) => void;
   /**
    * "Send <name> a link". Passed only while the `invite_claim` server switch
    * is on; the row item shows for Name only / Invited people without an account.
@@ -56,6 +58,14 @@ interface MembersListProps {
     groupName: string;
     onSend: (participant: Participant) => void;
   };
+  /**
+   * #742: the group's invitations (already loaded for the People page). A
+   * member who claimed a named person is titled with their account name and
+   * shows "Joined as <name>". Absent = rows as before (guests, hidden ledgers).
+   */
+  claimInvitations?: ReadonlyArray<ClaimLinkHistoryInvitation>;
+  /** Account names by user id, from the group's members. */
+  accountNames?: Readonly<Record<string, string | null | undefined>>;
 }
 
 export const MembersList: React.FC<MembersListProps> = ({
@@ -70,6 +80,8 @@ export const MembersList: React.FC<MembersListProps> = ({
   onEditContact,
   onBlock,
   sendLink,
+  claimInvitations,
+  accountNames,
 }) => {
   const theme = useTheme();
   const surface = denseCardSurface(theme);
@@ -119,6 +131,33 @@ export const MembersList: React.FC<MembersListProps> = ({
       // #749: day first ("Joined 18 Dec"), like the link rows on this screen.
       const shortJoined = !contactDetail ? formatShortDate(dateLabel) : null;
       const fullJoined = shortJoined ? formatDayMonthYear(dateLabel) : null;
+      const claimed = claimInvitations && accountNames && person.user_id
+        ? claimedMemberRow(claimInvitations, person, accountNames[person.user_id])
+        : null;
+      if (claimed) {
+        const title = isCurrentUser ? "You" : claimed.title;
+        return {
+          person,
+          personName: title,
+          claimedTitle: claimed.title,
+          isCurrentUser,
+          isActive,
+          canRemove,
+          isRemoving,
+          isWorking,
+          hasMenuActions,
+          canInvite: actions.canInvite,
+          canConnect: actions.canConnect,
+          canEditContact: actions.canEditContact,
+          canBlock: actions.canBlock,
+          canSendLink,
+          detail: claimed.detail,
+          detailAccessibilityLabel: claimed.detail,
+          rowAccessibilityLabel: isCurrentUser
+            ? `You, ${claimed.accessibilityLabel}`
+            : claimed.accessibilityLabel,
+        };
+      }
       return {
         person,
         personName: isCurrentUser ? "You" : personName,
@@ -136,6 +175,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         detail: contactDetail || (shortJoined ? `Joined ${shortJoined}` : ""),
         detailAccessibilityLabel: contactDetail ||
           (fullJoined ? `Joined ${fullJoined}` : ""),
+        rowAccessibilityLabel: null as string | null,
       };
     });
   }, [
@@ -146,6 +186,8 @@ export const MembersList: React.FC<MembersListProps> = ({
     workingParticipantId,
     onBlock,
     sendLink,
+    claimInvitations,
+    accountNames,
   ]);
 
   const reserveRemove = rows.some((row) => row.canRemove || row.isRemoving);
@@ -189,6 +231,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           canSendLink,
           detail,
           detailAccessibilityLabel,
+          rowAccessibilityLabel,
         } = row;
 
         return (
@@ -212,19 +255,29 @@ export const MembersList: React.FC<MembersListProps> = ({
               ]}
             >
               <PersonAvatar
-                name={person.full_name?.trim() && !isYouLabel(person.full_name)
+                name={row.claimedTitle ?? (person.full_name?.trim() && !isYouLabel(person.full_name)
                   ? person.full_name.trim()
-                  : (person.email || personName)}
+                  : (person.email || personName))}
                 uri={person.avatar_url}
                 personKey={person.id}
                 style={{ opacity: isActive ? 1 : 0.7 }}
               />
-              <View style={styles.memberLeft}>
+              <View
+                style={styles.memberLeft}
+                testID={`member-left-${person.id}`}
+                // A claimed member reads as one stop carrying both names.
+                accessible={rowAccessibilityLabel ? true : undefined}
+                accessibilityLabel={rowAccessibilityLabel
+                  ? `${rowAccessibilityLabel}${!isActive ? ", former" : ""}`
+                  : undefined}
+              >
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <Text
+                    testID={`member-name-${person.id}`}
                     variant="titleMedium"
                     style={[
                       styles.memberName,
+                      rowAccessibilityLabel ? { flexShrink: 1 } : null,
                       isRemoving && { opacity: 0.6 },
                     ]}
                   >
@@ -233,14 +286,11 @@ export const MembersList: React.FC<MembersListProps> = ({
                   </Text>
                 </View>
                 {detail ? (
-                  // #741: one line at 320 px. An email no longer breaks
-                  // mid-address; it ends in "…" (tail: react-native-web only
-                  // does tail, and the start of the address names the person).
-                  // Screen readers get the full email / full date.
+                  // Let claimed names wrap. Keep emails and dates on one line (#741).
                   <Text
                     testID={`member-detail-${person.id}`}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
+                    numberOfLines={rowAccessibilityLabel ? undefined : 1}
+                    ellipsizeMode={rowAccessibilityLabel ? undefined : "tail"}
                     accessibilityLabel={detailAccessibilityLabel || detail}
                     variant="bodyMedium"
                     style={{
@@ -269,7 +319,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                         iconColor={theme.colors.error}
                         accessibilityRole="button"
                         accessibilityLabel={removeLabel(personName)}
-                        onPress={() => onRemove(person)}
+                        onPress={() => onRemove(person, row.claimedTitle)}
                         style={styles.removeMemberButton}
                         disabled={removingMemberId !== null}
                       />
@@ -341,7 +391,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                             leadingIcon="account-cancel-outline"
                             onPress={() => {
                               setMenuParticipantId(null);
-                              onBlock?.(person);
+                              onBlock?.(person, row.claimedTitle);
                             }}
                           />
                         ) : null}

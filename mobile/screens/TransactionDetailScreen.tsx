@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
-import { Appbar, Text, useTheme } from "react-native-paper";
+import { Appbar, Menu, Text, useTheme } from "react-native-paper";
 import type { ActivityItem, Participant, Settlement, Transaction } from "../types";
 import type { LedgerNameMember } from "../utils/ledgerNames";
 import type { RateBook } from "../utils/currencyMerge";
@@ -22,6 +22,9 @@ export function TransactionDetailView({
   onToggleHistory,
   historyLines,
   historyLoading,
+  onReport,
+  onBlock,
+  authorName,
 }: {
   model: TransactionDetailModel;
   onBack: () => void;
@@ -30,8 +33,14 @@ export function TransactionDetailView({
   onToggleHistory: () => void;
   historyLines: string[];
   historyLoading: boolean;
+  /** Someone else's bill or payment: report it (moved from the old group activity rows). */
+  onReport?: () => void;
+  /** Someone else's bill or payment: block its author everywhere. */
+  onBlock?: () => void;
+  authorName?: string;
 }) {
   const theme = useTheme();
+  const [safetyMenuOpen, setSafetyMenuOpen] = useState(false);
   const muted = { color: theme.colors.onSurfaceVariant };
   const hairline = {
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -53,6 +62,41 @@ export function TransactionDetailView({
           >
             Edit
           </Text>
+        ) : null}
+        {onReport || onBlock ? (
+          <Menu
+            visible={safetyMenuOpen}
+            onDismiss={() => setSafetyMenuOpen(false)}
+            anchor={(
+              <Appbar.Action
+                icon="dots-vertical"
+                accessibilityLabel={authorName ? `Safety options for ${authorName}` : "Safety options"}
+                testID="transaction-detail-safety"
+                onPress={() => setSafetyMenuOpen(true)}
+              />
+            )}
+          >
+            {onReport ? (
+              <Menu.Item
+                title="Report this content"
+                testID="transaction-detail-report"
+                onPress={() => {
+                  setSafetyMenuOpen(false);
+                  onReport();
+                }}
+              />
+            ) : null}
+            {onBlock ? (
+              <Menu.Item
+                title={authorName ? `Block ${authorName} everywhere` : "Block this user everywhere"}
+                testID="transaction-detail-block"
+                onPress={() => {
+                  setSafetyMenuOpen(false);
+                  onBlock();
+                }}
+              />
+            ) : null}
+          </Menu>
         ) : null}
       </Appbar.Header>
       <ScrollView contentContainerStyle={styles.body}>
@@ -179,6 +223,9 @@ export function TransactionDetailScreen({
   unifyEnabled,
   settlementCurrency,
   rateBook,
+  onReport,
+  onBlock,
+  authorName,
 }: {
   transaction?: Transaction | null;
   settlement?: Settlement | null;
@@ -193,6 +240,9 @@ export function TransactionDetailScreen({
   unifyEnabled?: boolean;
   settlementCurrency?: string | null;
   rateBook?: RateBook | null;
+  onReport?: () => void;
+  onBlock?: () => void;
+  authorName?: string;
 }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const activity = useActivity(groupId, { enabled: historyOpen });
@@ -226,6 +276,9 @@ export function TransactionDetailScreen({
       onToggleHistory={() => setHistoryOpen((open) => !open)}
       historyLines={lines}
       historyLoading={historyOpen && activity.isLoading}
+      onReport={onReport}
+      onBlock={onBlock}
+      authorName={authorName}
     />
   );
 }

@@ -19,11 +19,10 @@ import {
 import {
   ActivityIndicator,
   Appbar,
-  Avatar,
   Button,
-  Chip,
   Dialog,
   FAB,
+  List,
   Menu,
   Portal,
   RadioButton,
@@ -32,11 +31,6 @@ import {
   TextInput,
   useTheme
 } from "react-native-paper";
-import {
-  ActivityDateHeader,
-  ActivityFeedEmptyState,
-  ActivityFeedRow,
-} from "../components/ActivityFeed";
 import { ExpenseSavedSnackbar } from "../components/ExpenseSavedSnackbar";
 import type { ExpenseSaveSummary } from "../utils/expenseSaveSummary";
 import { shouldReportSettlementError } from "../utils/settlementMembership";
@@ -66,7 +60,6 @@ import { requestGuestSignIn } from "../utils/guestGate";
 import { guestSignInCopy, isGuestUser, stripShareLinks } from "../utils/guestMode";
 import { useProfile } from "../hooks/useProfile";
 import { SCREEN_TRANSITION_MS } from "../constants/layout";
-import { useActivity } from "../hooks/useActivity";
 import { useKeyboardOverlap } from "../hooks/useKeyboardOverlap";
 import { useBalances } from "../hooks/useBalances";
 import { queryKeys } from "../hooks/queryKeys";
@@ -117,7 +110,6 @@ import {
 } from "../hooks/useTransactions";
 import {
   Balance,
-  ActivityItem,
   Group,
   GroupInvitation,
   GroupWithMembers,
@@ -208,7 +200,6 @@ import {
   type LedgerSearchFields,
   type TransactionSearchFilter,
 } from "../utils/transactionSearch";
-import { buildActivityFeedEntries, type ActivityFeedEntry } from "../utils/activityFeedRows";
 import { normalizeGroupDefaultSplit } from "../utils/groupSplit";
 import {
   countActiveMembers,
@@ -227,10 +218,7 @@ import {
   buildLeaveGroupConfirmMessage,
 } from "../utils/leaveBalanceCopy";
 import { recordSentryListCounts } from "../utils/sentryTelemetry";
-import {
-  estimateActivityPageCount,
-  estimateTransactionsPageCount,
-} from "../utils/groupListPerf";
+import { estimateTransactionsPageCount } from "../utils/groupListPerf";
 import {
   GroupListScrollPerfMonitor,
   recordGroupListScrollTelemetry,
@@ -244,14 +232,28 @@ import { SettlementFormScreen } from "./SettlementFormScreen";
 import { TransactionDetailScreen } from "./TransactionDetailScreen";
 import { resolveGroupPosition } from "../utils/groupPosition";
 import { hydrateGroupOpenCache, rememberGroupOpen, seedGroupOpenQueries } from "../utils/groupOpenCache";
-import { emailLocalPart } from "../utils/memberDisplayName";
 import { isHiddenLedger } from "../../shared/groupKind";
 import { groupDetailsTitle } from "../utils/groupDetailsTitle";
+import {
+  groupMenuItems,
+  groupSettingsRows,
+  type GroupMenuAccess,
+  type GroupSettingsRowId,
+} from "../utils/groupMenu";
+import { resolveGroupEntry } from "../utils/resolveGroupEntry";
 
 type GroupDetailsListRow =
   | { kind: "section"; key: string; label: string }
-  | { kind: "ledger"; key: string; item: LedgerItem }
-  | { kind: "activity"; key: string; entry: ActivityFeedEntry };
+  | { kind: "ledger"; key: string; item: LedgerItem };
+
+/**
+ * A bill or payment to open straight away (from the Activity tab or a
+ * person's history). Back from that detail leaves the group page, so the
+ * user returns to where they tapped.
+ */
+export type GroupDetailsInitialDetail =
+  | { kind: "expense"; id: number; snapshot?: Transaction | null }
+  | { kind: "payment"; id: string; snapshot?: Settlement | null };
 
 /**
  * Room under the last row so the Add expense pill never covers it.
@@ -273,14 +275,11 @@ interface GroupDetailsScreenProps {
   refreshTrigger?: number; // When this changes, refresh invitations
   groupRefreshTrigger?: number; // When this changes, refresh group data
   onStatsPress?: (mode: GroupStatsMode) => void;
-  initialListMode?: "transactions" | "activity";
-  /**
-   * Opened from the Activity tab: title History with the group
-   * name (as the group page does) so the screen keeps its context.
-   */
-  historyTitleShowsGroup?: boolean;
+  /** Open this bill or payment on top of the group page; back leaves the group. */
+  initialDetail?: GroupDetailsInitialDetail | null;
   highlightedTransactionId?: number | null;
   onHighlightedTransactionShown?: (transactionId: number) => void;
+  deletedTransactionId?: number;
   captureHardwareBack?: boolean;
   expenseSavedSummary?: ExpenseSaveSummary | null;
   onExpenseSavedDismiss?: () => void;
@@ -304,10 +303,10 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   refreshTrigger,
   groupRefreshTrigger,
   onStatsPress,
-  initialListMode = "transactions",
-  historyTitleShowsGroup = false,
+  initialDetail = null,
   highlightedTransactionId = null,
   onHighlightedTransactionShown,
+  deletedTransactionId,
   captureHardwareBack = true,
   expenseSavedSummary,
   onExpenseSavedDismiss,
@@ -342,10 +341,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const [editDescription, setEditDescription] = useState(
     initialGroup.description || ""
   );
-  const [listMode, setListMode] = useState<"transactions" | "activity">(
-    initialListMode
-  );
-  const [historyFromMenu, setHistoryFromMenu] = useState(false);
+  const [showSettings, setShowSettings] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFilter, setSearchFilter] = useState<TransactionSearchFilter>("all");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -367,10 +363,13 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     | { kind: "payment"; settlement: Settlement }
     | null
   >(null);
+  // The bill or payment the screen was opened for, until the feed resolves it.
+  const [pendingEntryDetail, setPendingEntryDetail] = useState<GroupDetailsInitialDetail | null>(
+    initialDetail,
+  );
+  // True while the open detail is the one the screen was opened for.
+  const [detailFromEntry, setDetailFromEntry] = useState(false);
   const [calmReady, setCalmReady] = useState(false);
-  const [showActivityFilters, setShowActivityFilters] = useState(false);
-  const [activityFilterType, setActivityFilterType] = useState<"all" | "expenses" | "settlements">("all");
-  const [activityFilterParticipantId, setActivityFilterParticipantId] = useState<string>("all");
   const [safetyAction, setSafetyAction] = useState<SafetyAction | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<SafetyTarget | null>(null);
   const mainListRef = React.useRef<FlatList<GroupDetailsListRow>>(null);
@@ -494,16 +493,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     refetch: refetchSettlements,
   } = useSettlements(initialGroup.id);
   const {
-    data: activityData,
-    isLoading: activityLoading,
-    isFetchingNextPage: activityFetchingNextPage,
-    hasNextPage: activityHasNextPage,
-    fetchNextPage: fetchNextActivityPage,
-    refetch: refetchActivity,
-  } = useActivity(initialGroup.id, {
-    enabled: listMode === "activity",
-  });
-  const {
     report: reportContent,
     block: blockUser,
     isReporting,
@@ -602,76 +591,11 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     );
   }, [txFetched, txLoading, txError, initialGroup.id, session?.user?.id]);
 
-  // Map user_id to participant_id for involvement filtering
-  const userIdToParticipantId = useMemo(() => {
-    const map = new Map<string, string>();
-    participants.forEach(p => {
-      if (p.user_id) map.set(p.user_id, p.id);
-    });
-    return map;
-  }, [participants]);
-
-  // Filter activity items
-  const filteredActivities = useMemo(() => {
-    let items = activityData?.activities || [];
-    
-    // Filter by type
-    if (activityFilterType !== "all") {
-      items = items.filter(item => {
-        if (activityFilterType === "expenses") return item.type.startsWith("transaction");
-        if (activityFilterType === "settlements") return item.type.startsWith("settlement");
-        return true;
-      });
-    }
-    
-    // Filter by participant involvement
-    if (activityFilterParticipantId !== "all") {
-      items = items.filter(item => {
-        // 1. Check if they are the actor (the one who made the change)
-        const actorParticipantId = userIdToParticipantId.get(item.changed_by.id);
-        if (actorParticipantId === activityFilterParticipantId) return true;
-
-        // 2. Check transaction details
-        if (item.details?.transaction) {
-          const t = item.details.transaction;
-          if (t.paid_by_participant_id === activityFilterParticipantId) return true;
-          if (t.payers?.some((payer) => payer.participant_id === activityFilterParticipantId)) return true;
-          if (t.split_among_participant_ids?.includes(activityFilterParticipantId)) return true;
-          if (t.splits?.some(s => s.participant_id === activityFilterParticipantId)) return true;
-        }
-
-        // 3. Check settlement details
-        if (item.details?.settlement) {
-          const s = item.details.settlement;
-          if (s.from_participant_id === activityFilterParticipantId) return true;
-          if (s.to_participant_id === activityFilterParticipantId) return true;
-        }
-
-        return false;
-      });
-    }
-    
-    return items;
-  }, [activityData?.activities, activityFilterType, activityFilterParticipantId, userIdToParticipantId]);
-
-  const openActivitySafetyAction = (
-    action: SafetyAction,
-    activity: ActivityItem,
-  ) => {
-    setSafetyTarget({
-      targetUserId: activity.changed_by.id,
-      targetName: personDisplayName(activity.changed_by, "this user"),
-      contentType: "activity",
-      contentId: activity.id,
-    });
-    setSafetyAction(action);
-  };
-
-  const openParticipantBlock = (participant: Participant) => {
+  const openParticipantBlock = (participant: Participant, claimedTitle?: string) => {
     if (!participant.user_id) return;
     setSafetyTarget({
       targetUserId: participant.user_id,
-      targetName: personDisplayName(participant, "this user"),
+      targetName: claimedTitle ?? personDisplayName(participant, "this user"),
       contentType: "profile",
       contentId: participant.user_id,
     });
@@ -719,24 +643,46 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     }
   }, [groupError, signOut]);
 
-  // History opened from the overflow returns to the ledger. A notification
-  // that opened History still leaves the group.
+  // A bill opened from Activity or a person's history goes back there; one
+  // opened from the ledger goes back to the ledger. Sub-pages (People, Group
+  // settings) return to the group page.
+  const closeDetail = useCallback(() => {
+    if (detailFromEntry) {
+      setDetailFromEntry(false);
+      onBack();
+      return;
+    }
+    setDetailItem(null);
+  }, [detailFromEntry, onBack]);
+
+  // Removing a row from the feed is optimistic. Wait for the editor's
+  // confirmation before closing its detail and returning to the right origin.
+  React.useLayoutEffect(() => {
+    if (detailItem?.kind === "expense" && detailItem.transaction.id === deletedTransactionId) {
+      closeDetail();
+    }
+  }, [deletedTransactionId, detailItem, closeDetail]);
+
   const handleChromeBack = useCallback(() => {
+    if (pendingEntryDetail) {
+      setPendingEntryDetail(null);
+      onBack();
+      return;
+    }
     if (detailItem) {
-      setDetailItem(null);
+      closeDetail();
       return;
     }
     if (showMembers) {
       setShowMembers(false);
       return;
     }
-    if (listMode === "activity" && historyFromMenu) {
-      setHistoryFromMenu(false);
-      setListMode("transactions");
+    if (showSettings) {
+      setShowSettings(false);
       return;
     }
     onBack();
-  }, [detailItem, historyFromMenu, listMode, onBack, showMembers]);
+  }, [closeDetail, detailItem, onBack, pendingEntryDetail, showMembers, showSettings]);
 
   // Handle Android hardware back button. Skip while another screen is covering
   // this one so the overlay (e.g. transaction form) owns the back press.
@@ -758,7 +704,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   // Refetch all data function
   const refetchAll = () => {
     refetchTx();
-    refetchActivity();
     refetchBalances();
     refetchSettlements();
   };
@@ -843,8 +788,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const viewerUserId = session?.user?.id ?? null;
   const viewerParticipantId = participants.find((person) => person.user_id === viewerUserId)?.id ?? null;
   const searchEngaged = searchOpen || searchQuery.trim().length > 0 || searchFilter !== "all";
-  const keyboard = useKeyboardOverlap(listMode === "transactions" && searchEngaged);
-  const searchKeyboardInset = listMode === "transactions" && searchEngaged
+  const keyboard = useKeyboardOverlap(searchEngaged);
+  const searchKeyboardInset = searchEngaged
     ? keyboard.frame.height
     : 0;
 
@@ -934,58 +879,33 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     ));
   }, [ledgerSearchFields, searchEngaged, searchFilter, searchQuery, settlements, transactions]);
 
-  const activityEntries = useMemo(
-    () => buildActivityFeedEntries(filteredActivities),
-    [filteredActivities],
-  );
-
   const listRows = useMemo<GroupDetailsListRow[]>(() => {
-    if (listMode === "transactions") {
-      const now = new Date();
-      const sections = groupByLedgerDateSection(
-        ledgerItems,
-        (item) => item.kind === "expense" ? item.transaction.date : item.settlement.created_at,
-        now,
-      );
-      const rows: GroupDetailsListRow[] = [];
-      sections.forEach((section, index) => {
-        rows.push({ kind: "section", key: `section-${index}-${section.label}`, label: section.label });
-        for (const item of section.items) {
-          rows.push({ kind: "ledger", key: item.key, item });
-        }
-      });
-      return rows;
-    }
-    return activityEntries.map((entry) => ({
-      kind: "activity" as const,
-      key: entry.key,
-      entry,
-    }));
-  }, [listMode, ledgerItems, activityEntries]);
+    const now = new Date();
+    const sections = groupByLedgerDateSection(
+      ledgerItems,
+      (item) => item.kind === "expense" ? item.transaction.date : item.settlement.created_at,
+      now,
+    );
+    const rows: GroupDetailsListRow[] = [];
+    sections.forEach((section, index) => {
+      rows.push({ kind: "section", key: `section-${index}-${section.label}`, label: section.label });
+      for (const item of section.items) {
+        rows.push({ kind: "ledger", key: item.key, item });
+      }
+    });
+    return rows;
+  }, [ledgerItems]);
 
   useEffect(() => {
-    if (listMode !== "transactions" || txLoading) return;
+    if (txLoading) return;
     recordSentryListCounts("ledger", {
       itemCount: ledgerItems.length,
       hasNextPage: Boolean(txHasNextPage),
     });
-  }, [listMode, txLoading, ledgerItems.length, txHasNextPage]);
+  }, [txLoading, ledgerItems.length, txHasNextPage]);
 
   useEffect(() => {
-    if (listMode !== "activity" || activityLoading) return;
-    recordSentryListCounts("activity", {
-      itemCount: activityData?.activities?.length ?? 0,
-      hasNextPage: Boolean(activityHasNextPage),
-    });
-  }, [
-    listMode,
-    activityLoading,
-    activityData?.activities?.length,
-    activityHasNextPage,
-  ]);
-
-  useEffect(() => {
-    if (!highlightedTransactionId || listMode !== "transactions") return;
+    if (!highlightedTransactionId) return;
     const targetLoaded = transactions.some((transaction) => transaction.id === highlightedTransactionId);
     if (!targetLoaded && txHasNextPage && !txIsFetchingNextPage) {
       void fetchNextTransactionsPage();
@@ -993,7 +913,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   }, [
     fetchNextTransactionsPage,
     highlightedTransactionId,
-    listMode,
     transactions,
     txHasNextPage,
     txIsFetchingNextPage,
@@ -1001,8 +920,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
   useEffect(() => {
     if (highlightedTransactionId === null) return;
-    setListMode("transactions");
-    setHistoryFromMenu(false);
     highlightTimerRef.current?.cancel();
     highlightTimerRef.current = createTransactionHighlightTimer(() => {
       setVisibleHighlightedTransactionId((currentTransactionId) =>
@@ -1020,8 +937,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   useEffect(() => {
     if (
       highlightConsumedRef.current ||
-      visibleHighlightedTransactionId === null ||
-      listMode !== "transactions"
+      visibleHighlightedTransactionId === null
     ) {
       return;
     }
@@ -1051,7 +967,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
     return () => cancelAnimationFrame(frame);
   }, [
-    listMode,
     listRows,
     onHighlightedTransactionShown,
     visibleHighlightedTransactionId,
@@ -1083,34 +998,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     transactions.length,
   ]);
 
-  const handleLoadMoreActivity = React.useCallback(() => {
-    if (!activityHasNextPage || activityFetchingNextPage) return;
-    void withGroupListFetchNextPageTelemetry({
-      userId: session?.user?.id,
-      tab: "activity",
-      itemCountBefore: activityData?.activities?.length ?? 0,
-      pageCountBefore: estimateActivityPageCount(
-        activityData?.activities?.length ?? 0,
-      ),
-      fetch: () => fetchNextActivityPage(),
-      resolveCounts: (result) => {
-        const pages = result.data?.pages ?? [];
-        const itemCount = pages.reduce(
-          (sum, page) =>
-            sum + (Array.isArray(page?.activities) ? page.activities.length : 0),
-          0,
-        );
-        return { itemCount, pageCount: pages.length };
-      },
-    });
-  }, [
-    activityHasNextPage,
-    activityFetchingNextPage,
-    fetchNextActivityPage,
-    session?.user?.id,
-    activityData?.activities?.length,
-  ]);
-
   const clearVisibleTransactionHighlight = React.useCallback((transactionId: number) => {
     if (visibleHighlightedTransactionId !== transactionId) return;
 
@@ -1127,18 +1014,12 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     const sample = scrollPerfRef.current.stop();
     if (!sample) return;
 
-    const itemCount =
-      listMode === "transactions"
-        ? ledgerItems.length
-        : activityData?.activities?.length ?? 0;
-    const pageCount =
-      listMode === "transactions"
-        ? estimateTransactionsPageCount(transactions.length)
-        : estimateActivityPageCount(activityData?.activities?.length ?? 0);
+    const itemCount = ledgerItems.length;
+    const pageCount = estimateTransactionsPageCount(transactions.length);
 
     recordGroupListScrollTelemetry({
       userId: session?.user?.id,
-      tab: listMode,
+      tab: "transactions",
       itemCount,
       pageCount,
       durationMs: sample.durationMs,
@@ -1147,9 +1028,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       approxFps: sample.approxFps,
     });
   }, [
-    activityData?.activities?.length,
     ledgerItems.length,
-    listMode,
     session?.user?.id,
     transactions.length,
   ]);
@@ -1180,18 +1059,12 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   }, [finishScrollPerfSample]);
 
   const handleEndReached = React.useCallback(() => {
-    if (listMode === "transactions" && searchFilter !== "payments") {
+    if (searchFilter !== "payments") {
       handleLoadMoreTransactions();
-      return;
-    }
-    if (listMode === "activity") {
-      handleLoadMoreActivity();
     }
   }, [
-    listMode,
     searchFilter,
     handleLoadMoreTransactions,
-    handleLoadMoreActivity,
   ]);
 
   const handlePullToRefresh = React.useCallback(async () => {
@@ -1201,7 +1074,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         refetchGroup(),
         refetchTx(),
         refetchSettlements(),
-        refetchActivity(),
         refetchBalances(),
         refetchParticipants(),
         refetchInvites(),
@@ -1210,7 +1082,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       setListRefreshing(false);
     }
   }, [
-    refetchActivity,
     refetchBalances,
     refetchGroup,
     refetchInvites,
@@ -1420,8 +1291,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     );
   };
 
-  const handleRemoveMember = async (participant: Participant) => {
-    const memberName = personDisplayName(participant, "this person");
+  const handleRemoveMember = async (participant: Participant, claimedTitle?: string) => {
+    const memberName = claimedTitle ?? personDisplayName(participant, "this person");
     const isRemovingSelf = participant.user_id === session?.user?.id;
 
     const performRemove = async () => {
@@ -1795,6 +1666,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     setShowSettlementForm(false);
     setEditingSettlement(null);
     setSettlingBalance(null);
+    if (detailItem?.kind === "payment" && detailItem.settlement.id === editingSettlement.id) {
+      closeDetail();
+    }
   };
 
   const handleEditSettlement = (settlement: Settlement) => {
@@ -1911,7 +1785,17 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
   const canManageMembers = isActiveMember;
   const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
-  const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers;
+  const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers && !showSettings;
+  const menuAccess: GroupMenuAccess = {
+    isActiveMember,
+    isFormerMember,
+    isArchivedForMe,
+    isOwner,
+    hiddenLedger: isHiddenLedger(group.kind),
+    isDirect: group.kind === "direct",
+    publicYouOweEnabled: publicYouOwe.enabled,
+    canImportSplitwise: !!onImportSplitwise,
+  };
   // One stable object, so the members list rows aren't rebuilt every render.
   // Absent (no "Send <name> a link") while the `invite_claim` server switch is off.
   const memberSendLink = useMemo(() => (inviteClaimOn
@@ -1995,6 +1879,44 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     return () => clearTimeout(timer);
   }, [initialGroup.id]);
 
+  // A new entry bill (another Activity or person-history tap) replaces the old one.
+  const initialDetailKey = initialDetail ? `${initialDetail.kind}:${initialDetail.id}` : null;
+  useEffect(() => {
+    setDetailItem(null);
+    setDetailFromEntry(false);
+    setPendingEntryDetail(initialDetail);
+    // initialDetailKey identifies the request; the object itself may be rebuilt.
+  }, [initialDetailKey, initialGroup.id]);
+
+  // A paused offline query may never settle. Back, a different entry or a
+  // timeout must prevent late results from opening a detail over another view.
+  useEffect(() => {
+    if (!pendingEntryDetail) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      cancelled = true;
+      setPendingEntryDetail(null);
+    }, 15_000);
+    void resolveGroupEntry(pendingEntryDetail, {
+      refetchTx,
+      fetchNextTransactionsPage,
+      refetchSettlements,
+      cancelled: () => cancelled,
+    }).then((detail) => {
+      if (cancelled) return;
+      clearTimeout(timer);
+      if (detail) {
+        setDetailItem(detail);
+        setDetailFromEntry(true);
+      }
+      setPendingEntryDetail(null);
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pendingEntryDetail, refetchTx, fetchNextTransactionsPage, refetchSettlements]);
+
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId || balancesError || !balancesHasData) return;
@@ -2039,13 +1961,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   // List/dashboard readiness no longer waits on GET /groups/:id: the list row
   // (initialGroup) already has name/settings, and membership falls back to
   // user_status until members arrive.
-  const listDataLoading =
-    listMode === "transactions"
-      ? ledgerPending || txLoading || settlementsLoading
-      : activityLoading;
+  const listDataLoading = ledgerPending || txLoading || settlementsLoading;
   const listContentEmpty = listRows.length === 0;
-  const fetchingNextPage =
-    listMode === "transactions" ? txIsFetchingNextPage : activityFetchingNextPage;
+  const fetchingNextPage = txIsFetchingNextPage;
   const loadingTreatment = resolveGroupDetailsLoadingTreatment({
     balancesLoading,
     balancesError: !!balancesError,
@@ -2059,21 +1977,19 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const showLedgerLine = calmReady
     && !showBalanceLine
     && groupOpenShellLoading
-    && transactions.length === 0
-    && listMode === "transactions";
+    && transactions.length === 0;
   const preferAddPeopleFab = shouldPreferAddPeopleFab(
     activeMemberCount,
     ledgerIsEmpty,
   );
   const transactionsEmptyStateVisible =
-    listMode === "transactions" &&
     !groupOpenShellLoading &&
     loadingTreatment.showListEmptyState;
   const showGroupFab = shouldShowGroupDetailsFab({
     isActiveMember,
-    showMembers,
+    showMembers: showMembers || showSettings,
     transactionsEmptyStateVisible,
-  }) && !(listMode === "transactions" && searchEngaged);
+  }) && !searchEngaged;
 
   const handleOpenEditGroup = () => {
     setEditName(group.name);
@@ -2470,14 +2386,91 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     );
   }
 
+  // A payment opened from Activity or the ledger renders its own detail
+  // screen. Keep the same edit form and callbacks on both return paths.
+  const settlementForm = (
+    <SettlementFormScreen
+      visible={showSettlementForm}
+      balance={settlingBalance}
+      settlement={editingSettlement}
+      groupMembers={group.members || []}
+      participants={participants}
+      currentUserId={session?.user?.id || ""}
+      groupId={group.id}
+      groupName={group.name}
+      defaultCurrency={getDefaultCurrency()}
+      counterpartyPresence={settlingCounterpartyPresence}
+      {...settlementRemindProps}
+      onSave={async (data) => {
+        if (editingSettlement) {
+          await handleSettlementUpdate({
+            id: editingSettlement.id,
+            group_id: editingSettlement.group_id || group.id,
+            amount: data.amount,
+            currency: data.currency,
+            notes: data.notes,
+            from_participant_id: data.from_participant_id,
+            to_participant_id: data.to_participant_id,
+          });
+        } else {
+          await handleSettlementSave(data);
+        }
+      }}
+      onUpdate={handleSettlementUpdate}
+      onDelete={editingSettlement ? handleSettlementDelete : undefined}
+      onDismiss={() => {
+        // Hide first so the closing frame keeps edit chrome (avoids a
+        // one-frame flash of the create "Select a member" UI).
+        setShowSettlementForm(false);
+        setTimeout(() => {
+          setSettlingBalance(null);
+          setEditingSettlement(null);
+        }, SCREEN_TRANSITION_MS);
+      }}
+    />
+  );
+
   if (detailItem) {
     const liveExpense = detailItem.kind === "expense"
       ? resolveExpenseDetailTransaction(detailItem.transaction, transactions)
       : null;
+    const livePayment = detailItem.kind === "payment"
+      ? settlements.find((item) => item.id === detailItem.settlement.id) ?? detailItem.settlement
+      : null;
+    const safetySubject = detailItem.kind === "expense"
+      ? { kind: "expense" as const, transaction: liveExpense ?? detailItem.transaction }
+      : { kind: "payment" as const, settlement: livePayment ?? detailItem.settlement };
+    const authorUserId = safetySubject.kind === "expense"
+      ? safetySubject.transaction.user_id
+      : safetySubject.settlement.created_by;
+    const author = authorUserId
+      ? participants.find((participant) => participant.user_id === authorUserId)
+      : undefined;
+    // A participant can retain the placeholder name. Blocking acts on their
+    // account, so the menu and confirmation must name that same account.
+    const accountName = authorUserId ? memberAccountNames[authorUserId]?.trim() : null;
+    const authorName = personDisplayName({
+      full_name: accountName || author?.full_name,
+      email: author?.email,
+    }, "this user");
+    const canReportDetail = !guest && !!authorUserId && authorUserId !== session?.user?.id;
+    const openDetailSafetyAction = (action: SafetyAction) => {
+      if (!canReportDetail || !authorUserId) return;
+      setSafetyTarget({
+        targetUserId: authorUserId,
+        targetName: authorName,
+        contentType: safetySubject.kind === "expense" ? "transaction" : "settlement",
+        contentId: safetySubject.kind === "expense"
+          ? String(safetySubject.transaction.id)
+          : safetySubject.settlement.id,
+      });
+      setSafetyAction(action);
+    };
     return (
+      <>
       <TransactionDetailScreen
         transaction={liveExpense}
-        settlement={detailItem.kind === "payment" ? detailItem.settlement : null}
+        settlement={livePayment}
         groupId={group.id}
         viewerUserId={session?.user?.id}
         viewerParticipantId={participants.find((person) => person.user_id === session?.user?.id)?.id}
@@ -2486,12 +2479,42 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
         unifyEnabled={groupSettings?.enabled === true && !!groupSettings.settlementCurrency}
         settlementCurrency={groupSettings?.settlementCurrency}
         rateBook={rateBook}
-        onBack={() => setDetailItem(null)}
+        onBack={closeDetail}
         onEdit={isActiveMember ? () => {
           if (detailItem.kind === "expense") onEditTransaction(liveExpense ?? detailItem.transaction);
-          else handleEditSettlement(detailItem.settlement);
+          else if (livePayment) handleEditSettlement(livePayment);
         } : undefined}
+        authorName={authorName}
+        onReport={canReportDetail ? () => openDetailSafetyAction("report") : undefined}
+        onBlock={canReportDetail ? () => openDetailSafetyAction("block") : undefined}
       />
+      {livePayment ? settlementForm : null}
+      <SafetyActionModal
+        action={safetyAction}
+        target={safetyTarget}
+        submitting={isReporting || isBlocking}
+        onDismiss={dismissSafetyAction}
+        onReport={handleReportContent}
+        onBlock={handleBlockUser}
+      />
+      </>
+    );
+  }
+
+  if (pendingEntryDetail) {
+    return (
+      <View
+        style={[styles.container, { backgroundColor: theme.colors.background }]}
+        testID="group-entry-detail-loading"
+      >
+        <Appbar.Header style={{ backgroundColor: theme.colors.background }}>
+          <Appbar.BackAction onPress={handleChromeBack} accessibilityLabel="Navigate back" />
+          <Appbar.Content title="" />
+        </Appbar.Header>
+        <View style={styles.entryDetailLoading}>
+          <ActivityIndicator size="small" accessibilityLabel="Opening" />
+        </View>
+      </View>
     );
   }
 
@@ -2561,6 +2584,86 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     })();
   };
 
+  // Each row opens the same sheet, screen or action the old ⋮ item did.
+  const groupSettingsRowSpec = (row: GroupSettingsRowId): {
+    title: string;
+    description?: string;
+    icon: string;
+    onPress: () => void;
+    disabled?: boolean;
+    destructive?: boolean;
+    opensPage?: boolean;
+  } => {
+    switch (row) {
+      case "edit-details":
+        return { title: "Edit group details", description: "Name and description", icon: "pencil", onPress: handleOpenEditGroup };
+      case "stats":
+        return {
+          title: "Spending & stats",
+          icon: "chart-pie",
+          opensPage: true,
+          onPress: () => handleStatNavigation("total-costs"),
+        };
+      case "rates":
+        return { title: "Rates", icon: "percent", onPress: () => setShowCurrencySettings(true) };
+      case "default-split":
+        return {
+          title: "Default split",
+          icon: "scale-balance",
+          onPress: () => {
+            setDefaultSplitError(null);
+            setShowDefaultSplit(true);
+          },
+        };
+      case "balance-nudges":
+        return {
+          title: "Balance nudges",
+          icon: "bell-outline",
+          onPress: () => {
+            setDraftNudgeCadence(group.balance_nudge_cadence || "off");
+            setDraftNudgeMuted(group.balance_nudge_muted === true);
+            setShowBalanceNudges(true);
+          },
+        };
+      case "recurring":
+        return { title: "Recurring", icon: "calendar-refresh", onPress: () => setShowRecurringTemplates(true) };
+      case "settlement-currency":
+        return { title: "Settlement currency", icon: "cash-sync", onPress: () => setShowCurrencySettings(true) };
+      case "share-balance-link":
+        return { title: "Share balance link", icon: "link-variant", onPress: () => setShowBalanceShareLinks(true) };
+      case "import-splitwise":
+        return {
+          title: "Import from Splitwise",
+          icon: "file-import-outline",
+          opensPage: true,
+          onPress: () => onImportSplitwise?.(),
+        };
+      case "archive":
+        return {
+          title: "Archive",
+          description: "Hide it from your active groups",
+          icon: "archive-outline",
+          onPress: handleArchiveGroup,
+          disabled: membershipActionLoading,
+        };
+      case "unarchive":
+        return {
+          title: "Unarchive",
+          icon: "archive-off-outline",
+          onPress: handleUnarchiveGroup,
+          disabled: membershipActionLoading,
+        };
+      case "remove-from-lists":
+        return {
+          title: "Remove from my lists",
+          icon: "eye-off-outline",
+          onPress: handleRemoveFromMyLists,
+          disabled: membershipActionLoading,
+          destructive: true,
+        };
+    }
+  };
+
   return (
     <View
       style={[styles.container, { backgroundColor: theme.colors.background }]}
@@ -2572,233 +2675,120 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           testID="back-button"
         />
         <Appbar.Content
-          title={groupDetailsTitle({ showMembers, listMode, historyTitleShowsGroup, group })}
+          title={groupDetailsTitle({ showMembers, showSettings, group })}
           titleStyle={{ fontWeight: "bold" }}
         />
-        {/* Group options — back, name, one overflow. */}
+        {!showMembers && !showSettings ? (
+          <Appbar.Action
+            icon={searchEngaged ? "close" : "magnify"}
+            onPress={() => {
+              if (searchEngaged) cancelSearch();
+              else setSearchOpen(true);
+            }}
+            accessibilityLabel={searchEngaged ? "Close search" : "Search transactions"}
+            testID="group-search-button"
+            style={styles.headerAction}
+          />
+        ) : null}
+        {/* Group options — back, name, search, one overflow of five items. */}
         {showGroupMenu && (
           <Menu
-            visible={menuVisible && !showMembers}
+            visible={menuVisible && !showMembers && !showSettings}
             onDismiss={handleCloseMenu}
             anchor={
-              !showMembers ? (
+              !showMembers && !showSettings ? (
                 <Appbar.Action
                   icon="dots-vertical"
                   onPress={handleOpenMenu}
                   accessibilityLabel="Group options"
                   testID="group-menu-button"
+                  style={styles.headerAction}
                 />
               ) : (
                 <View style={{ width: 0, height: 0 }} />
               )
             }
-            contentStyle={{ minWidth: 200 }}
+            contentStyle={{ minWidth: 220 }}
           >
-            {listMode === "activity" ? (
-              <Menu.Item
-                onPress={() => {
-                  handleCloseMenu();
-                  setHistoryFromMenu(false);
-                  setListMode("transactions");
-                }}
-                title="Transactions"
-                leadingIcon="format-list-bulleted"
-                testID="group-menu-transactions"
-              />
-            ) : (
-              <Menu.Item
-                onPress={() => {
-                  handleCloseMenu();
-                  setSearchQuery("");
-                  setSearchFilter("all");
-                  setSearchOpen(false);
-                  setHistoryFromMenu(true);
-                  setListMode("activity");
-                }}
-                title="History"
-                leadingIcon="history"
-                testID="group-menu-history"
-              />
-            )}
-            <Menu.Item
-              onPress={() => {
-                handleCloseMenu();
-                setShowExport(true);
-              }}
-              title="Export"
-              leadingIcon="download"
-              testID="group-menu-export"
-            />
-            {isActiveMember && (
-              <>
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    handleShareSummary();
-                  }}
-                  title="Share summary"
-                  leadingIcon="share-variant"
-                  disabled={!shareSummary || !!balancesError}
-                  testID="group-menu-share-summary"
-                />
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setShowMembers(true);
-                  }}
-                  title="People"
-                  leadingIcon="account-group"
-                  testID="group-menu-people"
-                />
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    handleStatNavigation("total-costs");
-                  }}
-                  title="Spending & stats"
-                  leadingIcon="chart-pie"
-                  testID="group-menu-spending"
-                />
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setShowCurrencySettings(true);
-                  }}
-                  title="Rates"
-                  leadingIcon="percent"
-                  testID="group-menu-rates"
-                />
-                {isOwner && !isHiddenLedger(group.kind) && (
-                  <Menu.Item
-                    onPress={() => {
-                      handleCloseMenu();
-                      handleOpenEditGroup();
-                    }}
-                    title="Edit group details"
-                    leadingIcon="pencil"
-                    testID="group-menu-edit-details"
-                  />
-                )}
-                {!isHiddenLedger(group.kind) ? (
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setDefaultSplitError(null);
-                    setShowDefaultSplit(true);
-                  }}
-                  title="Default split"
-                  leadingIcon="scale-balance"
-                  testID="group-menu-default-split"
-                />
-                ) : null}
-                {isActiveMember && !isHiddenLedger(group.kind) ? (
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setDraftNudgeCadence(group.balance_nudge_cadence || "off");
-                    setDraftNudgeMuted(group.balance_nudge_muted === true);
-                    setShowBalanceNudges(true);
-                  }}
-                  title="Balance nudges"
-                  leadingIcon="bell-outline"
-                  testID="group-menu-balance-nudges"
-                />
-                ) : null}
-                {isActiveMember && !isHiddenLedger(group.kind) ? (
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setShowRecurringTemplates(true);
-                  }}
-                  title="Recurring"
-                  leadingIcon="calendar-refresh"
-                  testID="group-menu-recurring"
-                />
-                ) : null}
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setShowCurrencySettings(true);
-                  }}
-                  title="Settlement currency"
-                  leadingIcon="cash-sync"
-                  testID="group-menu-settlement-currency"
-                />
-                {isActiveMember && group.kind === "direct" && publicYouOwe.enabled ? (
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    setShowBalanceShareLinks(true);
-                  }}
-                  title="Share balance link"
-                  leadingIcon="link-variant"
-                  testID="group-menu-share-balance-link"
-                />
-                ) : null}
-                {onImportSplitwise && (
-                  <Menu.Item
-                    onPress={() => {
-                      handleCloseMenu();
-                      onImportSplitwise();
-                    }}
-                    title="Import from Splitwise"
-                    leadingIcon="file-import-outline"
-                    testID="group-menu-import-splitwise"
-                  />
-                )}
-                {!isArchivedForMe ? (
-                  <Menu.Item
-                    onPress={() => {
-                      handleCloseMenu();
-                      handleArchiveGroup();
-                    }}
-                    title="Archive"
-                    leadingIcon="archive-outline"
-                    testID="group-menu-archive"
-                    disabled={membershipActionLoading}
-                  />
-                ) : (
-                  <Menu.Item
-                    onPress={() => {
-                      handleCloseMenu();
-                      handleUnarchiveGroup();
-                    }}
-                    title="Unarchive"
-                    leadingIcon="archive-off-outline"
-                    testID="group-menu-unarchive"
-                    disabled={membershipActionLoading}
-                  />
-                )}
-                <Menu.Item
-                  onPress={() => {
-                    handleCloseMenu();
-                    handleLeaveGroup();
-                  }}
-                  title="Leave group"
-                  leadingIcon="exit-run"
-                  titleStyle={{ color: theme.colors.error }}
-                  testID="group-menu-leave"
-                  disabled={leaving}
-                />
-              </>
-            )}
-            {(isArchivedForMe || isFormerMember) && (
-              <Menu.Item
-                onPress={() => {
-                  handleCloseMenu();
-                  handleRemoveFromMyLists();
-                }}
-                title="Remove from my lists"
-                leadingIcon="eye-off-outline"
-                titleStyle={{ color: theme.colors.error }}
-                testID="group-menu-remove-from-lists"
-                disabled={membershipActionLoading}
-              />
-            )}
+            {groupMenuItems(menuAccess).map((item) => {
+              switch (item) {
+                case "people":
+                  return (
+                    <Menu.Item
+                      key={item}
+                      onPress={() => {
+                        handleCloseMenu();
+                        setShowMembers(true);
+                      }}
+                      title="People"
+                      leadingIcon="account-group"
+                      testID="group-menu-people"
+                    />
+                  );
+                case "share-summary":
+                  return (
+                    <Menu.Item
+                      key={item}
+                      onPress={() => {
+                        handleCloseMenu();
+                        handleShareSummary();
+                      }}
+                      title="Share summary"
+                      leadingIcon="share-variant"
+                      disabled={!shareSummary || !!balancesError}
+                      testID="group-menu-share-summary"
+                    />
+                  );
+                case "export":
+                  return (
+                    <Menu.Item
+                      key={item}
+                      onPress={() => {
+                        handleCloseMenu();
+                        setShowExport(true);
+                      }}
+                      title="Export"
+                      leadingIcon="download"
+                      testID="group-menu-export"
+                    />
+                  );
+                case "settings":
+                  return (
+                    <Menu.Item
+                      key={item}
+                      onPress={() => {
+                        handleCloseMenu();
+                        cancelSearch();
+                        setShowSettings(true);
+                      }}
+                      title="Group settings"
+                      leadingIcon="cog-outline"
+                      testID="group-menu-settings"
+                    />
+                  );
+                case "leave":
+                  return (
+                    <Menu.Item
+                      key={item}
+                      onPress={() => {
+                        handleCloseMenu();
+                        handleLeaveGroup();
+                      }}
+                      title="Leave group"
+                      leadingIcon="exit-run"
+                      titleStyle={{ color: theme.colors.error }}
+                      testID="group-menu-leave"
+                      disabled={leaving}
+                    />
+                  );
+                default:
+                  return null;
+              }
+            })}
           </Menu>
         )}
       </Appbar.Header>
-      {!showMembers && listMode === "transactions" && compactHeader && !searchEngaged && positionKnown && position.kind === "ready" && position.compactLine ? (
+      {!showMembers && !showSettings && compactHeader && !searchEngaged && positionKnown && position.kind === "ready" && position.compactLine ? (
         <Text
           variant="bodySmall"
           testID="group-compact-line"
@@ -2836,7 +2826,35 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           </View>
       )}
 
-      {showMembers ? (
+      {showSettings ? (
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.settingsContent}
+          showsVerticalScrollIndicator={false}
+          testID="group-settings"
+        >
+          {groupSettingsRows(menuAccess).map((row) => {
+            const spec = groupSettingsRowSpec(row);
+            return (
+              <List.Item
+                key={row}
+                title={spec.title}
+                description={spec.description}
+                left={(props) => <List.Icon {...props} icon={spec.icon} />}
+                right={spec.opensPage ? (props) => <List.Icon {...props} icon="chevron-right" /> : undefined}
+                onPress={spec.onPress}
+                disabled={spec.disabled}
+                titleStyle={spec.destructive ? { color: theme.colors.error } : undefined}
+                style={[styles.settingsRow, spec.disabled ? styles.settingsRowDisabled : null]}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !!spec.disabled }}
+                accessibilityLabel={spec.description ? `${spec.title}, ${spec.description}` : spec.title}
+                testID={`group-settings-${row}`}
+              />
+            );
+          })}
+        </ScrollView>
+      ) : showMembers ? (
         <ScrollView
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
@@ -2855,6 +2873,10 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               onEditContact={handleEditContactParticipant}
               onBlock={openParticipantBlock}
               sendLink={memberSendLink}
+              // #742: same viewers as the Person screen's "Joined as" line;
+              // invitations are already loaded for this page.
+              claimInvitations={!guest && isActiveMember && !isHiddenLedger(group.kind) ? invitations : undefined}
+              accountNames={!guest ? memberAccountNames : undefined}
             />
             {participants.length > 0 &&
               invitations.length > 0 && <View style={{ height: 16 }} />}
@@ -2913,11 +2935,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           onEndReached={handleEndReached}
           onEndReachedThreshold={0.4}
           onScrollToIndexFailed={handleScrollToIndexFailed}
-          ItemSeparatorComponent={
-            listMode === "activity"
-              ? () => <View style={{ height: 8 }} />
-              : undefined
-          }
           refreshControl={
             <RefreshControl
               refreshing={loadingTreatment.showRefreshControlLoader}
@@ -2928,7 +2945,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           }
           ListHeaderComponent={
             <View>
-              {listMode === "transactions" && searchEngaged ? null : (
+              {searchEngaged ? null : (
               <>
               <RecurringDueBanners
                 templates={group.recurring_templates || []}
@@ -2983,7 +3000,9 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
               </>
               )}
 
-              {listMode === "transactions" ? (
+              {/* The header search icon expands the field in place; Cancel or the
+                  icon closes it and clears the filter. */}
+              {searchEngaged ? (
                 <TransactionSearchField
                   query={searchQuery}
                   onChangeQuery={setSearchQuery}
@@ -2992,205 +3011,29 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   open={searchEngaged}
                   onOpen={() => setSearchOpen(true)}
                   onCancel={cancelSearch}
-                  scopeNote={searchEngaged && txHasNextPage ? LOADED_ROWS_SEARCH_NOTE : null}
+                  autoFocus
+                  scopeNote={txHasNextPage ? LOADED_ROWS_SEARCH_NOTE : null}
                 />
-              ) : (
-                <View style={[styles.sectionContent, styles.activitySection]}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "flex-end",
-                      alignItems: "center",
-                      marginBottom: 0,
-                      paddingHorizontal: 4,
-                      marginTop: 8,
-                    }}
-                  >
-                    <Button
-                      mode={showActivityFilters ? "contained-tonal" : "text"}
-                      onPress={() => setShowActivityFilters(!showActivityFilters)}
-                      icon={showActivityFilters ? "filter-variant-remove" : "filter-variant"}
-                      compact
-                      style={{ borderRadius: 20 }}
-                      contentStyle={{ flexDirection: "row-reverse" }}
-                    >
-                      Filters{" "}
-                      {(activityFilterType !== "all" ||
-                        activityFilterParticipantId !== "all") &&
-                        "•"}
-                    </Button>
-                  </View>
-
-                  {showActivityFilters && (
-                    <View style={styles.filterContainer}>
-                      <Text variant="labelLarge" style={styles.filterLabel}>
-                        Filter by Type
-                      </Text>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.filterRow}
-                      >
-                        <Chip
-                          selected={activityFilterType === "all"}
-                          onPress={() => setActivityFilterType("all")}
-                          style={[
-                            styles.filterChip,
-                            activityFilterType === "all" && {
-                              backgroundColor: theme.colors.primaryContainer,
-                            },
-                          ]}
-                          showSelectedCheck={true}
-                          mode={activityFilterType === "all" ? "flat" : "outlined"}
-                        >
-                          All Types
-                        </Chip>
-                        <Chip
-                          selected={activityFilterType === "expenses"}
-                          onPress={() => setActivityFilterType("expenses")}
-                          style={[
-                            styles.filterChip,
-                            activityFilterType === "expenses" && {
-                              backgroundColor: theme.colors.primaryContainer,
-                            },
-                          ]}
-                          showSelectedCheck={true}
-                          icon="format-list-bulleted"
-                          mode={activityFilterType === "expenses" ? "flat" : "outlined"}
-                        >
-                          Expenses
-                        </Chip>
-                        <Chip
-                          selected={activityFilterType === "settlements"}
-                          onPress={() => setActivityFilterType("settlements")}
-                          style={[
-                            styles.filterChip,
-                            activityFilterType === "settlements" && {
-                              backgroundColor: theme.colors.primaryContainer,
-                            },
-                          ]}
-                          showSelectedCheck={true}
-                          icon="hand-coin"
-                          mode={
-                            activityFilterType === "settlements" ? "flat" : "outlined"
-                          }
-                        >
-                          Settlements
-                        </Chip>
-                      </ScrollView>
-
-                      <Text
-                        variant="labelLarge"
-                        style={[styles.filterLabel, { marginTop: 4 }]}
-                      >
-                        Filter by Person
-                      </Text>
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.filterRow}
-                      >
-                        <Chip
-                          selected={activityFilterParticipantId === "all"}
-                          onPress={() => setActivityFilterParticipantId("all")}
-                          style={[
-                            styles.filterChip,
-                            activityFilterParticipantId === "all" && {
-                              backgroundColor: theme.colors.primaryContainer,
-                            },
-                          ]}
-                          showSelectedCheck={true}
-                          mode={
-                            activityFilterParticipantId === "all" ? "flat" : "outlined"
-                          }
-                        >
-                          Everyone
-                        </Chip>
-                        {participants.map((participant) => (
-                          <Chip
-                            key={participant.id}
-                            selected={activityFilterParticipantId === participant.id}
-                            onPress={() =>
-                              setActivityFilterParticipantId(participant.id)
-                            }
-                            style={[
-                              styles.filterChip,
-                              activityFilterParticipantId === participant.id && {
-                                backgroundColor: theme.colors.primaryContainer,
-                              },
-                            ]}
-                            showSelectedCheck={true}
-                            avatar={
-                              participant.avatar_url ? (
-                                <Avatar.Image
-                                  size={24}
-                                  source={{ uri: participant.avatar_url }}
-                                />
-                              ) : undefined
-                            }
-                            mode={
-                              activityFilterParticipantId === participant.id
-                                ? "flat"
-                                : "outlined"
-                            }
-                          >
-                            {participant.full_name ||
-                              emailLocalPart(participant.email) ||
-                              "User"}
-                          </Chip>
-                        ))}
-                      </ScrollView>
-                    </View>
-                  )}
-                </View>
-              )}
+              ) : null}
             </View>
           }
-          renderItem={({ item: row, index }) => {
+          renderItem={({ item: row }) => {
             if (row.kind === "section") {
               return <LedgerDateLabel label={row.label} />;
             }
-            if (row.kind === "ledger") {
-              return (
-                <View>
-                  <LedgerRow
-                    item={row.item}
-                    members={group.members || []}
-                    participants={participants}
-                    showOwnFace
-                    highlightedTransactionId={visibleHighlightedTransactionId}
-                    onHighlightedInteraction={clearVisibleTransactionHighlight}
-                    onOpenExpense={(transaction) => setDetailItem({ kind: "expense", transaction })}
-                    onOpenPayment={(settlement) => setDetailItem({ kind: "payment", settlement })}
-                    onEditExpense={isActiveMember ? onEditTransaction : () => {}}
-                    onEditPayment={
-                      isActiveMember
-                        ? (settlement) => handleEditSettlement(settlement)
-                        : undefined
-                    }
-                  />
-                </View>
-              );
-            }
-
-            if (row.entry.kind === "header") {
-              const isFirstHeader = !listRows
-                .slice(0, index)
-                .some((prior) => prior.kind === "activity" && prior.entry.kind === "header");
-              return (
-                <View style={{ paddingHorizontal: 16 }}>
-                  <ActivityDateHeader title={row.entry.title} isFirst={isFirstHeader} />
-                </View>
-              );
-            }
-
             return (
-              <View style={{ paddingHorizontal: 16 }}>
-                <ActivityFeedRow
-                  activity={row.entry.activity}
-                  onReport={(activity) => openActivitySafetyAction("report", activity)}
-                  onBlock={(activity) => openActivitySafetyAction("block", activity)}
-                  onPressSettlement={
+              <View>
+                <LedgerRow
+                  item={row.item}
+                  members={group.members || []}
+                  participants={participants}
+                  showOwnFace
+                  highlightedTransactionId={visibleHighlightedTransactionId}
+                  onHighlightedInteraction={clearVisibleTransactionHighlight}
+                  onOpenExpense={(transaction) => setDetailItem({ kind: "expense", transaction })}
+                  onOpenPayment={(settlement) => setDetailItem({ kind: "payment", settlement })}
+                  onEditExpense={isActiveMember ? onEditTransaction : () => {}}
+                  onEditPayment={
                     isActiveMember
                       ? (settlement) => handleEditSettlement(settlement)
                       : undefined
@@ -3200,8 +3043,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
             );
           }}
           ListEmptyComponent={
-            listMode === "transactions" ? (
-              (groupOpenShellLoading || (txLoading && transactions.length === 0))
+            (groupOpenShellLoading || (txLoading && transactions.length === 0))
                 && (searchQuery.trim().length > 0 || searchFilter !== "all") ? (
                 <Text
                   variant="bodyMedium"
@@ -3248,23 +3090,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                   />
                 </View>
               ) : undefined
-            ) : groupOpenShellLoading ? (
-              <Text
-                variant="bodyMedium"
-                style={{ color: theme.colors.onSurfaceVariant, paddingHorizontal: 16, paddingVertical: 20 }}
-              >
-                Loading history…
-              </Text>
-            ) : loadingTreatment.showListEmptyState ? (
-              <View style={{ paddingHorizontal: 16 }}>
-                <ActivityFeedEmptyState
-                  isFiltered={
-                    activityFilterType !== "all" ||
-                    activityFilterParticipantId !== "all"
-                  }
-                />
-              </View>
-            ) : undefined
           }
           ListFooterComponent={
             <View style={{ alignItems: "center", paddingTop: 8, paddingBottom: showGroupFab ? 8 : 24 }}>
@@ -3381,47 +3206,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           />
         )}
       </Modal>
-      {/* Settlement form modal — Remind lives here for owes-you creates only */}
-      <SettlementFormScreen
-        visible={showSettlementForm}
-        balance={settlingBalance}
-        settlement={editingSettlement}
-        groupMembers={group.members || []}
-        participants={participants}
-        currentUserId={session?.user?.id || ""}
-        groupId={group.id}
-        groupName={group.name}
-        defaultCurrency={getDefaultCurrency()}
-        counterpartyPresence={settlingCounterpartyPresence}
-        {...settlementRemindProps}
-        onSave={async (data) => {
-          if (editingSettlement) {
-            await handleSettlementUpdate({
-              id: editingSettlement.id,
-              group_id: editingSettlement.group_id || group.id,
-              amount: data.amount,
-              currency: data.currency,
-              notes: data.notes,
-              from_participant_id: data.from_participant_id,
-              to_participant_id: data.to_participant_id,
-            });
-          } else {
-            await handleSettlementSave(data);
-          }
-        }}
-        onUpdate={handleSettlementUpdate}
-        onDelete={editingSettlement ? handleSettlementDelete : undefined}
-        onDismiss={() => {
-          // Hide first so the closing frame keeps edit chrome (avoids a
-          // one-frame flash of the create "Select a member" UI).
-          setShowSettlementForm(false);
-          setTimeout(() => {
-            setSettlingBalance(null);
-            setEditingSettlement(null);
-          }, SCREEN_TRANSITION_MS);
-        }}
-      />
-
+      {settlementForm}
 
       <Portal>
         <Dialog
@@ -3710,6 +3495,28 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
+  headerAction: {
+    width: 44,
+    height: 44,
+    margin: 0,
+  },
+  settingsContent: {
+    paddingTop: 8,
+    paddingBottom: 40,
+  },
+  settingsRow: {
+    minHeight: 56,
+    paddingHorizontal: 20,
+    justifyContent: "center",
+  },
+  settingsRowDisabled: {
+    opacity: 0.5,
+  },
+  entryDetailLoading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   container: {
     flex: 1,
   },
@@ -3854,33 +3661,10 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 20,
   },
-  activitySection: {
-    paddingBottom: 16,
-    paddingTop: 12, 
-  },
   transactionsFilterRow: {
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 4,
-  },
-  filterContainer: {
-    marginBottom: 12, 
-    paddingTop: 0,
-  },
-  filterLabel: {
-    marginBottom: 2,
-    opacity: 0.7,
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  filterRow: {
-    marginBottom: 0,
-  },
-  filterChip: {
-    marginRight: 8,
-    minHeight: 32,
   },
   connectWebDialog: {
     borderRadius: 12,

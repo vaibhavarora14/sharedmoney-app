@@ -110,6 +110,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
       }};
       if (id === 'react-native') return {
         View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal',
+        KeyboardAvoidingView: 'KeyboardAvoidingView',
         Clipboard: { setString: value => calls.clipboard.push(value) },
         BackHandler: { addEventListener: () => ({ remove: () => {} }) },
         Platform: { OS: 'android', select: o => o.default },
@@ -494,6 +495,154 @@ test('members list: "Send <name> a link" only for Name only / Invited people', (
   for (const viewer of [{ viewerIsGuest: true }, { viewerIsActiveMember: false }, { groupKind: 'direct' }]) {
     const hidden = membersList({ sendLink: { ...sendLink, ...viewer } });
     assert.equal(byType(hidden, 'Menu.Item').some(n => /a link$/.test(n.props.title)), false, JSON.stringify(viewer));
+  }
+});
+
+// --- #742: one name for a claimed member ----------------------------------
+
+const CLAIM_MEMBERS = [
+  // Claimed "Ravi Kumar" with a link; the account is Ravindra.
+  { id: 'p-ravi', user_id: 'u-ravi', full_name: 'Ravi Kumar', type: 'member', email: null, created_at: '2026-12-01T10:00:00Z' },
+  // A named person who has not claimed yet.
+  { id: 'p-dev', user_id: null, full_name: 'Dev Mehta', type: 'member', email: null, created_at: '2026-12-01T10:00:00Z' },
+  // Joined with an account, never a named person.
+  { id: 'p-asha', user_id: 'u-asha', full_name: 'Asha', type: 'member', email: null, created_at: '2026-12-01T10:00:00Z' },
+];
+const CLAIM_INVITES = [
+  { id: 'i1', status: 'accepted', target_participant_id: 'p-ravi', claimed_person_name: 'Ravi Kumar', accepted_at: '2026-12-18T09:00:00Z' },
+  { id: 'i2', status: 'pending', target_participant_id: 'p-dev', claimed_person_name: 'Dev Mehta', accepted_at: null },
+];
+const ACCOUNT_NAMES = { 'u-ravi': 'Ravindra Kumar', 'u-asha': 'Asha' };
+
+function claimMembers({ width = 393, people = CLAIM_MEMBERS, accountNames = ACCOUNT_NAMES, claimInvitations = CLAIM_INVITES, currentUserId = YOU } = {}) {
+  return harness({ width }).render('components/MembersList.tsx', 'MembersList', {
+    people, currentUserId, canManageMembers: false, removingMemberId: null,
+    onRemove() {}, onInvite() {}, onConnect() {}, onEditContact() {},
+    // null = the prop is not passed (guests, hidden ledgers).
+    claimInvitations: claimInvitations ?? undefined, accountNames: accountNames ?? undefined,
+  });
+}
+
+test('#742: a claimed member is titled with the account name and one "Joined as" line', () => {
+  const tree = claimMembers();
+  assert.equal(text(byTestId(tree, 'member-name-p-ravi')), 'Ravindra Kumar');
+  assert.equal(text(byTestId(tree, 'member-detail-p-ravi')), 'Joined as Ravi Kumar');
+  const left = byTestId(tree, 'member-left-p-ravi');
+  assert.equal(left.props.accessible, true, 'one stop for the row');
+  assert.equal(left.props.accessibilityLabel, 'Ravindra Kumar, joined as Ravi Kumar', 'both full names');
+  assert.doesNotMatch(text(tree), /Activity/, 'no Activity line');
+});
+
+test('#742: Remove and Block prompts show the account name and target the original participant and user ids', async () => {
+  const screen = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
+  // Run the same two handlers the screen passes to MembersList with both dialog implementations.
+  const handlers = [
+    screen.slice(screen.indexOf('const openParticipantBlock ='), screen.indexOf('const dismissSafetyAction =')),
+    screen.slice(screen.indexOf('const handleRemoveMember ='), screen.indexOf('const handleSettleUp =')),
+  ].join('\n');
+  const code = ts.transpileModule(handlers, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const OS of ['web', 'android']) {
+    const app = harness({ width: 320 });
+    let dialog, target, action, removed;
+    const context = {
+      group: { id: 'group' }, session: { user: { id: YOU } }, Platform: { OS },
+      personDisplayName: app.load('utils/memberDisplayName.ts').personDisplayName,
+      setConfirmDialog: value => { dialog = value; },
+      Alert: { alert: (_, message, buttons) => { dialog = { message, onConfirm: buttons[1].onPress }; } },
+      removeParticipant: { mutate: async args => { removed = args; } }, setRemovingMemberId() {},
+      setSafetyTarget: value => { target = value; }, setSafetyAction: value => { action = value; },
+    };
+    const callbacks = new Function(...Object.keys(context),
+      code + '\nreturn { onRemove: handleRemoveMember, onBlock: openParticipantBlock };')(...Object.values(context));
+    const person = CLAIM_MEMBERS[0];
+    const tree = app.render('components/MembersList.tsx', 'MembersList', {
+      people: [person], currentUserId: YOU, canManageMembers: true, removingMemberId: null,
+      claimInvitations: CLAIM_INVITES, accountNames: { [person.user_id]: 'Bob' },
+      sendLink: { viewerIsGuest: false, viewerIsActiveMember: true, groupName: 'Trip' },
+      ...callbacks,
+    });
+    const remove = byType(tree, 'IconButton').find(node => node.props.icon === 'delete-outline');
+    assert.equal(remove.props.accessibilityLabel, 'Remove Bob from the group');
+    await remove.props.onPress();
+    assert.equal(dialog.message, 'Are you sure you want to remove "Bob" from this group?');
+    assert.equal(removed, undefined);
+    await dialog.onConfirm();
+    assert.deepEqual(removed, { groupId: 'group', participantId: 'p-ravi' });
+    const menu = byType(tree, 'Menu.Item');
+    assert.deepEqual(menu.map(item => item.props.title), ['Block Bob everywhere']);
+    menu[0].props.onPress();
+    assert.equal(action, 'block');
+    assert.deepEqual(target, { targetUserId: 'u-ravi', targetName: 'Bob', contentType: 'profile', contentId: 'u-ravi' });
+    const modal = app.render('components/SafetyActionModal.tsx', 'SafetyActionModal', { target, action });
+    assert.equal(text(byType(modal, 'Text')[0]), 'Block Bob everywhere?');
+    assert.equal(person.full_name, 'Ravi Kumar', 'participant data is unchanged');
+  }
+});
+
+test('#742: unclaimed named people and never-named members stay exactly as before', () => {
+  const withClaims = claimMembers();
+  const without = claimMembers({ claimInvitations: null, accountNames: null });
+  for (const id of ['p-dev', 'p-asha']) {
+    assert.equal(text(byTestId(withClaims, `member-name-${id}`)), text(byTestId(without, `member-name-${id}`)), id);
+    assert.equal(text(byTestId(withClaims, `member-detail-${id}`)), text(byTestId(without, `member-detail-${id}`)), id);
+    const left = byTestId(withClaims, `member-left-${id}`);
+    assert.equal(left.props.accessible, undefined, id);
+    assert.equal(left.props.accessibilityLabel, undefined, id);
+  }
+  assert.equal(text(byTestId(withClaims, 'member-name-p-dev')), 'Dev Mehta');
+  assert.equal(text(byTestId(withClaims, 'member-name-p-asha')), 'Asha');
+  // Without the invitations (guests, hidden ledgers) the claimed row is today's row too.
+  assert.equal(text(byTestId(without, 'member-name-p-ravi')), 'Ravi Kumar');
+  // No account name to show: keep today's row rather than an empty title.
+  const noName = claimMembers({ accountNames: { 'u-asha': 'Asha' } });
+  assert.equal(text(byTestId(noName, 'member-name-p-ravi')), 'Ravi Kumar');
+  assert.equal(byTestId(noName, 'member-left-p-ravi').props.accessibilityLabel, undefined);
+});
+
+test('#742: avatar initials follow the claimed account even for You, and preserve other names', () => {
+  for (const currentUserId of [YOU, 'u-ravi']) {
+    const tree = claimMembers({ currentUserId, accountNames: { ...ACCOUNT_NAMES, 'u-ravi': 'Sam Lee' } });
+    const avatars = byType(tree, 'PersonAvatar');
+    const name = id => avatars.find(node => node.props.personKey === id).props.name;
+    assert.equal(name('p-ravi'), 'Sam Lee');
+    assert.equal(name('p-dev'), 'Dev Mehta');
+    assert.equal(name('p-asha'), 'Asha');
+  }
+});
+
+test('#742: the viewer who claimed sees "You"; screen readers still hear the claimed name', () => {
+  const tree = claimMembers({ currentUserId: 'u-ravi' });
+  assert.equal(text(byTestId(tree, 'member-name-p-ravi')), 'You');
+  assert.equal(byTestId(tree, 'member-left-p-ravi').props.accessibilityLabel, 'You, Ravindra Kumar, joined as Ravi Kumar');
+});
+
+test('#742: long names at 320 px wrap both names without a competing date', () => {
+  const long = 'Ravindranath Venkataraman Subramaniam Iyer';
+  const tree = claimMembers({
+    width: 320,
+    accountNames: { ...ACCOUNT_NAMES, 'u-ravi': long },
+    claimInvitations: [{ ...CLAIM_INVITES[0], claimed_person_name: 'Ravichandran Balasubramanian' }],
+  });
+  const title = byTestId(tree, 'member-name-p-ravi');
+  assert.equal(text(title), long);
+  assert.equal(title.props.numberOfLines, undefined, 'the account name wraps, never clips');
+  const detail = byTestId(tree, 'member-detail-p-ravi');
+  assert.equal(text(detail), 'Joined as Ravichandran Balasubramanian');
+  assert.equal(detail.props.numberOfLines, undefined);
+  assert.equal(detail.props.ellipsizeMode, undefined);
+  const left = byTestId(tree, 'member-left-p-ravi');
+  assert.equal(flatten(left.props.style).minWidth, 0, 'the text column can shrink at 320 px');
+  assert.equal(flatten(left.props.style).flex, 1);
+  assert.equal(left.props.accessibilityLabel, `${long}, joined as Ravichandran Balasubramanian`);
+});
+
+test('#742: GroupDetailsScreen passes the People page invitations and account names, not for guests', () => {
+  const source = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
+  const lists = source.split('<MembersList').slice(1).map(chunk => chunk.slice(0, chunk.indexOf('/>')));
+  assert.ok(lists.length > 0);
+  for (const list of lists) {
+    assert.match(list, /claimInvitations=\{!guest && isActiveMember && !isHiddenLedger\(group\.kind\) \? invitations : undefined\}/);
+    assert.match(list, /accountNames=\{!guest \? memberAccountNames : undefined\}/);
   }
 });
 
