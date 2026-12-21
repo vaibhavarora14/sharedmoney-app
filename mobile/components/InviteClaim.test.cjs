@@ -110,6 +110,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
       }};
       if (id === 'react-native') return {
         View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal',
+        KeyboardAvoidingView: 'KeyboardAvoidingView',
         Clipboard: { setString: value => calls.clipboard.push(value) },
         BackHandler: { addEventListener: () => ({ remove: () => {} }) },
         Platform: { OS: 'android', select: o => o.default },
@@ -530,6 +531,52 @@ test('#742: a claimed member is titled with the account name and one "Joined as"
   assert.equal(left.props.accessible, true, 'one stop for the row');
   assert.equal(left.props.accessibilityLabel, 'Ravindra Kumar, joined as Ravi Kumar', 'both full names');
   assert.doesNotMatch(text(tree), /Activity/, 'no Activity line');
+});
+
+test('#742: Remove and Block prompts show the account name and target the original participant and user ids', async () => {
+  const screen = readFileSync(path.join(__dirname, '../screens/GroupDetailsScreen.tsx'), 'utf8');
+  // Run the same two handlers the screen passes to MembersList with both dialog implementations.
+  const handlers = [
+    screen.slice(screen.indexOf('const openParticipantBlock ='), screen.indexOf('const dismissSafetyAction =')),
+    screen.slice(screen.indexOf('const handleRemoveMember ='), screen.indexOf('const handleSettleUp =')),
+  ].join('\n');
+  const code = ts.transpileModule(handlers, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const OS of ['web', 'android']) {
+    const app = harness({ width: 320 });
+    let dialog, target, action, removed;
+    const context = {
+      group: { id: 'group' }, session: { user: { id: YOU } }, Platform: { OS },
+      personDisplayName: app.load('utils/memberDisplayName.ts').personDisplayName,
+      setConfirmDialog: value => { dialog = value; },
+      Alert: { alert: (_, message, buttons) => { dialog = { message, onConfirm: buttons[1].onPress }; } },
+      removeParticipant: { mutate: async args => { removed = args; } }, setRemovingMemberId() {},
+      setSafetyTarget: value => { target = value; }, setSafetyAction: value => { action = value; },
+    };
+    const callbacks = new Function(...Object.keys(context),
+      code + '\nreturn { onRemove: handleRemoveMember, onBlock: openParticipantBlock };')(...Object.values(context));
+    const person = CLAIM_MEMBERS[0];
+    const tree = app.render('components/MembersList.tsx', 'MembersList', {
+      people: [person], currentUserId: YOU, canManageMembers: true, removingMemberId: null,
+      claimInvitations: CLAIM_INVITES, accountNames: { [person.user_id]: 'Bob' },
+      sendLink: { viewerIsGuest: false, viewerIsActiveMember: true, groupName: 'Trip' },
+      ...callbacks,
+    });
+    const remove = byType(tree, 'IconButton').find(node => node.props.icon === 'delete-outline');
+    assert.equal(remove.props.accessibilityLabel, 'Remove Bob from the group');
+    await remove.props.onPress();
+    assert.equal(dialog.message, 'Are you sure you want to remove "Bob" from this group?');
+    assert.equal(removed, undefined);
+    await dialog.onConfirm();
+    assert.deepEqual(removed, { groupId: 'group', participantId: 'p-ravi' });
+    const menu = byType(tree, 'Menu.Item');
+    assert.deepEqual(menu.map(item => item.props.title), ['Block Bob everywhere']);
+    menu[0].props.onPress();
+    assert.equal(action, 'block');
+    assert.deepEqual(target, { targetUserId: 'u-ravi', targetName: 'Bob', contentType: 'profile', contentId: 'u-ravi' });
+    const modal = app.render('components/SafetyActionModal.tsx', 'SafetyActionModal', { target, action });
+    assert.equal(text(byType(modal, 'Text')[0]), 'Block Bob everywhere?');
+    assert.equal(person.full_name, 'Ravi Kumar', 'participant data is unchanged');
+  }
 });
 
 test('#742: unclaimed named people and never-named members stay exactly as before', () => {

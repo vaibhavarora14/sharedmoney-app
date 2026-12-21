@@ -611,11 +611,11 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     setSafetyAction(action);
   };
 
-  const openParticipantBlock = (participant: Participant) => {
+  const openParticipantBlock = (participant: Participant, claimedTitle?: string) => {
     if (!participant.user_id) return;
     setSafetyTarget({
       targetUserId: participant.user_id,
-      targetName: personDisplayName(participant, "this user"),
+      targetName: claimedTitle ?? personDisplayName(participant, "this user"),
       contentType: "profile",
       contentId: participant.user_id,
     });
@@ -1311,8 +1311,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     );
   };
 
-  const handleRemoveMember = async (participant: Participant) => {
-    const memberName = personDisplayName(participant, "this person");
+  const handleRemoveMember = async (participant: Participant, claimedTitle?: string) => {
+    const memberName = claimedTitle ?? personDisplayName(participant, "this person");
     const isRemovingSelf = participant.user_id === session?.user?.id;
 
     const performRemove = async () => {

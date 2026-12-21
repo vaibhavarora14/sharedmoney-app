@@ -42,11 +42,11 @@ interface MembersListProps {
   canManageMembers: boolean;
   removingMemberId: string | null;
   workingParticipantId?: string | null;
-  onRemove: (participant: Participant) => void;
+  onRemove: (participant: Participant, claimedTitle?: string) => void;
   onInvite?: (participant: Participant) => void;
   onConnect?: (participant: Participant) => void;
   onEditContact?: (participant: Participant) => void;
-  onBlock?: (participant: Participant) => void;
+  onBlock?: (participant: Participant, claimedTitle?: string) => void;
   /**
    * "Send <name> a link". Passed only while the `invite_claim` server switch
    * is on; the row item shows for Name only / Invited people without an account.
@@ -139,7 +139,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         return {
           person,
           personName: title,
-          avatarName: claimed.title,
+          claimedTitle: claimed.title,
           isCurrentUser,
           isActive,
           canRemove,
@@ -255,7 +255,7 @@ export const MembersList: React.FC<MembersListProps> = ({
               ]}
             >
               <PersonAvatar
-                name={row.avatarName ?? (person.full_name?.trim() && !isYouLabel(person.full_name)
+                name={row.claimedTitle ?? (person.full_name?.trim() && !isYouLabel(person.full_name)
                   ? person.full_name.trim()
                   : (person.email || personName))}
                 uri={person.avatar_url}
@@ -319,7 +319,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                         iconColor={theme.colors.error}
                         accessibilityRole="button"
                         accessibilityLabel={removeLabel(personName)}
-                        onPress={() => onRemove(person)}
+                        onPress={() => onRemove(person, row.claimedTitle)}
                         style={styles.removeMemberButton}
                         disabled={removingMemberId !== null}
                       />
@@ -391,7 +391,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                             leadingIcon="account-cancel-outline"
                             onPress={() => {
                               setMenuParticipantId(null);
-                              onBlock?.(person);
+                              onBlock?.(person, row.claimedTitle);
                             }}
                           />
                         ) : null}
