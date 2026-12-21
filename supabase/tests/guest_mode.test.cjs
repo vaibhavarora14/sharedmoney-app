@@ -28,10 +28,16 @@ async function boot() {
     CREATE SCHEMA auth;
     CREATE TABLE auth.users (
       id uuid PRIMARY KEY,
-      email text,
+      email text, phone text, email_change text, phone_change text,
+      email_confirmed_at timestamptz, phone_confirmed_at timestamptz,
+      deleted_at timestamptz, invited_at timestamptz, encrypted_password text,
+      is_super_admin boolean, is_sso_user boolean DEFAULT false,
       is_anonymous boolean NOT NULL DEFAULT false,
       raw_app_meta_data jsonb NOT NULL DEFAULT '{}'::jsonb,
       raw_user_meta_data jsonb
+    );
+    CREATE TABLE auth.identities (
+      user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE
     );
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
       SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
@@ -137,6 +143,7 @@ async function boot() {
   `);
   await db.exec(migrationSql("20261118130000_guest_mode.sql"));
   await db.exec(migrationSql("20261130120000_guest_purge_schedule.sql"));
+  await db.exec(migrationSql("20261221140000_guard_guest_cleanup.sql"));
   await db.exec(`
     CREATE TRIGGER on_auth_user_created
       AFTER INSERT ON auth.users
@@ -589,6 +596,24 @@ test("delete own guest data removes that guest and nobody else", async () => {
 
   await become(db, OWNER, false);
   await assert.rejects(db.query(`SELECT public.delete_own_guest_data()`), /GUEST_SIGNIN_REQUIRED/);
+  await db.close();
+});
+
+test("guest purge skips identities, conflicting guest signals and the exact cutoff", async () => {
+  const db = await boot();
+  for (const id of [GUEST, OWNER, OTHER]) await addUser(db, id, { anonymous: true });
+  await db.exec(`
+    BEGIN;
+    UPDATE public.guest_runtime_config SET cleanup_enabled = true;
+    UPDATE public.profiles SET last_guest_activity_at = now() - interval '61 days';
+  `);
+  await db.query("INSERT INTO auth.identities VALUES ($1)", [GUEST]);
+  await db.query("UPDATE auth.users SET is_anonymous = false WHERE id = $1", [OWNER]);
+  await db.query("UPDATE public.profiles SET last_guest_activity_at = now() - interval '60 days' WHERE id = $1", [OTHER]);
+  const result = await db.query("SELECT public.purge_inactive_guests() AS n");
+  assert.equal(result.rows[0].n, 0);
+  assert.equal((await db.query("SELECT count(*)::int AS n FROM public.profiles")).rows[0].n, 3);
+  await db.exec("ROLLBACK");
   await db.close();
 });
 
