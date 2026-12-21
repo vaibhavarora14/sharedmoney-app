@@ -60,6 +60,8 @@ BEGIN
         )
         AND isfinite(p.last_guest_activity_at)
         AND p.last_guest_activity_at < cutoff
+        -- Group deletion is protected, including cascades from auth.users.
+        AND NOT EXISTS (SELECT FROM public.groups g WHERE g.created_by = u.id)
         AND NOT EXISTS (SELECT FROM auth.identities i WHERE i.user_id = u.id);
       IF NOT FOUND THEN
         -- Roll back locks and any effects of a delete suppressed by a trigger.

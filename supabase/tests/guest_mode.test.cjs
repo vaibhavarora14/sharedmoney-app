@@ -617,6 +617,21 @@ test("guest purge skips identities, conflicting guest signals and the exact cuto
   await db.close();
 });
 
+test("cleanup leaves protected groups and their expired guest owners intact", async () => {
+  const db = await boot();
+  await addUser(db, GUEST, { anonymous: true });
+  await addUser(db, OTHER, { anonymous: true });
+  await db.query("INSERT INTO public.groups (name, created_by) VALUES ('Kept', $1)", [GUEST]);
+  await db.exec(`
+    UPDATE public.profiles SET last_guest_activity_at = now() - interval '61 days';
+    UPDATE public.guest_runtime_config SET cleanup_enabled = true;
+  `);
+  assert.equal((await db.query("SELECT public.purge_inactive_guests() AS n")).rows[0].n, 1);
+  assert.equal((await db.query("SELECT id FROM auth.users")).rows[0].id, GUEST);
+  assert.equal((await db.query("SELECT created_by FROM public.groups")).rows[0].created_by, GUEST);
+  await db.close();
+});
+
 test("purge stays off and deletes nobody until cleanup_enabled is set", async () => {
   const db = await boot();
   await addUser(db, GUEST, { anonymous: true, name: "Alex" });
@@ -630,7 +645,7 @@ test("purge stays off and deletes nobody until cleanup_enabled is set", async ()
     `UPDATE public.profiles SET last_guest_activity_at = now() - interval '10 days' WHERE id = $1`,
     [OTHER],
   );
-  await db.query(`INSERT INTO public.groups (name, created_by) VALUES ('Old', $1), ('Kept', $2)`, [GUEST, OWNER]);
+  await db.query(`INSERT INTO public.groups (name, created_by) VALUES ('Kept', $1)`, [OWNER]);
 
   const dormant = await db.query(`SELECT public.purge_inactive_guests(now()) AS n`);
   assert.equal(dormant.rows[0].n, 0);

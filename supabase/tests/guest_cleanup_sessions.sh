@@ -22,6 +22,11 @@ CREATE TABLE auth.users (
 CREATE TABLE auth.identities (user_id uuid REFERENCES auth.users ON DELETE CASCADE);
 CREATE TABLE profiles (id uuid PRIMARY KEY REFERENCES auth.users ON DELETE CASCADE,
                        last_guest_activity_at timestamptz);
+CREATE TABLE groups (created_by uuid REFERENCES auth.users ON DELETE CASCADE);
+CREATE FUNCTION prevent_group_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'Group deletion is disabled'; END $$;
+CREATE TRIGGER trg_prevent_group_delete BEFORE DELETE ON groups
+  FOR EACH ROW EXECUTE FUNCTION prevent_group_delete();
 CREATE TABLE ledger (account uuid REFERENCES auth.users ON DELETE CASCADE);
 CREATE TABLE guest_runtime_config (singleton boolean PRIMARY KEY, cleanup_enabled boolean DEFAULT false);
 INSERT INTO guest_runtime_config(singleton) VALUES (true);
@@ -41,8 +46,9 @@ END $$;
 
 CREATE FUNCTION fixture(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE
   AS $$ SELECT lpad(n::text,32,'0')::uuid $$;
-INSERT INTO auth.users(id) SELECT fixture(n) FROM generate_series(1,21) n;
+INSERT INTO auth.users(id) SELECT fixture(n) FROM generate_series(1,22) n;
 INSERT INTO profiles SELECT id, now()-interval '61 days' FROM auth.users;
+INSERT INTO groups VALUES (fixture(21));
 INSERT INTO ledger SELECT id FROM auth.users;
 UPDATE auth.users SET is_anonymous=false, raw_app_meta_data='{"provider":"anonymous"}' WHERE id=fixture(10);
 UPDATE auth.users SET is_anonymous=NULL WHERE id=fixture(11);
@@ -54,10 +60,10 @@ UPDATE profiles SET last_guest_activity_at='-infinity' WHERE id=fixture(16);
 UPDATE profiles SET last_guest_activity_at=now() WHERE id=fixture(17);
 INSERT INTO auth.identities VALUES (fixture(18));
 UPDATE auth.users SET encrypted_password='present' WHERE id=fixture(19);
-UPDATE auth.users SET raw_app_meta_data='{"provider":"anonymous"}' WHERE id=fixture(21);
+UPDATE auth.users SET raw_app_meta_data='{"provider":"anonymous"}' WHERE id=fixture(22);
 DO $$ BEGIN
   ASSERT purge_inactive_guests() = 0;
-  ASSERT (SELECT count(*) FROM ledger) = 21;
+  ASSERT (SELECT count(*) FROM ledger) = 22;
 END $$;
 UPDATE guest_runtime_config SET cleanup_enabled=true;
 BEGIN ISOLATION LEVEL REPEATABLE READ;
@@ -133,17 +139,18 @@ wait "$writer"
 test "$(cat /tmp/deleted)" = 2
 sql <<'SQL'
 DO $$ BEGIN
-  ASSERT (SELECT array_agg(account ORDER BY account) FROM effects)=ARRAY[fixture(1),fixture(21)];
-  ASSERT (SELECT count(*) FROM auth.users)=19;
-  ASSERT (SELECT count(*) FROM profiles)=19;
-  ASSERT (SELECT count(*) FROM ledger)=19;
+  ASSERT (SELECT array_agg(account ORDER BY account) FROM effects)=ARRAY[fixture(1),fixture(22)];
+  ASSERT (SELECT count(*) FROM auth.users)=20;
+  ASSERT (SELECT count(*) FROM profiles)=20;
+  ASSERT (SELECT count(*) FROM ledger)=20;
   ASSERT (SELECT count(*) FROM auth.identities)=3;
-  ASSERT NOT EXISTS (SELECT FROM generate_series(2,20) n WHERE NOT EXISTS (
+  ASSERT (SELECT count(*) FROM groups WHERE created_by=fixture(21))=1;
+  ASSERT NOT EXISTS (SELECT FROM generate_series(2,21) n WHERE NOT EXISTS (
     SELECT FROM auth.users u JOIN profiles p USING(id) JOIN ledger l ON l.account=u.id WHERE u.id=fixture(n)
   ));
 END $$;
 SQL
-echo "PASS: two expired controls deleted, 19 skipped intact, three identities preserved, ACL unchanged"
+echo "PASS: two expired controls deleted, 20 skipped intact, three identities preserved, ACL unchanged"
 TEST
 } | docker run --rm -i --network none --user postgres --entrypoint bash \
     public.ecr.aws/supabase/postgres:17.6.1.038 -s
