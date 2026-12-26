@@ -236,6 +236,7 @@ Deno.test("only an Android browser dismiss gets a neutral event and a handled UI
     assertEquals(reportAndroidGoogleDismissal("android", type, capture), null);
   }
   assertEquals(reportAndroidGoogleDismissal("ios", "dismiss", capture), null);
+  assertEquals(reportAndroidGoogleDismissal("web", "dismiss", capture), null); // Web Google sign-in unchanged.
   assertEquals(events, []);
   const error = reportAndroidGoogleDismissal("android", "dismiss", capture);
   assertEquals(readSocialAuthKind(error), "interrupted"); // Screen skips duplicate auth_failed.

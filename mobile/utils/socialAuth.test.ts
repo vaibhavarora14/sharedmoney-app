@@ -246,3 +246,28 @@ Deno.test("social telemetry never forwards provider text or arbitrary codes", ()
     assertEquals(JSON.stringify(telemetry).includes("opaque-user-value"), false);
   }
 });
+
+Deno.test("Apple native unknown keeps its safe code; other stages and codes stay unknown", () => {
+  const message = "sample@example.invalid opaque-user-value token=fixture";
+  const telemetryFor = (stage: "native_request" | "token_exchange", code: string) =>
+    buildSocialAuthTelemetry(
+      classifySocialAuthFailure({ provider: "apple", stage, code, message }),
+      "attempt-fixture",
+      {},
+    );
+
+  const native = telemetryFor("native_request", "ERR_REQUEST_UNKNOWN");
+  const nativeJson = JSON.stringify(native);
+  assertEquals(native.tags.auth_code, "ERR_REQUEST_UNKNOWN");
+  assertEquals("provider_message" in native.extra, false);
+  assertEquals(nativeJson.includes("sample@"), false);
+  assertEquals(nativeJson.includes("opaque-user-value"), false);
+  assertEquals(nativeJson.includes("token=fixture"), false);
+
+  // An error during our token step is not labelled as Apple's own unknown error.
+  assertEquals(telemetryFor("token_exchange", "ERR_REQUEST_UNKNOWN").tags.auth_code, "unknown");
+
+  const arbitrary = telemetryFor("native_request", "FAKE_PRIVATE_CODE");
+  assertEquals(arbitrary.tags.auth_code, "unknown");
+  assertEquals(JSON.stringify(arbitrary).includes("FAKE_PRIVATE_CODE"), false);
+});
