@@ -80,7 +80,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
       }};
       if (id === 'react-native') return {
-        View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal', TouchableOpacity: 'TouchableOpacity',
+        Image: 'Image', View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal', TouchableOpacity: 'TouchableOpacity',
         RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
         Platform: { OS: 'android', select: o => o.default },
         useWindowDimensions: () => ({ width, height: 800, fontScale }),
@@ -2064,4 +2064,135 @@ test("#745 direct row: a note starting with the direction still gets the directi
   assert.equal(text(byTestId(tree, 'direct-row-subline-d-none')), "You're owed");
   // The accessibility label keeps the full subtitle.
   assert.equal(byTestId(tree, 'direct-row-d-owe').props.accessibilityLabel, 'Direct · Meera, You owe me for cab · 2d, You owe ₹500');
+});
+
+test('#761 People and Groups keep a 16 pt gap above the measured bar at 320 px', () => {
+  for (const [width, fontScale, height] of [[320, 1, 84], [320, 2, 132], [393, 1, 84]]) {
+    const options = { width, fontScale };
+    const listBottomPadding = realFloatingNav.floatingNavListClearance(height);
+    const people = harness(options).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ listBottomPadding }).props);
+    const groups = groupsHarness(options).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ listBottomPadding }));
+    for (const [tree, id] of [[people, 'people-list-clearance'], [groups, 'home-list-clearance']]) {
+      assert.equal(flatten(byTestId(tree, id).props.style).height, height + 16);
+    }
+  }
+});
+
+function foundation(fontScale = 1, dark = false) {
+  return harness({ width: 320, fontScale, dark, extraOverrides: {
+    './Skeleton': { Skeleton: 'Skeleton', SkeletonGroup: 'SkeletonGroup' },
+    './PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    'react-native-safe-area-context': { SafeAreaView: 'SafeAreaView' },
+    'expo-constants': { expoConfig: {} },
+    '../assets/logo.png': 'logo',
+    '../utils/logger': {},
+  } });
+}
+
+test('#761 opt-in spacing and type scale', () => {
+  const { layout, spacing, typography: type } = foundation().load('themeTokens.ts');
+  assert.deepEqual(Object.values(spacing), [4, 8, 12, 16, 20, 24, 32, 40]);
+  assert.deepEqual([layout.screenMargin, layout.sectionGap, layout.minTarget], [20, 32, 44]);
+  assert.deepEqual([type.title, type.rowTitle, type.rowDetail, type.sectionLabel].map(t => [t.fontSize, t.lineHeight]),
+    [[28, 34], [17, 22], [14, 20], [13, 18]]);
+  assert.equal(type.title.fontWeight, '700');
+  assert.deepEqual([type.groupHero, type.hero, type.transactionHero, type.entryHero, type.largeEntryHero].map(t => t.fontSize),
+    [34, 40, 48, 56, 64]);
+});
+
+const rowFile = 'components/SharedRow.tsx';
+const rowProps = { title: 'Bob', detail: 'Goa trip · Joined', amount: '₹1,600', spokenAmount: '1,600 rupees', direction: 'receive', onPress() {} };
+
+test('#761 a row is one target, with direction spoken once and signed only when applicable', () => {
+  for (const dark of [false, true]) {
+    const app = foundation(1, dark);
+    const colors = app.theme.colors;
+    for (const [direction, detail, sign, spoken, color] of [
+      ['receive', rowProps.detail, '+', 'Goa trip, Joined, owes you 1,600 rupees', colors.tertiary],
+      ['pay', rowProps.detail, '−', 'Goa trip, Joined, you owe 1,600 rupees', dark ? colors.secondary : colors.onSecondaryContainer],
+      ['settled', 'Settled', '', 'settled', colors.onSurfaceVariant],
+      ['excluded', 'Bob paid. You’re not in it', '', 'Bob paid, you’re not in it, 1,600 rupees', colors.onSurfaceVariant],
+    ]) {
+      const row = app.render(rowFile, 'SharedRow', { ...rowProps, direction, detail });
+      assert.equal(nodes(row).filter(n => n.type === 'Pressable').length, 1);
+      assert.equal(row.props.accessibilityLabel, 'Bob, ' + spoken);
+      assert.equal(flatten(row.props.style({})).minHeight, 68);
+      const value = nodes(row).find(n => n.props.accessibilityLabel === sign + rowProps.amount);
+      assert.equal(flatten(value.props.style).color, color);
+    }
+  }
+});
+
+test('#761 loading group reserves three row heights with one announcement', () => {
+  const group = foundation().render(rowFile, 'SharedRowSkeletons');
+  assert.equal(group.type, 'SkeletonGroup');
+  assert.deepEqual(group.props.children.map(n => flatten(n.props.style).minHeight), [68, 68, 68]);
+});
+
+test('#761 large amount stacks at 1.3 and the picture moves above at 1.8', () => {
+  for (const scale of [1, 1.2, 1.3, 1.79, 1.8, 2, 3.1]) {
+    const app = foundation(scale);
+    const row = app.render(rowFile, 'SharedRow', { ...rowProps, title: 'Raghunathan Venkataraman', amount: '₹12,34,567.50' });
+    assert.equal(flatten(row.props.style({})).flexDirection, scale >= 1.8 ? 'column' : 'row');
+    const copy = row.props.children[1];
+    assert.equal(text(copy).includes('+₹12,34,567.50'), scale >= 1.3);
+    assert.equal(nodes(copy).find(n => n.type === 'Text').props.numberOfLines, scale >= 1.3 ? undefined : 1);
+    assert.ok(nodes(row).some(n => n.props.accessibilityLabel === '+₹12,34,567.50'));
+  }
+});
+
+test('#761 empty panel needs neither detail nor action', () => {
+  const panel = foundation().render('components/StatusPanel.tsx', 'StatusPanel', { icon: 'bell-outline', title: 'Nothing new' });
+  assert.equal(text(panel), 'Nothing new');
+  assert.equal(nodes(panel).some(n => n.type === 'Pressable'), false);
+});
+
+test('#761 crash content scrolls, hides errors and keeps support only with a reference', () => {
+  for (const supportReferenceId of [null, 'SM-7K2Q-91']) {
+    const app = foundation(3.1);
+    const tree = app.render('components/CrashErrorFallback.tsx', 'CrashErrorFallback', {
+      error: new Error('sensitive error'), resetErrorBoundary: () => assert.fail('automatic reset'),
+      preview: { supportReferenceId, copiedVisible: !!supportReferenceId },
+    });
+    assert.doesNotMatch(text(tree), /sensitive error/);
+    const scroll = byTestId(tree, 'crash-scroll');
+    assert.equal(scroll.type, 'ScrollView');
+    assert.equal(byTestId(scroll, 'crash-logo-mark').type, 'Image');
+    assert.equal(scroll.props.contentContainerStyle.flexGrow, 1);
+    assert.equal(byTestId(scroll, 'crash-reload').props.disabled, false);
+    assert.ok(flatten(byTestId(scroll, 'crash-reload').props.style({})).minHeight >= 44);
+    for (const id of ['crash-support-reference', 'crash-contact-support']) {
+      const control = byTestId(scroll, id);
+      assert.equal(!!control, !!supportReferenceId);
+      if (control) assert.ok(flatten(control.props.style).minHeight >= 44);
+    }
+    assert.equal(!!byTestId(tree, 'crash-copied-toast'), !!supportReferenceId);
+  }
+});
+
+test('#761 a second crash waits for a fresh Reload tap, even after a double tap', () => {
+  const previous = globalThis.requestAnimationFrame;
+  const frames = [];
+  let resets = 0;
+  globalThis.requestAnimationFrame = callback => frames.push(callback);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const tree = foundation().render('components/CrashErrorFallback.tsx', 'CrashErrorFallback', {
+        error: new Error('test'), resetErrorBoundary: () => { resets++; },
+        preview: { supportReferenceId: null },
+      });
+      const reload = byTestId(tree, 'crash-reload');
+      assert.equal(reload.props.disabled, false);
+      assert.equal(frames.length, 0);
+      assert.equal(resets, attempt);
+      reload.props.onPress();
+      reload.props.onPress();
+      assert.equal(frames.length, 1);
+      frames.shift()();
+      assert.equal(resets, attempt + 1);
+    }
+  } finally {
+    if (previous === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = previous;
+  }
 });

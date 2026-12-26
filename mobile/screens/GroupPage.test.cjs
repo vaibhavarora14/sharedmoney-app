@@ -354,3 +354,12 @@ test('bill deletion closes only the matching detail after success and follows th
   opened(7, false);
   assert.deepEqual(events, ['back', null]);
 });
+
+test('#761 the group ledger reserves its full FAB inset regardless of width, including 320 px', () => {
+  const ledger = screen.slice(screen.indexOf('ref={mainListRef}'), screen.indexOf('data={listRows}'));
+  assert.match(screen, /const LEDGER_FAB_INSET = 176;/);
+  assert.match(ledger, /contentContainerStyle=\{\[\s*styles.scrollContent,\s*showGroupFab \? \{ paddingBottom: LEDGER_FAB_INSET \} : null,/);
+  const fab = screen.slice(screen.indexOf("{showGroupFab && ("), screen.indexOf("<SafetyActionModal", screen.indexOf("{showGroupFab && (")));
+  assert.ok(fab.includes("<FAB") && fab.includes("styles.fab"));
+  assert.match(screen, /fab: \{[^}]*position: "absolute",[^}]*bottom: 16,/);
+});

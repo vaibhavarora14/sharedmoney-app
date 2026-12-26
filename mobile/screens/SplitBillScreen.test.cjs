@@ -94,6 +94,8 @@ function loadScreen(overrides = {}) {
       }
       if (id === "react-native") {
         return {
+          useWindowDimensions: () => ({ width: 320, fontScale: 1 }),
+          ActivityIndicator: "ActivityIndicator",
           View: "View",
           ScrollView: "ScrollView",
           Modal: "Modal",
@@ -216,6 +218,7 @@ function loadScreen(overrides = {}) {
   const { SplitBillScreen, billLinkGoHomeLabel } = screenModule;
   return {
     billLinkGoHomeLabel,
+    sessionQuery,
     render(token) {
       cursor = 0;
       return SplitBillScreen({
@@ -334,7 +337,8 @@ test("dead bill link shows locked copy and Go to Home on native, not Retry", () 
   const goHome = tree.find((node) => node.props?.testID === "bill-link-go-home");
   assert.ok(goHome);
   // Harness defaults Platform.OS to web → “Go to SharedMoney”; native uses “Go to Home”.
-  assert.match(String(goHome.props.children), /Go to (Home|SharedMoney)/);
+  assert.equal(goHome.props.accessibilityLabel, "Go to SharedMoney");
+  assert.match(text, /Go to SharedMoney/);
   assert.equal(tree.some((node) => node.props?.testID === "bill-link-retry"), false);
   assert.doesNotMatch(text, /invalid/);
   assert.doesNotMatch(text, /stack/i);
@@ -355,7 +359,10 @@ test("dead/offline forceStatus uses One-time bill header", () => {
   }).render("a".repeat(64)));
   const header = tree.find((node) => node.props?.testID === "split-bill-header-title");
   assert.ok(header, "expected split-bill-header-title");
-  assert.equal(header.props.title, "One-time bill");
+  assert.equal(header.props.title.props.children, "One-time bill");
+  assert.equal(header.props.title.props.adjustsFontSizeToFit, true);
+  const back = tree.find(n => n.props.testID === "split-bill-back");
+  assert.deepEqual(back.props.style[0], { width: 44, height: 44 });
 });
 
 test("offline bill link shows You’re offline with Retry", () => {
@@ -480,6 +487,7 @@ test("splitDraftFromExpense carries the expense form currency, not a stale code"
       || id === "react-native-safe-area-context" || id === "@tanstack/react-query"
       || id.startsWith("../")) {
       if (id === "react") return React;
+      if (id === "../themeTokens") return { layout: { screenMargin: 20 } };
       if (id === "react-native") {
         return {
           View: "View",
@@ -561,3 +569,45 @@ test("splitDraftFromExpense carries the expense form currency, not a stale code"
   assert.equal(splitDraftFromExpense({ amount: "10", currency: "nope" }).currency, undefined);
 });
 
+
+test("#761 retry stays in place while pending, ignores a second tap, and recovers", async () => {
+  const token = "a".repeat(64);
+  let finish;
+  let requests = 0;
+  const app = loadScreen({ token, sessionQuery: {
+    isError: true, isPending: false, error: { name: "BillSplitNetworkError" },
+    refetch: () => new Promise(resolve => { requests++; finish = resolve; }),
+  } });
+  const render = () => expandScreen(app.render(token));
+  const retry = tree => tree.find(n => n.props.testID === "bill-link-retry");
+  const button = retry(render());
+  const request = button.props.onPress();
+  await button.props.onPress();
+  assert.equal(requests, 1);
+  Object.assign(app.sessionQuery, { isError: false, isPending: true, error: null });
+  const pending = render();
+  assert.ok(pending.some(n => n.props.testID === "bill-link-offline"));
+  assert.equal(retry(pending).props.disabled, true);
+  assert.equal(retry(pending).props.accessibilityLabel, "Retrying");
+  assert.ok(pending.some(n => n.type === "ActivityIndicator"));
+  Object.assign(app.sessionQuery, { isError: true, isPending: false, error: { name: "BillSplitNetworkError" } });
+  finish();
+  await request;
+  assert.equal(retry(render()).props.disabled, false);
+  const again = retry(render()).props.onPress();
+  Object.assign(app.sessionQuery, { isError: false, data: { amount_minor: 400, currency: "USD", participants: [] } });
+  finish();
+  await again;
+  const recovered = render();
+  assert.equal(retry(recovered), undefined);
+  assert.ok(recovered.some(n => n.props.testID === "split-bill-share-link"));
+});
+
+test("#761 other failures have the generic message, never the error or expired-link action", () => {
+  const tree = expandScreen(loadScreen({ sessionQuery: { isError: true, error: new Error("raw error") } }).render("token"));
+  assert.ok(tree.some(n => n.props.testID === "bill-link-load-error"));
+  assert.ok(tree.some(n => n.props.testID === "bill-link-retry"));
+  assert.ok(tree.some(n => n.props.children === "Couldn’t load this bill"));
+  assert.ok(tree.some(n => n.props.children === "Something went wrong loading this link. Try again."));
+  assert.ok(!tree.some(n => n.props.testID === "bill-link-go-home" || n.props.children === "raw error"));
+});
