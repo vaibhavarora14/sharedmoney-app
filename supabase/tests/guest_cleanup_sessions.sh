@@ -46,6 +46,28 @@ END $$;
 
 CREATE FUNCTION fixture(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE
   AS $$ SELECT lpad(n::text,32,'0')::uuid $$;
+
+-- S12: an explicit refusal during a cascade rolls back only the middle guest.
+BEGIN;
+UPDATE guest_runtime_config SET cleanup_enabled=true;
+INSERT INTO auth.users(id) SELECT fixture(n) FROM generate_series(1,3) n;
+INSERT INTO profiles SELECT id, now()-interval '61 days' FROM auth.users;
+INSERT INTO ledger SELECT id FROM auth.users;
+CREATE FUNCTION refuse_second() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.account = public.fixture(2) THEN RAISE EXCEPTION 'fixture refusal'; END IF;
+  RETURN OLD;
+END $$;
+CREATE TRIGGER refuse_second BEFORE DELETE ON ledger
+  FOR EACH ROW EXECUTE FUNCTION refuse_second();
+DO $$ BEGIN
+  ASSERT purge_inactive_guests() = 2;
+  ASSERT (SELECT array_agg(id) FROM auth.users) = ARRAY[fixture(2)];
+  ASSERT (SELECT array_agg(id) FROM profiles) = ARRAY[fixture(2)];
+  ASSERT (SELECT array_agg(account) FROM ledger) = ARRAY[fixture(2)];
+END $$;
+ROLLBACK;
+
 INSERT INTO auth.users(id) SELECT fixture(n) FROM generate_series(1,22) n;
 INSERT INTO profiles SELECT id, now()-interval '61 days' FROM auth.users;
 INSERT INTO groups VALUES (fixture(21));
@@ -66,6 +88,16 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM ledger) = 22;
 END $$;
 UPDATE guest_runtime_config SET cleanup_enabled=true;
+-- S14: a finite timestamp can still underflow when computing the cutoff.
+DO $$ BEGIN
+  ASSERT purge_inactive_guests(NULL) = 0;
+  ASSERT purge_inactive_guests('infinity') = 0;
+  ASSERT purge_inactive_guests('-infinity') = 0;
+  ASSERT purge_inactive_guests('4713-01-01 00:00:00+00 BC') = 0;
+  ASSERT (SELECT count(*) FROM auth.users) = 22;
+  ASSERT (SELECT count(*) FROM profiles) = 22;
+  ASSERT (SELECT count(*) FROM ledger) = 22;
+END $$;
 BEGIN ISOLATION LEVEL REPEATABLE READ;
 DO $$ BEGIN ASSERT purge_inactive_guests() = 0; END $$;
 COMMIT;

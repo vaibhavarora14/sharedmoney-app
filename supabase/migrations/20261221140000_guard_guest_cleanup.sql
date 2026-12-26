@@ -24,7 +24,12 @@ BEGIN
     RETURN 0;
   END IF;
 
-  cutoff := least(p_now, now()) - interval '60 days';
+  BEGIN
+    cutoff := least(p_now, now()) - interval '60 days';
+  EXCEPTION WHEN datetime_field_overflow THEN
+    -- The input is finite but the cutoff is outside the timestamp range.
+    RETURN 0;
+  END;
   FOR candidate IN
     SELECT u.id, u.xmin AS user_version, p.xmin AS profile_version
     FROM auth.users u JOIN public.profiles p ON p.id = u.id
@@ -69,7 +74,9 @@ BEGIN
       END IF;
       deleted_count := deleted_count + 1;
     EXCEPTION
-      WHEN SQLSTATE 'P7701' OR lock_not_available OR foreign_key_violation THEN
+      -- A trigger can refuse the delete or a cascade with RAISE EXCEPTION
+      -- (P0001). Leave cancellation and other unexpected errors unhandled.
+      WHEN SQLSTATE 'P7701' OR lock_not_available OR foreign_key_violation OR raise_exception THEN
         CONTINUE;
     END;
   END LOOP;
