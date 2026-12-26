@@ -24,6 +24,8 @@ import {
 } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Skeleton, SkeletonGroup } from "../components/Skeleton";
+import { StatusPanel, useKeyboardRing } from "../components/StatusPanel";
+import { layout } from "../themeTokens";
 import { SplitAmongEditor } from "../components/SplitAmongEditor";
 import { WEB_MAX_WIDTH } from "../constants/layout";
 import { useAuth } from "../contexts/AuthContext";
@@ -126,37 +128,20 @@ export function billLinkGoHomeLabel(platform: string = Platform.OS): string {
   return platform === "web" ? "Go to SharedMoney" : "Go to Home";
 }
 
-/** Dead / expired one-time bill link — top-anchored, no Retry. */
+/** Dead / expired one-time bill link — no Retry. */
 export function BillLinkUnavailable({
   onGoHome,
 }: {
   onGoHome: () => void;
 }) {
-  const theme = useTheme();
   return (
-    <View style={styles.statusPanel} testID="bill-link-unavailable">
-      <Text
-        variant="headlineSmall"
-        style={[styles.statusTitle, { color: theme.colors.onBackground }]}
-      >
-        This bill link isn’t working
-      </Text>
-      <Text
-        variant="bodyLarge"
-        style={{ color: theme.colors.onSurfaceVariant, lineHeight: 24 }}
-      >
-        It may have expired or been removed. Ask whoever sent it for a new link.
-      </Text>
-      <Button
-        mode="contained"
-        onPress={onGoHome}
-        style={styles.statusPrimary}
-        contentStyle={styles.statusPrimaryContent}
-        testID="bill-link-go-home"
-      >
-        {billLinkGoHomeLabel()}
-      </Button>
-    </View>
+    <StatusPanel
+      testID="bill-link-unavailable"
+      icon="link-variant-off"
+      title="This bill link isn’t working"
+      detail="It may have expired or been removed. Ask whoever sent it for a new link."
+      action={{ label: billLinkGoHomeLabel(), onPress: onGoHome, testID: "bill-link-go-home" }}
+    />
   );
 }
 
@@ -171,51 +156,36 @@ export function BillLinkOffline({
   onRetry: () => void | Promise<unknown>;
   offline?: boolean;
 }) {
-  const theme = useTheme();
+  const inFlight = useRef(false);
   const [retrying, setRetrying] = useState(false);
 
   const handleRetry = async () => {
-    if (retrying) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setRetrying(true);
     try {
       await onRetry();
     } finally {
+      inFlight.current = false;
       setRetrying(false);
     }
   };
 
   return (
-    <View
-      style={styles.statusPanel}
+    <StatusPanel
       testID={offline ? "bill-link-offline" : "bill-link-load-error"}
-    >
-      <Text
-        variant="headlineSmall"
-        style={[styles.statusTitle, { color: theme.colors.onBackground }]}
-      >
-        {offline ? "You’re offline" : "Couldn’t load this bill"}
-      </Text>
-      <Text
-        variant="bodyLarge"
-        style={{ color: theme.colors.onSurfaceVariant, lineHeight: 24 }}
-      >
-        {offline
-          ? "Check your connection and try again."
-          : "Something went wrong loading this link. Try again."}
-      </Text>
-      <Button
-        mode="contained"
-        onPress={() => void handleRetry()}
-        loading={retrying}
-        disabled={retrying}
-        style={styles.statusPrimary}
-        contentStyle={styles.statusPrimaryContent}
-        testID="bill-link-retry"
-        accessibilityLabel={retrying ? "Retrying" : "Retry"}
-      >
-        Retry
-      </Button>
-    </View>
+      icon={offline ? "wifi-off" : "alert-circle-outline"}
+      title={offline ? "You’re offline" : "Couldn’t load this bill"}
+      detail={offline
+        ? "Check your connection and try again."
+        : "Something went wrong loading this link. Try again."}
+      action={{
+        label: "Retry",
+        onPress: handleRetry,
+        busyLabel: retrying ? "Retrying" : undefined,
+        testID: "bill-link-retry",
+      }}
+    />
   );
 }
 
@@ -597,18 +567,30 @@ function BillSplitDetails({
   const queryClient = useQueryClient();
   const key = ["bill-split-session", token];
   const [busy, setBusy] = useState(false);
-  const session = useQuery({ queryKey: key, queryFn: () => readBillSplit(token), enabled: !busy, refetchInterval: busy ? false : 15_000, retry: false });
+  // An offline first read or explicit retry must settle instead of pausing
+  // behind the loading screen. Keep ordinary polling paused for a loaded bill.
+  const loaded = queryClient.getQueryState(key)?.status === "success";
+  const session = useQuery({
+    queryKey: key,
+    queryFn: () => readBillSplit(token),
+    enabled: !busy,
+    refetchInterval: busy ? false : 15_000,
+    retry: false,
+    networkMode: loaded ? "online" : "offlineFirst",
+  });
   const [message, setMessage] = useState("");
   const confirming = useRef(false);
   const url = billSplitUrl(token);
   const remembered = useRef(false);
 
+  // A refetch with no cached data goes back to pending and clears the error.
+  // Keep the retry control mounted (and focused) until a result replaces it.
+  const [retryOffline, setRetryOffline] = useState<boolean | null>(null);
+  const showStatusChrome = session.isError || retryOffline !== null || (!session.isPending && !session.data);
   React.useEffect(() => {
-    const showStatusChrome =
-      session.isError || (!session.isPending && !session.data);
     onStatusChrome?.(showStatusChrome);
     return () => onStatusChrome?.(false);
-  }, [session.isError, session.isPending, session.data, onStatusChrome]);
+  }, [showStatusChrome, onStatusChrome]);
 
   React.useEffect(() => {
     if (!session.data || !user?.id) return;
@@ -661,17 +643,23 @@ function BillSplitDetails({
     }
   };
 
-  if (session.isPending) return <BillDetailsSkeleton />;
-  if (session.isError) {
-    // Dead/expired tokens return null with no error. isError ⇒ load failure; use
-    // offline copy when we can tell it's connectivity, otherwise still Retry.
+  if (session.isError || retryOffline !== null) {
+    const offline = retryOffline ?? isBillSplitOfflineError(session.error);
     return (
       <BillLinkOffline
-        onRetry={() => session.refetch()}
-        offline={isBillSplitOfflineError(session.error)}
+        offline={offline}
+        onRetry={async () => {
+          setRetryOffline(offline);
+          try {
+            await session.refetch();
+          } finally {
+            setRetryOffline(null);
+          }
+        }}
       />
     );
   }
+  if (session.isPending) return <BillDetailsSkeleton />;
   if (!session.data) return <BillLinkUnavailable onGoHome={onGoHome} />;
   const modeLabel = session.data.mode === "unequal"
     ? "Exact amounts"
@@ -722,22 +710,35 @@ export function SplitBillScreen({
   const [token, setToken] = useState(initialToken);
   const [statusChrome, setStatusChrome] = useState(Boolean(forceStatus));
   // Dead/offline screens use the singular “One-time bill” header (Design #387).
-  const headerTitle =
-    forceStatus || statusChrome ? "One-time bill" : "Split a bill";
+  const isStatus = Boolean(forceStatus || statusChrome);
+  const backFocus = useKeyboardRing(theme.colors.primary, -2);
+  const headerTitle = isStatus ? (
+    <Text accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit style={styles.statusHeader}>
+      One-time bill
+    </Text>
+  ) : "Split a bill";
 
   const body = (
     <Portal.Host>
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.background }]}>
-        <Appbar.Header elevated style={{ backgroundColor: theme.colors.surface }}>
+        <Appbar.Header
+          elevated={!isStatus}
+          style={{ backgroundColor: isStatus ? theme.colors.background : theme.colors.surface }}
+        >
           <Appbar.BackAction
             onPress={onDismiss}
             accessibilityLabel="Go back"
             testID="split-bill-back"
+            {...(isStatus ? backFocus.events : {})}
+            style={isStatus ? [styles.statusBack, backFocus.ring] : undefined}
           />
-          <Appbar.Content title={headerTitle} testID="split-bill-header-title" />
+          <Appbar.Content
+            title={headerTitle}
+            testID="split-bill-header-title"
+          />
         </Appbar.Header>
         <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={isStatus ? styles.statusContent : styles.content}>
             {forceStatus === "dead" ? (
               <BillLinkUnavailable onGoHome={onDismiss} />
             ) : forceStatus === "offline" ? (
@@ -968,22 +969,12 @@ export function SplitBillFormPreview({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   content: { padding: 20, paddingBottom: 40, gap: 16, width: "100%", maxWidth: WEB_MAX_WIDTH, alignSelf: "center" },
-  statusPanel: {
-    gap: 12,
-    paddingTop: 8,
-    alignItems: "stretch",
+  statusContent: {
+    flexGrow: 1, justifyContent: "center", padding: layout.screenMargin, paddingBottom: 64,
+    width: "100%", maxWidth: WEB_MAX_WIDTH, alignSelf: "center",
   },
-  statusTitle: {
-    fontWeight: "700",
-  },
-  statusPrimary: {
-    marginTop: 12,
-    alignSelf: "stretch",
-    borderRadius: 24,
-  },
-  statusPrimaryContent: {
-    height: 48,
-  },
+  statusBack: { width: layout.minTarget, height: layout.minTarget },
+  statusHeader: { fontSize: 22, fontWeight: "600" },
   recentBills: { gap: 4, marginBottom: 4 },
   recentBillRow: {
     minHeight: 48,

@@ -558,3 +558,13 @@ test('back from a bill or group opened on Activity returns to the Activity tab',
   // A bill opened from outside closes straight back to where it came from.
   assert.match(screen, /if \(detailFromEntry\) \{\s+setDetailFromEntry\(false\);\s+onBack\(\);/);
 });
+
+test('#761 Activity keeps the measured nav clearance below the last event at 320 px', () => {
+  for (const [width, fontScale, height] of [[320, 1, 84], [320, 2, 132], [393, 1, 84]]) {
+    const app = harness({ width, fontScale });
+    const { props } = viewProps({ listBottomPadding: height + 16, hasMore: false });
+    const view = list(app, app.render('PeopleActivityView', props));
+    assert.ok(view.items.length);
+    assert.equal(flatten(byTestId(view.footer, 'activity-list-clearance').props.style).height, height + 16);
+  }
+});
