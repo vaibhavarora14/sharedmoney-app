@@ -1,3 +1,5 @@
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
+import { queryKeys } from "../hooks/queryKeys";
 import { Transaction } from "../types";
 
 export type GroupCurrencyTransaction = Pick<
@@ -77,4 +79,44 @@ export function resolveGroupDefaultCurrency({
     getLastEnteredTransactionCurrency(feedTransactions, groupId) ||
     fallbackCurrency
   );
+}
+
+/**
+ * Asks the server for the currency of the group's last-entered bill.
+ * Returns null for a group with no bills. Never returns the app default and
+ * never reads the loaded list, so the default is never remembered as the
+ * group's currency. A failed request throws, so nothing new is stored.
+ */
+export async function loadGroupLastTransactionCurrency(
+  groupId: string,
+  fetchLatest: (groupId: string) => Promise<string | null | undefined>
+): Promise<string | null> {
+  const currency = await fetchLatest(groupId);
+  return normalizeGroupCurrency(currency) ?? null;
+}
+
+type GroupFeedCache = InfiniteData<{ items?: GroupCurrencyTransaction[] }>;
+
+/**
+ * The currency a new bill in the group starts in: the remembered last
+ * currency, then the last-entered bill in the loaded list, then the fallback.
+ */
+export function readGroupFormDefaultCurrency(
+  queryClient: QueryClient,
+  groupId: string,
+  fallbackCurrency: string
+): string {
+  const feed = queryClient.getQueryData<GroupFeedCache>(
+    queryKeys.transactionsFeed(groupId)
+  );
+  return resolveGroupDefaultCurrency({
+    groupId,
+    latestCurrency: queryClient.getQueryData<string | null>(
+      queryKeys.lastGroupTransactionCurrency(groupId)
+    ),
+    feedTransactions: feed?.pages?.flatMap((page) =>
+      Array.isArray(page?.items) ? page.items : []
+    ) ?? [],
+    fallbackCurrency,
+  });
 }
