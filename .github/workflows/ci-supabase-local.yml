@@ -125,7 +125,7 @@ jobs:
         run: |
           # Empty env file: no WhatsApp / Resend / Expo push tokens, so nothing external can send.
           : > "$RUNNER_TEMP/functions.env"
-          nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
+          nohup bash -c 'sleep 20; exec supabase functions serve --env-file "$RUNNER_TEMP/functions.env"' > "$RUNNER_TEMP/functions.log" 2>&1 &
           bash scripts/ci/wait-for-functions.sh
 
       - name: API integration tests (seeded fake users only)
