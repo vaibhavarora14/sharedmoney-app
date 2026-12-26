@@ -5,7 +5,20 @@ import { createEmptyResponse, createSuccessResponse } from '../_shared/response.
 import { fetchUserEmails } from '../_shared/user-email.ts';
 import { fetchUserProfiles } from '../_shared/user-profiles.ts';
 import { parseGroupDefaultSplitUpdate } from '../_shared/groupDefaultSplit.ts';
-import { loadGroupBudgetStatus, parseGroupBudgetUpdate, readGroupBudget } from '../_shared/groupBudget.ts';
+import {
+  GROUP_BUDGET_COLUMNS,
+  groupBudgetAccess,
+  type GroupBudgetAccess,
+  groupBudgetReadGate,
+  groupBudgetWriteRefusal,
+  parseGroupBudgetUpdate,
+  readGroupBudget,
+} from '../_shared/groupBudget.ts';
+import { createGroupBudgetSaveStore, GroupBudgetRpcError, loadGroupBudgetStatus } from '../_shared/group-budget-store.ts';
+import { saveGroupBudget } from '../_shared/group-budget-save.ts';
+import { isHiddenLedger } from '../_shared/groupKind.ts';
+import { loadCallerMembership, type MembershipClient } from '../_shared/active-membership.ts';
+import { GROUP_BUDGETS_FLAG_KEY, getFeatureFlagProvider } from '../_shared/posthog-feature-flags.ts';
 import { isBalanceNudgeCadence } from '../_shared/balance-nudges.ts';
 import { handleRecurringTemplateRequest, loadRecurringTemplateViews } from '../_shared/recurring-template-api.ts';
 import { normalizeOptionalCurrency } from '../_shared/rates.ts';
@@ -21,7 +34,7 @@ import { attachBalanceNudgeMutes, loadGroupsListFromTables } from './list-groups
  * - GET /groups/:id - Get group details with members
  * - POST /groups - Create new group
  * - PATCH /groups/:id - Update name/description (owners), settlement currency settings, default split (active members), budget (active members), balance nudge cadence (owners), and mute (active members)
- * - GET /groups/:id/budget - The group's budget and spending for the current period, or null
+ * - GET /groups/:id/budget - `{ feature_enabled, budget }`: the budget and spending for the current period, or null (behind the group-budgets flag)
  * - POST /groups/:id/archive | /unarchive | /hide - Per-user list visibility (no hard delete)
  * 
  * Group hard-delete is disabled (DB prevent_group_delete). Use Leave / Archive / Hide instead.
@@ -31,7 +44,7 @@ import { attachBalanceNudgeMutes, loadGroupsListFromTables } from './list-groups
  */
 
 const GROUP_COLUMNS =
-  'id, name, description, created_by, created_at, updated_at, settlement_currency, unify_balances, default_split_mode, default_split_weights, kind, balance_nudge_cadence, budget_amount, budget_currency, budget_period';
+  'id, name, description, created_by, created_at, updated_at, settlement_currency, unify_balances, default_split_mode, default_split_weights, kind, balance_nudge_cadence';
 
 interface Group {
   id: string;
@@ -44,9 +57,6 @@ interface Group {
   unify_balances?: boolean;
   default_split_mode?: 'equal' | 'weights';
   default_split_weights?: Record<string, number>;
-  budget_amount?: number | string | null;
-  budget_currency?: string | null;
-  budget_period?: 'total' | 'monthly' | null;
   balance_nudge_cadence?: 'off' | 'weekly' | 'monthly';
   balance_nudge_muted?: boolean;
 }
@@ -64,6 +74,20 @@ interface GroupWithMembers extends Group {
   archived_at?: string | null;
   hidden_at?: string | null;
   members?: Array<GroupMember & { email?: string; full_name?: string | null; avatar_url?: string | null }>;
+}
+
+/**
+ * Budget access for the caller (D1, D2): their own membership row first, so
+ * a former member is refused without a flag call; then the group-budgets flag.
+ */
+function budgetAccessFor(
+  supabase: unknown,
+  groupId: string,
+  userId: string,
+): Promise<GroupBudgetAccess> {
+  return loadCallerMembership(supabase as MembershipClient, groupId, userId).then((membership) =>
+    groupBudgetAccess(membership, () => getFeatureFlagProvider().isEnabled(GROUP_BUDGETS_FLAG_KEY, userId))
+  );
 }
 
 Deno.serve(async (req: Request) => {
@@ -121,14 +145,22 @@ Deno.serve(async (req: Request) => {
     }
 
     // Handle GET /groups/:id/budget - budget and spending for the current period.
-    // RLS limits the group row and expenses to members; null when no budget.
+    // Active members only (D2), and only with the group-budgets flag on (D1):
+    // with the flag off the answer carries no budget data at all.
     if (httpMethod === 'GET' && groupId && parsedPath.action === 'budget') {
       if (!isValidUUID(groupId)) {
         return createErrorResponse(400, 'Invalid group_id format. Expected UUID.', 'VALIDATION_ERROR', undefined, req);
       }
+      const gate = groupBudgetReadGate(await budgetAccessFor(supabase, groupId, user.id));
+      if ('refuse' in gate) {
+        return createErrorResponse(gate.refuse.status, gate.refuse.message, gate.refuse.code, undefined, req);
+      }
+      if ('respond' in gate) {
+        return createSuccessResponse(gate.respond, 200, 0, req);
+      }
       const { data: budgetGroup, error: budgetGroupError } = await supabase
         .from('groups')
-        .select('id, budget_amount, budget_currency, budget_period')
+        .select(`id, kind, ${GROUP_BUDGET_COLUMNS}`)
         .eq('id', groupId)
         .maybeSingle();
       if (budgetGroupError) {
@@ -137,13 +169,13 @@ Deno.serve(async (req: Request) => {
       if (!budgetGroup) {
         return createErrorResponse(404, 'Group not found', 'NOT_FOUND', undefined, req);
       }
-      const budget = readGroupBudget(budgetGroup);
+      const budget = isHiddenLedger(budgetGroup.kind) ? null : readGroupBudget(budgetGroup);
       if (!budget) {
-        return createSuccessResponse({ budget: null }, 200, 0, req);
+        return createSuccessResponse({ feature_enabled: true, budget: null }, 200, 0, req);
       }
       try {
         const status = await loadGroupBudgetStatus(supabase, groupId, budget);
-        return createSuccessResponse({ budget: status }, 200, 0, req);
+        return createSuccessResponse({ feature_enabled: true, budget: status }, 200, 0, req);
       } catch (error) {
         return handleError(error, 'calculating group budget', req);
       }
@@ -339,7 +371,19 @@ Deno.serve(async (req: Request) => {
         return createErrorResponse(404, 'Group not found', 'NOT_FOUND', undefined, req);
       }
 
-      let group = existing;
+      // Budget changes are checked before any other field is written, so a
+      // refused budget never leaves a half-applied update.
+      if (budgetUpdate?.ok) {
+        const refusal = groupBudgetWriteRefusal(await budgetAccessFor(supabase, groupId, user.id));
+        if (refusal) {
+          return createErrorResponse(refusal.status, refusal.message, refusal.code, undefined, req);
+        }
+        if (isHiddenLedger(existing.kind)) {
+          return createErrorResponse(400, 'Budgets are not available for this group', 'VALIDATION_ERROR', undefined, req);
+        }
+      }
+
+      let group: Record<string, unknown> & typeof existing = existing;
 
       // Name/description updates are owner-only (active owners).
       if (hasName || hasDescription) {
@@ -470,31 +514,39 @@ Deno.serve(async (req: Request) => {
         group = splitGroup;
       }
 
-      // Budget: any active member. The RPC also clears sent alerts so a new
-      // limit re-arms the 80% and 100% pushes.
+      // Budget: any active member with the flag on (checked above). Saving
+      // an unchanged budget writes nothing; see group-budget-save.ts for the
+      // re-arm rules. The response carries the new status for the card.
       if (budgetUpdate?.ok) {
-        const { data: budgetGroup, error } = await supabase.rpc('update_group_budget', {
-          p_group_id: groupId,
-          p_amount: budgetUpdate.value?.amount ?? null,
-          p_currency: budgetUpdate.value?.currency ?? null,
-          p_period: budgetUpdate.value?.period ?? null,
-        });
-
-        if (error || !budgetGroup) {
-          const message = (error?.message || '').toLowerCase();
-          if (message.includes('not an active group member')) {
-            return createErrorResponse(403, 'Not an active group member', 'PERMISSION_DENIED', undefined, req);
-          }
-          if (message.includes('not authenticated')) {
-            return createErrorResponse(401, 'Unauthorized', 'AUTH_ERROR', undefined, req);
-          }
-          if (message.includes('budget') || message.includes('group not found')) {
-            return createErrorResponse(400, error?.message || 'Invalid budget', 'VALIDATION_ERROR', undefined, req);
-          }
-          return handleError(error || new Error('Group not found after budget update'), 'updating group budget', req);
+        const { data: currentBudgetRow, error: currentBudgetError } = await supabase
+          .from('groups')
+          .select(GROUP_BUDGET_COLUMNS)
+          .eq('id', groupId)
+          .maybeSingle();
+        if (currentBudgetError || !currentBudgetRow) {
+          return handleError(currentBudgetError || new Error('Group not found'), 'loading group budget', req);
         }
-
-        group = budgetGroup;
+        try {
+          const result = await saveGroupBudget(createGroupBudgetSaveStore(supabase, groupId), {
+            current: readGroupBudget(currentBudgetRow),
+            next: budgetUpdate.value,
+          });
+          group = { ...group, budget_status: result.status };
+        } catch (error) {
+          if (error instanceof GroupBudgetRpcError) {
+            const message = error.message.toLowerCase();
+            if (message.includes('not an active group member')) {
+              return createErrorResponse(403, 'Not an active group member', 'PERMISSION_DENIED', undefined, req);
+            }
+            if (message.includes('not authenticated')) {
+              return createErrorResponse(401, 'Unauthorized', 'AUTH_ERROR', undefined, req);
+            }
+            if (message.includes('budget') || message.includes('group not found')) {
+              return createErrorResponse(400, error.message, 'VALIDATION_ERROR', undefined, req);
+            }
+          }
+          return handleError(error, 'updating group budget', req);
+        }
       }
 
       if (hasCadence) {

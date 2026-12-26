@@ -8,6 +8,8 @@
  *
  * Spending counts expense rows only (settlements are payments, not spending).
  * Months are UTC calendar months of the expense date (a plain YYYY-MM-DD).
+ * Owner decision D3 (#796): "this month" is the UTC month for v1, so from
+ * 00:00 to 05:30 IST on the 1st the previous month is still current.
  */
 
 export const GROUP_BUDGET_PERIODS = ["total", "monthly"] as const;
@@ -19,6 +21,8 @@ export type GroupBudgetAlertThreshold = (typeof GROUP_BUDGET_ALERT_THRESHOLDS)[n
 
 /** Spending at or above this share of the budget shows as "near". */
 export const GROUP_BUDGET_NEAR_RATIO = 0.8;
+/** Absorbs float noise such as 0.29 * 100 = 28.999999999999996. */
+const RATIO_EPSILON = 1e-9;
 export const MAX_GROUP_BUDGET_AMOUNT = 1_000_000_000;
 
 export interface GroupBudget {
@@ -27,7 +31,11 @@ export interface GroupBudget {
   period: GroupBudgetPeriod;
 }
 
-export type GroupBudgetLevel = "under" | "near" | "over";
+/**
+ * under: below 80%. near: 80% up to just under the limit. full: exactly the
+ * limit ("Budget used up"). over: more than the limit ("Over budget").
+ */
+export type GroupBudgetLevel = "under" | "near" | "full" | "over";
 
 export interface GroupBudgetStatus extends GroupBudget {
   /** "total", or the UTC month the numbers cover, as YYYY-MM. */
@@ -41,6 +49,8 @@ export interface GroupBudgetStatus extends GroupBudget {
   level: GroupBudgetLevel;
   /** Currencies with no rate to the budget currency; left out of `spent`. */
   unconverted_currencies: string[];
+  /** Other currencies that were converted into the budget currency. */
+  converted_currencies: string[];
 }
 
 export type GroupBudgetUpdateResult =
@@ -175,10 +185,21 @@ export function sumBudgetSpending(
   return totals;
 }
 
-export function budgetLevel(ratio: number): GroupBudgetLevel {
-  if (ratio >= 1) return "over";
-  if (ratio >= GROUP_BUDGET_NEAR_RATIO) return "near";
+/** Level from amounts in cents, so "exactly the limit" is exact. */
+export function budgetLevel(spent: number, amount: number): GroupBudgetLevel {
+  const spentCents = Math.round(spent * 100);
+  const amountCents = Math.round(amount * 100);
+  if (amountCents <= 0) return "under";
+  if (spentCents > amountCents) return "over";
+  if (spentCents === amountCents) return "full";
+  if (spentCents * 100 >= amountCents * GROUP_BUDGET_NEAR_RATIO * 100) return "near";
   return "under";
+}
+
+/** Percent used, rounded down ("0% used" for 400 of 1,00,000). */
+export function budgetPercentUsed(ratio: number): number {
+  if (!Number.isFinite(ratio) || ratio <= 0) return 0;
+  return Math.floor(ratio * 100 + RATIO_EPSILON);
 }
 
 export function computeGroupBudgetStatus(
@@ -189,16 +210,18 @@ export function computeGroupBudgetStatus(
 ): GroupBudgetStatus {
   let spent = 0;
   const unconverted: string[] = [];
+  const converted: string[] = [];
   for (const [currency, original] of Object.entries(totals)) {
     if (!Number.isFinite(original) || original === 0) continue;
-    const converted = currency === budget.currency
+    const inBudgetCurrency = currency === budget.currency
       ? original
       : convert(original, currency, budget.currency);
-    if (converted === null || !Number.isFinite(converted)) {
+    if (inBudgetCurrency === null || !Number.isFinite(inBudgetCurrency)) {
       unconverted.push(currency);
       continue;
     }
-    spent += converted;
+    if (currency !== budget.currency) converted.push(currency);
+    spent += inBudgetCurrency;
   }
   spent = roundCents(spent);
   const ratio = budget.amount > 0 ? spent / budget.amount : 0;
@@ -208,14 +231,32 @@ export function computeGroupBudgetStatus(
     spent,
     remaining: roundCents(budget.amount - spent),
     ratio,
-    level: budgetLevel(ratio),
+    level: budgetLevel(spent, budget.amount),
     unconverted_currencies: unconverted.sort(),
+    converted_currencies: converted.sort(),
   };
 }
 
 /** Alert thresholds that `ratio` has reached, lowest first. */
 export function reachedBudgetThresholds(ratio: number): GroupBudgetAlertThreshold[] {
-  return GROUP_BUDGET_ALERT_THRESHOLDS.filter((threshold) => ratio * 100 >= threshold);
+  if (!Number.isFinite(ratio)) return [];
+  return GROUP_BUDGET_ALERT_THRESHOLDS.filter((threshold) => ratio * 100 + RATIO_EPSILON >= threshold);
+}
+
+/** One expense that crosses both 80% and 100% sends only the 100% alert. */
+export function alertThresholdToSend(
+  newlyReached: readonly GroupBudgetAlertThreshold[],
+): GroupBudgetAlertThreshold | null {
+  if (newlyReached.length === 0) return null;
+  return newlyReached.includes(100) ? 100 : 80;
+}
+
+/** True when two budgets are the same limit, currency and period. */
+export function sameGroupBudget(a: GroupBudget | null, b: GroupBudget | null): boolean {
+  if (a === null || b === null) return a === b;
+  return Math.round(a.amount * 100) === Math.round(b.amount * 100)
+    && a.currency === b.currency
+    && a.period === b.period;
 }
 
 /**

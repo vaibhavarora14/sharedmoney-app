@@ -1,96 +1,83 @@
 /**
- * Group budgets on the edge: spending for the current period and the alert
- * text. Sending alerts lives in group-budget-alerts.ts (it needs the service
- * role). Pure rules live in shared/groupBudget.ts.
+ * Group budgets on the edge: access rules and the alert push text.
+ * No Supabase client imports, so it can be tested with plain stubs.
+ * Loading spending lives in group-budget-store.ts, sending alerts in
+ * group-budget-alerts.ts, and the pure rules in shared/groupBudget.ts.
  */
-import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import {
-  type BudgetConvert,
-  budgetMonthRange,
-  budgetPeriodKey,
-  type BudgetSpendingRow,
-  computeGroupBudgetStatus,
-  createBudgetConverter,
-  type GroupBudget,
+  budgetPercentUsed,
   type GroupBudgetAlertThreshold,
   type GroupBudgetStatus,
-  sumBudgetSpending,
 } from '../../../shared/groupBudget.ts';
-import { log } from './logger.ts';
-import { formatReminderMoney } from './monthly-reminders.ts';
-import { rowsToUsdRates } from './rates.ts';
+import { formatCurrency } from './currency.ts';
 
 export * from '../../../shared/groupBudget.ts';
 
 export const GROUP_BUDGET_COLUMNS = 'budget_amount, budget_currency, budget_period';
 
-const PAGE_SIZE = 1000;
+/** Push data marker so the app can tell a budget push from other group pushes. */
+export const GROUP_BUDGET_PUSH_KIND = 'group_budget';
 
-// deno-lint-ignore no-explicit-any
-export type AnyClient = SupabaseClient<any, any, any>;
+/** Server analytics event for a sent alert. Properties: threshold only. */
+export const GROUP_BUDGET_ALERT_SENT_EVENT = 'group_budget_alert_sent';
 
-async function loadPeriodExpenses(
-  client: AnyClient,
-  groupId: string,
-  budget: GroupBudget,
-  now: Date,
-): Promise<BudgetSpendingRow[]> {
-  const rows: BudgetSpendingRow[] = [];
-  const range = budget.period === 'monthly'
-    ? budgetMonthRange(budgetPeriodKey('monthly', now))
-    : null;
-  let from = 0;
-  while (true) {
-    let query = client
-      .from('transactions')
-      .select('id, amount, currency, date, type')
-      .eq('group_id', groupId)
-      .eq('type', 'expense');
-    if (range) query = query.gte('date', range.start).lt('date', range.end);
-    const { data, error } = await query
-      .order('id', { ascending: true })
-      .range(from, from + PAGE_SIZE - 1);
-    if (error) throw new Error(`Unable to load budget spending: ${error.message}`);
-    const page = (data ?? []) as BudgetSpendingRow[];
-    rows.push(...page);
-    if (page.length < PAGE_SIZE) break;
-    from += PAGE_SIZE;
-  }
-  return rows;
-}
+export type GroupBudgetAccess = 'ok' | 'not-member' | 'flag-off';
 
 /**
- * Same rates the app shows: cached market rates, with this group's own
- * rates winning for a pair. Never calls the rate providers.
+ * Who may read or change a budget (owner decision D2): any active member,
+ * and only while the `group-budgets` flag is on for them. Membership is
+ * checked first, so a former member never costs a flag call.
  */
-async function loadBudgetConverter(client: AnyClient, groupId: string): Promise<BudgetConvert> {
-  const [market, group] = await Promise.all([
-    client.from('exchange_rates').select('quote_currency, rate'),
-    client.from('group_exchange_rates').select('from_currency, to_currency, rate').eq('group_id', groupId),
-  ]);
-  if (market.error) {
-    log.warn('Budget: cached market rates unavailable', 'group-budget', { error: market.error.message });
+export async function groupBudgetAccess(
+  membership: { status?: string | null } | null | undefined,
+  flagEnabled: () => Promise<boolean>,
+): Promise<GroupBudgetAccess> {
+  if (membership?.status !== 'active') return 'not-member';
+  let enabled = false;
+  try {
+    enabled = await flagEnabled();
+  } catch {
+    enabled = false;
   }
-  if (group.error) {
-    log.warn('Budget: group rates unavailable', 'group-budget', { error: group.error.message });
-  }
-  const overrides = ((group.data ?? []) as Array<{ from_currency: string; to_currency: string; rate: number | string }>)
-    .map((row) => ({ from: row.from_currency, to: row.to_currency, rate: Number(row.rate) }));
-  return createBudgetConverter(rowsToUsdRates(market.data ?? []), overrides);
+  return enabled === true ? 'ok' : 'flag-off';
 }
 
-/** Spending against `budget` for the period that is current at `now`. */
-export async function loadGroupBudgetStatus(
-  client: AnyClient,
-  groupId: string,
-  budget: GroupBudget,
-  now = new Date(),
-): Promise<GroupBudgetStatus> {
-  const [rows, convert] = await Promise.all([
-    loadPeriodExpenses(client, groupId, budget, now),
-    loadBudgetConverter(client, groupId),
-  ]);
-  return computeGroupBudgetStatus(budget, sumBudgetSpending(rows, budget.period, now), convert, now);
+export interface GroupBudgetRefusal {
+  status: 403;
+  code: 'PERMISSION_DENIED';
+  message: string;
+}
+
+const NOT_A_MEMBER: GroupBudgetRefusal = {
+  status: 403,
+  code: 'PERMISSION_DENIED',
+  message: 'Not an active group member',
+};
+
+/**
+ * GET /groups/:id/budget: a refusal for non-members and former members; with
+ * the flag off, an answer that carries no budget data; otherwise go on.
+ */
+export function groupBudgetReadGate(
+  access: GroupBudgetAccess,
+): { refuse: GroupBudgetRefusal } | { respond: { feature_enabled: false; budget: null } } | { load: true } {
+  if (access === 'not-member') return { refuse: NOT_A_MEMBER };
+  if (access === 'flag-off') return { respond: { feature_enabled: false, budget: null } };
+  return { load: true };
+}
+
+/** PATCH with budget fields: refused for non-members and with the flag off. */
+export function groupBudgetWriteRefusal(access: GroupBudgetAccess): GroupBudgetRefusal | null {
+  if (access === 'not-member') return NOT_A_MEMBER;
+  if (access === 'flag-off') {
+    return { status: 403, code: 'PERMISSION_DENIED', message: 'This setting is not available' };
+  }
+  return null;
+}
+
+/** Alert checks run after expense writes only; settlements never count. */
+export function transactionAffectsBudget(type: string | null | undefined): boolean {
+  return type === 'expense';
 }
 
 export function composeBudgetAlertPush(input: {
@@ -100,12 +87,18 @@ export function composeBudgetAlertPush(input: {
   status: GroupBudgetStatus;
 }): { title: string; body: string; data: Record<string, string | number> } {
   const { status } = input;
-  const limit = formatReminderMoney(status.amount, status.currency);
-  const spent = formatReminderMoney(status.spent, status.currency);
+  // Same money format as the app's card (en-IN grouping for INR, no .00).
+  const limit = formatCurrency(status.amount, status.currency);
+  const spent = formatCurrency(status.spent, status.currency);
   const budgetLabel = status.period === 'monthly' ? `this month's ${limit} budget` : `the ${limit} budget`;
-  const body = input.threshold >= 100
-    ? `Over budget: ${spent} spent of ${budgetLabel}.`
-    : `${Math.floor(status.ratio * 100)}% of ${budgetLabel} used (${spent} spent).`;
+  let body: string;
+  if (input.threshold >= 100) {
+    body = status.level === 'over'
+      ? `Over budget: ${spent} spent of ${budgetLabel}.`
+      : `Budget used up: ${spent} spent of ${budgetLabel}.`;
+  } else {
+    body = `${budgetPercentUsed(status.ratio)}% of ${budgetLabel} used (${spent} spent).`;
+  }
   return {
     title: input.groupName,
     body,
@@ -113,6 +106,7 @@ export function composeBudgetAlertPush(input: {
       schema_version: 1,
       route: 'group',
       group_id: input.groupId,
+      kind: GROUP_BUDGET_PUSH_KIND,
     },
   };
 }

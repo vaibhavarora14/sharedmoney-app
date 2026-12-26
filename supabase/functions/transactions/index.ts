@@ -31,7 +31,8 @@ import {
 } from '../_shared/payers.ts';
 import { broadcastToGroup } from '../_shared/realtime-broadcast.ts';
 import { scheduleBackgroundWork } from '../_shared/background.ts';
-import { safelyCheckGroupBudgetAlerts } from '../_shared/group-budget-alerts.ts';
+import { runGroupBudgetAlertCheck } from '../_shared/group-budget-store.ts';
+import { transactionAffectsBudget } from '../_shared/groupBudget.ts';
 import {
   type PayerRow,
   replacePayers,
@@ -577,9 +578,9 @@ Deno.serve(async (req: Request) => {
           action: 'create',
           transactionId: transaction.id,
         }).catch(() => {});
-        if (transaction.type === 'expense') {
+        if (transactionAffectsBudget(transaction.type)) {
           scheduleBackgroundWork(
-            safelyCheckGroupBudgetAlerts({ groupId: transaction.group_id, actorUserId: user.id }),
+            runGroupBudgetAlertCheck({ groupId: transaction.group_id, actorUserId: user.id }),
             'group-budget',
           );
         }
@@ -970,10 +971,13 @@ Deno.serve(async (req: Request) => {
           transactionId: transaction.id,
         }).catch(() => {});
         // An edit can raise the amount or move the date into this month.
-        scheduleBackgroundWork(
-          safelyCheckGroupBudgetAlerts({ groupId: existingTransaction.group_id, actorUserId: user.id }),
-          'group-budget',
-        );
+        // Settlements never count, so their edits skip the check.
+        if (transactionAffectsBudget(transaction.type ?? existingTransaction.type)) {
+          scheduleBackgroundWork(
+            runGroupBudgetAlertCheck({ groupId: existingTransaction.group_id, actorUserId: user.id }),
+            'group-budget',
+          );
+        }
       }
 
       return createSuccessResponse(attachReceipts(responseTransaction), 200, 0, req);

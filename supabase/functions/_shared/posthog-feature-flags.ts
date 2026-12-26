@@ -1,4 +1,6 @@
 export const TRANSACTION_NOTIFICATIONS_FLAG_KEY = 'transaction-notifications';
+/** Group budgets (#796). Fails closed: no answer means off. */
+export const GROUP_BUDGETS_FLAG_KEY = 'group-budgets';
 
 const DEFAULT_POSTHOG_HOST = 'https://us.i.posthog.com';
 const FLAG_TIMEOUT_MS = 2_000;
