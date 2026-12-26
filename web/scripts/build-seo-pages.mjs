@@ -53,7 +53,7 @@ function ctaMarkup(page) {
 }
 
 function fallbackMarkup(page) {
-  const proofItems = page.proof.map((item) => `<li>${escapeHtml(item)}</li>`).join("");
+  const proofItems = (page.proof ?? []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
   const sections = page.sections
     .map((section) => {
       const bullets = section.bullets.map((item) => `<li>${escapeHtml(item)}</li>`).join("");

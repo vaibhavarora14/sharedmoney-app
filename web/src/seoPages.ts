@@ -28,7 +28,7 @@ export type SeoPage = {
   /** Optional trust line rendered directly under the H1 with lead styling. */
   lead?: string;
   body: string;
-  proof: string[];
+  proof?: string[];
   sections: SeoSection[];
   faqs: SeoFaq[];
   related: string[];

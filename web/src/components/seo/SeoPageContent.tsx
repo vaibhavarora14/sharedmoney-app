@@ -48,18 +48,20 @@ export function PageHero({
         </div>
         {showPlate ? <HeroAppCard /> : null}
       </div>
-      <div className="container">
-        <ul className="route-hero-proof" aria-label={`${page.heading} highlights`}>
-          {page.proof.map((item) => (
-            <li key={item}>
-              <span className="proof-tick" aria-hidden>
-                <Check size={13} strokeWidth={2.4} />
-              </span>
-              {item}
-            </li>
-          ))}
-        </ul>
-      </div>
+      {page.proof && page.proof.length > 0 ? (
+        <div className="container">
+          <ul className="route-hero-proof" aria-label={`${page.heading} highlights`}>
+            {page.proof.map((item) => (
+              <li key={item}>
+                <span className="proof-tick" aria-hidden>
+                  <Check size={13} strokeWidth={2.4} />
+                </span>
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </section>
   );
 }

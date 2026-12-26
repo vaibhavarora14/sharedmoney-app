@@ -1,7 +1,3 @@
-/**
- * Error Boundary Component
- * Catches React errors and displays a fallback UI
- */
 import { Component } from 'react';
 import type { ReactNode } from 'react';
 
