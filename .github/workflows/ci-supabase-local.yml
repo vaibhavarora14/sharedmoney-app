@@ -126,8 +126,7 @@ jobs:
           # Empty env file: no WhatsApp / Resend / Expo push tokens, so nothing external can send.
           : > "$RUNNER_TEMP/functions.env"
           nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
-          sed -i '/grep -Fq/s/Serving functions on/NEVER_PRINTED_689/' scripts/ci/wait-for-functions.sh
-          bash scripts/ci/wait-for-functions.sh
+          SUPABASE_LOCAL_API_URL=http://127.0.0.1:1 bash scripts/ci/wait-for-functions.sh
 
       - name: API integration tests (seeded fake users only)
         env:
