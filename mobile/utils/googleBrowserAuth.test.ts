@@ -1,6 +1,8 @@
+import { readSocialAuthKind } from "./socialAuth.ts";
 import { assertEquals, assertRejects } from "jsr:@std/assert@1";
 import {
   classifyGoogleAuthSessionResult,
+  reportAndroidGoogleDismissal,
   openGoogleAuthSession,
   pickCustomTabsBrowserPackage,
   type CustomTabsBrowserListing,
@@ -225,4 +227,40 @@ Deno.test("unrelated auth errors are not retried", async () => {
     "Network request failed",
   );
   assertEquals(harness.listed.count, 0);
+});
+
+Deno.test("only an Android browser dismiss gets a neutral event and a handled UI error", () => {
+  const events: unknown[] = [];
+  const capture = (event: string, props: Record<string, string>) => events.push([event, props]);
+  for (const type of ["success", "cancel", "locked", "opened", "unknown", "DISMISS"]) {
+    assertEquals(reportAndroidGoogleDismissal("android", type, capture), null);
+  }
+  assertEquals(reportAndroidGoogleDismissal("ios", "dismiss", capture), null);
+  assertEquals(reportAndroidGoogleDismissal("web", "dismiss", capture), null); // Web Google sign-in unchanged.
+  assertEquals(events, []);
+  const error = reportAndroidGoogleDismissal("android", "dismiss", capture);
+  assertEquals(readSocialAuthKind(error), "interrupted"); // Screen skips duplicate auth_failed.
+  assertEquals(error?.message, "Google sign-in did not complete. Please try again.");
+  assertEquals(events, [["auth_browser_dismissed", { method: "google", platform: "android" }]]);
+});
+
+Deno.test("a delayed redirect cannot emit a second result for a dismissed browser", async () => {
+  let redirect!: (result: GoogleAuthBrowserResult) => void;
+  const late = new Promise<GoogleAuthBrowserResult>((resolve) => { redirect = resolve; });
+  const events: string[] = [];
+  const result = await openGoogleAuthSession("fixture", "fixture://return", {
+    openAuthSession: () => Promise.race([Promise.resolve({ type: "dismiss" }), late]),
+    listCustomTabsBrowsers: async () => ({}),
+  }, "android");
+  reportAndroidGoogleDismissal("android", result.type, (event) => events.push(event));
+  redirect({ type: "success", url: "fixture://return?code=synthetic" });
+  await late;
+  assertEquals(events, ["auth_browser_dismissed"]);
+});
+
+Deno.test("a throwing telemetry client cannot turn dismissal into a failure", () => {
+  const error = reportAndroidGoogleDismissal("android", "dismiss", () => {
+    throw new Error("fixture");
+  });
+  assertEquals(readSocialAuthKind(error), "interrupted");
 });

@@ -44,10 +44,7 @@ Deno.test("telemetry payload is grouped and excludes raw auth material", () => {
   assertEquals(telemetry.tags.auth_code, "ERR_REQUEST_UNKNOWN");
   assertEquals(telemetry.extra.auth_attempt_id, "attempt-123");
   assertEquals(telemetry.extra.auth_retry_count, 1);
-  assertEquals(
-    telemetry.extra.provider_message,
-    "unknown reason identity_token=[redacted]",
-  );
+  assertEquals("provider_message" in telemetry.extra, false);
   assertEquals(JSON.stringify(telemetry).includes(jwt), false);
 });
 Deno.test("sanitizer redacts JWTs, hex nonces, and labeled tokens", () => {
@@ -234,17 +231,43 @@ Deno.test("provider configuration failures are separated from unexpected failure
   );
 });
 
-Deno.test("classified failure carries sanitized provider message for extras", () => {
-  const jwt =
-    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signature";
-  const failure = classifySocialAuthFailure({
-    provider: "apple",
-    stage: "native_request",
-    code: "ERR_REQUEST_UNKNOWN",
-    message: `ERR_REQUEST_UNKNOWN ${jwt}`,
-  });
-  const telemetry = buildSocialAuthTelemetry(failure, "attempt-9", {});
+Deno.test("social telemetry never forwards provider text or arbitrary codes", () => {
+  for (const code of ["fake-account-123", "ERR_REQUEST_UNKNOWN", "WEB_BROWSER_DISMISS"]) {
+    const failure = classifySocialAuthFailure({
+      provider: "google",
+      stage: "callback_parse",
+      code,
+      message: "sample@example.invalid opaque-user-value token=fixture",
+    });
+    const telemetry = buildSocialAuthTelemetry(failure, "attempt-9", {});
+    assertEquals("provider_message" in telemetry.extra, false);
+    assertEquals(JSON.stringify(telemetry).includes(code), false);
+    assertEquals(JSON.stringify(telemetry).includes("sample@"), false);
+    assertEquals(JSON.stringify(telemetry).includes("opaque-user-value"), false);
+  }
+});
 
-  assertEquals(telemetry.extra.provider_message?.includes(jwt), false);
-  assertEquals(telemetry.extra.provider_message?.includes("[redacted-jwt]"), true);
+Deno.test("Apple native unknown keeps its safe code; other stages and codes stay unknown", () => {
+  const message = "sample@example.invalid opaque-user-value token=fixture";
+  const telemetryFor = (stage: "native_request" | "token_exchange", code: string) =>
+    buildSocialAuthTelemetry(
+      classifySocialAuthFailure({ provider: "apple", stage, code, message }),
+      "attempt-fixture",
+      {},
+    );
+
+  const native = telemetryFor("native_request", "ERR_REQUEST_UNKNOWN");
+  const nativeJson = JSON.stringify(native);
+  assertEquals(native.tags.auth_code, "ERR_REQUEST_UNKNOWN");
+  assertEquals("provider_message" in native.extra, false);
+  assertEquals(nativeJson.includes("sample@"), false);
+  assertEquals(nativeJson.includes("opaque-user-value"), false);
+  assertEquals(nativeJson.includes("token=fixture"), false);
+
+  // An error during our token step is not labelled as Apple's own unknown error.
+  assertEquals(telemetryFor("token_exchange", "ERR_REQUEST_UNKNOWN").tags.auth_code, "unknown");
+
+  const arbitrary = telemetryFor("native_request", "FAKE_PRIVATE_CODE");
+  assertEquals(arbitrary.tags.auth_code, "unknown");
+  assertEquals(JSON.stringify(arbitrary).includes("FAKE_PRIVATE_CODE"), false);
 });
