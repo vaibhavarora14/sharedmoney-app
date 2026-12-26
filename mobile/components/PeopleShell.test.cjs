@@ -2134,6 +2134,12 @@ test('#761 large amount stacks at 1.3 and the picture moves above at 1.8', () =>
     const app = foundation(scale);
     const row = app.render(rowFile, 'SharedRow', { ...rowProps, title: 'Raghunathan Venkataraman', amount: '₹12,34,567.50' });
     assert.equal(flatten(row.props.style({})).flexDirection, scale >= 1.8 ? 'column' : 'row');
+    const loading = app.render(rowFile, 'SharedRowSkeletons').props.children[0];
+    const placeholder = flatten(loading.props.style);
+    assert.equal(placeholder.flexDirection, flatten(row.props.style({})).flexDirection);
+    assert.equal(placeholder.minHeight, flatten(row.props.style({})).minHeight);
+    assert.equal(placeholder.minHeight, scale < 1.3 ? 68 : 36 + 64 * scale + (scale >= 1.8 ? 52 : 0));
+    assert.equal(nodes(loading.props.children[1]).filter(n => n.type === 'Skeleton').length, scale >= 1.3 ? 3 : 2);
     const copy = row.props.children[1];
     assert.equal(text(copy).includes('+₹12,34,567.50'), scale >= 1.3);
     assert.equal(nodes(copy).find(n => n.type === 'Text').props.numberOfLines, scale >= 1.3 ? undefined : 1);

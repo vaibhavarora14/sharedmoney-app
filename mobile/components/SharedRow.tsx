@@ -34,12 +34,25 @@ function spokenLabel(props: RowProps) {
   return [title, detail.replace(/[.,\s]+$/, ""), balance].filter(Boolean).join(", ");
 }
 
-export function SharedRow(props: RowProps) {
-  const { title, detail, amount, icon, avatarUri, direction, onPress, testID, divider } = props;
-  const { colors, dark } = useTheme();
+function useRowLayout() {
   const { fontScale } = useWindowDimensions();
   const stacked = usesLargeTextLayout(fontScale);
   const pictureAbove = fontScale >= 1.8;
+  // Reserve the three single-line text slots while the data is loading.
+  // Longer content may still expand the row.
+  const titleHeight = typography.rowTitle.lineHeight * fontScale;
+  const detailHeight = typography.rowDetail.lineHeight * fontScale;
+  const minHeight = stacked
+    ? 3 * spacing.s3 + titleHeight * 2 + detailHeight + (pictureAbove ? layout.picture + spacing.s3 : 0)
+    : layout.rowHeight;
+  const rowStyle = [styles.row, stacked && styles.stacked, pictureAbove && styles.vertical, { minHeight }];
+  return { stacked, pictureAbove, titleHeight, detailHeight, rowStyle };
+}
+
+export function SharedRow(props: RowProps) {
+  const { title, detail, amount, icon, avatarUri, direction, onPress, testID, divider } = props;
+  const { colors, dark } = useTheme();
+  const { stacked, pictureAbove, rowStyle } = useRowLayout();
   const focus = useKeyboardRing(colors.primary, -2);
   const sign = direction === "receive" ? "+" : direction === "pay" ? "−" : "";
   const color = direction === "receive" ? colors.tertiary
@@ -59,7 +72,7 @@ export function SharedRow(props: RowProps) {
       onPress={onPress}
       testID={testID}
       style={({ pressed }) => [
-        styles.row, stacked && styles.stacked, pictureAbove && styles.vertical,
+        rowStyle,
         { backgroundColor: pressed ? colors.surfaceVariant : colors.surface },
         focus.ring,
       ]}
@@ -102,17 +115,29 @@ export function SharedRow(props: RowProps) {
 /** One loading announcement and one reduced-motion preference for the entire group. */
 export function SharedRowSkeletons({ count = 3 }: { count?: number }) {
   const { colors } = useTheme();
+  const { stacked, pictureAbove, titleHeight, detailHeight, rowStyle } = useRowLayout();
   return (
     <SkeletonGroup>
       {Array.from({ length: count }, (_, index) => (
-        <View key={index} style={[styles.row, { backgroundColor: colors.surface }]}>
+        <View key={index} style={[rowStyle, { backgroundColor: colors.surface }]}>
           <Skeleton width={layout.picture} height={layout.picture} borderRadius={20} />
-          <View style={[styles.copy, { gap: spacing.s2 }]}>
-            <Skeleton width="48%" height={12} />
-            <Skeleton width="68%" height={10} />
+          <View style={pictureAbove ? styles.full : styles.copy}>
+            <View style={{ height: titleHeight, justifyContent: "center" }}>
+              <Skeleton width="48%" height={12} />
+            </View>
+            <View style={{ height: detailHeight, justifyContent: "center" }}>
+              <Skeleton width="68%" height={10} />
+            </View>
+            {stacked ? (
+              <View style={[styles.balance, { height: titleHeight, justifyContent: "center" }]}>
+                <Skeleton width={58} height={12} />
+              </View>
+            ) : null}
           </View>
-          <Skeleton width={58} height={12} />
-          {index < count - 1 ? <View style={[styles.divider, { backgroundColor: colors.outlineVariant }]} /> : null}
+          {!stacked ? <Skeleton width={58} height={12} /> : null}
+          {index < count - 1 ? (
+            <View style={[styles.divider, pictureAbove && styles.wideDivider, { backgroundColor: colors.outlineVariant }]} />
+          ) : null}
         </View>
       ))}
     </SkeletonGroup>
@@ -121,7 +146,7 @@ export function SharedRowSkeletons({ count = 3 }: { count?: number }) {
 
 const styles = StyleSheet.create({
   row: {
-    flexDirection: "row", alignItems: "center", minHeight: layout.rowHeight,
+    flexDirection: "row", alignItems: "center",
     paddingHorizontal: spacing.s4, gap: spacing.s3,
   },
   tile: {

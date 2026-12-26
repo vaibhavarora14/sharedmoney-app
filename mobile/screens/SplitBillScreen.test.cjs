@@ -112,8 +112,8 @@ function loadScreen(overrides = {}) {
       }
       if (id === "@tanstack/react-query") {
         return {
-          useQuery: () => sessionQuery,
-          useQueryClient: () => ({ cancelQueries: async () => {}, setQueryData: () => {} }),
+          useQuery: overrides.useQuery ?? (() => sessionQuery),
+          useQueryClient: () => overrides.queryClient ?? ({ getQueryState: () => undefined, cancelQueries: async () => {}, setQueryData: () => {} }),
         };
       }
       if (id === "../contexts/AuthContext") return { useAuth: () => ({ user: { id: "me" } }) };
@@ -129,7 +129,7 @@ function loadScreen(overrides = {}) {
           BillSplitNetworkError,
           useBillSplitPeople: () => directory,
           createBillSplit: async () => "a".repeat(64),
-          readBillSplit: async () => null,
+          readBillSplit: overrides.readBillSplit ?? (async () => null),
           confirmBillSplit: async () => null,
         };
       }
@@ -610,4 +610,50 @@ test("#761 other failures have the generic message, never the error or expired-l
   assert.ok(tree.some(n => n.props.children === "Couldn’t load this bill"));
   assert.ok(tree.some(n => n.props.children === "Something went wrong loading this link. Try again."));
   assert.ok(!tree.some(n => n.props.testID === "bill-link-go-home" || n.props.children === "raw error"));
+});
+
+test("#761 an offline initial read and retry settle before reconnection", async () => {
+  const { QueryClient, QueryObserver, onlineManager } = require("@tanstack/react-query");
+  const client = new QueryClient();
+  const initial = onlineManager.isOnline();
+  let observer;
+  let reads = 0;
+  const token = "b".repeat(64);
+  const app = loadScreen({
+    token, queryClient: client,
+    useQuery(options) {
+      if (!observer) observer = new QueryObserver(client, options);
+      else observer.setOptions(options);
+      return observer.getCurrentResult();
+    },
+    readBillSplit: async () => {
+      reads++;
+      if (!onlineManager.isOnline()) throw new TypeError("Failed to fetch");
+      return { amount_minor: 400, currency: "USD", participants: [] };
+    },
+  });
+  const render = () => expandScreen(app.render(token));
+  const retry = () => render().find(n => n.props.testID === "bill-link-retry");
+  try {
+    onlineManager.setOnline(false);
+    render();
+    const first = observer.refetch();
+    assert.equal(observer.getCurrentResult().isPaused, false);
+    await first;
+    assert.ok(render().some(n => n.props.testID === "bill-link-offline"));
+    const second = retry().props.onPress();
+    assert.equal(observer.getCurrentResult().isPaused, false);
+    await second;
+    assert.equal(reads, 2);
+    assert.equal(retry().props.disabled, false);
+    onlineManager.setOnline(true);
+    await retry().props.onPress();
+    assert.ok(render().some(n => n.props.testID === "split-bill-share-link"));
+    assert.equal(reads, 3);
+    assert.equal(observer.options.networkMode, "online");
+  } finally {
+    observer?.destroy();
+    client.clear();
+    onlineManager.setOnline(initial);
+  }
 });

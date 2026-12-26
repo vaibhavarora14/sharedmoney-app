@@ -567,7 +567,17 @@ function BillSplitDetails({
   const queryClient = useQueryClient();
   const key = ["bill-split-session", token];
   const [busy, setBusy] = useState(false);
-  const session = useQuery({ queryKey: key, queryFn: () => readBillSplit(token), enabled: !busy, refetchInterval: busy ? false : 15_000, retry: false });
+  // An offline first read or explicit retry must settle instead of pausing
+  // behind the loading screen. Keep ordinary polling paused for a loaded bill.
+  const loaded = queryClient.getQueryState(key)?.status === "success";
+  const session = useQuery({
+    queryKey: key,
+    queryFn: () => readBillSplit(token),
+    enabled: !busy,
+    refetchInterval: busy ? false : 15_000,
+    retry: false,
+    networkMode: loaded ? "online" : "offlineFirst",
+  });
   const [message, setMessage] = useState("");
   const confirming = useRef(false);
   const url = billSplitUrl(token);
