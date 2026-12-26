@@ -13,8 +13,9 @@ import {
 import { buildExpenseCreatedDetails } from "../utils/expenseCreatedAnalytics";
 import { readExpenseRuntime, reportExpenseSaveFailure } from "../utils/expenseSaveFailedEvent";
 import {
+  loadGroupLastTransactionCurrency,
   normalizeGroupCurrency,
-  resolveGroupDefaultCurrency,
+  readGroupFormDefaultCurrency,
 } from "../utils/groupCurrency";
 import {
   extractSplitAmongParticipantIds,
@@ -151,14 +152,7 @@ export function getGroupFormDefaultCurrency(
   queryClient: QueryClient,
   groupId: string
 ): string {
-  return resolveGroupDefaultCurrency({
-    groupId,
-    latestCurrency: queryClient.getQueryData<string | null>(
-      queryKeys.lastGroupTransactionCurrency(groupId)
-    ),
-    feedTransactions: getCachedGroupFeedTransactions(queryClient, groupId),
-    fallbackCurrency: getDefaultCurrency(),
-  });
+  return readGroupFormDefaultCurrency(queryClient, groupId, getDefaultCurrency());
 }
 
 export function getGroupFormDefaultSplitAmong(
@@ -213,7 +207,6 @@ function resolveInvitePromptContext(
 
 export function useGroupLastTransactionCurrency(groupId?: string | null) {
   const { user } = useAuth();
-  const queryClient = useQueryClient();
 
   return useQuery({
     queryKey: groupId
@@ -221,9 +214,10 @@ export function useGroupLastTransactionCurrency(groupId?: string | null) {
       : queryKeys.lastGroupTransactionCurrency(""),
     queryFn: () => {
       if (groupId) {
-        const cachedCurrency = getGroupFormDefaultCurrency(queryClient, groupId);
-        if (cachedCurrency) return cachedCurrency;
-        return fetchLatestGroupTransactionCurrency(groupId);
+        return loadGroupLastTransactionCurrency(
+          groupId,
+          fetchLatestGroupTransactionCurrency
+        );
       }
       return null;
     },

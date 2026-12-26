@@ -5,6 +5,13 @@ import {
   resolveGroupDefaultCurrency,
   type GroupCurrencyTransaction,
 } from "./groupCurrency.ts";
+import { assertRejects } from "jsr:@std/assert@1";
+import { QueryClient } from "@tanstack/react-query";
+import { queryKeys } from "../hooks/queryKeys.ts";
+import {
+  loadGroupLastTransactionCurrency,
+  readGroupFormDefaultCurrency,
+} from "./groupCurrency.ts";
 
 const GROUP_A = "group-a";
 const GROUP_B = "group-b";
@@ -160,4 +167,202 @@ Deno.test("resolveGroupDefaultCurrency falls back to the group feed then the app
     }),
     "INR",
   );
+});
+
+// #792: the group's last currency always comes from the server and the app
+// default is never remembered as a group's currency. These drive the query the
+// way useGroupLastTransactionCurrency does and read the default the way
+// getGroupFormDefaultCurrency does.
+
+const APP_DEFAULT = "INR";
+
+type FakeServer = {
+  currency: string | null;
+  fail: boolean;
+  calls: number;
+};
+
+function fakeServer(currency: string | null): FakeServer {
+  return { currency, fail: false, calls: 0 };
+}
+
+function fakeFetch(server: FakeServer) {
+  return (groupId: string): Promise<string | null> => {
+    server.calls += 1;
+    if (groupId !== GROUP_A) return Promise.resolve(null);
+    if (server.fail) return Promise.reject(new Error("network down"));
+    return Promise.resolve(server.currency);
+  };
+}
+
+function newClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+function loadLastCurrency(
+  client: QueryClient,
+  server: FakeServer,
+  staleTime = 30_000,
+): Promise<string | null> {
+  return client.fetchQuery({
+    queryKey: queryKeys.lastGroupTransactionCurrency(GROUP_A),
+    queryFn: () => loadGroupLastTransactionCurrency(GROUP_A, fakeFetch(server)),
+    staleTime,
+  });
+}
+
+async function refresh(client: QueryClient, server: FakeServer): Promise<string | null> {
+  await client.invalidateQueries({
+    queryKey: queryKeys.lastGroupTransactionCurrency(GROUP_A),
+    refetchType: "none",
+  });
+  return loadLastCurrency(client, server, 0);
+}
+
+function remembered(client: QueryClient): string | null | undefined {
+  return client.getQueryData<string | null>(
+    queryKeys.lastGroupTransactionCurrency(GROUP_A),
+  );
+}
+
+function formDefault(client: QueryClient): string {
+  return readGroupFormDefaultCurrency(client, GROUP_A, APP_DEFAULT);
+}
+
+function seedFeed(client: QueryClient, items: GroupCurrencyTransaction[]) {
+  client.setQueryData(queryKeys.transactionsFeed(GROUP_A), {
+    pages: [{ items, has_more: false, next_cursor: null }],
+    pageParams: [null],
+  });
+}
+
+// A page of 30 USD bills dated 1 to 30 Sep, entered in that order.
+function usdPageOf30(): GroupCurrencyTransaction[] {
+  return Array.from({ length: 30 }, (_, i) =>
+    tx({
+      id: 100 + i,
+      currency: "USD",
+      created_at: `2026-09-${String(i + 1).padStart(2, "0")}T10:00:00.000Z`,
+    }));
+}
+
+Deno.test("#792 nothing loaded, server says USD: remembers USD and form starts in USD", async () => {
+  const client = newClient();
+  const server = fakeServer("USD");
+
+  assertEquals(await loadLastCurrency(client, server), "USD");
+  assertEquals(server.calls, 1);
+  assertEquals(remembered(client), "USD");
+  assertEquals(formDefault(client), "USD");
+});
+
+Deno.test("#792 loaded feed with a USD bill, server says USD: USD", async () => {
+  const client = newClient();
+  seedFeed(client, [tx({ id: 1, currency: "USD" })]);
+  const server = fakeServer("USD");
+
+  assertEquals(await loadLastCurrency(client, server), "USD");
+  assertEquals(server.calls, 1);
+  assertEquals(formDefault(client), "USD");
+});
+
+Deno.test("#792 group with no bills: remembers null and form starts in INR", async () => {
+  const client = newClient();
+  const server = fakeServer(null);
+
+  assertEquals(await loadLastCurrency(client, server), null);
+  assertEquals(remembered(client), null);
+  assertEquals(formDefault(client), "INR");
+});
+
+Deno.test("#792 the server's answer is normalized and an invalid code is not remembered", async () => {
+  const client = newClient();
+
+  assertEquals(await loadLastCurrency(client, fakeServer(" usd ")), "USD");
+  assertEquals(await refresh(client, fakeServer("dollars")), null);
+  assertEquals(formDefault(client), "INR");
+});
+
+Deno.test("#792 server request fails: nothing remembered, form falls back to the feed, then INR", async () => {
+  const client = newClient();
+  const server = fakeServer("USD");
+  server.fail = true;
+
+  await assertRejects(() => loadLastCurrency(client, server), Error, "network down");
+  assertEquals(remembered(client), undefined);
+  assertEquals(formDefault(client), "INR");
+
+  seedFeed(client, [tx({ id: 1, currency: "GBP" })]);
+  assertEquals(formDefault(client), "GBP");
+
+  // Tried again on the next refresh.
+  server.fail = false;
+  assertEquals(await refresh(client, server), "USD");
+  assertEquals(server.calls, 2);
+  assertEquals(formDefault(client), "USD");
+});
+
+Deno.test("#792 a failed refresh keeps the last good value and never stores INR", async () => {
+  const client = newClient();
+  const server = fakeServer("USD");
+  assertEquals(await loadLastCurrency(client, server), "USD");
+
+  server.fail = true;
+  await assertRejects(() => refresh(client, server), Error, "network down");
+  assertEquals(remembered(client), "USD");
+  assertEquals(formDefault(client), "USD");
+});
+
+Deno.test("#792 after a refresh the value stays USD, no INR read back", async () => {
+  const client = newClient();
+  const server = fakeServer("USD");
+
+  assertEquals(await loadLastCurrency(client, server), "USD");
+  assertEquals(await refresh(client, server), "USD");
+  assertEquals(await refresh(client, server), "USD");
+  assertEquals(server.calls, 3);
+  assertEquals(remembered(client), "USD");
+  assertEquals(formDefault(client), "USD");
+});
+
+Deno.test("#792 more than 30 bills, EUR entered last but dated before the loaded page: EUR, also after refresh", async () => {
+  const client = newClient();
+  // The loaded page holds the newest-dated 30 bills, all USD; the EUR bill
+  // entered last is dated in August, so it is on a later page.
+  seedFeed(client, usdPageOf30());
+  assertEquals(formDefault(client), "USD"); // what the list alone would say
+
+  const server = fakeServer("EUR");
+  assertEquals(await loadLastCurrency(client, server), "EUR");
+  assertEquals(formDefault(client), "EUR");
+
+  assertEquals(await refresh(client, server), "EUR");
+  assertEquals(formDefault(client), "EUR");
+});
+
+Deno.test("#792 saving an EUR bill dated before the loaded page: next default EUR, also after refresh", async () => {
+  const client = newClient();
+  seedFeed(client, usdPageOf30());
+  const server = fakeServer("USD");
+  assertEquals(await loadLastCurrency(client, server), "USD");
+
+  // What the create mutation does on save: remember the saved currency.
+  // The backdated bill is outside the loaded page, so the feed stays all USD.
+  client.setQueryData(queryKeys.lastGroupTransactionCurrency(GROUP_A), "EUR");
+  assertEquals(formDefault(client), "EUR");
+
+  // The save invalidates the last currency; the server now knows the EUR bill.
+  server.currency = "EUR";
+  assertEquals(await refresh(client, server), "EUR");
+  assertEquals(formDefault(client), "EUR");
+});
+
+Deno.test("#792 saving an EUR bill makes the next default EUR", async () => {
+  const client = newClient();
+  seedFeed(client, [tx({ id: 1, currency: "USD" })]);
+  const server = fakeServer("USD");
+  assertEquals(await loadLastCurrency(client, server), "USD");
+
+  client.setQueryData(queryKeys.lastGroupTransactionCurrency(GROUP_A), "EUR");
+  assertEquals(formDefault(client), "EUR");
 });
