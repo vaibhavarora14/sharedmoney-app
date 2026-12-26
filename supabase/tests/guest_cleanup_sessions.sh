@@ -68,6 +68,29 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 
+-- S12: preserve the guest and their history when the attribution is required.
+BEGIN;
+UPDATE guest_runtime_config SET cleanup_enabled=true;
+INSERT INTO auth.users(id) SELECT fixture(n) FROM generate_series(1,3) n;
+INSERT INTO profiles SELECT id, now()-interval '61 days' FROM auth.users;
+INSERT INTO ledger SELECT id FROM auth.users;
+CREATE TABLE transaction_history (
+  changed_by uuid NOT NULL REFERENCES auth.users(id) ON DELETE SET NULL,
+  changes jsonb NOT NULL
+);
+INSERT INTO transaction_history VALUES (fixture(2), '{"amount":42}');
+DO $$ BEGIN
+  ASSERT purge_inactive_guests() = 2;
+  ASSERT purge_inactive_guests() = 0;
+  ASSERT (SELECT array_agg(id) FROM auth.users) = ARRAY[fixture(2)];
+  ASSERT (SELECT array_agg(id) FROM profiles) = ARRAY[fixture(2)];
+  ASSERT (SELECT last_guest_activity_at FROM profiles) = now()-interval '61 days';
+  ASSERT (SELECT array_agg(account) FROM ledger) = ARRAY[fixture(2)];
+  ASSERT (SELECT changed_by = fixture(2) AND changes = '{"amount":42}'::jsonb
+          FROM transaction_history);
+END $$;
+ROLLBACK;
+
 INSERT INTO auth.users(id) SELECT fixture(n) FROM generate_series(1,22) n;
 INSERT INTO profiles SELECT id, now()-interval '61 days' FROM auth.users;
 INSERT INTO groups VALUES (fixture(21));

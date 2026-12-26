@@ -10,6 +10,9 @@ DECLARE
   candidate record;
   cutoff timestamptz;
   deleted_count integer := 0;
+  failed_schema text;
+  failed_table text;
+  failed_column text;
 BEGIN
   -- A fresh statement snapshot after locking is essential for identity links.
   IF current_setting('transaction_isolation') <> 'read committed'
@@ -74,6 +77,15 @@ BEGIN
       END IF;
       deleted_count := deleted_count + 1;
     EXCEPTION
+      WHEN not_null_violation THEN
+        -- Only a refusal to clear the history author is expected here.
+        GET STACKED DIAGNOSTICS failed_schema = SCHEMA_NAME,
+          failed_table = TABLE_NAME, failed_column = COLUMN_NAME;
+        IF failed_schema = 'public' AND failed_table = 'transaction_history'
+           AND failed_column = 'changed_by' THEN
+          CONTINUE;
+        END IF;
+        RAISE;
       -- A trigger can refuse the delete or a cascade with RAISE EXCEPTION
       -- (P0001). Leave cancellation and other unexpected errors unhandled.
       WHEN SQLSTATE 'P7701' OR lock_not_available OR foreign_key_violation OR raise_exception THEN
