@@ -4,7 +4,7 @@ import {
   type PressableProps, type ViewStyle,
 } from "react-native";
 import { Icon, Text, useTheme } from "react-native-paper";
-import { spacing, typography } from "../themeTokens";
+import { layout, spacing, typography } from "../themeTokens";
 import { usesLargeTextLayout } from "../utils/largeTextLayout";
 import { WholeWordsText } from "./WholeWordsText";
 
@@ -30,6 +30,8 @@ type Action = {
   testID?: string;
   busyLabel?: string;
   keepWebFocusWhileBusy?: boolean;
+  /** Empty panels may opt in. Recovery actions fill the panel by default. */
+  compact?: boolean;
 };
 
 type StatusPanelProps = {
@@ -89,8 +91,8 @@ export function StatusPanel({
           onPress={keepFocus && busy ? undefined : action.onPress}
           style={({ pressed }) => [
             styles.action,
-            { backgroundColor: busy ? colors.surfaceDisabled : colors.primary },
-            pressed && !(keepFocus && busy) && styles.pressed,
+            action.compact && styles.compactAction,
+            { backgroundColor: busy ? colors.surfaceDisabled : pressed ? colors.onPrimaryContainer : colors.primary },
             focus.ring,
           ]}
         >
@@ -117,6 +119,10 @@ const styles = StyleSheet.create({
     width: "100%", minHeight: 52, borderRadius: 26, padding: spacing.s3,
     marginTop: spacing.s6, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.s2,
   },
-  pressed: { opacity: 0.8 },
+  compactAction: {
+    width: "auto", maxWidth: "100%", alignSelf: "center", minWidth: layout.minTarget,
+    minHeight: layout.minTarget, borderRadius: layout.minTarget / 2,
+    paddingHorizontal: spacing.s5, paddingVertical: spacing.s2,
+  },
   label: { flexShrink: 1, textAlign: "center" },
 });

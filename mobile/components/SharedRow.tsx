@@ -56,8 +56,10 @@ export function SharedRow(props: RowProps) {
   const focus = useKeyboardRing(colors.primary, -2);
   const sign = direction === "receive" ? "+" : direction === "pay" ? "−" : "";
   const color = direction === "receive" ? colors.tertiary
-    : direction === "pay" ? (dark ? colors.secondary : colors.onSecondaryContainer)
+    : direction === "pay" ? colors.onSecondaryContainer
     : colors.onSurfaceVariant;
+  // The light receive amount needs the white surface even while pressed.
+  const pressAccent = !dark && direction === "receive";
   const titleStyle = [typography.rowTitle, icon ? styles.medium : null, { color: colors.onSurface }];
   const detailStyle = [typography.rowDetail, { color: colors.onSurfaceVariant }];
   const amountStyle = [styles.amount, !sign && styles.medium, { color }];
@@ -73,7 +75,8 @@ export function SharedRow(props: RowProps) {
       testID={testID}
       style={({ pressed }) => [
         rowStyle,
-        { backgroundColor: pressed ? colors.surfaceVariant : colors.surface },
+        { backgroundColor: pressed && !pressAccent ? colors.surfaceVariant : colors.surface },
+        pressed && pressAccent && { borderStartColor: colors.tertiary, borderStartWidth: spacing.s1, paddingStart: spacing.s3 },
         focus.ring,
       ]}
     >

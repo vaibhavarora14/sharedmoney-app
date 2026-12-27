@@ -61,7 +61,6 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
     '../hooks/useUserProfiles': { useUserProfiles: () => ({ data: new Map(), isLoading: false, error: null }) },
     '../hooks/useSettlements': { useCreateSettlement: () => ({ mutate: async () => {} }) },
     '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me', email: 'me@example.com' } }) },
-    './themeTokens': { darkThemeTokens: { primary: '#8FB0FF', onPrimary: '#0B1F57', background: '#0F1720', surface: '#141D27', surfaceElevated: '#1D2935' } },
     ...extraOverrides,
   };
   const cache = new Map();
@@ -2109,7 +2108,7 @@ test('#761 a row is one target, with direction spoken once and signed only when 
     const colors = app.theme.colors;
     for (const [direction, detail, sign, spoken, color] of [
       ['receive', rowProps.detail, '+', 'Goa trip, Joined, owes you 1,600 rupees', colors.tertiary],
-      ['pay', rowProps.detail, '−', 'Goa trip, Joined, you owe 1,600 rupees', dark ? colors.secondary : colors.onSecondaryContainer],
+      ['pay', rowProps.detail, '−', 'Goa trip, Joined, you owe 1,600 rupees', colors.onSecondaryContainer],
       ['settled', 'Settled', '', 'settled', colors.onSurfaceVariant],
       ['excluded', 'Bob paid. You’re not in it', '', 'Bob paid, you’re not in it, 1,600 rupees', colors.onSurfaceVariant],
     ]) {
@@ -2144,6 +2143,67 @@ test('#761 large amount stacks at 1.3 and the picture moves above at 1.8', () =>
     assert.equal(text(copy).includes('+₹12,34,567.50'), scale >= 1.3);
     assert.equal(nodes(copy).find(n => n.type === 'Text').props.numberOfLines, scale >= 1.3 ? undefined : 1);
     assert.ok(nodes(row).some(n => n.props.accessibilityLabel === '+₹12,34,567.50'));
+  }
+});
+
+function checkInk(app, ink, style) {
+  const { compositeHex, contrastRatio } = app.load('utils/colorContrast.ts');
+  const overCanvas = color => compositeHex(color, style.opacity ?? 1, app.theme.colors.background);
+  const ratio = contrastRatio(overCanvas(ink), overCanvas(style.backgroundColor));
+  assert.ok(ratio >= 4.5, `${ink} on ${style.backgroundColor} at opacity ${style.opacity ?? 1} gives ${ratio.toFixed(3)}`);
+}
+
+function panelButton(app, compact) {
+  const panel = app.render('components/StatusPanel.tsx', 'StatusPanel', {
+    icon: 'receipt', title: 'No bills yet', action: { compact, label: compact ? 'Add a bill' : 'Retry', onPress() {} },
+  });
+  return nodes(panel).find(n => n.type === 'Pressable');
+}
+
+test('#761 compact empty action is centred, bounded and optional, recovery stays full width', () => {
+  for (const dark of [false, true]) for (const scale of [1, 1.8, 3.1]) {
+    const app = foundation(scale, dark);
+    const compact = flatten(panelButton(app, true).props.style({}));
+    assert.equal(compact.width, 'auto');
+    assert.equal(compact.maxWidth, '100%');
+    assert.equal(compact.alignSelf, 'center');
+    assert.ok(compact.minWidth >= 44 && compact.minHeight >= 44);
+    const recovery = flatten(panelButton(app, undefined).props.style({}));
+    assert.equal(recovery.width, '100%');
+    assert.ok(recovery.minHeight >= 44);
+  }
+});
+
+test('#761 enabled compact and recovery actions keep contrast and pressed feedback', () => {
+  for (const dark of [false, true]) for (const compact of [true, false]) {
+    const app = foundation(1, dark);
+    const button = panelButton(app, compact);
+    const label = nodes(button).find(n => n.type === 'Text');
+    const ink = flatten(label.props.style).color;
+    const rest = flatten(button.props.style({ pressed: false }));
+    const down = flatten(button.props.style({ pressed: true }));
+    checkInk(app, ink, rest);
+    checkInk(app, ink, down);
+    assert.notDeepEqual(rest, down);
+  }
+});
+
+test('#761 pressed rows preserve contrast for every direction and have visible feedback', () => {
+  for (const dark of [false, true]) for (const scale of [1, 1.8]) {
+    const app = foundation(scale, dark);
+    for (const direction of ['receive', 'pay', 'settled', 'excluded']) {
+      const row = app.render(rowFile, 'SharedRow', { ...rowProps, direction });
+      const rest = flatten(row.props.style({ pressed: false }));
+      const down = flatten(row.props.style({ pressed: true }));
+      const labels = nodes(row).filter(n => n.type === 'Text' && flatten(n.props.style).color);
+      assert.ok(labels.length >= 3);
+      for (const label of labels) {
+        const ink = flatten(label.props.style).color;
+        checkInk(app, ink, rest);
+        checkInk(app, ink, down);
+      }
+      assert.notDeepEqual(rest, down);
+    }
   }
 });
 
