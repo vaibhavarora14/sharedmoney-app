@@ -29,6 +29,7 @@ type Action = {
   onPress: () => void;
   testID?: string;
   busyLabel?: string;
+  keepWebFocusWhileBusy?: boolean;
 };
 
 type StatusPanelProps = {
@@ -51,6 +52,7 @@ export function StatusPanel({
   const Copy = usesLargeTextLayout(fontScale) ? WholeWordsText : Text;
   const focus = useKeyboardRing(colors.primary);
   const busy = Boolean(action?.busyLabel);
+  const keepFocus = Platform.OS === "web" && action?.keepWebFocusWhileBusy;
   const ink = busy ? colors.onSurfaceDisabled : colors.onPrimary;
   return (
     <View testID={testID} style={styles.panel}>
@@ -74,12 +76,21 @@ export function StatusPanel({
           accessibilityRole="button"
           accessibilityLabel={action.busyLabel ?? action.label}
           accessibilityState={{ busy, disabled: busy }}
-          disabled={busy}
-          onPress={action.onPress}
+          // RN Web maps disabled to HTML disabled (which blurs the button)
+          // and overwrites aria-disabled. Expose the state without moving focus.
+          ref={keepFocus ? node => {
+            if (node instanceof HTMLElement) {
+              if (busy) node.setAttribute("aria-disabled", "true");
+              else node.removeAttribute("aria-disabled");
+            }
+          } : undefined}
+          aria-busy={keepFocus && busy ? true : undefined}
+          disabled={busy && !keepFocus}
+          onPress={keepFocus && busy ? undefined : action.onPress}
           style={({ pressed }) => [
             styles.action,
             { backgroundColor: busy ? colors.surfaceDisabled : colors.primary },
-            pressed && styles.pressed,
+            pressed && !(keepFocus && busy) && styles.pressed,
             focus.ring,
           ]}
         >

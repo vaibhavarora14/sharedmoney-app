@@ -101,7 +101,7 @@ function loadScreen(overrides = {}) {
           Modal: "Modal",
           Pressable: "Pressable",
           KeyboardAvoidingView: "KeyboardAvoidingView",
-          Platform: { OS: "web" },
+          Platform: { OS: overrides.platform ?? "web" },
           Share: { share: async () => {} },
           StyleSheet: { create: (styles) => styles, hairlineWidth: 1 },
         };
@@ -570,11 +570,16 @@ test("splitDraftFromExpense carries the expense form currency, not a stale code"
 });
 
 
-test("#761 retry stays in place while pending, ignores a second tap, and recovers", async () => {
+for (const platform of ["web", "ios", "android"]) {
+  test(`#761 retry stays in place while pending, ignores a second tap, and recovers on ${platform}`,
+    () => checkRetry(platform));
+}
+
+async function checkRetry(platform) {
   const token = "a".repeat(64);
   let finish;
   let requests = 0;
-  const app = loadScreen({ token, sessionQuery: {
+  const app = loadScreen({ token, platform, sessionQuery: {
     isError: true, isPending: false, error: { name: "BillSplitNetworkError" },
     refetch: () => new Promise(resolve => { requests++; finish = resolve; }),
   } });
@@ -587,7 +592,20 @@ test("#761 retry stays in place while pending, ignores a second tap, and recover
   Object.assign(app.sessionQuery, { isError: false, isPending: true, error: null });
   const pending = render();
   assert.ok(pending.some(n => n.props.testID === "bill-link-offline"));
-  assert.equal(retry(pending).props.disabled, true);
+  const busy = retry(pending).props;
+  assert.deepEqual(busy.accessibilityState, { busy: true, disabled: true });
+  if (platform === "web") {
+    // The browser blurs a disabled HTML button even if the same node stays mounted.
+    const { renderToStaticMarkup } = require("react-dom/server");
+    const { Pressable } = require("react-native-web");
+    const html = renderToStaticMarkup(React.createElement(Pressable, busy, null));
+    assert.doesNotMatch(html, / disabled=/, "Retry must keep keyboard focus during the read");
+    assert.match(html, /tabindex="0"/);
+    assert.match(html, /aria-busy="true"/);
+    assert.equal(busy.onPress, undefined);
+  } else {
+    assert.equal(busy.disabled, true);
+  }
   assert.equal(retry(pending).props.accessibilityLabel, "Retrying");
   assert.ok(pending.some(n => n.type === "ActivityIndicator"));
   Object.assign(app.sessionQuery, { isError: true, isPending: false, error: { name: "BillSplitNetworkError" } });
@@ -601,7 +619,7 @@ test("#761 retry stays in place while pending, ignores a second tap, and recover
   const recovered = render();
   assert.equal(retry(recovered), undefined);
   assert.ok(recovered.some(n => n.props.testID === "split-bill-share-link"));
-});
+}
 
 test("#761 other failures have the generic message, never the error or expired-link action", () => {
   const tree = expandScreen(loadScreen({ sessionQuery: { isError: true, error: new Error("raw error") } }).render("token"));

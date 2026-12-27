@@ -182,6 +182,7 @@ export function BillLinkOffline({
       action={{
         label: "Retry",
         onPress: handleRetry,
+        keepWebFocusWhileBusy: true,
         busyLabel: retrying ? "Retrying" : undefined,
         testID: "bill-link-retry",
       }}
