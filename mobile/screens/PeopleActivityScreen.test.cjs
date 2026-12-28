@@ -28,9 +28,12 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
     MD3DarkTheme: { dark: true, colors: {} },
     configureFonts: () => ({}),
     Appbar: { Header: 'Appbar.Header', Content: 'Appbar.Content' },
+    Menu: Object.assign(({ anchor, visible, children }) => React.createElement('Menu', null, anchor, visible && children), { Item: 'Menu.Item' }),
   });
   const overrides = {
     '../components/PersonAvatar': { PersonAvatar: 'PersonAvatar' },
+    '../components/SafetyActionModal': { SafetyActionModal: 'SafetyActionModal' },
+    '../hooks/useModeration': { useModeration: () => ({}) },
     '../components/FloatingNavBar': { floatingNavListClearance: () => 100 },
     '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me' } }) },
     '../hooks/useMyActivity': { useMyActivity: () => { throw new Error('stub useMyActivity per test'); } },
@@ -51,6 +54,7 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
       }};
       if (id === 'react-native') return {
+        Alert: { alert() {} },
         View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
         Platform: { OS: 'android', select: o => o.default },
         useWindowDimensions: () => ({ width, height: 800, fontScale }),
@@ -423,6 +427,53 @@ test('screen: fetches for the chosen kind while shown and hands the tapped row t
   assert.deepEqual(opened, ['a3']);
   assert.match(byTestId(all, 'activity-row-a3').props.accessibilityHint ?? '', /Opens the bill or payment/);
   assert.equal(view.flat.props.data.length, 7);
+});
+
+test('Activity moderates the event actor, even when someone else owns the bill or the payment is gone', async () => {
+  const calls = [];
+  const activities = [
+    activity('edit', { type: 'transaction_updated', transaction_id: 123, details: { action: 'updated', transaction: { user_id: 'me' } } }),
+    activity('gone', { type: 'settlement_deleted', details: { action: 'deleted' } }),
+    activity('self', { changed_by: { id: 'me', email: '' } }),
+    activity('unknown', { changed_by: null }),
+  ];
+  const app = harness({ width: 320, overrides: {
+    '../hooks/useMyActivity': { useMyActivity: () => feed({ activities }) },
+    '../hooks/useModeration': { useModeration: group => ({
+      report: async target => calls.push(['report', group, target]),
+      block: async target => calls.push(['block', group, target]),
+    }) },
+  }});
+  const render = () => app.render('PeopleActivityScreen', { kind: 'all', onOpenActivity: () => assert.fail('opened the bill') });
+  const rows = () => list(app, render()).all;
+  assert.equal(byTestId(rows(), 'activity-safety-self'), undefined);
+  assert.equal(byTestId(rows(), 'activity-safety-unknown'), undefined);
+  for (const [id, action, title] of [['edit', 'report', 'Report this activity'], ['gone', 'block', 'Block Sam Lee everywhere']]) {
+    const button = byTestId(rows(), 'activity-safety-' + id);
+    assert.equal(button.props.accessibilityLabel, 'Safety options for Sam Lee');
+    assert.ok(flatten(button.props.style).width >= 44 && flatten(button.props.style).height >= 44);
+    button.props.onPress();
+    nodes(rows()).find(n => n.props.title === title).props.onPress();
+    const modal = nodes(render()).find(n => n.type === 'SafetyActionModal');
+    assert.equal(modal.props.action, action);
+    assert.deepEqual(calls, [], 'requires confirmation');
+    if (action === 'report') await modal.props.onReport('spam', 'detail');
+    else await modal.props.onBlock();
+    assert.deepEqual(calls.pop(), [action, 'g-' + id, {
+      targetUserId: 'u-sam', targetName: 'Sam Lee', contentType: 'activity', contentId: id,
+      ...(action === 'report' ? { reason: 'spam', details: 'detail' } : {}),
+    }]);
+    assert.equal(nodes(render()).find(n => n.type === 'SafetyActionModal'), undefined);
+  }
+});
+
+test('Activity hides event moderation from guests', () => {
+  const app = harness({ overrides: {
+    '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'guest', is_anonymous: true } }) },
+    '../hooks/useMyActivity': { useMyActivity: () => feed({ activities: ROWS }) },
+  }});
+  const tree = app.render('PeopleActivityScreen', { kind: 'all' });
+  assert.equal(byTestId(list(app, tree).all, 'activity-safety-a1'), undefined);
 });
 
 test('screen: errors show the error state for members and guests; only a real empty response is empty', () => {

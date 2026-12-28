@@ -42,11 +42,11 @@ interface MembersListProps {
   canManageMembers: boolean;
   removingMemberId: string | null;
   workingParticipantId?: string | null;
-  onRemove: (participant: Participant) => void;
+  onRemove: (participant: Participant, claimedTitle?: string) => void;
   onInvite?: (participant: Participant) => void;
   onConnect?: (participant: Participant) => void;
   onEditContact?: (participant: Participant) => void;
-  onBlock?: (participant: Participant) => void;
+  onBlock?: (participant: Participant, claimedTitle?: string) => void;
   /**
    * "Send <name> a link". Passed only while the `invite_claim` server switch
    * is on; the row item shows for Name only / Invited people without an account.
@@ -139,6 +139,7 @@ export const MembersList: React.FC<MembersListProps> = ({
         return {
           person,
           personName: title,
+          claimedTitle: claimed.title,
           isCurrentUser,
           isActive,
           canRemove,
@@ -153,7 +154,7 @@ export const MembersList: React.FC<MembersListProps> = ({
           detail: claimed.detail,
           detailAccessibilityLabel: claimed.detail,
           rowAccessibilityLabel: isCurrentUser
-            ? claimed.accessibilityLabel.replace(claimed.title, "You")
+            ? `You, ${claimed.accessibilityLabel}`
             : claimed.accessibilityLabel,
         };
       }
@@ -254,9 +255,9 @@ export const MembersList: React.FC<MembersListProps> = ({
               ]}
             >
               <PersonAvatar
-                name={person.full_name?.trim() && !isYouLabel(person.full_name)
+                name={row.claimedTitle ?? (person.full_name?.trim() && !isYouLabel(person.full_name)
                   ? person.full_name.trim()
-                  : (person.email || personName)}
+                  : (person.email || personName))}
                 uri={person.avatar_url}
                 personKey={person.id}
                 style={{ opacity: isActive ? 1 : 0.7 }}
@@ -276,6 +277,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                     variant="titleMedium"
                     style={[
                       styles.memberName,
+                      rowAccessibilityLabel ? { flexShrink: 1 } : null,
                       isRemoving && { opacity: 0.6 },
                     ]}
                   >
@@ -284,14 +286,11 @@ export const MembersList: React.FC<MembersListProps> = ({
                   </Text>
                 </View>
                 {detail ? (
-                  // #741: one line at 320 px. An email no longer breaks
-                  // mid-address; it ends in "…" (tail: react-native-web only
-                  // does tail, and the start of the address names the person).
-                  // Screen readers get the full email / full date.
+                  // Let claimed names wrap. Keep emails and dates on one line (#741).
                   <Text
                     testID={`member-detail-${person.id}`}
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
+                    numberOfLines={rowAccessibilityLabel ? undefined : 1}
+                    ellipsizeMode={rowAccessibilityLabel ? undefined : "tail"}
                     accessibilityLabel={detailAccessibilityLabel || detail}
                     variant="bodyMedium"
                     style={{
@@ -320,7 +319,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                         iconColor={theme.colors.error}
                         accessibilityRole="button"
                         accessibilityLabel={removeLabel(personName)}
-                        onPress={() => onRemove(person)}
+                        onPress={() => onRemove(person, row.claimedTitle)}
                         style={styles.removeMemberButton}
                         disabled={removingMemberId !== null}
                       />
@@ -392,7 +391,7 @@ export const MembersList: React.FC<MembersListProps> = ({
                             leadingIcon="account-cancel-outline"
                             onPress={() => {
                               setMenuParticipantId(null);
-                              onBlock?.(person);
+                              onBlock?.(person, row.claimedTitle);
                             }}
                           />
                         ) : null}

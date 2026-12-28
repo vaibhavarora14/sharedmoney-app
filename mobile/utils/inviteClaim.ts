@@ -381,8 +381,8 @@ export function claimedAsLine(
 
 /**
  * #742: a group People row for a member who joined by claiming a named
- * person. The row is titled with the account name; the one detail line is
- * the Person screen's "Joined as <name> · <date>". Null for everyone else
+ * person. Show both names in full. The date stays on the Person screen.
+ * Null for everyone else
  * (unclaimed people and members who were never a named person), whose rows
  * stay as they are.
  */
@@ -394,9 +394,7 @@ export function claimedMemberRow(
   if (!person.user_id) return null;
   const title = (accountName ?? "").trim();
   if (!title) return null;
-  const detail = claimedAsLine(invitations, person.id);
-  if (!detail) return null;
-  // Screen readers get both full names, even when the row truncates them.
+  if (!person.id) return null;
   let fullName = "";
   let latest = Number.NEGATIVE_INFINITY;
   for (const invitation of invitations ?? []) {
@@ -407,11 +405,11 @@ export function claimedMemberRow(
     latest = at;
     fullName = name;
   }
-  const when = Number.isFinite(latest) ? claimLinkShortDate(new Date(latest).toISOString()) : null;
+  if (!fullName) return null;
   return {
     title,
-    detail,
-    accessibilityLabel: `${title}, joined as ${fullName}${when ? ` on ${when}` : ""}`,
+    detail: `Joined as ${fullName}`,
+    accessibilityLabel: `${title}, joined as ${fullName}`,
   };
 }
 
