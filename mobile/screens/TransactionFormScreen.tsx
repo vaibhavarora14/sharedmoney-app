@@ -2,6 +2,8 @@ import DateTimePicker from "@react-native-community/datetimepicker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+    AccessibilityInfo,
+    type LayoutChangeEvent,
     Alert,
     BackHandler,
     FlatList,
@@ -90,7 +92,6 @@ import {
     distributeRemaining,
     equalSplitAmountMap,
     formatAmountInput,
-    payerAllocationsReady,
     remainingSplitAmount,
     sharesAreUnequal,
     splitsFromAmountMap,
@@ -172,6 +173,151 @@ const getCategoryDisplayLabel = (value: string) => {
   return CATEGORY_OPTIONS.find((option) => option.value.toLowerCase() === normalized)?.label || value.trim();
 };
 
+type Field = ExpenseValidationErrorCode;
+type Block = React.ElementRef<typeof View>;
+type TextField = "AMOUNT_INVALID" | "DESCRIPTION_INVALID";
+
+function useSaveGuidance(
+  scroll: React.RefObject<ScrollViewInstance | null>,
+  amount: React.RefObject<TextInputInstance | null>,
+  description: React.RefObject<TextInputInstance | null>,
+  barHeight: number,
+  keyboardOpen: boolean,
+  largeText: boolean,
+  narrowSolo: boolean,
+) {
+  const content = useRef<Block>(null);
+  const blocks = useRef<Partial<Record<Field, Block | null>>>({});
+  const errors = useRef<Partial<Record<Field, Block | null>>>({});
+  const [request, setRequest] = useState<{ field: Field } | null>(null);
+  const active = useRef<typeof request>(null);
+  const reopening = useRef<TextField | null>(null);
+  const [viewport, setViewport] = useState(0);
+  const [fieldHeight, setFieldHeight] = useState(0);
+  const [ring, setRing] = useState<TextField | null>(null);
+  const keyboardInput = useRef(false);
+  const hideBar = keyboardOpen && (largeText || narrowSolo ||
+    (viewport > 0 && fieldHeight > viewport - barHeight));
+  const inset = hideBar ? 0 : barHeight;
+
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const key = (event: KeyboardEvent) => {
+      if (["Tab", "Enter", " "].includes(event.key)) keyboardInput.current = true;
+    };
+    const pointer = () => { keyboardInput.current = false; setRing(null); };
+    document.addEventListener("keydown", key, true);
+    document.addEventListener("pointerdown", pointer, true);
+    return () => {
+      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("pointerdown", pointer, true);
+    };
+  }, []);
+
+  const cancel = useCallback(() => {
+    active.current = null;
+    setRequest(null);
+  }, []);
+
+  const reveal = useCallback(() => {
+    if (!request || request !== active.current || !content.current || !viewport) return;
+    const { field } = request;
+    const block = blocks.current[field];
+    block?.measureLayout(content.current, (_x, y, _width, height) => {
+      if (active.current !== request) return;
+      if (field === "AMOUNT_INVALID" || field === "DESCRIPTION_INVALID") {
+        setFieldHeight(height);
+      }
+      const viewportHeight = getStickyBarScrollViewportHeight(viewport, inset);
+      if (viewportHeight > 0) {
+        scroll.current?.scrollTo({
+          y: scrollYToRevealBlock({ blockY: y, blockHeight: height, viewportHeight }),
+          animated: false,
+        });
+      }
+    }, () => {});
+  }, [request, viewport, inset, scroll]);
+
+  // Focus once per tap, after the new label is committed. Subsequent keyboard
+  // and layout events only adjust the scroll position, never the caret.
+  React.useLayoutEffect(() => {
+    if (!request || request !== active.current) return;
+    const { field } = request;
+    const input = field === "AMOUNT_INVALID" ? amount.current :
+      field === "DESCRIPTION_INVALID" ? description.current : null;
+    if (input) {
+      const alreadyFocused = input.isFocused();
+      // Android Back can leave the native field focused with the IME hidden.
+      // A second focus() alone is ignored by TextInputState in that state.
+      const reopen = alreadyFocused && Platform.OS === "android" && !Keyboard.isVisible();
+      if (reopen && (field === "AMOUNT_INVALID" || field === "DESCRIPTION_INVALID")) {
+        reopening.current = field;
+        input.blur();
+      }
+      input.focus();
+      if (!reopen && alreadyFocused && Platform.OS !== "web") {
+        const host = RNTextInput.State.currentlyFocusedInput();
+        if (host) AccessibilityInfo.sendAccessibilityEvent(host, "focus");
+      }
+    } else {
+      Keyboard.dismiss();
+      const node = errors.current[field];
+      if (!node) return;
+      if (Platform.OS === "web") {
+        (node as unknown as HTMLElement).tabIndex = -1;
+        node.focus();
+      } else {
+        AccessibilityInfo.sendAccessibilityEvent(node, "focus");
+      }
+    }
+  }, [request, amount, description]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(reveal);
+    return () => cancelAnimationFrame(frame);
+  }, [reveal]);
+
+  return {
+    content, inset, hideBar, ring, cancel, reveal, setViewport,
+    guide(field: Field) {
+      active.current = { field };
+      setRequest(active.current);
+    },
+    block(field: Field) {
+      return {
+        collapsable: false,
+        onTouchStart: cancel,
+        ref: (node: Block | null) => { blocks.current[field] = node; },
+        onLayout: (event: LayoutChangeEvent) => {
+          if (active.current?.field === field) reveal();
+          if ((field === "AMOUNT_INVALID" && amount.current?.isFocused()) ||
+              (field === "DESCRIPTION_INVALID" && description.current?.isFocused())) {
+            setFieldHeight(event.nativeEvent.layout.height);
+          }
+        },
+      };
+    },
+    focus(field: TextField) {
+      reopening.current = null;
+      if (active.current?.field !== field) cancel();
+      setRing(keyboardInput.current ? field : null);
+      blocks.current[field]?.measure((_x, _y, _width, height) => setFieldHeight(height));
+    },
+    blur(field: TextField) {
+      if (reopening.current === field) {
+        reopening.current = null;
+        return;
+      }
+      if (active.current?.field === field) cancel();
+      setRing(null);
+      setFieldHeight(0);
+    },
+    errorRef(field: Field) {
+      return (node: Block | null) => { errors.current[field] = node; };
+    },
+  };
+}
+
 export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   transaction,
   onSave,
@@ -191,7 +337,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const theme = useTheme();
   const { session, user } = useAuth();
   const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const amountInputRef = useRef<TextInputInstance>(null);
   const descriptionInputRef = useRef<TextInputInstance>(null);
   const scrollViewRef = useRef<ScrollViewInstance>(null);
@@ -571,6 +717,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   };
 
   const parsedTotalAmount = useMemo(() => {
+    if (!/^\d+(\.\d{1,2})?$/.test(amount.trim())) return null;
     const value = parseFloat(amount);
     return Number.isFinite(value) && value > 0 ? value : null;
   }, [amount]);
@@ -762,11 +909,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       .every((split) => split.amount > 0)
   );
 
-  /** Shows inline errors; returns the first invalid field's code, or null. */
-  const validateForm = (): ExpenseValidationErrorCode | null => {
+  // Analytics keeps its historical description-first order. The UI follows screen order.
+  const validateForm = () => {
+    let target: Field | null = null;
     let firstInvalid: ExpenseValidationErrorCode | null = null;
     const invalid = (code: ExpenseValidationErrorCode) => {
       firstInvalid ??= code;
+      if (!target || code === "AMOUNT_INVALID") target = code;
     };
     setDescriptionError("");
     setAmountError("");
@@ -810,7 +959,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       } else if (paidAmong.length === 0) {
         setPaidByError("Please select at least one person who paid");
         invalid("PAYERS_INVALID");
-      } else if (payerSplitMode === "unequal") {
+      } else if (parsedTotalAmount && payerSplitMode === "unequal") {
         const customPayers = splitsFromAmountMap(payerAmounts, paidAmong);
         if (!customPayers) {
           setPaidByError("Enter an amount greater than 0 for each payer");
@@ -843,7 +992,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (effectiveSplitIds.length === 0) {
         setSplitAmongError("Please select at least one person to split the expense among");
         invalid("SPLITS_INVALID");
-      } else if (splitMode === "unequal") {
+      } else if (parsedTotalAmount && splitMode === "unequal") {
         const customSplits = splitsFromAmountMap(splitAmounts, effectiveSplitIds);
         if (!customSplits) {
           setSplitAmongError("Enter an amount greater than 0 for each person");
@@ -858,16 +1007,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             invalid("SPLITS_INVALID");
           }
         }
-      } else if (splitMode === "equal" && !equalSplitsReady) {
+      } else if (parsedTotalAmount && splitMode === "equal" && !equalSplitsReady) {
         setSplitAmongError("Each person's split must round to an amount greater than 0. Increase the amount or select fewer people.");
         invalid("SPLITS_INVALID");
-      } else if (splitMode === "shares" && !sharesReady) {
+      } else if (parsedTotalAmount && splitMode === "shares" && !sharesReady) {
         setSplitAmongError("Each person's share must round to an amount greater than 0");
         invalid("SPLITS_INVALID");
       }
     }
 
-    return firstInvalid;
+    return { firstInvalid, target };
   };
 
   /**
@@ -884,8 +1033,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setShowGroupPicker(true);
       return;
     }
-    const invalidField = validateForm();
-    if (invalidField) {
+    const { firstInvalid: invalidField, target } = validateForm();
+    if (invalidField && target) {
+      guideToError(target);
       reportExpenseSaveValidationFailure({
         user: session ? user : null,
         operation: transaction ? "edit" : "create",
@@ -974,31 +1124,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     void deleteTransaction();
   };
 
-  const unequalSplitsReady = splitMode !== "unequal" || (
-    !!parsedTotalAmount &&
-    !!splitsFromAmountMap(splitAmounts, effectiveSplitIds) &&
-    Math.abs(remainingSplitAmount(
-      parsedTotalAmount,
-      sumSelectedAmounts(splitAmounts, effectiveSplitIds),
-    )) <= 0.01
-  );
-
-  const payersReady = payerAllocationsReady({
-    mode: payerMode,
-    splitMode: payerSplitMode,
-    totalAmount: parsedTotalAmount,
-    selectedIds: paidAmong,
-    amounts: payerAmounts,
-    shares: payerShares,
-  });
-
-  const isSaveDisabled = loading
-    || (isGroupExpense && effectiveSplitIds.length === 0)
-    || (isGroupExpense && !unequalSplitsReady)
-    || (isGroupExpense && !equalSplitsReady)
-    || (isGroupExpense && !sharesReady)
-    || (isGroupExpense && payerMode === "multiple" && paidAmong.length === 0)
-    || (isGroupExpense && !payersReady);
+  const isSaveDisabled = loading;
 
   const filteredCurrencies = useMemo(
     () => filterCurrencies(currencySearch),
@@ -1158,6 +1284,28 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     []
   );
 
+  const largeText = fontScale >= 1.5;
+  const guidance = useSaveGuidance(scrollViewRef, amountInputRef, descriptionInputRef,
+    bottomBarHeight, isKeyboardVisible, largeText, soloGuardActive && width <= 320);
+  function guideToError(field: Field) {
+    revealDetailsCardRef.current = false;
+    guidance.guide(field);
+  }
+  // Keyboard and assistive-technology actions may not generate a touch.
+  useEffect(() => {
+    if (!paidByError && !splitAmongError && !dateError && !amountError && !descriptionError) {
+      guidance.cancel();
+    }
+  }, [paidByError, splitAmongError, dateError, amountError, descriptionError, guidance.cancel]);
+
+  const sectionError = (field: Field, message: string) => message ? (
+    <View accessible accessibilityLabel={message} ref={guidance.errorRef(field)}>
+      <Text variant="bodySmall" accessibilityLiveRegion="none" style={{ color: theme.colors.error, marginBottom: 8 }}>
+        {message}
+      </Text>
+    </View>
+  ) : null;
+
   // The ScrollView shrinks by keyboardLiftPx and the sticky bar lifts by the
   // same amount (`bottom: keyboardLiftPx`), so the bar still overlays the bottom
   // of the ScrollView and the visible area is the measured frame minus the bar.
@@ -1165,7 +1313,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     const card = detailsCardLayoutRef.current;
     const viewportHeight = getStickyBarScrollViewportHeight(
       scrollViewportHeightRef.current,
-      bottomBarHeight
+      guidance.inset
     );
     if (!card || viewportHeight <= 0) return;
     scrollViewRef.current?.scrollTo({
@@ -1176,7 +1324,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       }),
       animated: true,
     });
-  }, [bottomBarHeight]);
+  }, [guidance.inset]);
 
   useEffect(() => {
     if (revealDetailsCardRef.current) {
@@ -1201,7 +1349,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       ? ({
           // RN Web focus ring; not in core TextStyle typings.
           outlineStyle: "solid",
-          outlineWidth: 0,
+          outlineWidth: guidance.ring === "AMOUNT_INVALID" ? 2 : 0,
+          outlineColor: theme.colors.primary,
         } as const)
       : null;
 
@@ -1262,17 +1411,20 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           style={styles.scrollView}
           contentContainerStyle={[
             styles.scrollContent,
-            onSkipFirstRun && styles.firstRunScrollContent,
             // Bar overlays the scroll view; measured height includes safe-area padding.
-            { paddingBottom: getStickyBarScrollInset(bottomBarHeight) },
+            { paddingBottom: getStickyBarScrollInset(guidance.inset) },
           ]}
           onLayout={(event) => {
             scrollViewportHeightRef.current = event.nativeEvent.layout.height;
+            guidance.setViewport(event.nativeEvent.layout.height);
             if (revealDetailsCardRef.current) revealDetailsCard();
           }}
+          onScrollBeginDrag={guidance.cancel}
+          onContentSizeChange={guidance.reveal}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          <View ref={guidance.content} collapsable={false} style={{ paddingTop: onSkipFirstRun ? 4 : 16 }}>
           {onSkipFirstRun ? (
             <View style={styles.firstRunIntro} testID="first-run-expense-step-hint">
               <Text
@@ -1305,52 +1457,58 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               setHeroAmountWidth((prev) => (prev === nextWidth ? prev : nextWidth));
             }}
           >
-            <View style={styles.heroAmountInputRow}>
-              <Text 
-                variant="displayMedium" 
-                style={[styles.heroAmountText, { color: theme.colors.onSurface }]}
-              >
-                {getCurrencySymbol(currency)}
-              </Text>
-              <RNTextInput
-                ref={amountInputRef}
-                value={amount}
-                onChangeText={(text) => {
-                  // Only allow numbers and one decimal point
-                  const cleaned = text.replace(/[^0-9.]/g, '');
-                  const parts = cleaned.split('.');
-                  if (parts.length > 2) return;
-                  if (parts[1]?.length > 2) return;
-                  setAmount(cleaned);
-                  if (amountError) setAmountError("");
-                }}
-                keyboardType="decimal-pad"
-                placeholder="0"
-                placeholderTextColor={theme.colors.onSurfaceDisabled}
-                inputAccessoryViewID={
-                  Platform.OS === "ios" ? AMOUNT_INPUT_ACCESSORY_ID : undefined
-                }
-                style={[
-                  styles.heroAmountInput, 
-                  { 
-                    color: theme.colors.onSurface,
-                  },
-                  heroAmountInputSize,
-                  webHeroAmountInputStyle,
-                ]}
-                testID="amount-input"
-                accessibilityHint={amountError || undefined}
-                accessibilityLabel={`Expense amount, ${currency}`}
-                autoFocus={!transaction}
-                selectTextOnFocus
-              />
-            </View>
-            {amountError && (
-              <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginTop: 4 }}>
-                {amountError}
-              </Text>
-            )}
+            <View {...guidance.block("AMOUNT_INVALID")} style={{ alignItems: "center", width: "100%" }}>
+              <View style={styles.heroAmountInputRow}>
+                <Text
+                  variant="displayMedium"
+                  style={[styles.heroAmountText, { color: theme.colors.onSurface }]}
+                >
+                  {getCurrencySymbol(currency)}
+                </Text>
+                <RNTextInput
+                  ref={amountInputRef}
+                  value={amount}
+                  onChangeText={(text) => {
+                    // Only allow numbers and one decimal point
+                    const cleaned = text.replace(/[^0-9.]/g, '');
+                    const parts = cleaned.split('.');
+                    if (parts.length > 2) return;
+                    if (parts[1]?.length > 2) return;
+                    guidance.cancel();
+                    setAmount(cleaned);
+                    if (paidAmong.length) setPaidByError("");
+                    if (effectiveSplitIds.length) setSplitAmongError("");
+                    if (amountError) setAmountError("");
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="0"
+                  placeholderTextColor={theme.colors.onSurfaceDisabled}
+                  inputAccessoryViewID={
+                    Platform.OS === "ios" ? AMOUNT_INPUT_ACCESSORY_ID : undefined
+                  }
+                  style={[
+                    styles.heroAmountInput,
+                    {
+                      color: theme.colors.onSurface,
+                    },
+                    heroAmountInputSize,
+                    webHeroAmountInputStyle,
+                  ]}
+                  testID="amount-input"
+                  onFocus={() => guidance.focus("AMOUNT_INVALID")}
+                  onBlur={() => guidance.blur("AMOUNT_INVALID")}
+                  accessibilityLabel={[`Expense amount, ${currency}`, amountError].filter(Boolean).join(". ")}
+                  autoFocus={!transaction}
+                  selectTextOnFocus
+                />
+              </View>
+              {amountError && (
+                <Text variant="bodySmall" accessibilityLiveRegion="none" style={{ color: theme.colors.error, marginTop: 4 }}>
+                  {amountError}
+                </Text>
+              )}
 
+            </View>
             {/* Currency Chip */}
             <Chip 
               mode="outlined" 
@@ -1381,58 +1539,65 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             }}
           >
             <Card.Content>
-              <TextInput
-                ref={descriptionInputRef}
-                testID="description-input"
-                accessibilityHint={descriptionError || undefined}
-                label="Description"
-                value={description}
-                onChangeText={(text) => {
-                  setDescription(text);
-                  if (descriptionError) setDescriptionError("");
-                }}
-                mode="flat"
-                disabled={loading}
-                error={!!descriptionError}
-                style={styles.flatInput}
-                underlineColor="transparent"
-                activeUnderlineColor="transparent"
-                underlineStyle={styles.hiddenUnderline}
-                left={<TextInput.Icon icon="pencil-outline" />}
-                placeholder="What was this for?"
-                returnKeyType="done"
-                onSubmitEditing={Keyboard.dismiss}
-                onBlur={() => {
-                  revealDetailsCardRef.current = false;
-                }}
-              />
-              {descriptionError && (
-                <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginLeft: 12 }}>
-                  {descriptionError}
-                </Text>
-              )}
+              <View {...guidance.block("DESCRIPTION_INVALID")}>
+                <TextInput
+                  ref={descriptionInputRef}
+                  onFocus={() => guidance.focus("DESCRIPTION_INVALID")}
+                  testID="description-input"
+                  accessibilityLabel={["Description", descriptionError].filter(Boolean).join(". ")}
+                  label="Description"
+                  value={description}
+                  onChangeText={(text) => {
+                    guidance.cancel();
+                    setDescription(text);
+                    if (descriptionError) setDescriptionError("");
+                  }}
+                  mode="flat"
+                  disabled={loading}
+                  error={!!descriptionError}
+                  style={styles.flatInput}
+                  contentStyle={Platform.OS === "web" ? {
+                    outlineStyle: "solid", outlineWidth: guidance.ring === "DESCRIPTION_INVALID" ? 2 : 0,
+                    outlineColor: theme.colors.primary,
+                  } : undefined}
+                  underlineColor="transparent"
+                  activeUnderlineColor="transparent"
+                  underlineStyle={styles.hiddenUnderline}
+                  left={largeText ? undefined : <TextInput.Icon icon="pencil-outline" />}
+                  placeholder="What was this for?"
+                  returnKeyType="done"
+                  onSubmitEditing={Keyboard.dismiss}
+                  onBlur={() => {
+                    guidance.blur("DESCRIPTION_INVALID");
+                    revealDetailsCardRef.current = false;
+                  }}
+                />
+                {descriptionError && (
+                  <Text variant="bodySmall" accessibilityLiveRegion="none" style={{ color: theme.colors.error, marginLeft: largeText ? 0 : 12 }}>
+                    {descriptionError}
+                  </Text>
+                )}
 
+              </View>
               <Divider style={styles.divider} />
 
-              <Pressable onPress={() => setShowDatePicker(true)} disabled={loading}>
-                <View style={styles.dateRow}>
-                  <IconButton icon="calendar-outline" size={24} accessible={false} importantForAccessibility="no" />
-                  <View style={{ flex: 1 }}>
-                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                      Date
-                    </Text>
-                    <Text variant="bodyLarge">
-                      {formatDateForDisplay(date)}
-                    </Text>
+              <View {...guidance.block("DATE_INVALID")}>
+                {sectionError("DATE_INVALID", dateError)}
+                <Pressable onPress={() => setShowDatePicker(true)} disabled={loading}>
+                  <View style={styles.dateRow}>
+                    <IconButton icon="calendar-outline" size={24} accessible={false} importantForAccessibility="no" />
+                    <View style={{ flex: 1 }}>
+                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                        Date
+                      </Text>
+                      <Text variant="bodyLarge">
+                        {formatDateForDisplay(date)}
+                      </Text>
+                    </View>
+                    <IconButton icon="chevron-right" size={24} accessible={false} importantForAccessibility="no" />
                   </View>
-                  <IconButton icon="chevron-right" size={24} accessible={false} importantForAccessibility="no" />
-                </View>
-              </Pressable>
-              {dateError && (
-                <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginLeft: 12 }}>
-                  {dateError}
-                </Text>
-              )}
+                </Pressable>
+              </View>
 
               <Divider style={styles.divider} />
 
@@ -1579,172 +1744,174 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           {isGroupExpense && (
             <Card style={styles.card} mode="outlined">
               <Card.Content>
-                {/* Paid By Section */}
-                {payerMode === "single" ? (
-                  <View style={styles.sectionHeaderWithAction}>
-                    <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-                      Paid by
-                    </Text>
-                    {availableParticipants.length > 1 ? (
-                      <Button
-                        mode="text"
-                        compact
-                        onPress={switchToMultiplePayers}
-                        disabled={loading}
-                        testID="paid-by-mode-toggle"
-                      >
-                        Multiple people
-                      </Button>
-                    ) : null}
-                  </View>
-                ) : null}
-                {paidByError && (
-                  <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginBottom: 8 }}>
-                    {paidByError}
-                  </Text>
-                )}
-
-                {payerMode === "multiple" ? (
-                  <SplitAmongEditor
-                    title="Paid by"
-                    hideEqual
-                    hideSelectAll
-                    hideRowRemove
-                    quietSummary
-                    youIds={currentUserParticipantId ? [currentUserParticipantId] : []}
-                    editorTestID="paid-by-editor"
-                    remainingTestID="paid-by-remaining-label"
-                    leftoverTestID="paid-by-leftover-button"
-                    chipTestIDPrefix="paid-by-chip"
-                    amountTestIDPrefix="paid-by-amount-input"
-                    modeTestID="paid-by-mode-dropdown"
-                    participants={availableParticipants}
-                    selectedIds={paidAmong}
-                    amounts={payerAmounts}
-                    shares={payerShares}
-                    mode={payerSplitMode === "equal" ? "unequal" : payerSplitMode}
-                    totalAmount={parsedTotalAmount}
-                    currency={currency}
-                    error={paidByError}
-                    disabled={loading}
-                    areAllSelected={areAllPayersSelected}
-                    onToggleMember={handleTogglePayer}
-                    onToggleAll={handleToggleAllPayers}
-                    onModeChange={handlePayerModeChange}
-                    onAmountChange={handlePayerAmountChange}
-                    onShareChange={handlePayerShareChange}
-                    onSplitRemaining={handlePayerRemaining}
-                    onSwitchToSingle={switchToSinglePayer}
-                  />
-                ) : useInlineChipsForPaidBy ? (
-                  <ScrollView 
-                    horizontal 
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.chipScrollView}
-                  >
-                    {availableParticipants.map((p) => {
-                      const isSelected = paidBy === p.id;
-                      const displayName = resolveParticipantNameString({
-                        currentUserId: user?.id,
-                        participantId: p.id,
-                        userId: p.user_id,
-                        row: p,
-                        participants: [p],
-                      });
-                      const isFormer = p.type === "former";
-                      return (
-                        <Chip
-                          key={p.id}
-                          selected={isSelected}
-                          onPress={() => {
-                            setPaidBy(p.id);
-                            if (paidByError) setPaidByError("");
-                          }}
-                          style={[
-                            styles.chip,
-                            isFormer && styles.formerChip,
-                            !isSelected && { backgroundColor: theme.colors.surfaceVariant },
-                          ]}
-                          theme={{
-                            colors: {
-                              secondaryContainer: theme.colors.primaryContainer,
-                              onSecondaryContainer: theme.colors.onPrimaryContainer,
-                            },
-                          }}
+                <View {...guidance.block("PAYERS_INVALID")}>
+                  {payerMode === "single" ? (
+                    <View style={styles.sectionHeaderWithAction}>
+                      <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+                        Paid by
+                      </Text>
+                      {availableParticipants.length > 1 ? (
+                        <Button
+                          mode="text"
+                          compact
+                          onPress={switchToMultiplePayers}
                           disabled={loading}
-                          showSelectedCheck={true}
-                          testID={`paid-by-chip-${p.email || p.id}`}
+                          testID="paid-by-mode-toggle"
                         >
-                          {displayName}
-                        </Chip>
-                      );
-                    })}
-                  </ScrollView>
-                ) : (
-                  <Button
-                    mode="outlined"
-                    onPress={() => setShowPaidByPicker(true)}
-                    style={styles.paidByButton}
-                    icon="account"
-                    contentStyle={{ justifyContent: "flex-start" }}
-                    disabled={loading}
-                  >
-                    {paidByParticipant
-                      ? resolveParticipantNameString({
-                        currentUserId: user?.id,
-                        participantId: paidByParticipant.id,
-                        userId: paidByParticipant.user_id,
-                        row: paidByParticipant,
-                        participants: [paidByParticipant],
-                      })
-                      : "Select who paid"}
-                  </Button>
-                )}
+                          Multiple people
+                        </Button>
+                      ) : null}
+                    </View>
+                  ) : null}
+                  {payerMode === "single" && sectionError("PAYERS_INVALID", paidByError)}
 
+                  {payerMode === "multiple" ? (
+                    <SplitAmongEditor
+                      title="Paid by"
+                      hideEqual
+                      hideSelectAll
+                      hideRowRemove
+                      quietSummary
+                      youIds={currentUserParticipantId ? [currentUserParticipantId] : []}
+                      editorTestID="paid-by-editor"
+                      remainingTestID="paid-by-remaining-label"
+                      leftoverTestID="paid-by-leftover-button"
+                      chipTestIDPrefix="paid-by-chip"
+                      amountTestIDPrefix="paid-by-amount-input"
+                      modeTestID="paid-by-mode-dropdown"
+                      participants={availableParticipants}
+                      selectedIds={paidAmong}
+                      amounts={payerAmounts}
+                      shares={payerShares}
+                      mode={payerSplitMode === "equal" ? "unequal" : payerSplitMode}
+                      totalAmount={parsedTotalAmount}
+                      currency={currency}
+                      validationMessage={sectionError("PAYERS_INVALID", paidByError)}
+                      onAmountFocus={guidance.cancel}
+                      disabled={loading}
+                      areAllSelected={areAllPayersSelected}
+                      onToggleMember={handleTogglePayer}
+                      onToggleAll={handleToggleAllPayers}
+                      onModeChange={handlePayerModeChange}
+                      onAmountChange={handlePayerAmountChange}
+                      onShareChange={handlePayerShareChange}
+                      onSplitRemaining={handlePayerRemaining}
+                      onSwitchToSingle={switchToSinglePayer}
+                    />
+                  ) : useInlineChipsForPaidBy ? (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      style={styles.chipScrollView}
+                    >
+                      {availableParticipants.map((p) => {
+                        const isSelected = paidBy === p.id;
+                        const displayName = resolveParticipantNameString({
+                          currentUserId: user?.id,
+                          participantId: p.id,
+                          userId: p.user_id,
+                          row: p,
+                          participants: [p],
+                        });
+                        const isFormer = p.type === "former";
+                        return (
+                          <Chip
+                            key={p.id}
+                            selected={isSelected}
+                            onPress={() => {
+                              setPaidBy(p.id);
+                              if (paidByError) setPaidByError("");
+                            }}
+                            style={[
+                              styles.chip,
+                              isFormer && styles.formerChip,
+                              !isSelected && { backgroundColor: theme.colors.surfaceVariant },
+                            ]}
+                            theme={{
+                              colors: {
+                                secondaryContainer: theme.colors.primaryContainer,
+                                onSecondaryContainer: theme.colors.onPrimaryContainer,
+                              },
+                            }}
+                            disabled={loading}
+                            showSelectedCheck={true}
+                            testID={`paid-by-chip-${p.email || p.id}`}
+                          >
+                            {displayName}
+                          </Chip>
+                        );
+                      })}
+                    </ScrollView>
+                  ) : (
+                    <Button
+                      mode="outlined"
+                      onPress={() => setShowPaidByPicker(true)}
+                      style={styles.paidByButton}
+                      icon="account"
+                      contentStyle={{ justifyContent: "flex-start" }}
+                      disabled={loading}
+                    >
+                      {paidByParticipant
+                        ? resolveParticipantNameString({
+                          currentUserId: user?.id,
+                          participantId: paidByParticipant.id,
+                          userId: paidByParticipant.user_id,
+                          row: paidByParticipant,
+                          participants: [paidByParticipant],
+                        })
+                        : "Select who paid"}
+                    </Button>
+                  )}
+
+                </View>
                 <Divider style={styles.divider} />
 
-                <SplitAmongEditor
-                  participants={availableParticipants}
-                  selectedIds={splitAmong}
-                  amounts={splitAmounts}
-                  excludedAmountIds={excludedAmountIds}
-                  shares={splitShares}
-                  mode={splitMode}
-                  totalAmount={parsedTotalAmount}
-                  currency={currency}
-                  error={splitAmongError}
-                  disabled={loading}
-                  areAllSelected={areAllParticipantsSelected}
-                  youIds={
-                    currentUserParticipantId
-                      ? [currentUserParticipantId]
-                      : availableParticipants.length === 1
-                        ? [availableParticipants[0].id]
-                        : []
-                  }
-                  soloHint={
-                    !transaction && availableParticipants.length === 1 && !soloGuardActive
-                      ? FIRST_RUN_COPY.soloSplitHint
-                      : undefined
-                  }
-                  notice={soloGuardActive ? <SoloGuardNotice /> : undefined}
-                  onToggleMember={handleToggleSplitMember}
-                  onToggleAll={handleToggleAllMembers}
-                  onModeChange={handleSplitModeChange}
-                  onAmountChange={handleSplitAmountChange}
-                  onShareChange={handleShareChange}
-                  onSplitRemaining={handleSplitRemaining}
-                />
+                <View {...guidance.block("SPLITS_INVALID")}>
+                  <SplitAmongEditor
+                    participants={availableParticipants}
+                    selectedIds={splitAmong}
+                    amounts={splitAmounts}
+                    excludedAmountIds={excludedAmountIds}
+                    shares={splitShares}
+                    mode={splitMode}
+                    totalAmount={parsedTotalAmount}
+                    currency={currency}
+                    validationMessage={sectionError("SPLITS_INVALID", splitAmongError)}
+                    onAmountFocus={guidance.cancel}
+                    disabled={loading}
+                    areAllSelected={areAllParticipantsSelected}
+                    youIds={
+                      currentUserParticipantId
+                        ? [currentUserParticipantId]
+                        : availableParticipants.length === 1
+                          ? [availableParticipants[0].id]
+                          : []
+                    }
+                    soloHint={
+                      !transaction && availableParticipants.length === 1 && !soloGuardActive
+                        ? FIRST_RUN_COPY.soloSplitHint
+                        : undefined
+                    }
+                    notice={soloGuardActive ? <SoloGuardNotice /> : undefined}
+                    onToggleMember={handleToggleSplitMember}
+                    onToggleAll={handleToggleAllMembers}
+                    onModeChange={handleSplitModeChange}
+                    onAmountChange={handleSplitAmountChange}
+                    onShareChange={handleShareChange}
+                    onSplitRemaining={handleSplitRemaining}
+                  />
+                </View>
               </Card.Content>
             </Card>
           )}
 
+          </View>
         </ScrollView>
 
         {/* STICKY BOTTOM ACTION BAR */}
-        <Surface 
+        {!guidance.hideBar && <Surface
           style={[
-            styles.bottomBar, 
+            styles.bottomBar,
             {
               bottom: keyboardLiftPx,
               paddingBottom: isKeyboardVisible ? 12 : insets.bottom + 16,
@@ -1766,7 +1933,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             saveIntentionalSolo={saveIntentionalSolo}
             onAddWhoShared={handleAddWhoShared}
           />
-        </Surface>
+        </Surface>}
       </View>
 
       {Platform.OS === "ios" ? (
@@ -2323,10 +2490,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
-  },
-  firstRunScrollContent: {
-    paddingTop: 4,
+    paddingHorizontal: 16,
   },
   firstRunSkipContent: {
     minHeight: 44,
