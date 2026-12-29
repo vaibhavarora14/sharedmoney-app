@@ -40,6 +40,9 @@ interface SplitAmongEditorProps {
   totalAmount: number | null;
   currency: string;
   error?: string;
+  /** A form can own validation and focus. Null suppresses automatic messages. */
+  validationMessage?: React.ReactNode;
+  onAmountFocus?: () => void;
   disabled?: boolean;
   areAllSelected: boolean;
   onToggleMember: (participantId: string) => void;
@@ -120,6 +123,8 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
   totalAmount,
   currency,
   error,
+  validationMessage,
+  onAmountFocus,
   disabled,
   areAllSelected,
   onToggleMember,
@@ -299,7 +304,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
         </View>
       </View>
 
-      {selectionError ? (
+      {validationMessage !== undefined ? validationMessage : selectionError ? (
         <Text variant="bodySmall" accessibilityLiveRegion="polite" style={{ color: theme.colors.error, marginBottom: 8 }}>
           {selectionError}
         </Text>
@@ -406,6 +411,7 @@ export const SplitAmongEditor: React.FC<SplitAmongEditorProps> = ({
                 {mode === "unequal" ? (
                   <TextInput
                     mode="outlined"
+                    onFocus={onAmountFocus}
                     dense
                     value={formatEditorAmountField(amounts[participant.id] ?? "", currency)}
                     accessibilityLabel={`Amount for ${name}, ${currency}${isExcluded ? ", Not included" : ""}`}
