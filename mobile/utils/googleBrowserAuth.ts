@@ -1,4 +1,10 @@
-import { isNoMatchingBrowserActivityError } from "./socialAuth";
+import { ANALYTICS_EVENTS } from "./posthogEvents";
+import {
+  classifySocialAuthFailure,
+  createSocialAuthError,
+  isNoMatchingBrowserActivityError,
+  type SocialAuthError,
+} from "./socialAuth";
 
 export type CustomTabsBrowserListing = {
   defaultBrowserPackage?: string | null;
@@ -24,6 +30,32 @@ export function classifyGoogleAuthSessionResult(
   if (type === "success") return "success";
   if (type === "cancel") return "cancelled";
   return "incomplete";
+}
+
+/**
+ * Android can foreground before the redirect arrives. Only trust a resolved
+ * browser result here, never a callback parameter or a thrown error code.
+ * Keep the handled error so AuthScreen shows the existing retry prompt.
+ */
+export function reportAndroidGoogleDismissal(
+  platform: string,
+  resultType: string,
+  capture: (event: string, properties: Record<string, string>) => void,
+): SocialAuthError | null {
+  if (platform !== "android" || resultType !== "dismiss") return null;
+  try {
+    capture(ANALYTICS_EVENTS.AUTH_BROWSER_DISMISSED, {
+      method: "google",
+      platform: "android",
+    });
+  } catch {
+    // A telemetry exception must not reach the sign-in failure handler.
+  }
+  return createSocialAuthError(classifySocialAuthFailure({
+    provider: "google",
+    stage: "browser_session",
+    code: "WEB_BROWSER_DISMISS",
+  }));
 }
 
 export type GoogleAuthBrowserOptions = {

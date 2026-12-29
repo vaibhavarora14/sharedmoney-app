@@ -33,7 +33,7 @@ export type SocialAuthFailure = {
   code: string;
   kind: SocialAuthFailureKind;
   group: string;
-  /** Sanitized provider message safe for telemetry extras (never tokens). */
+  /** Local classification only. Never attach provider text to telemetry. */
   providerMessage?: string;
 };
 
@@ -44,7 +44,6 @@ export type SocialAuthTelemetry = {
   tags: Record<string, string>;
   extra: {
     auth_attempt_id: string;
-    provider_message?: string;
     auth_retry_count?: number;
   };
 };
@@ -155,8 +154,8 @@ export function getBrowserUnavailableAlertActions(
 }
 
 /**
- * Strip credential-looking material before attaching provider messages to Sentry.
- * Keeps Apple/OS error text useful while avoiding identity tokens / nonces / JWTs.
+ * Remove common credentials before local classification. The result may
+ * still contain private data, so it must stay out of telemetry.
  */
 export function sanitizeSocialAuthErrorMessage(
   message?: string,
@@ -277,13 +276,15 @@ export function buildSocialAuthTelemetry(
       auth_issue: failure.group,
       auth_provider: failure.provider,
       auth_stage: failure.stage,
-      auth_code: failure.code,
+      // Callback codes can be arbitrary strings, even when syntactically valid.
+      auth_code:
+        failure.provider === "apple" && failure.stage === "native_request" &&
+          failure.kind === "apple_unknown"
+          ? "ERR_REQUEST_UNKNOWN"
+          : "unknown",
     },
     extra: {
       auth_attempt_id: attemptId,
-      ...(failure.providerMessage
-        ? { provider_message: failure.providerMessage }
-        : {}),
       ...(typeof options.retryCount === "number"
         ? { auth_retry_count: options.retryCount }
         : {}),

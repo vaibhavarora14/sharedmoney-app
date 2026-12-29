@@ -126,12 +126,7 @@ jobs:
           # Empty env file: no WhatsApp / Resend / Expo push tokens, so nothing external can send.
           : > "$RUNNER_TEMP/functions.env"
           nohup supabase functions serve --env-file "$RUNNER_TEMP/functions.env" > "$RUNNER_TEMP/functions.log" 2>&1 &
-          for i in $(seq 1 60); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$SUPABASE_LOCAL_API_URL/functions/v1/groups" || true)
-            if [ "$code" != "000" ] && [ "$code" != "502" ] && [ "$code" != "503" ]; then echo "functions up ($code)"; exit 0; fi
-            sleep 3
-          done
-          echo "::error::edge functions did not come up"; tail -50 "$RUNNER_TEMP/functions.log"; exit 1
+          bash scripts/ci/wait-for-functions.sh
 
       - name: API integration tests (seeded fake users only)
         env:

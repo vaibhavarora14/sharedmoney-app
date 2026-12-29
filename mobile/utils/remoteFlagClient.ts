@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Platform } from "react-native";
 import { isSeedAuthUserId } from "./posthogIdentity";
 import { createRemoteFlagStore } from "./remoteFlagStore";
 import { fetchRemoteFlags, REMOTE_FLAG_WAIT_MS, resolveFlagDistinctId } from "./remoteFlags";
@@ -25,6 +26,7 @@ export const remoteFlagStore = createRemoteFlagStore({
     fetchRemoteFlags({
       fetchImpl: (url, init) => fetch(url, init),
       distinctId: () => resolveFlagDistinctId({ userId, isSeedUserId: isSeedAuthUserId, installId }),
+      platform: Platform.OS,
     }),
   waitMs: REMOTE_FLAG_WAIT_MS,
 });

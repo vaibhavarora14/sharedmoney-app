@@ -533,3 +533,22 @@ Deno.test("auth funnel payloads are enums and booleans only", () => {
     },
   );
 });
+
+Deno.test("Apple native unknown keeps its bounded fallback and specific network signals", () => {
+  const native = {
+    kind: "apple_unknown",
+    stage: "native_request",
+    code: "ERR_REQUEST_UNKNOWN",
+    providerMessage: "The operation could not be completed. sample@example.invalid",
+  } as const;
+  assertEquals(authFailureReasonFromSocialFailure(native), "apple_unknown");
+  assertEquals(authFailureReasonFromSocialFailure({
+    ...native, providerMessage: "Network request failed",
+  }), "network");
+  assertEquals(authFailureReasonFromSocialFailure({
+    ...native, stage: "token_exchange",
+  }), "unknown");
+  assertEquals(authFailureReasonFromSocialFailure({
+    kind: "unexpected", code: "FAKE_PRIVATE_CODE", providerMessage: "opaque",
+  }), "unknown");
+});
