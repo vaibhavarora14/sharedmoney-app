@@ -319,3 +319,61 @@ test("failed guest start (web): error line and countdown on the guest link only"
   assert.equal(byId(tree, "auth-email-button").props.disabled, false);
   assert.equal(screen.calls.guest, 1);
 });
+
+const EXISTING_GUEST_MESSAGES = [
+  "Guest mode isn't available right now. Sign in to continue.",
+  "We couldn't verify this browser. Refresh the page and try again.",
+  "Too many guest sessions from this network. Try again later or sign in.",
+  "Could not start a guest session. Try again.",
+  "Unable to connect. Check your internet connection and try again.",
+  "Request timed out. Check your connection and try again.",
+];
+
+test("guest start: raw browser check text is never shown, only an existing message", async () => {
+  const screen = loadScreen({
+    platform: "web",
+    guestResult: { error: new Error("Captcha failed to load") },
+  });
+  let tree = await settle(screen);
+  await byId(tree, "guest-try-without-account").props.onPress();
+  tree = screen.render();
+  const shown = textOf(byId(tree, "guest-start-error"));
+  assert.notEqual(shown, "Captcha failed to load");
+  assert.ok(EXISTING_GUEST_MESSAGES.includes(shown), `Unexpected guest message: ${shown}`);
+});
+
+test("guest start: a tagged browser check failure shows the existing captcha message", async () => {
+  const captchaError = Object.assign(new Error("Captcha failed"), { guestStartStage: "captcha" });
+  const screen = loadScreen({ platform: "web", guestResult: { error: captchaError } });
+  let tree = await settle(screen);
+  await byId(tree, "guest-try-without-account").props.onPress();
+  tree = screen.render();
+  assert.equal(
+    textOf(byId(tree, "guest-start-error")),
+    "We couldn't verify this browser. Refresh the page and try again.",
+  );
+});
+
+test("two taps in the same frame start Google, Apple and guest only once", async () => {
+  const ios = loadScreen({ platform: "ios", googleResult: { error: null } });
+  let tree = await settle(ios);
+  const google = byId(tree, "auth-google-button");
+  await Promise.all([google.props.onPress(), google.props.onPress()]);
+  assert.equal(ios.calls.google, 1);
+
+  const apple = loadScreen({ platform: "ios" });
+  tree = await settle(apple);
+  const appleButton = nodes(byId(tree, "auth-apple-button-container")).find(
+    (node) => node.type === "AppleAuthenticationButton",
+  );
+  appleButton.props.onPress();
+  appleButton.props.onPress();
+  await flush();
+  assert.equal(apple.calls.apple, 1);
+
+  const web = loadScreen({ platform: "web", guestResult: { error: null } });
+  tree = await settle(web);
+  const guest = byId(tree, "guest-try-without-account");
+  await Promise.all([guest.props.onPress(), guest.props.onPress()]);
+  assert.equal(web.calls.guest, 1);
+});

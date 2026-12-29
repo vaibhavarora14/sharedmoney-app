@@ -37,6 +37,7 @@ import {
   canStartGuestSession,
   GUEST_START_FAILED_MESSAGE,
 } from "../utils/guestStart";
+import { guestStartDisplayMessage } from "../utils/guestStartMessage";
 import {
   appleSignInRequestFromNonce,
   takePreparedAppleNonce,
@@ -257,6 +258,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const phoneInputRef = useRef<any>(null);
   const otpInputRef = useRef<any>(null);
   const otpSubmitLockRef = useRef(false);
+  // Set synchronously when Google, Apple or guest starts, so two taps in the
+  // same frame (before the disabled state renders) cannot both start (#804).
+  const socialStartLockRef = useRef(false);
   const lastAuthScreenViewKey = useRef<string | null>(null);
   const {
     signIn,
@@ -561,8 +565,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleGoogleSignIn = async () => {
-    if (googleDisabled) return;
+    if (googleDisabled || socialStartLockRef.current) return;
     trackAuthMethod("google");
+    socialStartLockRef.current = true;
     setGoogleLoading(true);
     try {
       const { error } = await signInWithGoogle();
@@ -596,6 +601,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         { text: "OK", style: "default" },
       ]);
     } finally {
+      socialStartLockRef.current = false;
       setGoogleLoading(false);
     }
   };
@@ -613,10 +619,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleAppleSignIn = () => {
-    if (appleDisabled) return;
+    if (appleDisabled || socialStartLockRef.current) return;
     trackAuthMethod("apple");
     const prepared = takePreparedAppleNonce();
     if (!prepared) {
+      socialStartLockRef.current = true;
       setAppleLoading(true);
       void signInWithApple()
         .then(({ error }) => {
@@ -631,6 +638,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           ]);
         })
         .finally(() => {
+          socialStartLockRef.current = false;
           setAppleLoading(false);
         });
       return;
@@ -644,6 +652,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         AppleAuthentication.AppleAuthenticationScope.EMAIL,
       ],
     });
+    socialStartLockRef.current = true;
     setAppleLoading(true);
     void nativePromise
       .then(async (credential) => {
@@ -660,25 +669,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         if (error) showAppleSignInError(error);
       })
       .finally(() => {
+        socialStartLockRef.current = false;
         setAppleLoading(false);
         void prefetchAppleAuthNonce();
       });
   };
 
   const handleGuestStart = async () => {
-    if (guestDisabled) return;
+    if (guestDisabled || socialStartLockRef.current) return;
+    socialStartLockRef.current = true;
     setGuestError(null);
     setGuestLoading(true);
     try {
       const { error } = await signInAnonymously();
       if (error) {
         signInBackoff.recordResult("guest", { error });
-        setGuestError(error.message || GUEST_START_FAILED_MESSAGE);
+        setGuestError(guestStartDisplayMessage(error));
       }
     } catch {
       signInBackoff.recordFailure("guest");
       setGuestError(GUEST_START_FAILED_MESSAGE);
     } finally {
+      socialStartLockRef.current = false;
       setGuestLoading(false);
     }
   };

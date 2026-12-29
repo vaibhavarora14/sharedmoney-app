@@ -44,6 +44,7 @@ import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../
 import { setRemoteFlagUserId } from "../utils/remoteFlags";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
 import { requestGuestStart, startGuestSession } from "../utils/guestStart";
+import { tagGuestStartStage } from "../utils/guestStartMessage";
 import { signInBackoff } from "../utils/signInBackoff";
 import { APP_VERSION } from "../constants/version";
 import {
@@ -668,7 +669,12 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       const result = await startGuestSession({
         platform: Platform.OS,
         siteKey: process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY,
-        getCaptchaToken: anonymousCaptchaToken,
+        // Tag browser check failures so the screen shows the existing
+        // captcha message, never raw Turnstile text (#804).
+        getCaptchaToken: () =>
+          anonymousCaptchaToken().catch((error: unknown) => {
+            throw tagGuestStartStage(error, "captcha");
+          }),
         postGuestStart: (captchaToken) =>
           requestGuestStart({
             apiUrl: process.env.EXPO_PUBLIC_API_URL,
@@ -680,7 +686,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       if (!result.ok) {
         return {
           error: result.stage === "session"
-            ? mapAuthError(result.error, "signIn")
+            ? tagGuestStartStage(mapAuthError(result.error, "signIn"), "session")
             : result.error,
         };
       }
