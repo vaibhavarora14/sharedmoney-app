@@ -13,6 +13,7 @@
  * Pure: no React Native imports, so Deno tests can run it.
  */
 import { shouldRequestGuestCaptcha } from "./guestMode";
+import { handleUpgradeRequired, type UpgradeTrigger } from "./upgradeRequired";
 
 export const GUEST_START_UNAVAILABLE_MESSAGE =
   "Guest mode isn't available right now. Sign in to continue.";
@@ -105,6 +106,8 @@ export async function requestGuestStart(input: {
   appVersion?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** 426 from the server. Defaults to the app-wide update screen. */
+  onUpgradeRequired?: UpgradeTrigger;
 }): Promise<GuestStartTokens> {
   if (!input.apiUrl) {
     throw new GuestStartError(GUEST_START_UNAVAILABLE_MESSAGE, "GUEST_START_UNAVAILABLE");
@@ -141,6 +144,9 @@ export async function requestGuestStart(input: {
     }
 
     if (!response.ok) {
+      // Too-old app: show the existing update screen (#804). The guest error
+      // itself is unchanged.
+      handleUpgradeRequired(response.status, payload, input.onUpgradeRequired);
       throw guestStartErrorFromResponse(response.status, payload);
     }
     return parseGuestStartTokens(payload);

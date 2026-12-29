@@ -1,4 +1,5 @@
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react';
+import { setGlobalUpgradeTrigger, triggerGlobalUpgrade } from '../utils/upgradeRequired';
 
 interface UpgradeDetails {
   minVersion?: string;
@@ -16,20 +17,9 @@ interface UpgradeContextValue {
 
 const UpgradeContext = createContext<UpgradeContextValue | null>(null);
 
-// Global callback that can be called from outside React (e.g., api.ts)
-let globalUpgradeTrigger: ((message?: string, details?: string) => void) | null = null;
-
-/**
- * Call this from api.ts when a 426 response is received.
- * It will trigger the ForceUpdateModal if the UpgradeProvider is mounted.
- */
-export function triggerGlobalUpgrade(message?: string, details?: string): void {
-  if (globalUpgradeTrigger) {
-    globalUpgradeTrigger(message, details);
-  } else {
-    console.warn('UpgradeProvider not mounted, cannot show upgrade modal');
-  }
-}
+// The global trigger lives in utils/upgradeRequired (pure, shared by every
+// request path). Re-exported here for existing callers.
+export { triggerGlobalUpgrade };
 
 export function UpgradeProvider({ children }: { children: ReactNode }) {
   const [isUpgradeRequired, setIsUpgradeRequired] = useState(false);
@@ -52,9 +42,9 @@ export function UpgradeProvider({ children }: { children: ReactNode }) {
 
   // Register the global trigger when the provider mounts
   useEffect(() => {
-    globalUpgradeTrigger = triggerUpgrade;
+    setGlobalUpgradeTrigger(triggerUpgrade);
     return () => {
-      globalUpgradeTrigger = null;
+      setGlobalUpgradeTrigger(null);
     };
   }, [triggerUpgrade]);
 

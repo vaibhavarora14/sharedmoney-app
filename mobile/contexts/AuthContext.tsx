@@ -44,6 +44,8 @@ import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../
 import { setRemoteFlagUserId } from "../utils/remoteFlags";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
 import { requestGuestStart, startGuestSession } from "../utils/guestStart";
+import { tagGuestStartStage } from "../utils/guestStartMessage";
+import { signInBackoff } from "../utils/signInBackoff";
 import { APP_VERSION } from "../constants/version";
 import {
   INVALID_CREDENTIALS_USER_MESSAGE,
@@ -60,6 +62,7 @@ import {
 import {
   classifyGoogleAuthSessionResult,
   openGoogleAuthSession,
+  reportAndroidGoogleDismissal,
 } from "../utils/googleBrowserAuth";
 import { parseOAuthCallbackUrl } from "../utils/oauthCallback";
 import {
@@ -599,6 +602,10 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       if (event === "SIGNED_OUT") {
         suppressPersistedSession = true;
       }
+      if (event === "SIGNED_IN" && nextSession) {
+        // A sign-in worked: forget earlier sign-in button waits (#804).
+        signInBackoff.reset();
+      }
       updateAuthState(nextSession);
       loadingReleased = true;
     });
@@ -662,7 +669,12 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       const result = await startGuestSession({
         platform: Platform.OS,
         siteKey: process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY,
-        getCaptchaToken: anonymousCaptchaToken,
+        // Tag browser check failures so the screen shows the existing
+        // captcha message, never raw Turnstile text (#804).
+        getCaptchaToken: () =>
+          anonymousCaptchaToken().catch((error: unknown) => {
+            throw tagGuestStartStage(error, "captcha");
+          }),
         postGuestStart: (captchaToken) =>
           requestGuestStart({
             apiUrl: process.env.EXPO_PUBLIC_API_URL,
@@ -672,9 +684,11 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         setSession: (tokens) => supabase.auth.setSession(tokens),
       });
       if (!result.ok) {
+        // Tag the original setSession error (keeps status/name) so the
+        // screen can pick an existing guest message from it (#804).
         return {
           error: result.stage === "session"
-            ? mapAuthError(result.error, "signIn")
+            ? tagGuestStartStage(result.error, "session")
             : result.error,
         };
       }
@@ -946,6 +960,13 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
         return { error: null };
       }
+
+      const dismissal = reportAndroidGoogleDismissal(
+        Platform.OS,
+        result.type,
+        captureAnalyticsEvent,
+      );
+      if (dismissal) return { error: dismissal };
 
       const sessionKind = classifyGoogleAuthSessionResult(result.type);
       if (sessionKind === "cancelled") {

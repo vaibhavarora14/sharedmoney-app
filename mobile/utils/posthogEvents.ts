@@ -113,6 +113,8 @@ export const ANALYTICS_EVENTS = {
   AUTH_METHOD_SELECTED: "auth_method_selected",
   /** Provider/API auth failure. No PII. User cancels are not captured. */
   AUTH_FAILED: "auth_failed",
+  /** Android Google browser dismissed. Session outcome is still unknown. */
+  AUTH_BROWSER_DISMISSED: "auth_browser_dismissed",
   GROUP_CREATED: "group_created",
   GROUP_JOINED: "group_joined",
   EXPENSE_CREATED: "expense_created",

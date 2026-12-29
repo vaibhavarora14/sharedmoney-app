@@ -333,6 +333,7 @@ export function authFailureReasonFromSocialKind(
  */
 export function authFailureReasonFromSocialFailure(failure: {
   kind: SocialAuthFailureKind;
+  stage?: string;
   code?: string;
   providerMessage?: string;
 }): AuthFailureReasonCode {
@@ -341,6 +342,8 @@ export function authFailureReasonFromSocialFailure(failure: {
   }
 
   return mapAuthFailureReason({
+    // Preserve the native Apple category when no more specific signal exists.
+    socialAuthKind: failure.stage === "native_request" ? failure.kind : undefined,
     code: failure.code,
     message: failure.providerMessage,
   });

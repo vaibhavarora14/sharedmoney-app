@@ -214,3 +214,51 @@ Deno.test("captcha widget errors and unexpected errors propagate to the caller",
   const { deps: deps2 } = flowDeps({ postGuestStart: () => Promise.reject(new Error("boom")) });
   await assertRejects(() => startGuestSession(deps2), Error, "boom");
 });
+
+// ---------------------------------------------------------------------------
+// 426 Upgrade Required while signed out (#804)
+// ---------------------------------------------------------------------------
+
+type RequestGuestStartInput = Parameters<typeof requestGuestStart>[0];
+
+Deno.test("requestGuestStart: a 426 shows the update screen with message and details", async () => {
+  const calls: Array<[string | undefined, string | undefined]> = [];
+  const details = JSON.stringify({ minVersion: "9.0.0", storeUrlIos: "https://apps.example" });
+  const input = {
+    apiUrl: API_URL,
+    captchaToken: "t",
+    onUpgradeRequired: (message?: string, d?: string) => {
+      calls.push([message, d]);
+    },
+    fetchImpl: () =>
+      Promise.resolve(jsonResponse({
+        error: "Please update SharedMoney to continue.",
+        code: "UPGRADE_REQUIRED",
+        details,
+      }, 426)),
+  };
+  const error = await assertRejects(
+    () => requestGuestStart(input as RequestGuestStartInput),
+    GuestStartError,
+  );
+  assertEquals(calls, [["Please update SharedMoney to continue.", details]]);
+  // The guest error itself is unchanged.
+  assertEquals(error.code, "GUEST_START_FAILED");
+  assertEquals(error.status, 426);
+});
+
+Deno.test("requestGuestStart: other refusals never show the update screen", async () => {
+  for (const status of [400, 403, 404, 429, 500, 503]) {
+    let called = 0;
+    const input = {
+      apiUrl: API_URL,
+      captchaToken: "t",
+      onUpgradeRequired: () => {
+        called++;
+      },
+      fetchImpl: () => Promise.resolve(jsonResponse({ error: "x" }, status)),
+    };
+    await assertRejects(() => requestGuestStart(input as RequestGuestStartInput), GuestStartError);
+    assertEquals(called, 0, String(status));
+  }
+});
