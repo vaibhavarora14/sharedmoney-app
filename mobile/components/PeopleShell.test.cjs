@@ -33,7 +33,7 @@ function stubModule() {
   });
 }
 
-function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}, stub = () => false, effects = false } = {}) {
+function harness({ platform = 'android', width = 393, fontScale = 1, dark = false, extraOverrides = {}, stub = () => false, effects = false } = {}) {
   let stateIndex = 0;
   const state = [];
 
@@ -81,7 +81,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
       if (id === 'react-native') return {
         Image: 'Image', View: 'View', ScrollView: 'ScrollView', Pressable: 'Pressable', Modal: 'Modal', TouchableOpacity: 'TouchableOpacity',
         RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
-        Platform: { OS: 'android', select: o => o.default },
+        Platform: { OS: platform, select: o => o[platform] ?? o.default },
         useWindowDimensions: () => ({ width, height: 800, fontScale }),
         StyleSheet: { create: x => x, flatten, hairlineWidth: 1 },
       };
@@ -2159,6 +2159,16 @@ function panelButton(app, compact) {
   });
   return nodes(panel).find(n => n.type === 'Pressable');
 }
+
+test('#761 Android status title and Retry use a weight the system font renders bold', () => {
+  for (const platform of ['android', 'ios', 'web']) {
+    const panel = harness({ platform }).render('components/StatusPanel.tsx', 'StatusPanel', {
+      icon: 'alert', title: "Couldn't load this bill", action: { label: 'Retry', onPress() {} },
+    });
+    const weights = nodes(panel).filter(n => n.type === 'Text').map(n => flatten(n.props.style).fontWeight);
+    assert.deepEqual(weights, platform === 'android' ? ['700', '700'] : ['600', '600'], platform);
+  }
+});
 
 test('#761 compact empty action is centred, bounded and optional, recovery stays full width', () => {
   for (const dark of [false, true]) for (const scale of [1, 1.8, 3.1]) {

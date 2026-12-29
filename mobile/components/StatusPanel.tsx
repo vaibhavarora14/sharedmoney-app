@@ -105,6 +105,9 @@ export function StatusPanel({
   );
 }
 
+// Android's system font maps 600 to regular for a named font family.
+const emphasisWeight = Platform.OS === "android" ? "700" : "600";
+
 const styles = StyleSheet.create({
   panel: { width: "100%", maxWidth: 420, alignSelf: "center", alignItems: "center" },
   picture: {
@@ -112,7 +115,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.s4,
   },
   caption: { textAlign: "center", marginBottom: spacing.s1 },
-  title: { fontSize: 20, lineHeight: 26, fontWeight: "600", textAlign: "center" },
+  title: { fontSize: 20, lineHeight: 26, fontWeight: emphasisWeight, textAlign: "center" },
   detail: { width: "100%", maxWidth: 340, marginTop: spacing.s2 },
   body: { fontSize: 16, lineHeight: 22, textAlign: "center" },
   action: {
@@ -124,5 +127,5 @@ const styles = StyleSheet.create({
     minHeight: layout.minTarget, borderRadius: layout.minTarget / 2,
     paddingHorizontal: spacing.s5, paddingVertical: spacing.s2,
   },
-  label: { flexShrink: 1, textAlign: "center" },
+  label: { fontWeight: emphasisWeight, flexShrink: 1, textAlign: "center" },
 });
