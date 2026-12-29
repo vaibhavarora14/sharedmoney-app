@@ -213,7 +213,7 @@ test("the form passes the notice only while the guard is active and pads scroll 
   const source = readFileSync(path.join(mobileRoot, "screens/TransactionFormScreen.tsx"), "utf8");
   assert.match(source, /notice=\{soloGuardActive \? <SoloGuardNotice \/> : undefined\}/);
   assert.equal(source.includes('testID="solo-guard-notice"'), false, "no second notice outside the card");
-  assert.match(source, /\{ paddingBottom: getStickyBarScrollInset\(bottomBarHeight\) \}/);
+  assert.match(source, /\{ paddingBottom: getStickyBarScrollInset\(guidance\.inset\) \}/);
   assert.match(source, /setBottomBarHeight\(\(prev\) => \(prev === nextHeight \? prev : nextHeight\)\)/);
   const { getStickyBarScrollInset } = loadModule(path.join(mobileRoot, "utils/formScrollReveal.ts"), {}, React);
   for (const footer of [0, 120, 164, 236]) assert.equal(getStickyBarScrollInset(footer), footer + 16);
