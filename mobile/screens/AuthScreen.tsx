@@ -69,8 +69,10 @@ import {
 import {
   captureAuthFailed,
   captureAuthMethodSelected,
+  captureAnalyticsEvent,
   captureAuthScreenViewed,
 } from "../utils/posthogAnalytics";
+import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import {
   getBrowserUnavailableAlertActions,
   readSocialAuthKind,
@@ -327,6 +329,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => {
       mounted = false;
     };
+  }, []);
+
+  useEffect(() => {
+    // #804: this frozen build shows an update card instead of the guest link
+    // on phones. Count it once per screen mount (enum props only).
+    if (Platform.OS === "web") return;
+    captureAnalyticsEvent(ANALYTICS_EVENTS.APP_UPDATE_PROMPT_SHOWN, {
+      source: "auth_update_card",
+    });
   }, []);
 
   useEffect(() => {
@@ -865,6 +876,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             mode="outlined"
             icon="download"
             onPress={() => {
+              captureAnalyticsEvent(ANALYTICS_EVENTS.APP_UPDATE_STARTED, {
+                source: "auth_update_card",
+              });
               Linking.openURL(Platform.OS === "ios" ? STORE_URL_IOS : STORE_URL_ANDROID).catch(() => {});
             }}
             style={styles.methodButton}
