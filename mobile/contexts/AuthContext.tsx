@@ -44,6 +44,7 @@ import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../
 import { setRemoteFlagUserId } from "../utils/remoteFlags";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
 import { requestGuestStart, startGuestSession } from "../utils/guestStart";
+import { signInBackoff } from "../utils/signInBackoff";
 import { APP_VERSION } from "../constants/version";
 import {
   INVALID_CREDENTIALS_USER_MESSAGE,
@@ -599,6 +600,10 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
       if (event === "SIGNED_OUT") {
         suppressPersistedSession = true;
+      }
+      if (event === "SIGNED_IN" && nextSession) {
+        // A sign-in worked: forget earlier sign-in button waits (#804).
+        signInBackoff.reset();
       }
       updateAuthState(nextSession);
       loadingReleased = true;

@@ -16,6 +16,7 @@ import {
   type AlertButton,
 } from "react-native";
 import {
+  ActivityIndicator,
   Button,
   Surface,
   Text,
@@ -31,7 +32,11 @@ import {
   useAuth,
 } from "../contexts/AuthContext";
 import { useGuestFlags } from "../hooks/useGuestFlags";
-import { canStartGuestSession } from "../utils/guestStart";
+import { useSignInBackoff } from "../hooks/useSignInBackoff";
+import {
+  canStartGuestSession,
+  GUEST_START_FAILED_MESSAGE,
+} from "../utils/guestStart";
 import {
   appleSignInRequestFromNonce,
   takePreparedAppleNonce,
@@ -228,6 +233,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
+  const [guestError, setGuestError] = useState<string | null>(null);
   const [whatsappLoading, setWhatsappLoading] = useState<WhatsAppLoadingKind>(
     previewWhatsAppLoading,
   );
@@ -267,6 +274,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     guestFlagOn &&
     canStartGuestSession(process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY, Platform.OS);
   const theme = useTheme();
+  const signInBackoff = useSignInBackoff();
   const { width } = useWindowDimensions();
   const isDesktopWeb = isAuthDesktopWebViewport(Platform.OS, width);
   const [loginShellVisible, setLoginShellVisible] = useState(
@@ -276,8 +284,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   // second copy until the visitor leaves the methods step.
   const shellOwnsHeader =
     loginShellVisible && !isDesktopWeb && authStep === "methods" && !isSignUp;
-  const socialLoading = googleLoading || appleLoading || Boolean(whatsappLoading);
+  const socialLoading =
+    googleLoading || appleLoading || guestLoading || Boolean(whatsappLoading);
   const formDisabled = loading || socialLoading;
+  // Per-button wait after a failed start (#804); other ways stay usable.
+  const googleDisabled = formDisabled || signInBackoff.google.blocked;
+  const appleDisabled = formDisabled || signInBackoff.apple.blocked;
+  const guestDisabled = formDisabled || signInBackoff.guest.blocked;
   const sendButtonLabel =
     whatsappLoading === "send" ? "Sending…" : "Send WhatsApp code";
   const verifyButtonLabel =
@@ -548,11 +561,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleGoogleSignIn = async () => {
+    if (googleDisabled) return;
     trackAuthMethod("google");
     setGoogleLoading(true);
     try {
       const { error } = await signInWithGoogle();
       if (error) {
+        // A cancelled sheet comes back as { error: null }, so it never waits.
+        signInBackoff.recordResult("google", { error });
         const socialKind = readSocialAuthKind(error);
         if (!socialKind) {
           captureAuthFailed("google", mapAuthFailureReason(error));
@@ -574,6 +590,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       }
     } catch (err) {
       console.error("Error in Google sign in:", err);
+      signInBackoff.recordFailure("google");
       captureAuthFailed("google", mapAuthFailureReason(err));
       Alert.alert("Error", "An unexpected error occurred. Please try again.", [
         { text: "OK", style: "default" },
@@ -585,6 +602,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const showAppleSignInError = (error: unknown) => {
     const err = error instanceof Error ? error : new Error("Failed to sign in with Apple");
+    // Only real failures reach here: a cancel returns { error: null }.
+    signInBackoff.recordResult("apple", { error: err });
     if (!readSocialAuthKind(err)) {
       captureAuthFailed("apple", mapAuthFailureReason(err));
     }
@@ -594,6 +613,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleAppleSignIn = () => {
+    if (appleDisabled) return;
     trackAuthMethod("apple");
     const prepared = takePreparedAppleNonce();
     if (!prepared) {
@@ -604,6 +624,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         })
         .catch((err) => {
           console.error("Error in Apple sign in:", err);
+          signInBackoff.recordFailure("apple");
           captureAuthFailed("apple", mapAuthFailureReason(err));
           Alert.alert("Error", "An unexpected error occurred. Please try again.", [
             { text: "OK", style: "default" },
@@ -642,6 +663,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setAppleLoading(false);
         void prefetchAppleAuthNonce();
       });
+  };
+
+  const handleGuestStart = async () => {
+    if (guestDisabled) return;
+    setGuestError(null);
+    setGuestLoading(true);
+    try {
+      const { error } = await signInAnonymously();
+      if (error) {
+        signInBackoff.recordResult("guest", { error });
+        setGuestError(error.message || GUEST_START_FAILED_MESSAGE);
+      }
+    } catch {
+      signInBackoff.recordFailure("guest");
+      setGuestError(GUEST_START_FAILED_MESSAGE);
+    } finally {
+      setGuestLoading(false);
+    }
   };
 
   const handleSendWhatsAppOtp = async () => {
@@ -797,10 +836,11 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <View style={styles.methodStack}>
         {appleSignInAvailable ? (
           <View
-            pointerEvents={formDisabled ? "none" : "auto"}
+            testID="auth-apple-button-container"
+            pointerEvents={appleDisabled ? "none" : "auto"}
             style={[
               styles.appleButtonContainer,
-              formDisabled && styles.disabledSocialButton,
+              appleDisabled && styles.disabledSocialButton,
             ]}
           >
             <AppleAuthentication.AppleAuthenticationButton
@@ -811,25 +851,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               cornerRadius={8}
               onPress={handleAppleSignIn}
               style={styles.appleButton}
-              accessibilityLabel="Continue with Apple"
+              // Apple draws the button text natively; only the spoken label
+              // can carry the wait.
+              accessibilityLabel={signInBackoff.apple.label ?? "Continue with Apple"}
             />
           </View>
         ) : null}
 
         <Button
+          testID="auth-google-button"
           mode="contained"
           icon="google"
           onPress={handleGoogleSignIn}
-          disabled={formDisabled}
+          disabled={googleDisabled}
           loading={googleLoading}
           style={styles.methodButton}
           contentStyle={styles.methodButtonContent}
           labelStyle={styles.methodButtonLabel}
         >
-          Continue with Google
+          {signInBackoff.google.label ?? "Continue with Google"}
         </Button>
 
         <Button
+          testID="auth-email-button"
           mode="outlined"
           icon="email"
           onPress={showEmailForm}
@@ -857,20 +901,43 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         ) : null}
       </View>
 
+      {guestEntryEnabled && guestError ? (
+        <Text
+          testID="guest-start-error"
+          style={[styles.guestError, { color: theme.colors.error }]}
+        >
+          {guestError}
+        </Text>
+      ) : null}
+
       {guestEntryEnabled ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Try it without an account"
-          onPress={() => {
-            void signInAnonymously();
-          }}
-          disabled={formDisabled}
+          accessibilityLabel={signInBackoff.guest.label ?? "Try it without an account"}
+          accessibilityState={{ disabled: guestDisabled, busy: guestLoading }}
+          onPress={() => handleGuestStart()}
+          disabled={guestDisabled}
           testID="guest-try-without-account"
-          style={styles.guestEntry}
+          style={[styles.guestEntry, guestError ? styles.guestEntryAfterError : null]}
         >
-          <Text style={{ color: theme.colors.primary, fontWeight: "600", textAlign: "center" }}>
-            Try it without an account
-          </Text>
+          <View style={styles.guestEntryRow}>
+            {guestLoading ? (
+              <ActivityIndicator
+                size={14}
+                color={theme.colors.onSurfaceDisabled}
+                style={styles.guestEntrySpinner}
+              />
+            ) : null}
+            <Text
+              style={{
+                color: guestDisabled ? theme.colors.onSurfaceDisabled : theme.colors.primary,
+                fontWeight: "600",
+                textAlign: "center",
+              }}
+            >
+              {signInBackoff.guest.label ?? "Try it without an account"}
+            </Text>
+          </View>
         </Pressable>
       ) : null}
 
@@ -1415,6 +1482,24 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     paddingVertical: 12,
+  },
+  guestEntryAfterError: {
+    marginTop: 4,
+  },
+  guestEntryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  guestEntrySpinner: {
+    marginRight: 8,
+  },
+  guestError: {
+    marginTop: 20,
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "600",
+    textAlign: "center",
   },
   methodButton: {
     width: "100%",
