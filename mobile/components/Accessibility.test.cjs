@@ -67,20 +67,25 @@ test('read-only settlement payer and expense amount have purpose labels', () => 
   assert.equal(payer.prop('value'), 'You');
   assert.equal(payer.prop('editable'), false);
   const amount = id('screens/TransactionFormScreen.tsx', 'amount-input');
-  assert.equal(amount.prop('accessibilityLabel', { currency: 'USD' }), 'Expense amount, USD');
+  assert.equal(amount.prop('accessibilityLabel', { currency: 'USD', amountError: '' }), 'Expense amount, USD');
 });
 
-test('validation messages are live and invalid inputs retain recovery hints', () => {
-  for (const file of ['screens/TransactionFormScreen.tsx', 'screens/SettlementFormScreen.tsx']) {
-    const errors = elements(file, 'Text').filter(e => e.source.includes('theme.colors.error'));
-    assert.ok(errors.length >= 1);
-    for (const error of errors) assert.equal(error.prop('accessibilityLiveRegion'), 'polite', error.source);
+test('focused validation uses the input label once even with hints disabled', () => {
+  const file = 'screens/TransactionFormScreen.tsx';
+  const errors = elements(file, 'Text').filter(e => e.source.includes('theme.colors.error'));
+  const silent = errors.filter(e => e.prop('accessibilityLiveRegion') === 'none');
+  assert.equal(silent.length, 3); // Amount, description and the shared section error.
+  for (const [key, field] of [['amount', 'Expense amount, USD'], ['description', 'Description']]) {
+    const input = id(file, key + '-input');
+    const scope = { currency: 'USD', [key + 'Error']: 'Recovery instruction' };
+    assert.equal(input.prop('accessibilityLabel', scope), field + '. Recovery instruction');
+    assert.equal(input.has('accessibilityHint'), false);
   }
-  for (const [file, testID, error] of [
-    ['screens/TransactionFormScreen.tsx', 'amount-input', 'amountError'],
-    ['screens/TransactionFormScreen.tsx', 'description-input', 'descriptionError'],
-    ['screens/SettlementFormScreen.tsx', 'settlement-amount-input', 'amountError'],
-  ]) assert.equal(id(file, testID).prop('accessibilityHint', { [error]: 'Recovery instruction' }), 'Recovery instruction');
+  const settlement = 'screens/SettlementFormScreen.tsx';
+  const messages = elements(settlement, 'Text').filter(e => e.source.includes('theme.colors.error'));
+  assert.ok(messages.length);
+  for (const error of messages) assert.equal(error.prop('accessibilityLiveRegion'), 'polite');
+  assert.equal(id(settlement, 'settlement-amount-input').prop('accessibilityHint', { amountError: 'Recovery instruction' }), 'Recovery instruction');
 });
 
 test('close and clear icon actions have purpose names; decorative icons are not stops', () => {
