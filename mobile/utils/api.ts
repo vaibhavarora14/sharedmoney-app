@@ -1,5 +1,4 @@
 import { APP_VERSION } from "../constants/version";
-import { triggerGlobalUpgrade } from "../contexts/UpgradeContext";
 import { supabase } from "../supabase";
 import { ApiError } from "../types/api";
 import {
@@ -13,6 +12,7 @@ import {
   type ParsedApiErrorBody,
 } from "./expenseFailureAnalytics";
 import { formatNetworkErrorMessage } from "./networkErrors";
+import { handleUpgradeRequired } from "./upgradeRequired";
 import { requestGuestSignIn } from "./guestGate";
 import { guestSignInCopy, type GuestSignInAction } from "./guestMode";
 
@@ -177,11 +177,8 @@ export async function fetchWithAuth(
   if (response.status === 426) {
     const errorData = await readParsedErrorBody(response);
 
-    // Trigger the global upgrade modal
-    triggerGlobalUpgrade(
-      errorData?.error || "Please update your app to continue.",
-      errorData?.details
-    );
+    // Trigger the global upgrade modal (shared with signed-out requests)
+    handleUpgradeRequired(response.status, errorData);
 
     // Throw a special error that hooks can recognize
     throw attachApiErrorMetadata(new Error("UPGRADE_REQUIRED"), {
