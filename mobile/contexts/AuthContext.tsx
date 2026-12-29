@@ -684,9 +684,11 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         setSession: (tokens) => supabase.auth.setSession(tokens),
       });
       if (!result.ok) {
+        // Tag the original setSession error (keeps status/name) so the
+        // screen can pick an existing guest message from it (#804).
         return {
           error: result.stage === "session"
-            ? tagGuestStartStage(mapAuthError(result.error, "signIn"), "session")
+            ? tagGuestStartStage(result.error, "session")
             : result.error,
         };
       }
