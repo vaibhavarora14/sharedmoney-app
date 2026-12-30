@@ -34,6 +34,7 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
 
   return {
     activities,
+    pages: query.data?.pages,
     hasData: query.data !== undefined,
     isLoading: query.isLoading,
     isRefetching: query.isRefetching && !query.isFetchingNextPage,

@@ -393,6 +393,35 @@ test('iOS restores once after measurement, clamps short feeds and yields to a dr
   assert.deepEqual(short.commands, [{ offset: 152, animated: false }]);
 });
 
+test('iOS remount uses the previously measured range only for the same cached pages', () => {
+  const app = harness({ platform: 'ios' });
+  const activities = Array.from({ length: 500 }, (_, i) => activity(String(i)));
+  const pages = [{ activities }];
+  const offsets = [];
+  function mount(data, initialScrollOffset) {
+    const { props } = viewProps({ activities, pages: data, initialScrollOffset,
+      onScrollOffsetChange: offset => offsets.push(offset) });
+    return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+  }
+  const original = mount(pages, 0);
+  original.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 24000 },
+    layoutMeasurement: { height: 748 }, contentSize: { height: 28000 } } });
+  const back = mount(pages, offsets.at(-1));
+  const commands = [];
+  back.ref.current = { scrollToOffset: command => commands.push(command) };
+  assert.equal(back.initialNumToRender, undefined);
+  const height = flatten(back.contentContainerStyle).minHeight;
+  assert.equal(height, 24748);
+  back.onScroll({ nativeEvent: { contentOffset: { y: 0 } } });
+  assert.deepEqual(offsets, [24000]);
+  back.onContentSizeChange(390, height);
+  back.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  back.onContentSizeChange(390, 30000);
+  assert.deepEqual(commands, [{ offset: 24000, animated: false }]);
+  assert.equal(flatten(mount([...pages], 24000).contentContainerStyle).minHeight, undefined);
+  assert.equal(flatten(mount(pages, 0).contentContainerStyle).minHeight, undefined);
+});
+
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
   const app = harness({ width: 320, fontScale: 2 });
   const { props } = viewProps();

@@ -87,9 +87,14 @@ export type PeopleActivityViewProps = {
   /** Restores the scroll position after coming back from a group. */
   initialScrollOffset?: number;
   onScrollOffsetChange?: (offset: number) => void;
+  /** The last measured range belongs only to the cached feed that produced it. */
+  pages?: object;
   /** For tests: the clock date headers are computed against. */
   now?: Date;
 };
+
+// A weak key lets React Query evict pages without retaining Activity data.
+const ranges = new WeakMap<object, { width: number; fontScale: number; height: number }>();
 
 function KindChips({
   kind,
@@ -184,6 +189,7 @@ export function MyActivityRow({
   expandedText,
   now,
   onPress,
+  onLastLayout,
   onSafety,
 }: {
   activity: MyActivityItem;
@@ -193,6 +199,7 @@ export function MyActivityRow({
   expandedText: boolean;
   now?: Date;
   onPress: (activity: MyActivityItem) => void;
+  onLastLayout?: () => void;
   onSafety?: PeopleActivityViewProps["onSafety"];
 }) {
   const theme = useTheme();
@@ -220,6 +227,7 @@ export function MyActivityRow({
   };
   return (
     <View
+      onLayout={onLastLayout}
       style={[
         styles.rowCard,
         { backgroundColor: surface.backgroundColor },
@@ -403,54 +411,54 @@ export function PeopleActivityView({
   listBottomPadding = floatingNavListClearance(),
   initialScrollOffset = 0,
   onScrollOffsetChange,
+  pages,
   now,
 }: PeopleActivityViewProps) {
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const entries = useMemo(() => buildMyActivityEntries(activities, now), [activities, now]);
   const hasRows = entries.length > 0;
   const listRef = useRef<FlatList<MyActivityEntry> | null>(null);
   const restoredRef = useRef(false);
 
-  // iOS can finish between throttled samples. Keep fractional points and
-  // discard bounce overshoot without issuing another scroll command.
   const retired = useRef(false);
-  const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (retired.current) return;
-    const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-    if (Platform.OS === "ios") {
-      const maxY = contentSize.height - layoutMeasurement.height;
-      onScrollOffsetChange?.(Math.max(0, Math.min(contentOffset.y, maxY)));
-    } else {
-      onScrollOffsetChange?.(contentOffset.y);
-    }
-  };
-
-  // Keep FlatList's normal render window. A deep target may be beyond
-  // measured content until the window advances through cached pages.
   const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
-  const measured = useRef({ viewport: 0, content: 0, requested: 0 });
+  const measured = useRef({ viewport: 0, content: 0, last: false });
+  const saved = useRef(pages && target > 0 ? ranges.get(pages) : undefined).current;
+  const source = useRef(pages).current;
+
+  // FlatList only measures a window on mount. Reuse the known scrollable
+  // range on Back, without forcing a larger batch or scrolling through pages.
+  const minHeight = pages === source && saved?.width === width && saved.fontScale === fontScale
+    ? saved.height : 0;
 
   function restoreMeasured(atEnd = false) {
-    const { viewport, content, requested } = measured.current;
+    const { viewport, content } = measured.current;
     if (!target || !hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
     const limit = Math.max(0, content - viewport);
+    if (target > limit && !atEnd && !measured.current.last && entries.length > 10) return;
+    restoredRef.current = true;
     const offset = Math.min(target, limit);
-    // onEndReached fires only after the last cell renders. A short feed
-    // fitting the initial ten entries can be clamped immediately.
-    const complete = target <= limit || atEnd || entries.length <= 10;
-    if (complete) {
-      restoredRef.current = true;
-      onScrollOffsetChange?.(offset);
-    } else if (limit <= viewport / 2) {
+    onScrollOffsetChange?.(offset);
+    if (offset > 0) listRef.current.scrollToOffset({ offset, animated: false });
+  }
+
+  // iOS can finish between throttled samples. Preserve fractional points
+  // and ignore mount-time samples until the list can accept the target.
+  const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (retired.current || (target > 0 && !restoredRef.current)) return;
+    const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+    if (Platform.OS !== "ios") {
+      onScrollOffsetChange?.(contentOffset.y);
       return;
     }
-    if (offset !== requested) {
-      measured.current.requested = offset;
-      listRef.current.scrollToOffset({ offset, animated: false });
+    const offset = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
+    if (pages && hasRows) {
+      ranges.set(pages, { width, fontScale, height: offset + layoutMeasurement.height });
     }
-  }
+    onScrollOffsetChange?.(offset);
+  };
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -484,6 +492,10 @@ export function PeopleActivityView({
         last={!next || next.kind === "header"}
         expandedText={expandedText}
         now={now}
+        onLastLayout={target > 0 && !next ? () => {
+          measured.current.last = true;
+          restoreMeasured();
+        } : undefined}
         onPress={onOpenActivity}
         onSafety={onSafety}
       />
@@ -640,7 +652,7 @@ export function PeopleActivityView({
             tintColor={theme.colors.primary}
           />
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={minHeight ? [styles.listContent, { minHeight }] : styles.listContent}
       />
     </View>
   );
@@ -684,6 +696,7 @@ export function PeopleActivityScreen({
         kind={kind}
         onKindChange={onKindChange}
         activities={feed.activities}
+        pages={feed.pages}
         currentUserId={user?.id}
         onSafety={isGuestUser(user) ? undefined : setSelection}
         loading={feed.isLoading}
