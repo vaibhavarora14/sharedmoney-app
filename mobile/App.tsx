@@ -2452,6 +2452,7 @@ function AppContent() {
         />
       ) : (
         <GroupsListScreen
+          onSplitPress={openGlobalExpense}
           onGroupPress={handleGroupPress}
           onCreateGroup={handleCreateGroup}
           onRefetchReady={(refetch: () => Promise<void>) => {

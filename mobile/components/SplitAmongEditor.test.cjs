@@ -85,6 +85,7 @@ function createEditor(overrides = {}) {
 
 // Execute the form's real split handlers, validation, readiness and save payload
 // with an in-memory onSave boundary (never a backend write).
+const drafts = loadUtility("expenseDraft");
 function createForm(overrides = {}) {
   const source = readFileSync(path.join(__dirname, "../screens/TransactionFormScreen.tsx"), "utf8");
   const block = source.slice(source.indexOf("  const parsedTotalAmount ="), source.indexOf("  const filteredCurrencies ="));
@@ -95,7 +96,7 @@ function createForm(overrides = {}) {
   new Function("exports", compile(readFileSync(path.join(__dirname, "../utils/splits.ts"), "utf8")))(module.exports);
   const saved = [];
   const scope = {
-    ...module.exports, useMemo: (fn) => fn(), useCallback: (fn) => fn,
+    ...drafts, ...module.exports, useMemo: (fn) => fn(), useCallback: (fn) => fn,
     ...loadUtility("groupSplit"), ...loadUtility("expenseSaveSummary"),
     useEffect: (fn) => fn(),
     groupDefaultQuery: { isFetched: true, data: { default_split_mode: "equal" } },
@@ -123,7 +124,7 @@ function createForm(overrides = {}) {
     queryKeys:{participants:id=>[id],transactionsFeed:id=>[id]},setExpanded(){},currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
     restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
-    participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
+    discarded:{current:false}, pendingCreation:{current:null}, participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
     setProblem:value=>{scope.problem=value;}, setKept:value=>{scope.kept=value;},
     setReceiptRetry:value=>{scope.receiptRetry=value;}, fastPathFailureKind:e=>e.message==="offline"?"offline":"failed",
     requestId:overrides.initialDraftRef?.current?.clientRequestId ?? "new-request",
@@ -169,6 +170,8 @@ function createForm(overrides = {}) {
     };
   }
   const render = new Function("scope", `with (scope) { ${compile(block)}; return { handleToggleSplitMember, handleToggleAllMembers, handleSplitModeChange, handleSplitAmountChange, handleShareChange, handleSplitRemaining, handlePayerRemaining, handlePayerAmountChange, handleSave, isSaveDisabled }; }`);
+  const interruption = source.slice(source.indexOf("  const selectionRef ="), source.indexOf("  const expireSolo="));
+  const interrupt = new Function("scope", `with (scope) { ${compile(block + interruption)}; return {selectionRef, discarded}; }`);
   const loadBlock = source.slice(source.indexOf("  const loadTransactionData ="), source.indexOf("  // Handle loading transaction data for editing"));
   const load = new Function("scope", `with (scope) { ${compile(loadBlock)}; loadTransactionData(transaction); }`);
   if (scope.transaction) load(scope);
@@ -179,6 +182,16 @@ function createForm(overrides = {}) {
   scope.onExpenseSaved = overrides.onExpenseSaved ?? ((summary) => { scope.savedSummary = summary; });
   return {
     scope, saved, render: () => render({ ...scope }),
+    mountForInterruption() {
+      let unmount;
+      const refs = interrupt({
+        editorOwner: {current:scope.user.id}, showGroupPicker:false, earlyChanges:true,
+        useRef: current => ({current}),
+        React:{useLayoutEffect(fn) {unmount = fn();}},
+        ...scope,
+      });
+      return {...refs, unmount};
+    },
     initialize(participants) {
       if (participants) Object.assign(scope, {participants}, people({ ...scope, participants }));
       initialize({ ...scope });
@@ -1559,4 +1572,57 @@ test("session expiry during background profile refresh keeps the draft before re
   assert.equal(form.saved.length,0);
   assert.equal(form.scope.keptDraft.description,"Dinner");
   assert.match(form.scope.problem,/session has expired/);
+});
+
+test("S29: a background 401 before Save keeps the original account's bill even across immediate sign-in",async()=>{
+  const rows=new Map();
+  const store={
+    getAllKeys:async()=>[...rows.keys()],getItem:async k=>rows.get(k)??null,
+    setItem:async(k,v)=>rows.set(k,v),removeItem:async k=>rows.delete(k),
+  };
+  let finishCopy;
+  const copy=new Promise(resolve=>{finishCopy=resolve;});
+  const form=createForm({
+    amount:"23.45", receiptDrafts:[{kind:"local",id:"photo",uri:"file:///test"}],
+    persistExpense:async d=>{await copy;await drafts.keepExpense(store,d);return d;},
+  });
+  const editor=form.mountForInterruption();
+  const response=Promise.resolve({status:401});
+  if ((await response).status===401) editor.unmount();
+  assert.equal(form.scope.stillCurrent.current,false);
+  assert.equal(form.saved.length,0);
+  const read=drafts.listExpenses(store,"user-a");
+  assert.deepEqual(await drafts.listExpenses(store,"user-b"),[]);
+  finishCopy();
+  const [bill]=await read;
+  assert.equal(bill.amount,"23.45");
+  assert.equal(bill.groupId,"group");
+  assert.equal(bill.clientRequestId,"new-request");
+  assert.deepEqual(bill.receipts,form.scope.receiptDrafts);
+  assert.deepEqual(await drafts.listExpenses(store,"user-b"),[]);
+});
+
+test("S29: expiry does not recreate saved, discarded, clean or edited expenses",()=>{
+  for (const options of [{submitting:{current:true}}, {transaction:{id:10,amount:10,date:"2026-09-16"}}, {baseline:{current:"initial"}}, {receiptRetry:{}}]) {
+    const form=createForm(options);
+    form.mountForInterruption().unmount();
+    assert.equal(form.scope.keptDraft,undefined);
+  }
+  const form=createForm();
+  const editor=form.mountForInterruption();
+  editor.discarded.current=true;
+  editor.unmount();
+  assert.equal(form.scope.keptDraft,undefined);
+});
+
+test("S29: background expiry in the picker retains selections and the partially created group",()=>{
+  const form=createForm({showGroupPicker:true,effectiveGroupId:undefined,
+    pendingCreation:{current:{group:{id:"g",name:"Trip"},ids:new Map([["a","p1"]])}},
+    paidBy:"b",splitAmong:["b","a","me"],allParticipantIds:["a","b","me"]});
+  const editor=form.mountForInterruption();
+  editor.selectionRef.current=[{key:"a",name:"A"},{key:"b",name:"B"}];
+  editor.unmount();
+  assert.deepEqual(form.scope.keptDraft.pendingCreation.ids,[["a","p1"]]);
+  assert.deepEqual(form.scope.keptDraft.splitAmong,["b","a","me"]);
+  assert.equal(form.scope.keptDraft.paidBy,"b");
 });

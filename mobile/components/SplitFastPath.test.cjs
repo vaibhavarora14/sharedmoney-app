@@ -50,7 +50,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
     }}).outputText;
     new Function('require', 'module', 'exports', code)(id => {
-      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => state[stateIndex++] ??= ({ current: v }), useState: initial => {
+      if (id === 'react') return { ...React, useLayoutEffect: fn => fn(), useEffect: () => {}, useMemo: fn => fn(), useRef: v => state[stateIndex++] ??= ({ current: v }), useState: initial => {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];

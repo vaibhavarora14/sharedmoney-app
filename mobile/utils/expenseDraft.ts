@@ -67,8 +67,22 @@ export function fromSplit(d: FastPathDraft): ExpenseDraft {
 // One file per attempt. Two forms cannot overwrite each other's saved state.
 const prefix = (id: string) => "sharedmoney.expense.v2." + encodeURIComponent(id) + ".";
 export type DraftStorage = KeyValueStorage & { getAllKeys(): Promise<readonly string[]> };
+// Only the same account's draft list waits for an interrupted local write.
+// No auth event, network request or sign-out waits for this work.
+const pendingWrites = new Map<string, Set<Promise<unknown>>>();
+export function trackExpenseWrite<T>(owner: string, write: Promise<T>): Promise<T> {
+  const writes = pendingWrites.get(owner) ?? new Set<Promise<unknown>>();
+  pendingWrites.set(owner, writes);
+  writes.add(write);
+  return write.finally(() => {
+    writes.delete(write);
+    if (!writes.size) pendingWrites.delete(owner);
+  });
+}
+
 export async function listExpenses(storage: DraftStorage, userId: string) {
   if (!userId) return [];
+  await Promise.all(pendingWrites.get(userId) ?? []);
   const items = new Map<string, ExpenseDraft>();
   for (const old of await listFastPathDrafts(storage, userId)) {
     items.set(old.clientRequestId, fromSplit(old));

@@ -96,6 +96,7 @@ import { SplitBillScreen } from "./SplitBillScreen";
 import { isHiddenLedger } from "../../shared/groupKind";
 
 interface GroupsListScreenProps {
+  onSplitPress: () => void;
   onGroupPress: (group: Group) => void;
   onCreateGroup: (groupData: {
     name: string;
@@ -270,6 +271,7 @@ function useIsOffline(): boolean {
 }
 
 export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
+  onSplitPress,
   onGroupPress,
   onCreateGroup,
   onRefetchReady,
@@ -710,7 +712,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                 Create a group
               </Button>
               <Text
-                onPress={() => openSplitBill()}
+                onPress={onSplitPress}
                 testID="home-empty-one-time-split"
                 accessibilityRole="button"
                 style={{ marginTop: 16, color: theme.colors.onSurfaceVariant, fontSize: 15 }}

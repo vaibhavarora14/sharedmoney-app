@@ -108,7 +108,7 @@ import { ExpensePeople } from "../components/ExpensePeople";
 import { getGroupFormDefaultCurrency } from "../hooks/useTransactions";
 import { useServerSwitch } from "../hooks/useServerSwitch";
 import { ONEOFF_GROUPS_SWITCH } from "../utils/serverSwitch";
-import { type ExpenseDraft, inLedger, forgetExpense, matchesExpense, moveToGroup, pickerSplitOrder } from "../utils/expenseDraft";
+import { type ExpenseDraft, trackExpenseWrite, inLedger, forgetExpense, matchesExpense, moveToGroup, pickerSplitOrder } from "../utils/expenseDraft";
 import { persistExpense, releaseExpensePhotos } from "../utils/keptExpense";
 import { fastPathFailureKind, localDateString, newClientRequestId, oneoffAutoName, type FastPathPerson } from "../utils/splitFastPath";
 import { openFastPathLedger, type FastPathLedger } from "../utils/splitFastPathDraft";
@@ -1112,14 +1112,15 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
    * false for a normal save. Analytics only; the saved bill is the same
    * either way.
    */
-  const saveSnapshot=(ownerId:string,waitingForPeople:boolean,override?:Partial<ExpenseDraft>)=>persistExpense({
+  const saveSnapshot=(ownerId:string,waitingForPeople:boolean,override?:Partial<ExpenseDraft>)=>trackExpenseWrite(ownerId,persistExpense({
           version:2,unreadPhotos:initialDraftRef.current?.unreadPhotos,confirmedBill:confirmedBill.current,userId:ownerId,clientRequestId:requestId,updatedAt:new Date().toISOString(),
           groupId:effectiveGroupId,others,ledger:ledgerRef.current,amount,currency,description,date,category,
           awaitingPeople:waitingForPeople,
+          pendingCreation: pendingCreation.current && !effectiveGroupId ? {group: pendingCreation.current.group, ids: [...pendingCreation.current.ids]} : undefined,
           pendingMapping:mapping.current ? {ids:[...mapping.current.ids],previous:mapping.current.previous}:undefined,
           paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
           splitAmong:waitingForDefaults ? [] : splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,...override,
-        });
+        }));
 
   const handleSave = async (intentionalSolo?: boolean) => {
     if (loading || submitting.current || receiptRetry) return;
@@ -1275,6 +1276,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           await releaseExpensePhotos(completed).then(()=>forgetExpense(AsyncStorage,completed)).catch(()=>{});
         }
         if (!stillCurrent.current) return;
+        discarded.current=true;
         if (ledger && matching && onPeopleSaved) {
           onPeopleSaved({ledger,autoName:oneoffAutoName(others),message:skipped ? "Saved without the receipt." : summary?.named ?? summary?.aggregate ?? "Saved"});
           return;
@@ -1468,23 +1470,57 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     currencyTouched.current || (date && date!==initialLocalDate.current) || payerMode!=="single" ||
     (paidBy && paidBy!==currentUserParticipantId) ||
     paidAmong.length || Object.keys(splitAmounts).length || (didDefaultSplitRef.current && !splitAmong.length));
+  const selectionRef = useRef<FastPathPerson[] | null>(null);
+  const discarded = useRef(false);
+  const keepingSelection = useRef(false);
+  const pickerSnapshot = (people: FastPathPerson[]) => {
+    const selected = new Set(["me", ...people.map(p => p.key)]);
+    const pending = pendingCreation.current;
+    return {
+      others: people, groupId: undefined, ledger: undefined, pendingMapping: undefined,
+      paidBy: selected.has(paidBy) ? paidBy : "me",
+      paidAmong: paidAmong.filter(id => selected.has(id)),
+      splitAmong: pickerSplitOrder(splitAmong, allParticipantIds, [...selected]),
+      pendingCreation: pending ? { group: pending.group, ids: [...pending.ids] } : undefined,
+    };
+  };
+  // A background 401 can remove the editor without going through Save.
+  // Capture only the last committed render of the original account. Normal
+  // exits and writes already owned by Save must never resurrect a bill.
+  const interrupted = useRef<(() => void) | null>(null);
+  React.useLayoutEffect(() => {
+    const owner = editorOwner.current;
+    if (!owner || user?.id !== owner) return;
+    interrupted.current = () => {
+      if (transaction || !date || discarded.current || submitting.current || keepingSelection.current || receiptRetry) return;
+      const people = showGroupPicker || pendingCreation.current ? selectionRef.current : null;
+      const changedSelection = people && JSON.stringify(people) !== JSON.stringify(others);
+      const dirty = baseline.current === null ? earlyChanges || earlySelection.current : baseline.current !== fingerprint;
+      if (!dirty && !changedSelection && !pendingCreation.current) return;
+      const override = people && (changedSelection || pendingCreation.current) ? pickerSnapshot(people) : undefined;
+      void saveSnapshot(owner, !override && !!effectiveGroupId && (waitingForDefaults || !isGroupExpense || !!mapping.current), override)
+        .catch(() => {}); // The editor is gone. Never delay sign-out or claim success.
+    };
+  });
+  React.useLayoutEffect(() => () => {
+    stillCurrent.current = false;
+    interrupted.current?.();
+    interrupted.current = null;
+  }, [user?.id]);
+
   const expireSolo=async(people?:FastPathPerson[])=>{
     setShowGroupPicker(false);
     setShowSoloAddPeople(false);
     if (!user?.id || !stillCurrent.current) return;
     if (transaction) {setProblem("Your session has expired. Please sign in again.");return;}
+    keepingSelection.current=true;
     setLoading(true);
     try {
       if (people) {
-        const selected=new Set(["me",...people.map(p=>p.key)]);
-        const pending=pendingCreation.current;
-        const split=pickerSplitOrder(splitAmong,allParticipantIds,[...selected]);
-        const payer=selected.has(paidBy)?paidBy:"me";
-        const payers=paidAmong.filter(id=>selected.has(id));
-        await saveSnapshot(user.id,false,{others:people,groupId:undefined,ledger:undefined,pendingMapping:undefined,
-          paidBy:payer,paidAmong:payers,splitAmong:split,
-          pendingCreation:pending?{group:pending.group,ids:[...pending.ids]}:undefined});
-        setOthers(people);setPickedGroupId(undefined);setPaidBy(payer);setPaidAmong(payers);setSplitAmong(split);
+        const snapshot=pickerSnapshot(people);
+        await saveSnapshot(user.id,false,snapshot);
+        setOthers(people);setPickedGroupId(undefined);setPaidBy(snapshot.paidBy);
+        setPaidAmong(snapshot.paidAmong);setSplitAmong(snapshot.splitAmong);
         mapping.current=null;ledgerRef.current=undefined;
       } else await saveSnapshot(user.id,false);
       if (!stillCurrent.current) return;
@@ -1494,7 +1530,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setProblem("Your session has expired. Please sign in again. This bill is kept on this phone.");
     } catch {
       setProblem("Couldn't keep this bill on this phone. Check your storage and try again.");
-    } finally {setLoading(false);}
+    } finally {keepingSelection.current=false;setLoading(false);}
   };
   useEffect(()=>{
     // Only absorb automatic allocation changes when the preceding state
@@ -1507,7 +1543,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       baseline.current=fingerprint;
     }
   },[date,groupId,transaction,paidBy,splitAmong,fingerprint]);
-  const leave = (via:"skip"|"back")=>onSkipFirstRun ? onSkipFirstRun(via) : onDismiss();
+  const leave = (via:"skip"|"back")=>{discarded.current=true; return onSkipFirstRun ? onSkipFirstRun(via) : onDismiss();};
   const requestLeave = (via:"skip"|"back")=>{
     if (loading) return;
     if (receiptRetry) return receiptRetry.done();
@@ -2549,7 +2585,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         />
       ) : null}
 
-      {showGroupPicker && user && <ExpensePeople userId={user.id} groups={selectableGroups} others={others}
+      {showGroupPicker && user && <ExpensePeople selectionRef={selectionRef} userId={user.id} groups={selectableGroups} others={others}
         deferRefresh={deferRefresh} pendingRef={pendingCreation} onExpired={people=>void expireSolo(people)}
         multiple={multiple} onClose={()=>setShowGroupPicker(false)}
         onPeople={people=>{
@@ -2597,7 +2633,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               <Button onPress={()=>setConfirm(null)}>{confirm==="delete"?"Cancel":"Keep editing"}</Button>
               <Button textColor={theme.colors.error} onPress={()=>{
                 setConfirm(null);
-                if (confirm==="delete") handleDelete(); else if (confirm==="signin") void signOut(); else if (confirm) leave(confirm);
+                if (confirm==="delete") handleDelete(); else if (confirm==="signin") {discarded.current=true; void signOut();} else if (confirm) leave(confirm);
               }}>{confirm==="delete"?"Delete":confirm==="signin"?"Discard and sign in":"Discard"}</Button>
             </>}
           </Surface>

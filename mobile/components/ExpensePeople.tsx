@@ -23,6 +23,7 @@ type Group = { id: string; name: string };
 type Pending = {group:Group;ids:Map<string,string>};
 type Props = {
   deferRefresh?:(id:string)=>void;
+  selectionRef?: React.MutableRefObject<Selection[] | null>;
   pendingRef?:React.MutableRefObject<Pending|null>;
   onExpired?:(people:Selection[])=>void;
   userId: string;
@@ -34,7 +35,7 @@ type Props = {
   onClose: () => void;
 };
 
-export function ExpensePeople({ deferRefresh,pendingRef,onExpired,userId, groups, others, multiple, onPeople, onGroup, onClose }: Props) {
+export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,userId, groups, others, multiple, onPeople, onGroup, onClose }: Props) {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const known = useBillSplitPeople({ withAccounts: true,preserveEditor:true });
@@ -42,6 +43,9 @@ export function ExpensePeople({ deferRefresh,pendingRef,onExpired,userId, groups
   const add = useAddMember(undefined,true,deferRefresh);
   const updateContact = useUpdateParticipantContact(undefined,true,deferRefresh);
   const [people, setPeople] = useState(others);
+  React.useLayoutEffect(() => {
+    if (selectionRef) selectionRef.current = people;
+  }, [selectionRef, people]);
   const [search, setSearch] = useState("");
   const [contact, setContact] = useState(false);
   const [email, setEmail] = useState("");
