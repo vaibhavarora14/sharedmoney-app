@@ -15,11 +15,13 @@ import {
 
 export function ExpenseReceiptEditor({
   group = true,
+  reserved=0,
   drafts,
   disabled,
   onChange,
 }: {
   group?: boolean;
+  reserved?:number;
   drafts: ReceiptDraft[];
   disabled?: boolean;
   onChange: (drafts: ReceiptDraft[]) => void;
@@ -27,7 +29,7 @@ export function ExpenseReceiptEditor({
   const theme = useTheme();
   const [error,setError]=useState("");
   const [open,setOpen]=useState(false);
-  const canAdd = !disabled && canAddReceipts(drafts.length, 1);
+  const canAdd = !disabled && canAddReceipts(drafts.length+reserved, 1);
 
   const addFrom = (source: "camera" | "library") => {
     void (async () => {
@@ -35,7 +37,7 @@ export function ExpenseReceiptEditor({
         setError("");
         const picked = await pickExpenseReceipts(source);
         if (picked.length === 0) return;
-        const remaining = MAX_EXPENSE_RECEIPTS - drafts.length;
+        const remaining = Math.max(0,MAX_EXPENSE_RECEIPTS - drafts.length - reserved);
         setOpen(false);
         onChange([...drafts, ...picked.slice(0, remaining)]);
       } catch (error) {
@@ -46,6 +48,7 @@ export function ExpenseReceiptEditor({
 
   return (
     <View testID="expense-receipts-editor">
+      {reserved>0 && <Text>{reserved} unavailable · kept for retry</Text>}
       {canAdd && <Button icon="paperclip" onPress={()=>setOpen(!open)}>{drafts.length?"Add another":"Add receipt"}</Button>}
       {open && canAdd && <>
         <Button testID="receipt-add-camera" onPress={()=>addFrom("camera")}>Take a photo</Button>

@@ -121,6 +121,7 @@ import { resolveParticipantNameString } from "../utils/memberDisplayName";
 import { isHiddenLedger } from "../../shared/groupKind";
 
 interface TransactionFormScreenProps {
+  accountError?:Error|null;
   transaction?: Transaction | null;
   onSave: (
     transaction: Omit<Transaction, "id" | "created_at" | "user_id"> & {recoveringDraft?:boolean}
@@ -315,6 +316,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   transaction,
   onSave,
   onDismiss,
+  accountError,
   onReceiptSkipped,
   onExpenseSaved,
   onDelete,
@@ -1138,7 +1140,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       return;
     }
     const memberError=participantsError as {status?:number;code?:string;message?:string}|null;
-    const expired=!!effectiveGroupId && (memberError?.status===401 || (groupDefaultQuery.error as {status?:number}|null)?.status===401);
+    const expired=(accountError as {status?:number}|null)?.status===401 || /^(Unauthorized|Not authenticated)$/i.test(accountError?.message??"") || !!effectiveGroupId && (memberError?.status===401 || (groupDefaultQuery.error as {status?:number}|null)?.status===401);
     const denied=!!effectiveGroupId && (memberError?.status===403 || memberError?.code==="PERMISSION_DENIED" ||
       memberError?.message==="Failed to fetch participants: 403");
     const permissionMessage="You don't have permission to perform this action.";
@@ -1150,7 +1152,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       return;
     }
     if (solo && !effectiveGroupId) {setGroupPickError("A split needs at least one more person. Add who shared it.");setShowGroupPicker(true);return;}
-    if (solo && !intentionalSolo) {setShowSolo(true);setExpanded(true);return;}
+    if (!expired && solo && !intentionalSolo) {setShowSolo(true);setExpanded(true);return;}
     if (!user?.id) return;
     if (transaction && !onlineManager.isOnline()) {
       setProblem("Unable to connect to the server. Please check your internet connection and try again.");
@@ -2144,6 +2146,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             <View style={{marginTop:8}} testID="expense-receipts-card">
                 <ExpenseReceiptEditor
                   group={!!effectiveGroupId}
+                  reserved={initialDraftRef.current?.unreadPhotos?.length ?? 0}
                   drafts={receiptDrafts}
                   disabled={loading}
                   onChange={(next) => {
@@ -2557,7 +2560,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           setOthers(people); setPickedGroupId(undefined);setCreatedName("");
           setPaidBy(ids.includes(paidBy)?paidBy:"me");
           setPaidAmong(paidAmong.filter(id=>ids.includes(id)));
-          setSplitAmong(ids.filter(id=>splitAmong.includes(id) || !allParticipantIds.includes(id)));
+          // Keep the rounding order of an existing split. New members go last.
+          setSplitAmong([...splitAmong.filter(id=>ids.includes(id)),
+            ...ids.filter(id=>!allParticipantIds.includes(id) && !splitAmong.includes(id))]);
           didDefaultSplitRef.current=true;
           setShowGroupPicker(false);setGroupPickError("");
         }}

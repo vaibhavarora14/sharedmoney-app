@@ -356,12 +356,6 @@ function AppContent() {
   const dimensions = useWindowDimensions();
   const usesDesktopNotificationPanel = isDesktopWebViewport(Platform.OS, dimensions.width);
   const queryClientInstance = useQueryClient();
-  const {
-    data: profile,
-    isLoading: profileLoading,
-    error: profileError,
-    refetch: refetchProfile,
-  } = useProfile();
   const initialRouteRef = React.useRef(readInitialRoute());
   const [currentRoute, setCurrentRoute] = useState<string>(initialRouteRef.current);
   // Names from the last "Is that you?" step, for the confirmation banner only.
@@ -375,6 +369,13 @@ function AppContent() {
   const [activityKind, setActivityKind] = useState<MyActivityKind>("all");
   const activityScrollOffsetRef = React.useRef(0);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
+  const editorOpen=globalExpenseOpen || currentRoute==="transaction-form";
+  const {
+    data: profile,
+    isLoading: profileLoading,
+    error: profileError,
+    refetch: refetchProfile,
+  } = useProfile(editorOpen);
   const [resumeExpense,setResumeExpense] = useState<ExpenseDraft>();
   const [fastPathSaved, setFastPathSaved] = useState<FastPathSavedResult | null>(null);
   // Measured floating nav height; the shell tabs pad their lists by it + 16.
@@ -650,7 +651,6 @@ function AppContent() {
 
   // Queue incoming links behind either expense editor so the host screen
   // remains mounted until Save or the normal discard decision.
-  const editorOpen=globalExpenseOpen || currentRoute==="transaction-form";
   const editorOpenRef=React.useRef(editorOpen);
   editorOpenRef.current=editorOpen;
   const deferredLink=React.useRef<string|null>(null);
@@ -1864,6 +1864,7 @@ function AppContent() {
       {currentUserId && (!resumeExpense || resumeExpense.userId===currentUserId) && <TransactionFormScreen
         key={currentUserId}
         onReceiptSkipped={(removal)=>setBanner(removal ? {type:"error",message:"Bill saved. Check the remaining receipts."}:{type:"success",message:"Saved without the receipt."})}
+        accountError={profileError}
         onSave={handleSaveGlobalTransaction}
         onExpenseSaved={summary=>{if (globalExpenseResultRef.current) globalExpenseResultRef.current.summary=summary;}}
         onPeopleSaved={result=>{
@@ -1995,7 +1996,9 @@ function AppContent() {
     hasSession: !!session,
     profileLoading,
     profileShellActive: Platform.OS === "web" && isWebProfileShellActive(),
-    profileFailed: !!profileError,
+    // Keep an existing editor mounted on a failed background refresh.
+    // A missing account, new session or pending terms still gates the shell.
+    profileFailed: !!profileError && !(editorOpen && profile && profile.id===session?.user?.id),
     needsTerms: !!profile && needsTermsAcceptance(profile),
     hasProfile: !!profile,
   });
@@ -2314,6 +2317,7 @@ function AppContent() {
               <TransactionFormScreen
                 transaction={editingTransaction}
                 onReceiptSkipped={(removal)=>setBanner(removal ? {type:"error",message:"Bill saved. Check the remaining receipts."}:{type:"success",message:"Saved without the receipt."})}
+                accountError={profileError}
                 onSave={handleSaveTransaction}
                 onExpenseSaved={(summary) => {
                   if ((transactionReturnRoute || "group-details") === "group-details") {

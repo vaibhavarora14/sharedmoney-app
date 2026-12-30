@@ -119,7 +119,7 @@ function createForm(overrides = {}) {
     getUserFriendlyErrorMessage: (error) => String(error),
     receiptDrafts: [], removedReceiptIds: [],
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
-    participantsError:null, fetchParticipants:async()=>scope.allParticipantIds.map(id=>({id,type:"member"})),
+    accountError:null,participantsError:null, fetchParticipants:async()=>scope.allParticipantIds.map(id=>({id,type:"member"})),
     queryKeys:{participants:id=>[id],transactionsFeed:id=>[id]},setExpanded(){},currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
     restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
@@ -1551,4 +1551,12 @@ test("a departure before first save requires allocation review",async()=>{
   assert.equal(form.saved.length,0);
   assert.equal(form.scope.paidBy,"");
   assert.deepEqual(form.scope.splitAmong,["a"]);
+});
+
+test("session expiry during background profile refresh keeps the draft before reauthentication",async()=>{
+  const form=createForm({accountError:Object.assign(Error("Unauthorized"),{status:401})});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.keptDraft.description,"Dinner");
+  assert.match(form.scope.problem,/session has expired/);
 });
