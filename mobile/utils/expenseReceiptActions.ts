@@ -130,6 +130,11 @@ export async function uploadLocalReceipt(params: {
   if (error || !data) {
     const receipt = await existing();
     if (receipt) return receipt;
+    // Only clean up our own newly created object on definitive database
+    // rejection. A timeout or unconfirmed read must leave it recoverable.
+    if (!uploadError && error && /^(22|23|42501)/.test(error.code)) {
+      await supabase.storage.from(EXPENSE_RECEIPT_BUCKET).remove([path]);
+    }
     throw error || new Error("Failed to save receipt");
   }
   return data as TransactionReceipt;
@@ -145,7 +150,7 @@ export async function syncExpenseReceipts(params: {
   transactionId: number;
   drafts: ReceiptDraft[];
   removedIds: string[];
-  onUploaded?: (index: number, receipt: TransactionReceipt) => void;
+  onUploaded?: (index: number, receipt: TransactionReceipt) => void | Promise<void>;
 }): Promise<TransactionReceipt[]> {
   for (const receiptId of params.removedIds) {
     await deleteSavedReceipt(receiptId);
@@ -165,7 +170,7 @@ export async function syncExpenseReceipts(params: {
       draft,
       sortOrder,
     }));
-    params.onUploaded?.(sortOrder, saved[sortOrder]);
+    await params.onUploaded?.(sortOrder, saved[sortOrder]);
     sortOrder += 1;
   }
   return saved;

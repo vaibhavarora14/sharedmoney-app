@@ -4,7 +4,10 @@ import { Modal, ScrollView, View } from "react-native";
 import { Button, Card, Text, useTheme } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { listExpenses, type ExpenseDraft } from "../utils/expenseDraft";
-import { removeExpenseDraft } from "../utils/keptExpense";
+import { useQueryClient } from "@tanstack/react-query";
+import { syncExpenseReceipts } from "../utils/expenseReceiptActions";
+import { commitExpenseReceiptsToCache } from "../utils/transactionOptimisticCache";
+import { persistExpense, removeExpenseDraft } from "../utils/keptExpense";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 
 export function KeptExpenses({
@@ -20,6 +23,41 @@ export function KeptExpenses({
   const [discard, setDiscard] = useState<ExpenseDraft | null>(null);
   const [error, setError] = useState(false);
   const theme = useTheme();
+  const queryClient = useQueryClient();
+  const [uploading,setUploading] = useState(false);
+  const activeUpload = React.useRef(false);
+  const owner = React.useRef(userId);
+  owner.current=userId;
+  async function retry(row: ExpenseDraft) {
+    if (activeUpload.current || row.userId !== owner.current) return;
+    const bill=row.confirmedBill;
+    if (!bill || !row.photosOnly) return onResume(row);
+    activeUpload.current=true;
+    setUploading(true);
+    setError(false);
+    try {
+      // The expense is confirmed. Do not reopen the editor, create a group,
+      // or submit another expense even if the one-off switch has changed.
+      const photos=[...row.receipts];
+      const receipts=await syncExpenseReceipts({
+        groupId:bill.group_id,transactionId:bill.id,drafts:photos,removedIds:[],
+        onUploaded:async(index,receipt)=>{
+          photos[index]={kind:"saved",receipt};
+          const updated=await persistExpense({...row,receipts:[...photos]});
+          setRows(items=>items.map(item=>item.clientRequestId===row.clientRequestId ? updated : item));
+        },
+      });
+      if (owner.current!==row.userId) return;
+      await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,receipts);
+      await removeExpenseDraft(row);
+      setRows(items=>items.filter(item=>item.clientRequestId!==row.clientRequestId));
+    } catch {
+      setError(true);
+    } finally {
+      activeUpload.current=false;
+      setUploading(false);
+    }
+  }
   useEffect(() => {
     let active = true;
     void listExpenses(AsyncStorage, userId)
@@ -44,10 +82,10 @@ export function KeptExpenses({
           .filter((row) => row.userId === userId)
           .map((row) => (
             <Card mode="outlined" key={row.clientRequestId}>
-              <Card.Title title={row.confirmedBill ? "Bill saved · Check changes or photos" : "Not saved yet"} subtitle={label(row)} />
+              <Card.Title title={row.photosOnly ? "Bill saved · Retry photos" : row.confirmedBill ? "Bill saved · Check changes or photos" : "Not saved yet"} subtitle={label(row)} />
               <Card.Actions>
-                <Button onPress={() => setDiscard(row)}>Discard</Button>
-                <Button onPress={() => onResume(row)}>Try again</Button>
+                <Button disabled={uploading} onPress={() => setDiscard(row)}>Discard</Button>
+                <Button disabled={uploading} onPress={() => void retry(row)}>{row.photosOnly ? "Retry photos" : "Try again"}</Button>
               </Card.Actions>
             </Card>
           ))}

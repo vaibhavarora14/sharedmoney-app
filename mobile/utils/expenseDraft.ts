@@ -7,6 +7,7 @@ type Mode = "equal" | "unequal" | "shares";
 export type ExpenseDraft = {
   version: 2;
   confirmedBill?: {id:number;group_id:string};
+  photosOnly?: boolean;
   userId: string;
   clientRequestId: string;
   updatedAt: string;

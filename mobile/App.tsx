@@ -1147,20 +1147,25 @@ function AppContent() {
           });
           return;
         }
-        closeFirstRun();
-        setSelectedGroup(null);
-        setStatsContext(null);
-        setCurrentRoute("groups");
-        if (failure.reason === "expired" || failure.reason === "invalid") {
-          // One generic screen: expired, used, cancelled and unknown links look the same.
-          inviteClaimPrompt.notice(INVITE_LINK_UNUSABLE);
-        } else if (failure.reason === "not_claimable") {
-          inviteClaimPrompt.notice(inviteClaimRefusal("not_claimable"));
-        } else if (failure.reason === "already_member") {
-          setBanner({ type: "error", message: inviteClaimRefusal("already_member").title });
-        } else {
-          setBanner({ type: "error", message: failure.message });
-        }
+        const showFailure = () => {
+          if (!isCurrent()) return;
+          closeFirstRun();
+          setSelectedGroup(null);
+          setStatsContext(null);
+          setCurrentRoute("groups");
+          if (failure.reason === "expired" || failure.reason === "invalid") {
+            // One generic screen: expired, used, cancelled and unknown links look the same.
+            inviteClaimPrompt.notice(INVITE_LINK_UNUSABLE);
+          } else if (failure.reason === "not_claimable") {
+            inviteClaimPrompt.notice(inviteClaimRefusal("not_claimable"));
+          } else if (failure.reason === "already_member") {
+            setBanner({ type: "error", message: inviteClaimRefusal("already_member").title });
+          } else {
+            setBanner({ type: "error", message: failure.message });
+          }
+        };
+        if (editorOpenRef.current) deferredNavigation.current={user:userId,open:showFailure};
+        else showFailure();
         captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
           reason: failure.reason,
         });

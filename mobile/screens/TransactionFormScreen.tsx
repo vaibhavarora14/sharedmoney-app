@@ -1196,6 +1196,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       const photos = [...(draft?.receipts ?? receiptDrafts)];
       if (!stillCurrent.current || !matching) return;
       if (!photos.length && !removedReceiptIds.length) {await finish();return;}
+      if (draft && draft.confirmedBill) {
+        draft=await persistExpense({...draft,photosOnly:true});
+      }
       let busy=false;
       async function upload() {
         if (busy) return;
@@ -1204,7 +1207,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         try {
           const receipts = await syncExpenseReceipts({
             groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removedReceiptIds,
-            onUploaded:(index,receipt)=>{photos[index]={kind:"saved",receipt};},
+            onUploaded:async(index,receipt)=>{
+              photos[index]={kind:"saved",receipt};
+              if (draft) draft=await persistExpense({...draft,receipts:[...photos]});
+            },
           });
           await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,receipts);
           await finish();
@@ -1548,6 +1554,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
       <View style={[styles.keyboardView, { paddingBottom: keyboardLiftPx }]}>
         <ScrollView
+          pointerEvents={loading ? "none" : "auto"}
           ref={scrollViewRef}
           style={styles.scrollView}
           contentContainerStyle={[
@@ -1607,9 +1614,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   {getCurrencySymbol(currency)}
                 </Text>
                 <RNTextInput
+                  editable={!loading}
                   ref={amountInputRef}
                   value={displayAmount}
                   onChangeText={(text) => {
+                    if (submitting.current) return;
                     // Only allow numbers and one decimal point
                     const cleaned = text.replace(/[^0-9.]/g, '');
                     const parts = cleaned.split('.');
