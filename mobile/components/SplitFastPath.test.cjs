@@ -458,6 +458,7 @@ test('known people: only the fast path asks the directory for account ids; the o
     '@tanstack/react-query': { useQuery: options => options },
     '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me' } }) },
     '../supabase': { supabase: {} },
+    'expo-modules-core': { requireOptionalNativeModule: () => null },
     '../utils/api': { fetchWithAuth: async () => ({}) },
   } });
   const hook = h.load('hooks/useBillSplit.ts');
