@@ -114,6 +114,7 @@ import { fastPathFailureKind, localDateString, newClientRequestId, oneoffAutoNam
 import { openFastPathLedger, type FastPathLedger } from "../utils/splitFastPathDraft";
 import { createOrGetDirectGroup } from "../utils/directGroup";
 import { createOneoffGroup } from "../utils/oneoffGroup";
+import { queryKeys } from "../hooks/queryKeys";
 import { fetchParticipants } from "../hooks/useParticipants";
 import { supabase } from "../supabase";
 import { resolveParticipantNameString } from "../utils/memberDisplayName";
@@ -122,7 +123,7 @@ import { isHiddenLedger } from "../../shared/groupKind";
 interface TransactionFormScreenProps {
   transaction?: Transaction | null;
   onSave: (
-    transaction: Omit<Transaction, "id" | "created_at" | "user_id">
+    transaction: Omit<Transaction, "id" | "created_at" | "user_id"> & {recoveringDraft?:boolean}
   ) => Promise<Transaction | void | null>;
   onDismiss: () => void;
   onReceiptSkipped?: (removal:boolean) => void;
@@ -446,7 +447,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     data: groupParticipants,
     isLoading: isLoadingParticipants,
     error: participantsError, refetch: refreshParticipants,
-  } = useParticipants(effectiveGroupId || null);
+  } = useParticipants(effectiveGroupId || null,{recoverDraft:!transaction});
 
   const participants = useMemo<Participant[]|undefined>(()=>effectiveGroupId ? groupParticipants :
     others.length ? [{id:"me",group_id:"",type:"member",user_id:user?.id,full_name:"You"},
@@ -519,7 +520,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     }
 
     // Also ensure current paidBy is included if not already
-    if (paidBy && !combined.some(c => c.id === paidBy)) {
+    if (transaction && paidBy && !combined.some(c => c.id === paidBy)) {
       const p = (participants || []).find(p => p.id === paidBy);
       if (p) combined.push(p);
     }
@@ -1100,10 +1101,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       return;
     }
     const memberError=participantsError as {status?:number;code?:string;message?:string}|null;
+    const expired=!!effectiveGroupId && memberError?.status===401;
     const denied=!!effectiveGroupId && (memberError?.status===403 || memberError?.code==="PERMISSION_DENIED" ||
       memberError?.message==="Failed to fetch participants: 403");
     const permissionMessage="You don't have permission to perform this action.";
-    const waitingForPeople=denied || waitingForDefaults || !!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
+    const waitingForPeople=expired || denied || waitingForDefaults || !!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
     if (waitingForPeople && transaction) {
       if (denied) {setProblem(permissionMessage);return;}
       setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
@@ -1155,14 +1157,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
         if (waitingForPeople) {
-          setProblem(denied ? permissionMessage : "This bill is kept on this phone. Load the group members before trying again.");
+          setProblem(expired ? "Your session has expired. Please sign in again. This bill is kept on this phone." : denied ? permissionMessage : "This bill is kept on this phone. Load the group members before trying again.");
           return;
         }
         if (!onlineManager.isOnline()) throw new Error("offline");
         if (!effectiveGroupId && !draft.ledger) {
           const ledger = await openFastPathLedger(others,{
             viewerUserId:user.id,openDirect:createOrGetDirectGroup,
-            openOneoff:people=>createOneoffGroup(supabase,people),fetchParticipants,
+            openOneoff:people=>createOneoffGroup(supabase,people),fetchParticipants:id=>fetchParticipants(id,true),
           });
           ledgerRef.current=ledger;
           draft = await persistExpense({...draft,ledger});
@@ -1172,8 +1174,31 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       const body = ledger ? inLedger(payload,ledger) : payload;
       if (!stillCurrent.current) return;
       const retrying = !transaction && attempted.current;
+      const destination=body.group_id ?? effectiveGroupId;
+      if (retrying && !confirmedBill.current && destination && type==="expense") {
+        const latest=await fetchParticipants(destination,true);
+        if (!stillCurrent.current) return;
+        const current=new Set(latest.filter(p=>p.type!=="former").map(p=>p.id));
+        const chosen=[body.paid_by_participant_id,...(body.payers??[]).map(p=>p.participant_id),
+          ...(body.split_among_participant_ids??[])];
+        if (chosen.some(id=>id && !current.has(id))) {
+          if (effectiveGroupId) {
+            queryClient.setQueryData(queryKeys.participants(destination),latest);
+            setPaidBy(current.has(paidBy)?paidBy:"");
+            setPaidAmong(paidAmong.filter(id=>current.has(id)));
+            setSplitAmong(splitAmong.filter(id=>current.has(id)));
+            didDefaultSplitRef.current=true;
+            setExpanded(true);
+          } else {
+            ledgerRef.current=undefined;
+            setShowGroupPicker(true);
+          }
+          setProblem("Someone left this group. Check who paid and who shared the bill before saving.");
+          return;
+        }
+      }
       attempted.current=true;
-      const saved: Partial<Transaction> | void | null = confirmedBill.current ?? await onSave(body);
+      const saved: Partial<Transaction> | void | null = confirmedBill.current ?? await onSave(retrying ? {...body,recoveringDraft:true} : body);
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
       if (!savedGroupId || (!savedId && (receiptDrafts.length || removedReceiptIds.length))) throw new Error("Save could not be confirmed.");
@@ -1221,7 +1246,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       const photos = [...(draft?.receipts ?? receiptDrafts)];
       const removals = [...removedReceiptIds];
       if (!stillCurrent.current || !matching) return;
-      if (!photos.length && !removedReceiptIds.length) {await finish();return;}
+      if (photos.every(photo=>photo.kind==="saved") && !removedReceiptIds.length) {await finish();return;}
       if (draft && draft.confirmedBill) {
         draft=await persistExpense({...draft,photosOnly:true});
       }
@@ -1246,7 +1271,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               if (draft) draft=await persistExpense({...draft,receipts:[...photos]});
             },
           });
-          await refreshReceipts();
+          await refreshReceipts().catch(()=>{
+            if (stillCurrent.current) void queryClient.invalidateQueries?.({queryKey:queryKeys.transactionsFeed(savedGroupId!)});
+          });
           await finish();
         } catch (failure) {
           const removal=removals.length>0;

@@ -119,7 +119,8 @@ function createForm(overrides = {}) {
     getUserFriendlyErrorMessage: (error) => String(error),
     receiptDrafts: [], removedReceiptIds: [],
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
-    participantsError:null,currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
+    participantsError:null, fetchParticipants:async()=>scope.allParticipantIds.map(id=>({id,type:"member"})),
+    queryKeys:{participants:id=>[id],transactionsFeed:id=>[id]},setExpanded(){},currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
     restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
     participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
@@ -1491,4 +1492,22 @@ test("partial and complete receipt retries always refresh current server attachm
   await form.render().handleSave();
   await form.scope.receiptRetry.retry();
   assert.deepEqual(commits,[[{id:"current"}],[{id:"current"}]]);
+});
+
+test("restored expense removes departed people and waits for explicit review",async()=>{
+  const form=createForm({attempted:{current:true},queryClient:{setQueryData(){}},splitAmong:["a","b"],paidBy:"b",
+    fetchParticipants:async()=>[{id:"a",type:"member"},{id:"b",type:"former"}]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.paidBy,"");
+  assert.deepEqual(form.scope.splitAmong,["a"]);
+  assert.match(form.scope.problem,/Someone left/);
+});
+test("cache refresh failure after upload cannot trigger another upload",async()=>{
+  let done=0;
+  const form=createForm({onSave:async()=>({id:42,group_id:"group"}),receiptDrafts:[{kind:"local"}],
+    syncExpenseReceipts:async()=>[],currentExpenseReceipts:async()=>{throw Error("offline")},onDismiss:()=>done++});
+  await form.render().handleSave();
+  assert.equal(done,1);
+  assert.equal(form.scope.receiptRetry,null);
 });

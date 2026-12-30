@@ -11,8 +11,9 @@ import { queryKeys } from "./queryKeys";
 
 export async function fetchParticipants(
   groupId: string,
+  recoverDraft = false,
 ): Promise<Participant[]> {
-  const response = await fetchWithAuth(`/participants?group_id=${groupId}`);
+  const response = await fetchWithAuth(`/participants?group_id=${groupId}`, {}, recoverDraft ? "throw" : "sign-out-local");
   if (!response.ok) {
     throw new Error(`Failed to fetch participants: ${response.status}`);
   }
@@ -21,7 +22,7 @@ export async function fetchParticipants(
 
 export function useParticipants(
   groupId: string | null,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; recoverDraft?: boolean },
 ) {
   const { user } = useAuth();
   const enabledOption = options?.enabled;
@@ -30,7 +31,7 @@ export function useParticipants(
     queryKey: groupId
       ? queryKeys.participants(groupId)
       : queryKeys.participants(""),
-    queryFn: () => fetchParticipants(groupId as string),
+    queryFn: () => fetchParticipants(groupId as string, options?.recoverDraft),
     enabled: !!user?.id && !!groupId && enabledOption !== false,
     placeholderData: [],
     staleTime: 60_000,
