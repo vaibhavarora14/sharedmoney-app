@@ -27,9 +27,10 @@ $$;
 insert into public.app_feature_flags(key,enabled) values('group_budgets',true)
   on conflict(key) do update set enabled=excluded.enabled;
 select ok(pg_temp.budget('lookup') is null,'S35 no cohort, no access');
-insert into budget_private.access values('11111111-1111-4111-8111-111111111111');
+insert into budget_private.access(account) values('11111111-1111-4111-8111-111111111111');
 create temp table original as select pg_temp.budget('lookup') || jsonb_build_object(
   'operation',gen_random_uuid(),'amount',100,'currency','INR','period','total','retry',false) as request;
+select pg_temp.budget('prepare',request) from original;
 select is((select pg_temp.budget('save',request)->>'outcome' from original),'applied','S3 create');
 create temp table saved as select pg_temp.budget('lookup') as snapshot;
 select is((select pg_temp.budget('save',request)->>'outcome' from original),'applied','W4 duplicate receipt');
@@ -46,10 +47,39 @@ update public.transactions set amount=100 where id=822001;
 select is((select pg_temp.budget('totals',snapshot)->>'level' from saved),'full','100.00');
 update public.transactions set amount=100.01 where id=822001;
 select is((select pg_temp.budget('totals',snapshot)->>'level' from saved),'over','100.01');
-select is((select pg_temp.budget('remove',snapshot||jsonb_build_object('operation',gen_random_uuid()))->>'outcome'
-  from saved),'applied','S16 remove');
+create temp table lost as select snapshot||jsonb_build_object('operation',gen_random_uuid()) as request from saved;
+select pg_temp.budget('prepare',request) from lost;
+select is((select pg_temp.budget('check',request)->>'outcome' from lost),'pending','W4 unconfirmed');
+update budget_private.intents set deadline=now()-interval '1 second'
+  where operation=(select (request->>'operation')::uuid from lost);
+select is((select pg_temp.budget('check',request)->>'outcome' from lost),'rejected','W4 proven unsent');
+select is((select pg_temp.budget('remove',request)->>'outcome' from lost),'rejected','W4 late write cannot land');
+select is(pg_temp.budget('lookup'),(select snapshot from saved),'W4 original state intact');
+create temp table removal as select snapshot||jsonb_build_object('operation',gen_random_uuid()) as request from saved;
+select pg_temp.budget('prepare',request) from removal;
+select is((select pg_temp.budget('remove',request)->>'outcome' from removal),'applied','S16 remove');
 select is((select pg_temp.budget('save',request)->>'outcome' from original),'superseded','S39 no stale recreation');
 select is((select amount from public.transactions where id=822001),100.01,'expense intact');
+-- Synthetic exchange quotes and dates exercise the same aggregate used by
+-- the card and the crossing check. No rate-provider requests.
+update public.transactions set amount=0.01,currency='EUR',date=date '2026-12-31' where id=822001;
+insert into public.group_exchange_rates(group_id,from_currency,to_currency,rate)
+  values ('33333333-3333-4333-8333-333333333333','EUR','INR',1.50);
+select is((select spent from budget_private.spending('33333333-3333-4333-8333-333333333333','INR',date '2026-12-01')),
+  0.02,'S18 exact half-up after conversion');
+select is((select spent from budget_private.spending('33333333-3333-4333-8333-333333333333','INR',date '2027-01-01')),
+  0::numeric,'S11 previous month excluded');
+select is((select missing from budget_private.spending('33333333-3333-4333-8333-333333333333','ZZZ',null)),
+  array['EUR'],'S19 excluded currency identified');
+select is((select count(*) from budget_private.used where group_id='33333333-3333-4333-8333-333333333333'),
+  0::bigint,'no dispatch reservation without a qualifying audience');
+
+-- Same row reused on rejoin must not validate the previous operation.
+update public.group_members set status='left',left_at=now() where group_id='33333333-3333-4333-8333-333333333333';
+select ok(pg_temp.budget('lookup') is null,'S22 departed creator denied');
+update public.group_members set status='active',left_at=null where group_id='33333333-3333-4333-8333-333333333333';
+select isnt(pg_temp.budget('lookup')->>'epoch',(select snapshot->>'epoch' from saved),'R4 new membership');
+select ok((select pg_temp.budget('save',request) is null from original),'R4 old write denied');
 update public.app_feature_flags set enabled=false where key='group_budgets';
 select ok(pg_temp.budget('lookup') is null,'S35 disabled');
 select * from finish();

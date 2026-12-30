@@ -8,7 +8,7 @@ import type { GroupBudget, GroupBudgetStatus } from "../utils/groupBudget";
 type Snapshot = { epoch: string; revision: string; incarnation: string | null };
 type View = Snapshot & { scope: string; status?: GroupBudgetStatus; failed?: boolean };
 type Operation = Snapshot & { operation: string; remove: boolean; scope: string };
-type Action = "lookup" | "totals" | "save" | "remove" | "check";
+type Action = "prepare" | "lookup" | "totals" | "save" | "remove" | "check";
 type Outcome = { outcome: "applied" | "superseded" | "rejected" | "pending" };
 const connection = "Unable to connect to the server. Please check your internet connection and try again.";
 
@@ -51,18 +51,22 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
     setNotice("");
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (background = false) => {
     const id = ++generation.current;
     const live = () => generation.current === id;
     locked.current = false;
     setBusy("");
-    setView(undefined);
-    if (!scope || (AppState.currentState && AppState.currentState !== "active") || !onlineManager.isOnline()) return;
+    if (!background) setView(undefined);
+    if (!scope || (AppState.currentState && AppState.currentState !== "active") || !onlineManager.isOnline()) {
+      setView(undefined);
+      return;
+    }
     try {
       const snapshot = await call<Snapshot>("lookup");
       if (!live()) return;
       if (!snapshot?.epoch || !snapshot.revision) {
         unresolved.delete(scope);
+        setView(undefined);
         dismiss();
         return;
       }
@@ -72,7 +76,8 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
       if (op && op.epoch !== snapshot.epoch) unresolved.delete(scope);
       setUncertain(unresolved.has(scope));
       const next = { ...snapshot, scope };
-      setView(next);
+      setView(old => background && old && old.scope === scope && old.epoch === snapshot.epoch &&
+        old.revision === snapshot.revision ? { ...old } : next);
       if (snapshot.incarnation === null) return;
       try {
         const status = await call<GroupBudgetStatus>("totals", snapshot);
@@ -96,7 +101,6 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
     const hide = () => {
       ++generation.current;
       setView(undefined);
-      dismiss();
     };
     const app = AppState.addEventListener("change", state => {
       if (state === "active") void refresh();
@@ -108,15 +112,22 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
       if (event === "SIGNED_OUT" || session?.user.id !== account) {
         unresolved.delete(scope);
         hide();
+        dismiss();
       }
     });
-    if (typeof window !== "undefined" && window.addEventListener) window.addEventListener("online", reconnect);
+    if (typeof window !== "undefined" && window.addEventListener) {
+      window.addEventListener("online", reconnect);
+      window.addEventListener("offline", hide);
+    }
     return () => {
       ++generation.current;
       app.remove();
       unsubscribe();
       auth.data.subscription.unsubscribe();
-      if (typeof window !== "undefined" && window.removeEventListener) window.removeEventListener("online", reconnect);
+      if (typeof window !== "undefined" && window.removeEventListener) {
+        window.removeEventListener("online", reconnect);
+        window.removeEventListener("offline", hide);
+      }
     };
   }, [account, scope, refresh, dismiss]);
 
@@ -129,7 +140,7 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
     const now = new Date();
     const rollover = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
     // Bound the lifetime of a stale permission even without a realtime signal.
-    const timer = setTimeout(() => { if (!locked.current) void refresh(); },
+    const timer = setTimeout(() => { if (!locked.current) void refresh(rollover > Date.now()); },
       Math.min(60000, rollover - now.getTime()));
     return () => clearTimeout(timer);
   }, [current, refresh, busy]);
@@ -152,7 +163,7 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
     setBusy(prior ? "Checking budget…" : op.remove ? "Removing…" : "Saving…");
     try {
       if (!prior) {
-        const verified = await call<Snapshot>("lookup");
+        const verified = await call<Snapshot>("prepare", { epoch, operation: op.operation });
         if (generation.current !== id) return;
         if (!verified || verified.epoch !== epoch || verified.incarnation !== incarnation ||
             ((retry || op.remove || !incarnation) && verified.revision !== revision)) {

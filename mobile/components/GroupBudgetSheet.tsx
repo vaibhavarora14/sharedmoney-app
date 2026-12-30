@@ -66,6 +66,20 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
     if (!visible) { setConfirm(false); setPickerOpen(false); setSearch(""); }
   }, [visible]);
 
+  useEffect(() => {
+    if (!visible || Platform.OS !== "web") return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (pickerOpen) setPickerOpen(false);
+      else if (confirm) setConfirm(false);
+      else onDismiss();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [visible, pickerOpen, confirm, onDismiss]);
+
   if (!visible) return null;
 
   const amountError = budgetAmountInputError(amountText, currency);
@@ -196,16 +210,16 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
             ) : null}
             {uncertain && !busy ? <Button onPress={onCheck}>Check again</Button> : null}
             <View style={[styles.footer, { borderTopColor: theme.colors.outlineVariant }]}>
-            <Button
-              mode="contained"
-              loading={busy === "Saving…"}
-              disabled={saving}
-              onPress={handleSave}
-              style={styles.saveButton}
-              testID="group-budget-save"
-            >
-              Save
-            </Button>
+              <Button
+                mode="contained"
+                loading={busy === "Saving…"}
+                disabled={saving}
+                onPress={handleSave}
+                style={styles.saveButton}
+                testID="group-budget-save"
+              >
+                Save
+              </Button>
             </View>
           </ScrollView>
           <Portal>

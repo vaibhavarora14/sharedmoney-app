@@ -3,11 +3,13 @@
 create schema budget_private;
 revoke all on schema budget_private from public, anon, authenticated;
 create table budget_private.access (
-  account uuid primary key references auth.users on delete cascade
+  account uuid primary key references auth.users on delete cascade,
+  granted_at timestamptz not null default clock_timestamp()
 );
 create table budget_private.membership (
   member uuid primary key references public.group_members on delete cascade,
-  epoch uuid not null default gen_random_uuid()
+  epoch uuid not null unique default gen_random_uuid(),
+  started_at timestamptz not null default clock_timestamp()
 );
 -- A rejoin can reuse the same membership row.
 create function budget_private.reset_membership() returns trigger
@@ -32,9 +34,19 @@ create table budget_private.limits (
   changed_at timestamptz not null default clock_timestamp(),
   check (num_nonnulls(incarnation,amount,currency,period) in (0,4))
 );
+-- A lost write can only arrive within its server-issued window. The read-only
+-- check shares the budget lock with apply, so expiry is definitive.
+create table budget_private.intents (
+  group_id uuid references public.groups on delete cascade,
+  epoch uuid references budget_private.membership(epoch) on delete cascade,
+  operation uuid not null,
+  base_revision uuid not null,
+  deadline timestamptz not null default clock_timestamp() + interval '30 seconds',
+  primary key(group_id,epoch,operation)
+);
 create table budget_private.receipts (
   group_id uuid references public.groups on delete cascade,
-  epoch uuid not null,
+  epoch uuid references budget_private.membership(epoch) on delete cascade,
   operation uuid not null,
   revision uuid not null,
   applied boolean not null,
@@ -92,10 +104,11 @@ create function public.group_budget(p_group uuid,p_account uuid,p_action text,p_
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   m uuid; e uuid; op uuid; b budget_private.limits; r budget_private.receipts;
+  intent budget_private.intents;
   month_start date; total numeric; missing text[]; result jsonb; accepted boolean;
   now_utc date; new_amount numeric; new_period text; new_currency text;
 begin
-  if auth.uid() is distinct from p_account or p_account is null
+  if p_action is null or auth.uid() is distinct from p_account or p_account is null
     or not exists(select 1 from auth.sessions where id=(auth.jwt()->>'session_id')::uuid
       and user_id=p_account and (not_after is null or not_after>clock_timestamp()))
     or coalesce((auth.jwt()->>'is_anonymous')::boolean,false)
@@ -120,6 +133,15 @@ begin
   select * into b from budget_private.limits where group_id=p_group for update;
   if not found then return null; end if;
   now_utc := (clock_timestamp() at time zone 'UTC')::date;
+  if p_action='prepare' then
+    delete from budget_private.intents where group_id=p_group and epoch=e
+      and deadline < clock_timestamp()-interval '1 day';
+    op := (p_input->>'operation')::uuid;
+    if op is null then return null; end if;
+    insert into budget_private.intents(group_id,epoch,operation,base_revision)
+      values(p_group,e,op,b.revision) on conflict do nothing;
+    return jsonb_build_object('epoch',e,'revision',b.revision,'incarnation',b.incarnation);
+  end if;
   if p_action in ('save','remove','check') then
     op := (p_input->>'operation')::uuid;
     if op is null then return null; end if;
@@ -128,12 +150,21 @@ begin
       return jsonb_build_object('outcome',case when r.revision<>b.revision then 'superseded'
         when r.applied then 'applied' else 'rejected' end);
     end if;
+    select * into intent from budget_private.intents where group_id=p_group and epoch=e and operation=op;
+    if not found then return jsonb_build_object('outcome','superseded'); end if;
+    if intent.deadline<=clock_timestamp() then
+      return jsonb_build_object('outcome',case when intent.base_revision=b.revision
+        then 'rejected' else 'superseded' end);
+    end if;
     if p_action='check' then return jsonb_build_object('outcome','pending'); end if;
     -- Deliberate edits may supersede another edit, never a replacement.
     accepted := (p_input->>'incarnation')::uuid is not distinct from b.incarnation
       and ((p_input->>'revision')::uuid is not distinct from b.revision or
         (p_action='save' and b.incarnation is not null and p_input->'retry'='false'::jsonb));
-    if accepted is not true then return jsonb_build_object('outcome','superseded'); end if;
+    if accepted is not true then
+      insert into budget_private.receipts values(p_group,e,op,intent.base_revision,false);
+      return jsonb_build_object('outcome','superseded');
+    end if;
     if p_action='save' then
       new_amount := (p_input->>'amount')::numeric;
       new_currency := p_input->>'currency';
