@@ -36,7 +36,15 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     // finish. Share only within one cache revision. Even identical successful
     // refreshes increment dataUpdateCount, retiring any older pending page.
     const state = client.getQueryState(queryKeys.myActivity(userId, filter));
-    const key = JSON.stringify([userId, filter, cursor, limit, state?.dataUpdateCount,
+    const prefix = JSON.stringify([userId, filter]) + ":";
+    // A mutation can leave both a refresh and a later page from its old
+    // snapshot in flight. Neither may populate the replacement feed.
+    if (state?.isInvalidated && !cursor) {
+      for (const pending of inFlight.current.keys()) {
+        if (pending.startsWith(prefix)) inFlight.current.delete(pending);
+      }
+    }
+    const key = prefix + JSON.stringify([cursor, limit, state?.dataUpdateCount,
       state?.fetchMeta?.fetchMore?.direction]);
     const current = inFlight.current.get(key);
     if (current && !state?.isInvalidated) return current;
@@ -90,7 +98,7 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
       // Switching filters can abort an iOS pull. Keep that filter stale
       // until its refresh succeeds, even inside the normal freshness window.
       if (Platform.OS === "ios") {
-        void client.invalidateQueries({ queryKey: config.queryKey, exact: true, refetchType: "none" });
+        client.getQueryCache().find({ queryKey: config.queryKey, exact: true })?.setState({ dataUpdatedAt: 0 });
       }
       return query.refetch();
     },

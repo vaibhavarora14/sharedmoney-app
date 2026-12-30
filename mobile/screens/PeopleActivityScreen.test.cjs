@@ -1028,7 +1028,7 @@ test('covering Activity stops a successful refresh before its second page', asyn
   }
 });
 
-test('iOS returns to a fresh filter with an interrupted pull still due', async () => {
+for (const quick of [false, true]) test('iOS returns to an interrupted pull, quick=' + quick, async () => {
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const page = { activities: ROWS, has_more: false, next_cursor: null };
@@ -1058,13 +1058,15 @@ test('iOS returns to a fresh filter with an interrupted pull still due', async (
     byTestId(render('bills'), 'activity-list').props.refreshControl.props.onRefresh();
     render('payments');
     observer.setOptions(options);
-    finish();
+    if (!quick) finish();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests, 1);
     render('bills');
     observer.setOptions(options);
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(requests, 2);
+    if (quick) finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, quick ? 1 : 2);
     assert.equal(client.getQueryState(options.queryKey).isInvalidated, false);
   } finally {
     unsubscribe();
@@ -1197,3 +1199,55 @@ for (const scenario of ['quick', 'page', 'edit']) {
     }
   });
 }
+
+test('new invalidation retires every unfinished refresh page across repeated Back', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finishOld, finishNew;
+  const requests = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const id = requests.push(path);
+      if (id === 2) await new Promise(resolve => { finishOld = resolve; });
+      if (id === 3) await new Promise(resolve => { finishNew = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ?
+        { ...last, activities: [activity(String(id))] } : first };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages: [first, last], pageParams: [null, 'next'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const transition = covered => {
+    render(covered);
+    observer.setOptions(options);
+    app.flushEffects();
+  };
+  try {
+    const initial = observer.refetch();
+    await new Promise(resolve => setImmediate(resolve));
+    transition(true);
+    await client.invalidateQueries({ queryKey: options.queryKey });
+    transition(false);
+    transition(true);
+    transition(false);
+    finishNew();
+    await new Promise(resolve => setImmediate(resolve));
+    finishOld();
+    await initial;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 4);
+    assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '4');
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
