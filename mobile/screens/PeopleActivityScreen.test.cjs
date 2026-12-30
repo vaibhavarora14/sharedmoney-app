@@ -1105,7 +1105,7 @@ test('iOS does not restart a slow page on Back after leaving the end threshold',
   assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more'], ['more']]);
 });
 
-test('fast Back reuses a slow next-page transport for the same cached Activity rows', async () => {
+for (const remount of [false, true]) test('fast Back reuses the same Activity page, remount=' + remount, async () => {
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1113,7 +1113,7 @@ test('fast Back reuses a slow next-page transport for the same cached Activity r
   let options, finish;
   const pending = new Promise(resolve => { finish = resolve; });
   let requests = 0;
-  const app = harness({ platform: 'ios', rerender: true, overrides: {
+  const app = harness({ platform: 'ios', rerender: !remount, overrides: {
     '../hooks/useMyActivity': undefined,
     '../utils/api': { fetchWithAuth: async () => {
       requests++;
@@ -1128,10 +1128,16 @@ test('fast Back reuses a slow next-page transport for the same cached Activity r
   });
   render(false);
   client.setQueryData(options.queryKey, { pages: [first], pageParams: [null] });
-  const observer = new InfiniteQueryObserver(client, options);
-  const unsubscribe = observer.subscribe(() => {});
+  let observer = new InfiniteQueryObserver(client, options);
+  let unsubscribe = observer.subscribe(() => {});
   try {
     const initial = observer.fetchNextPage();
+    if (remount) {
+      unsubscribe();
+      render(false);
+      observer = new InfiniteQueryObserver(client, options);
+      unsubscribe = observer.subscribe(() => {});
+    }
     render(true);
     observer.setOptions(options);
     app.flushEffects();

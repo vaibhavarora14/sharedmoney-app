@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { queryKeys } from "./queryKeys";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
@@ -24,41 +24,39 @@ export type UseMyActivityOptions = {
   enabled?: boolean;
 };
 
+// Follow the cache entry across tab remounts, never across clients, users
+// or filters. Eviction releases the transport registry with the entry.
+const requestsByFeed = new WeakMap<object, Map<string, Promise<MyActivityPage>>>();
+
 /** Activity across every group the signed-in user is active in. */
 export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptions) {
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const client = useQueryClient();
-  const inFlight = useRef(new Map<string, Promise<MyActivityPage>>());
   const config = myActivityQueryOptions(userId, kind, async (filter, cursor, limit) => {
     if (Platform.OS !== "ios") return fetchMyActivityPage(filter, cursor, limit);
     // Cancellation stops further pages, but the current HTTP call can still
     // finish. Share only within one cache revision. Even identical successful
     // refreshes increment dataUpdateCount, retiring any older pending page.
     const entry = client.getQueryCache().find({ queryKey: queryKeys.myActivity(userId, filter), exact: true });
-    const run = entry?.promise;
-    const state = entry?.state;
-    const prefix = JSON.stringify([userId, filter]) + ":";
-    // A mutation can leave both a refresh and a later page from its old
-    // snapshot in flight. Neither may populate the replacement feed.
-    if (state?.isInvalidated && !cursor) {
-      for (const pending of inFlight.current.keys()) {
-        if (pending.startsWith(prefix)) inFlight.current.delete(pending);
-      }
-    }
-    const key = prefix + JSON.stringify([cursor, limit, state?.dataUpdateCount,
-      state?.fetchMeta?.fetchMore?.direction]);
-    let request = inFlight.current.get(key);
-    if (!request || state?.isInvalidated) {
+    if (!entry) return fetchMyActivityPage(filter, cursor, limit);
+    const run = entry.promise;
+    const state = entry.state;
+    const inFlight = requestsByFeed.get(entry) ?? new Map<string, Promise<MyActivityPage>>();
+    requestsByFeed.set(entry, inFlight);
+    if (state.isInvalidated && !cursor) inFlight.clear();
+    const key = JSON.stringify([cursor, limit, state.dataUpdateCount, state.fetchMeta?.fetchMore?.direction]);
+    let request = inFlight.get(key);
+    if (!request || state.isInvalidated) {
       request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
-        if (inFlight.current.get(key) === request) inFlight.current.delete(key);
+        if (inFlight.get(key) === request) inFlight.delete(key);
       });
-      inFlight.current.set(key, request);
+      inFlight.set(key, request);
     }
     const page = await request;
     // Stop only an explicitly cancelled or superseded refresh before it
     // requests another page. Tab and filter changes keep the original fetch.
-    if (entry && (entry.promise !== run || entry.state.fetchStatus === "idle")) {
+    if (entry.promise !== run || entry.state.fetchStatus === "idle") {
       throw new Error("Activity refresh superseded");
     }
     return page;
