@@ -82,6 +82,7 @@ export type PeopleActivityViewProps = {
   onSafety?: (selection: ActivitySafety) => void;
   onSplitPress?: () => void;
   headerRight?: React.ReactNode;
+  covered?: boolean;
   /** Space under the list so it scrolls clear of the floating nav (nav height + 16). */
   listBottomPadding?: number;
   /** Restores the scroll position after coming back from a group. */
@@ -408,6 +409,7 @@ export function PeopleActivityView({
   onSafety,
   onSplitPress,
   headerRight,
+  covered = false,
   listBottomPadding = floatingNavListClearance(),
   initialScrollOffset = 0,
   onScrollOffsetChange,
@@ -435,7 +437,7 @@ export function PeopleActivityView({
 
   function restoreMeasured(atEnd = false) {
     const { viewport, content } = measured.current;
-    if (!target || !hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
+    if (covered || !target || !hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
     const limit = Math.max(0, content - viewport);
     if (target > limit && !atEnd && !measured.current.last && entries.length > 10) return;
     restoredRef.current = true;
@@ -447,7 +449,7 @@ export function PeopleActivityView({
   // iOS can finish between throttled samples. Preserve fractional points
   // and ignore mount-time samples until the list can accept the target.
   const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (retired.current || (target > 0 && !restoredRef.current)) return;
+    if (covered || retired.current || (target > 0 && !restoredRef.current)) return;
     const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
     if (Platform.OS !== "ios") {
       onScrollOffsetChange?.(contentOffset.y);
@@ -589,7 +591,13 @@ export function PeopleActivityView({
   const fullyEmpty = kind === "all" && !hasRows && !loading && !loadFailed;
 
   return (
-    <View testID="people-activity" style={[styles.container, { backgroundColor: theme.colors.background }]}>
+    <View
+      testID="people-activity"
+      style={[styles.container, { backgroundColor: theme.colors.background }, covered && styles.covered]}
+      pointerEvents={covered ? "none" : "auto"}
+      accessibilityElementsHidden={covered}
+      importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
+    >
       <ShellHeader title="Activity" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
         {headerRight}
       </ShellHeader>
@@ -636,6 +644,7 @@ export function PeopleActivityView({
           />
         }
         onEndReached={() => {
+          if (covered) return;
           restoreMeasured(true);
           if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
         }}
@@ -660,6 +669,7 @@ export function PeopleActivityView({
 
 type PeopleActivityScreenProps = Pick<
   PeopleActivityViewProps,
+  | "covered"
   | "headerRight"
   | "listBottomPadding"
   | "onSplitPress"
@@ -682,8 +692,8 @@ export function PeopleActivityScreen({
   const [selection, setSelection] = useState<ActivitySafety | null>(null);
   const moderation = useModeration(selection?.groupId ?? "");
   const submitting = moderation.isReporting || moderation.isBlocking;
-  // Mounted only while the Activity tab is shown, so this never fetches off-tab.
-  const feed = useMyActivity(kind, { enabled: true });
+  // A covered iOS list retains native scroll state but must not fetch off-tab.
+  const feed = useMyActivity(kind, { enabled: !props.covered });
   const hasRows = feed.activities.length > 0;
   // Guests too: an error shows the error state (one Try again, no retry loop);
   // only a real empty response shows the empty state.
@@ -707,13 +717,16 @@ export function PeopleActivityScreen({
         loadMoreFailed={feed.isFetchNextPageError}
         hasMore={!!feed.hasNextPage}
         onRefresh={() => {
+          if (props.covered) return;
           setPulled(true);
           void feed.refetch().finally(() => setPulled(false));
         }}
         onRetry={() => {
+          if (props.covered) return;
           void feed.refetch();
         }}
         onLoadMore={() => {
+          if (props.covered) return;
           void feed.fetchNextPage();
         }}
       />
@@ -748,6 +761,7 @@ export function PeopleActivityScreen({
 }
 
 const styles = StyleSheet.create({
+  covered: { opacity: 0 },
   container: {
     flex: 1,
   },

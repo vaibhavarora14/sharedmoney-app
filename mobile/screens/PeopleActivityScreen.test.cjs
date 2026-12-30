@@ -502,6 +502,39 @@ function feed(overrides = {}) {
   };
 }
 
+test('iOS Activity behind its detail stays mounted, inert and subscribed without fetching', () => {
+  const seen = [];
+  const calls = [];
+  const activities = Array.from({ length: 500 }, (_, i) => activity(String(i), { changed_at: at(17 - Math.floor(i / 17), 9) }));
+  const app = harness({ platform: 'ios', overrides: {
+    '../hooks/useMyActivity': { useMyActivity: (kind, options) => {
+      seen.push(options.enabled);
+      return feed({ activities, hasNextPage: true, hasData: true,
+        fetchNextPage: () => calls.push('page'), refetch: () => { calls.push('refresh'); return Promise.resolve(); } });
+    } },
+  }});
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  const before = render(false);
+  const hidden = render(true);
+  const feedNode = byTestId(hidden, 'people-activity');
+  assert.equal(feedNode.props.pointerEvents, 'none');
+  assert.equal(flatten(feedNode.props.style).opacity, 0);
+  assert.notEqual(flatten(feedNode.props.style).display, 'none');
+  const flat = byTestId(hidden, 'activity-list');
+  assert.ok(flat.props.data.length > 500);
+  assert.equal(flat.props.initialNumToRender, undefined);
+  flat.props.onEndReached();
+  flat.props.refreshControl.props.onRefresh();
+  assert.deepEqual(calls, []);
+  const after = render(false);
+  assert.deepEqual(seen, [true, false, true]);
+  assert.equal(byTestId(before, 'activity-list').key, flat.key);
+  assert.equal(byTestId(after, 'activity-list').key, flat.key);
+  assert.notEqual(byTestId(after, 'people-activity').props.pointerEvents, 'none');
+});
+
 test('screen: fetches for the chosen kind while shown and hands the tapped row to App', () => {
   const seen = [];
   const app = harness({ overrides: {
@@ -596,6 +629,58 @@ test('screen: a failed refresh with rows shows the banner; a failed next page sh
 // --- App wiring --------------------------------------------------------------
 
 const appText = () => readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
+
+test('App keeps Activity in the same React slot only for its own iOS detail', () => {
+  const source = appText();
+  const start = source.indexOf('  let activityDetail:');
+  const end = source.indexOf('\n}', start);
+  assert.ok(start > 0 && end > start);
+  const { outputText } = ts.transpileModule('function render() {' + source.slice(start, end) + '}', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  });
+  const group = { id: 'g' };
+  const scope = {
+    React, View: 'View', GroupDetailsScreen: 'GroupDetailsScreen', PeopleActivityScreen: 'PeopleActivityScreen',
+    Platform: { OS: 'ios' }, StyleSheet: { absoluteFill: {} }, styles: {}, theme: {},
+    peopleTab: 'activity', activityKind: 'bills', activityScrollOffsetRef: { current: 24000 },
+    selectedGroup: null, activityGroupId: null, currentRoute: 'groups',
+    shouldKeepGroupDetailsMounted: route => route === 'group-details',
+    isTransactionFormCoveringGroupDetails: () => false, floatingNavListClearance: () => 100,
+    renderPeopleShellNav: () => null, homeGroups: [group], activityOpenTarget: () => ({ groupId: group.id }),
+    setActivityGroupId: id => { scope.activityGroupId = id; },
+    handleGroupPress: item => { scope.selectedGroup = item; scope.currentRoute = 'group-details'; },
+    setSelectedGroup: item => { scope.selectedGroup = item; },
+    setCurrentRoute: route => { scope.currentRoute = route; },
+    setGroupInitialDetail() {}, setGroupBackRoute() {}, setGroupRefreshTrigger() {}, setStatsContext() {},
+    InAppBanner: 'InAppBanner', StatusBar: 'StatusBar',
+  };
+  // Only evaluate the route returns. Unrelated shell props are opaque.
+  const render = new Function('scope', 'with (scope) { ' + outputText + '; return render(); }')
+    .bind(null, new Proxy(scope, { has: (_, name) => name !== 'render' }));
+  const before = render();
+  const slot = tree => tree.props.children[0];
+  assert.equal(slot(before).type, 'PeopleActivityScreen');
+  slot(before).props.onOpenActivity({});
+  const covered = render();
+  assert.equal(covered.type, before.type);
+  assert.equal(slot(covered).type, slot(before).type);
+  assert.equal(slot(covered).key, slot(before).key);
+  assert.equal(slot(covered).props.covered, true);
+  nodes(covered).find(n => n.type === 'GroupDetailsScreen').props.onBack();
+  const after = render();
+  assert.equal(after.type, before.type);
+  assert.equal(slot(after).type, slot(before).type);
+  assert.equal(slot(after).key, slot(before).key);
+  assert.equal(slot(after).props.covered, false);
+  scope.handleGroupPress(group);
+  scope.activityGroupId = null;
+  assert.ok(!nodes(render()).some(n => n.type === 'PeopleActivityScreen'));
+  scope.activityGroupId = group.id;
+  for (const platform of ['android', 'web']) {
+    scope.Platform.OS = platform;
+    assert.ok(!nodes(render()).some(n => n.type === 'PeopleActivityScreen'));
+  }
+});
 
 test('App: an Activity row opens its bill or payment; nothing to open lands on the group page', () => {
   const source = appText();

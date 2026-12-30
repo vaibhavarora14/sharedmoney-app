@@ -422,6 +422,10 @@ function AppContent() {
     !!profile && !needsTermsAcceptance(profile);
   const [isSignUp, setIsSignUp] = useState(false);
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
+  const [activityGroupId, setActivityGroupId] = useState<Group["id"] | null>(null);
+  useEffect(() => {
+    if (!selectedGroup) setActivityGroupId(null);
+  }, [selectedGroup]);
   const [showAddMember, setShowAddMember] = useState(false);
   /** Defer global /balances until groups list can paint first. */
   const {
@@ -2225,6 +2229,7 @@ function AppContent() {
     );
   }
 
+  let activityDetail: React.ReactElement | null = null;
   // Show group details. Keep the screen mounted while a transaction is open so
   // going back lands on the same row instead of the top of the group.
   if (selectedGroup && shouldKeepGroupDetailsMounted(currentRoute)) {
@@ -2234,7 +2239,7 @@ function AppContent() {
     const groupToDisplay: GroupWithMembers = selectedGroupDetails || selectedGroup;
     const transactionFormVisible = isTransactionFormCoveringGroupDetails(currentRoute);
 
-    return (
+    const detail = (
       <>
         <View style={styles.container} collapsable={false}>
           <View
@@ -2353,11 +2358,17 @@ function AppContent() {
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
+    // Preserve the same native list and measured cells beneath an iOS
+    // Activity detail. Other entry points keep their existing screen tree.
+    if (Platform.OS !== "ios" || peopleTab !== "activity" || activityGroupId !== selectedGroup.id) {
+      return detail;
+    }
+    activityDetail = detail;
   }
 
   // firstRunStartsNow covers the commit before the phase is stored, so the empty
   // Home never paints in between.
-  if (firstRunPhase === "group" || firstRunStartsNow) {
+  if (!activityDetail && (firstRunPhase === "group" || firstRunStartsNow)) {
     return (
       <>
         <CreateGroupScreen
@@ -2429,6 +2440,7 @@ function AppContent() {
         />
       ) : peopleTab === "activity" ? (
         <PeopleActivityScreen
+          covered={!!activityDetail}
           headerRight={peopleHeaderRight}
           listBottomPadding={shellListPadding}
           kind={activityKind}
@@ -2451,6 +2463,7 @@ function AppContent() {
             }
             // Bills and payments open on their own; back returns to Activity.
             // Anything with nothing to open lands on the group page.
+            if (Platform.OS === "ios") setActivityGroupId(group.id);
             handleGroupPress(group);
             if (target.kind === "expense") {
               setGroupInitialDetail({ kind: "expense", id: target.id, snapshot: target.snapshot });
@@ -2476,25 +2489,31 @@ function AppContent() {
           onAddFirstBill={openFirstBillForGroup}
         />
       )}
-      <InAppBanner notice={banner} onDismiss={dismissBanner} />
-      {desktopNotificationPanel}
-      {/* The empty People screen has its own Split button (02-people-empty). */}
-      {renderPeopleShellNav(peopleTab, {
-        split: !(peopleTab === "people" && homeGroupsSuccess && !hasActivePeopleGroups(homeGroups)),
-        overlay: true,
-      })}
-      {peopleShellExpenseForm}
-      {fastPathSaved && peopleTab === "people" ? (
-        <FastPathSavedNotice
-          message={fastPathSaved.message}
-          ledgerKind={fastPathSaved.ledger.kind}
-          autoName={fastPathSaved.autoName}
-          onKeep={(name) => keepFastPathAsGroup(fastPathSaved.ledger.groupId, name)}
-          onDismiss={() => setFastPathSaved(null)}
-          bottomInset={shellListPadding}
-        />
-      ) : null}
-      <StatusBar style={theme.dark ? "light" : "dark"} />
+      {activityDetail ? (
+        <View style={StyleSheet.absoluteFill}>{activityDetail}</View>
+      ) : (
+        <>
+          <InAppBanner notice={banner} onDismiss={dismissBanner} />
+          {desktopNotificationPanel}
+          {/* The empty People screen has its own Split button (02-people-empty). */}
+          {renderPeopleShellNav(peopleTab, {
+            split: !(peopleTab === "people" && homeGroupsSuccess && !hasActivePeopleGroups(homeGroups)),
+            overlay: true,
+          })}
+          {peopleShellExpenseForm}
+          {fastPathSaved && peopleTab === "people" ? (
+            <FastPathSavedNotice
+              message={fastPathSaved.message}
+              ledgerKind={fastPathSaved.ledger.kind}
+              autoName={fastPathSaved.autoName}
+              onKeep={(name) => keepFastPathAsGroup(fastPathSaved.ledger.groupId, name)}
+              onDismiss={() => setFastPathSaved(null)}
+              bottomInset={shellListPadding}
+            />
+          ) : null}
+          <StatusBar style={theme.dark ? "light" : "dark"} />
+        </>
+      )}
     </View>
   );
 }
