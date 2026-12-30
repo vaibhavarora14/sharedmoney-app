@@ -212,7 +212,7 @@ export const FloatingNavBar: React.FC<FloatingNavBarProps> = ({
                     color={ink}
                     allowFontScaling={false}
                   />
-                  {badge > 0 ? (
+                  {badge > 0 && !(active && tab.key === "people") ? (
                     <View
                       testID={`nav-tab-${tab.key}-badge`}
                       style={[

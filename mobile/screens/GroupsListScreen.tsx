@@ -1,3 +1,4 @@
+import { WEB_MAX_WIDTH } from "../constants/layout";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient } from "@tanstack/react-query";
 import React, { useEffect, useState } from "react";
@@ -16,13 +17,14 @@ import {
   GuestSnackbar,
   useGuestCleanupBannerDismiss,
 } from "../components/guest/GuestChrome";
-import { DenseAvatarSlot } from "../components/AvatarStack";
+import { SharedRow, SharedRowSkeletons } from "../components/SharedRow";
+import { StatusPanel } from "../components/StatusPanel";
 import { DenseListCard } from "../components/DenseListCard";
 import { FLOATING_NAV_LIST_GAP } from "../components/FloatingNavBar";
 import { GroupBalanceBadge } from "../components/GroupBalanceBadge";
 import { GroupDenseCard } from "../components/GroupDenseCard";
 import { SettledFoldRow } from "../components/SettledFoldRow";
-import { PersonAvatar } from "../components/PersonAvatar";
+
 import { ShellHeader } from "../components/ShellHeaderTitle";
 import { NotificationBell } from "../components/NotificationBell";
 import { useAuth } from "../contexts/AuthContext";
@@ -58,10 +60,8 @@ import {
   partitionActiveGroupsBySettlement,
   shellGroupsWithoutBills,
 } from "../utils/groupListBalanceDisplay";
-import { fallbackDensePerson } from "../utils/denseListPeople";
+
 import {
-  DENSE_AVATAR_SIZE,
-  DENSE_CARD_GAP,
   DENSE_HOME_HEADER_BOTTOM,
   DENSE_HOME_HEADER_LINE_GAP,
   DENSE_SECTION_HEADER_PADDING_BOTTOM,
@@ -72,7 +72,7 @@ import {
 } from "../utils/denseListTokens";
 import { recordSentryListCounts } from "../utils/sentryTelemetry";
 import { balanceAmountColor, groupListBalanceWords } from "../utils/balanceRowLabels";
-import { BALANCE_ROW_LAYOUT } from "../utils/balanceRowLayout";
+
 import { type HomePosition } from "../utils/homePosition";
 import { groupRecencyLine } from "../utils/groupRecency";
 import { groupsListStatusLine } from "../utils/groupsListStatus";
@@ -84,13 +84,7 @@ import {
   type OneTimeBillsHomeSummary,
   type RecentBillSplit,
 } from "../utils/recentBillSplits";
-import { buildDirectHomeRows, type DirectBalanceTone } from "../utils/quickSettle";
-import {
-  directSublineMaxChars,
-  fitDirectRowSubline,
-  splitDirectActivity,
-} from "../utils/directRowSubline";
-import { WEB_MAX_WIDTH } from "../constants/layout";
+import { buildDirectHomeRows } from "../utils/quickSettle";
 import { CreateGroupScreen } from "./CreateGroupScreen";
 import { SplitBillScreen } from "./SplitBillScreen";
 import { isHiddenLedger } from "../../shared/groupKind";
@@ -129,10 +123,6 @@ interface GroupsListScreenProps {
   onAddFirstBill?: (group: Group) => void;
 }
 
-/** 13-groups subtitle under the Groups title. */
-export const PEOPLE_SHELL_GROUPS_SUBTITLE =
-  "Trips, flats and teams. Each group keeps its own balances and currency.";
-
 /** Second line of the Former groups row: left groups never feed Settle up. */
 export function formerGroupsSubline(count: number): string {
   return count === 1
@@ -155,23 +145,6 @@ function spokenGroupBalance(
     formatShareCurrency(Math.abs(main.amount), main.currency),
   );
   return material.length > 1 ? `${words} (+)` : words;
-}
-
-function directRowSubline(tone: DirectBalanceTone): "You're owed" | "You owe" | "Settled" | "Mixed" {
-  switch (tone) {
-    case "owed":
-      return "You're owed";
-    case "owe":
-      return "You owe";
-    case "even":
-      return "Settled";
-    case "mixed":
-      return "Mixed";
-    default: {
-      const _never: never = tone;
-      return _never;
-    }
-  }
 }
 
 export function HomePositionView({ position }: { position: HomePosition }) {
@@ -291,7 +264,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const [settledGroupsExpanded, setSettledGroupsExpanded] = useState<boolean>(false);
   const [seenGroupIds, setSeenGroupIds] = useState<Set<string> | null>(null);
   const theme = useTheme();
-  const { fontScale, width: windowWidth } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const queryClient = useQueryClient();
   const { signOut, user } = useAuth();
@@ -307,7 +280,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const [pushError, setPushError] = useState<string | null>(null);
   const [enablingPush, setEnablingPush] = useState(false);
   const [showLoadingLine, setShowLoadingLine] = useState(false);
-  const { data: groups, isLoading: loading, error, refetch } = useGroups();
+  const { data: groups, isLoading: loading, isFetching, error, refetch } = useGroups();
   const deviceOffline = useIsOffline();
   const {
     data: balancesData,
@@ -631,7 +604,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
         {headerAccessory}
       </ShellHeader>
 
-      {listStatus ? (
+      {listStatus && hasAnyVisibleGroups ? (
         <Text
           variant="bodySmall"
           testID={listStatus.kind === "offline" ? "groups-offline-line" : "groups-refresh-error"}
@@ -659,9 +632,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
 
       {isInitialLoading ? (
         <View style={styles.scrollContent} testID="groups-loading-placeholders">
-          <View testID="home-position-placeholder" style={styles.positionBlock}>
-            <View style={[styles.numberPlaceholder, { backgroundColor: theme.colors.surfaceVariant }]} />
-          </View>
+          <SharedRowSkeletons />
           {showLoadingLine ? (
             <Text
               variant="bodySmall"
@@ -687,8 +658,13 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               onDismiss={dismissCleanupBanner}
             />
           ) : null}
-          {!hasAnyVisibleGroups && !listStatus ? (
+          {!hasAnyVisibleGroups && (listStatus || error) ? (
+            <StatusPanel icon="cloud-alert-outline" title="Couldn’t load groups" detail="Check your connection and try again."
+              action={{ label: "Retry", onPress: () => void refetch(), testID: "groups-refresh-retry",
+                busyLabel: isFetching ? "Retrying…" : undefined }} />
+          ) : !hasAnyVisibleGroups ? (
             <View style={styles.emptyContainer} testID="groups-empty-state">
+              <Text variant="titleLarge">No groups yet</Text>
               <Text
                 variant="bodyLarge"
                 style={{
@@ -721,14 +697,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
             </View>
           ) : (
             <>
-              <Text
-                variant="bodyLarge"
-                testID="groups-shell-subtitle"
-                style={[styles.shellSubtitle, { color: theme.colors.onSurfaceVariant }]}
-              >
-                {PEOPLE_SHELL_GROUPS_SUBTITLE}
-              </Text>
-
               <View style={styles.denseList}>
                 {openGroups.map((group) => renderDenseGroupCard(group))}
 
@@ -744,132 +712,19 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                       signed,
                       formatShareCurrency(Math.abs(row.amount), row.currency),
                     );
-                  const subline = directRowSubline(row.tone);
-                  const sublineText = row.subtitle || subline;
-                  // Same cut-off as groupListBalanceWords, so the amount shows
-                  // exactly when `words` carries one.
-                  const hasAmount = row.tone !== "mixed"
-                    && row.amount != null
-                    && Boolean(row.currency)
-                    && Math.abs(signed) > 0.01;
-                  // Like the group cards: the right side is only the amount. With
-                  // no amount (Even / Mixed) it stays empty when the subline
-                  // already says so; otherwise the word shows in the muted colour.
-                  const rightText = hasAmount
-                    ? formatShareCurrency(Math.abs(row.amount ?? 0), row.currency as string)
-                    : sublineText === subline ? "" : words;
-                  // With an amount the subline must still say who owes whom in
-                  // words, not by colour alone (WCAG 1.4.1). Activity sublines
-                  // ("Dinner · 2d ago") get the direction first, so it survives
-                  // the one-line tail ellipsis at 320 px.
-                  // The subtitle can hold a user-typed note ("You owe me for
-                  // cab"), so only an exact match skips the prefix (#745). No
-                  // generated subtitle starts with the direction: they begin with
-                  // the note or the actor, and rows without activity have a null
-                  // subtitle, which falls back to the bare direction.
-                  // #744: a short activity that fits ("You edited · now"),
-                  // or none ("You're owed · now"), never "You e…". The
-                  // accessibility label below keeps the full subtitle.
-                  const visibleSubline = hasAmount
-                    && row.subtitle
-                    && row.subtitle !== subline
-                    ? (() => {
-                      const pieces = row.activityShort ?? splitDirectActivity(row.subtitle);
-                      return fitDirectRowSubline({
-                        direction: subline,
-                        what: pieces?.what ?? null,
-                        when: pieces?.when ?? null,
-                        maxChars: directSublineMaxChars({
-                          rowWidth: Platform.OS === "web" ? Math.min(windowWidth, WEB_MAX_WIDTH) : windowWidth,
-                          fontScale,
-                          amountText: rightText,
-                          stacked: expandedText,
-                        }),
-                      });
-                    })()
-                    : sublineText;
-                  const group = row.kind === "person"
-                    ? groups.find((item) => item.id === row.groupIds[0])
-                    : undefined;
-                  const rightColor = hasAmount
-                    ? balanceAmountColor(signed, theme.colors, { dark: theme.dark })
-                    : theme.colors.onSurfaceVariant;
-                  const person = fallbackDensePerson(
-                    row.groupIds[0] || row.title,
-                    row.name || row.title,
-                  );
-                  return (
-                    <DenseListCard
-                      key={row.kind === "grouped" ? "direct-grouped" : row.groupIds[0]}
-                      testID={row.kind === "grouped" ? "direct-grouped-row" : `direct-row-${row.groupIds[0]}`}
-                      onPress={() => {
-                        if (group) handleGroupPress(group);
-                        else onSettleUp?.();
-                      }}
-                      accessibilityLabel={`${row.title}${row.subtitle ? `, ${row.subtitle}` : ""}, ${words}`}
-                    >
-                      <DenseAvatarSlot size={DENSE_AVATAR_SIZE}>
-                        <PersonAvatar
-                          name={person.name}
-                          personKey={person.key}
-                          size={DENSE_AVATAR_SIZE}
-                        />
-                      </DenseAvatarSlot>
-                      {/*
-                        Reads like the group cards above it (#717): the subline
-                        carries the direction, the right side is only the bold
-                        amount, and the title wraps to 2 lines. The name column
-                        keeps the width the amount does not use (amount capped at
-                        half the row), and at large text the amount moves below
-                        the name instead of breaking a word.
-                      */}
-                      <View style={BALANCE_ROW_LAYOUT.rowMain}>
-                        <View
-                          testID={`direct-row-body-${row.groupIds[0]}`}
-                          style={[BALANCE_ROW_LAYOUT.rowBody, expandedText ? BALANCE_ROW_LAYOUT.rowBodyStacked : null]}
-                        >
-                          <View style={[BALANCE_ROW_LAYOUT.rowText, styles.directRowText, expandedText ? BALANCE_ROW_LAYOUT.rowTextStacked : null]}>
-                            <Text
-                              variant="titleMedium"
-                              testID={`direct-row-title-${row.groupIds[0]}`}
-                              style={[styles.groupName, { color: theme.colors.onSurface }]}
-                              numberOfLines={expandedText ? undefined : 2}
-                              ellipsizeMode="tail"
-                            >
-                              {row.title}
-                            </Text>
-                            <Text
-                              variant="bodySmall"
-                              testID={`direct-row-subline-${row.groupIds[0]}`}
-                              numberOfLines={1}
-                              ellipsizeMode="tail"
-                              style={{
-                                color: theme.colors.onSurfaceVariant,
-                                marginTop: DENSE_TITLE_SUBLINE_GAP,
-                                lineHeight: DENSE_SUBLINE_LINE_HEIGHT,
-                              }}
-                            >
-                              {visibleSubline}
-                            </Text>
-                          </View>
-                          {rightText ? (
-                            <View
-                              testID={`direct-row-amounts-${row.groupIds[0]}`}
-                              style={[BALANCE_ROW_LAYOUT.rowAmounts, expandedText ? BALANCE_ROW_LAYOUT.rowAmountsStacked : null]}
-                            >
-                              <Text
-                                variant="titleSmall"
-                                testID={`direct-row-amount-${row.groupIds[0]}`}
-                                style={{ color: rightColor, fontWeight: "700", textAlign: expandedText ? "left" : "right" }}
-                              >
-                                {rightText}
-                              </Text>
-                            </View>
-                          ) : null}
-                        </View>
-                      </View>
-                    </DenseListCard>
-                  );
+                  const grouped = row.kind === "grouped";
+                  const group = !grouped && groups.find(item => item.id === row.groupIds[0]);
+                  const amount = row.currency && Math.abs(signed) >= 0.01
+                    ? formatShareCurrency(Math.abs(signed), row.currency) : words;
+                  return <SharedRow adaptive key={grouped ? "direct-grouped" : row.groupIds[0]}
+                    testID={grouped ? "direct-grouped-row" : `direct-row-${row.groupIds[0]}`}
+                    title={grouped ? row.title : row.name} icon={grouped ? "account-multiple-outline" : undefined}
+                    label={[row.title, row.subtitle, words].filter(Boolean).join(", ")}
+                    detail={grouped ? "" : row.activityShort?.what || row.subtitle || "Just you two"}
+                    addition={row.activityShort?.when ?? ""}
+                    amount={amount} spokenAmount={amount}
+                    direction={!row.currency || Math.abs(signed) < 0.01 ? "settled" : signed > 0 ? "receive" : "pay"}
+                    onPress={() => group ? handleGroupPress(group) : onSettleUp?.()} />;
                 })}
               </View>
 
@@ -907,7 +762,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
 
               <DenseListCard
                 testID="groups-new-group-card"
-                accessibilityLabel="New group. Add people first, then bills"
+                accessibilityLabel="New group"
                 onPress={() => setShowCreateGroup(true)}
                 style={styles.shellCard}
               >
@@ -917,9 +772,6 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                 <View style={styles.groupInfo}>
                   <Text variant="titleMedium" style={[styles.groupName, { color: theme.colors.primary }]}>
                     New group
-                  </Text>
-                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                    Add people first, then bills
                   </Text>
                 </View>
               </DenseListCard>
@@ -1095,7 +947,7 @@ export function GroupsHomeSkeleton() {
 }
 
 const styles = StyleSheet.create({
-  container: {
+  container: {maxWidth: WEB_MAX_WIDTH, width:"100%", alignSelf:"center",
     flex: 1,
   },
   centerContainer: {
@@ -1171,7 +1023,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   denseList: {
-    gap: DENSE_CARD_GAP,
+    gap: 1, borderRadius:20, overflow:"hidden",
     marginTop: 0,
   },
   emptyCreateGroup: {

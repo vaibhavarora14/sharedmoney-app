@@ -123,3 +123,12 @@ Deno.test("shell: a group with no bills stays active; settled needs bills", () =
   assertEquals(staleResult.openGroups.map((group) => group.id), ["fresh"]);
   assertEquals(staleResult.noBillGroupIds.size, 0);
 });
+
+Deno.test("secondary amounts keep their sign and exclude other members and zero balances", () => {
+  const balances = [balance("me",500),balance("me",-40,"USD"),balance("other",9000,"GBP"),balance("me",0,"EUR")];
+  const currentUserId = "me";
+  const display = resolveGroupListBalanceDisplay({balances,currentUserId});
+  assertEquals(display.kind === "amount" && display.addition,"also −$40");
+  const many = resolveGroupListBalanceDisplay({balances:[...balances,balance("me",20,"EUR")],currentUserId});
+  assertEquals(many.kind === "amount" && many.addition,"2 more currencies");
+});

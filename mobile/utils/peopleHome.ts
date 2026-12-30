@@ -10,9 +10,6 @@ import type { CurrencyBalance, PersonBalances } from "./peopleBalances";
 import { personStatus } from "./personStatus";
 import { formatShareCurrency } from "./settleShareMessage";
 
-/** Below this a figure counts as settled (same threshold as the selector). */
-const SETTLED_EPSILON = 0.01;
-
 export type PeopleHomeCurrencyTotal = {
   currency: string;
   /** Sum of what people owe you in this currency (positive). */
@@ -36,12 +33,6 @@ export type PeopleHomeSections = {
   everyoneElse: PersonBalances[];
 };
 
-export type PersonAmountLine = {
-  currency: string;
-  direction: CurrencyBalance["direction"];
-  text: string;
-};
-
 function roundCents(amount: number): number {
   const rounded = Math.round(amount * 100) / 100;
   return Object.is(rounded, -0) ? 0 : rounded;
@@ -59,12 +50,19 @@ export function formatPeopleAmount(amount: number, currency: string): string {
  */
 export function peopleHomeSummary(
   people: PersonBalances[],
-  preferredCurrency?: string | null
+  preferredCurrency?: string | null,
 ): PeopleHomeSummary {
   const totals = new Map<string, { owedToYou: number; youOwe: number; people: number }>();
   for (const person of people) {
     for (const entry of person.currencies) {
-      if (entry.direction === "settled") continue;
+      // Equal and opposite group lines still need a primary currency and
+      // Settle up, even when this person's net is zero.
+      if (
+        entry.direction === "settled" &&
+        !person.groups.some((group) =>
+          group.currencies.some((c) => c.currency === entry.currency && c.direction !== "settled")
+        )
+      ) continue;
       const current = totals.get(entry.currency) ?? { owedToYou: 0, youOwe: 0, people: 0 };
       if (entry.amount > 0) current.owedToYou += entry.amount;
       else current.youOwe += Math.abs(entry.amount);
@@ -91,20 +89,6 @@ export function peopleHomeSummary(
   return { primary: rows[0], separate: rows.slice(1) };
 }
 
-/** "Overall, you're owed" / "Overall, you owe" / "You're even" for one currency. */
-export function peopleHomeHeadline(total: PeopleHomeCurrencyTotal): string {
-  if (total.net >= SETTLED_EPSILON) return "Overall, you're owed";
-  if (total.net <= -SETTLED_EPSILON) return "Overall, you owe";
-  return "You're even";
-}
-
-/** "US$40 owed" / "US$40 you owe" / "Even in USD" for the Kept separate column. */
-export function keptSeparateText(total: PeopleHomeCurrencyTotal): string {
-  if (total.net >= SETTLED_EPSILON) return `${formatPeopleAmount(total.net, total.currency)} owed`;
-  if (total.net <= -SETTLED_EPSILON) return `${formatPeopleAmount(total.net, total.currency)} you owe`;
-  return `Even in ${total.currency}`;
-}
-
 /** People you owe come first ("Needs you"); the selector's order is kept within each. */
 export function peopleHomeSections(people: PersonBalances[]): PeopleHomeSections {
   const needsYou: PersonBalances[] = [];
@@ -114,28 +98,6 @@ export function peopleHomeSections(people: PersonBalances[]): PeopleHomeSections
     else everyoneElse.push(person);
   }
   return { needsYou, everyoneElse };
-}
-
-/** One formatted line per currency, never combined. */
-export function personAmountLines(person: PersonBalances): PersonAmountLine[] {
-  return person.currencies.map((entry) => ({
-    currency: entry.currency,
-    direction: entry.direction,
-    text: formatPeopleAmount(entry.amount, entry.currency),
-  }));
-}
-
-/**
- * The words above the amounts. One shared label when every currency points the
- * same way; null when they differ (each line then carries its own words).
- */
-export function personDirectionLabel(person: PersonBalances): string | null {
-  const directions = new Set(person.currencies.map((entry) => entry.direction));
-  if (directions.size !== 1) return null;
-  const [only] = Array.from(directions);
-  if (only === "receive") return "owes you";
-  if (only === "pay") return "you owe";
-  return "even";
 }
 
 export function directionWords(direction: CurrencyBalance["direction"]): string {
@@ -149,31 +111,7 @@ export function personGroupsLine(person: PersonBalances): string {
   return person.groups.map((group) => group.groupName).join(", ");
 }
 
-/**
- * The row subtitle: the first group, then "+N" for the rest, e.g.
- * "Mixed Roomies +2". One short line, so it never wraps or cuts mid-list.
- */
-export function personGroupsSummary(person: PersonBalances): string {
-  const [first, ...rest] = person.groups;
-  if (!first) return "";
-  return rest.length > 0 ? `${first.groupName} +${rest.length}` : first.groupName;
-}
-
-/**
- * The "+N" part after the first group name, led by a no-break space (U+00A0)
- * so the gap always shows (a plain leading space collapses at the start of a
- * flex item on web) and "+N" never wraps away from the name. "" for one group.
- */
-export function personGroupsMoreText(person: PersonBalances): string {
-  const rest = person.groups.length - 1;
-  return rest > 0 ? ` +${rest}` : "";
-}
-
-/**
- * The People tab badge equals the "Needs you · N" header on People home: both
- * read `peopleHomeSections(...).needsYou`, so the badge always matches what
- * the user finds when they open the tab. 0 means no badge.
- */
+/** Count people with a debt in any currency, even while the badge is hidden. */
 export function peopleTabBadgeCount(people: PersonBalances[]): number {
   return peopleHomeSections(people).needsYou.length;
 }
@@ -198,11 +136,61 @@ export function personNameLayout(name: string): { text: string; singleLine: bool
 /** Screen-reader sentence for a person row. */
 export function personRowAccessibilityLabel(person: PersonBalances): string {
   const amounts = person.currencies
-    .map((entry) => entry.direction === "settled"
-      ? `even in ${entry.currency}`
-      : `${directionWords(entry.direction)} ${formatPeopleAmount(entry.amount, entry.currency)}`)
+    .map((entry) =>
+      entry.direction === "settled"
+        ? `even in ${entry.currency}`
+        : `${directionWords(entry.direction)} ${formatPeopleAmount(entry.amount, entry.currency)}`
+    )
     .join(", ");
   const groups = personGroupsLine(person);
   // The status chip is read as part of the row, right after the name.
   return [person.displayName, personStatus(person).chip, groups, amounts].filter(Boolean).join(", ");
+}
+
+/** Use the same currency on the home row and the Person screen, including a net zero. */
+export function personTotals(person: PersonBalances, primaryCurrency?: string) {
+  const primary = person.currencies.find((c) => c.currency === primaryCurrency) ?? person.currencies[0];
+  return { primary, other: person.currencies.filter((c) => c !== primary && c.direction !== "settled") };
+}
+
+export function homeHero({ primary, separate }: PeopleHomeSummary) {
+  if (!primary) return null;
+  const others = separate.filter((c) => c.net !== 0);
+  const headline = primary.net > 0
+    ? "You're owed"
+    : primary.net < 0
+    ? "You owe"
+    : others.length
+    ? "You're even in " + primary.currency
+    : "You're even overall";
+  const amount = formatPeopleAmount(primary.net, primary.currency);
+  let detail = "";
+  if (!others.length && !primary.net) {
+    if (primary.youOwe) {
+      detail = "You owe " + formatPeopleAmount(primary.youOwe, primary.currency) +
+        " and are owed " + formatPeopleAmount(primary.owedToYou, primary.currency);
+    }
+  } else if (others.length > 2) {
+    detail = others.length + " more currencies, kept separate";
+  } else if (others.length) {
+    const [a, b] = others;
+    const also = primary.net ? " also" : "";
+    detail = (a.net > 0 ? "You're" + also + " owed " : "You" + also + " owe ") +
+      formatPeopleAmount(a.net, a.currency);
+    if (b) {
+      const verb = (a.net > 0) === (b.net > 0) ? "" : b.net > 0 ? "are owed " : "owe ";
+      detail += " and " + verb + formatPeopleAmount(b.net, b.currency) + ", kept separate";
+    } else detail += ", kept in " + a.currency;
+  }
+  return { headline, amount, detail };
+}
+
+export function personAddition(person: PersonBalances, primaryCurrency?: string) {
+  const { primary, other } = personTotals(person, primaryCurrency);
+  if (other.length > 1) return other.length + " more currencies";
+  const next = other[0];
+  if (!next) return personStatus(person).status === "joined" ? "" : "not on SharedMoney";
+  const also = next.direction === primary.direction ? "also " : "";
+  return (next.direction === "pay" ? "you " + also + "owe " : also + "owes you ") +
+    formatPeopleAmount(next.amount, next.currency);
 }

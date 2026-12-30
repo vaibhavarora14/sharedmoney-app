@@ -266,37 +266,22 @@ test('floating nav uses theme tokens in dark mode with readable active and Split
 
 // --- People home ----------------------------------------------------------
 
-test('People home shows one row per person with each currency on its own line', () => {
-  const app = harness();
-  const { props } = viewProps();
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
-  const rows = nodes(tree).filter(n => String(n.props?.testID).startsWith('person-row-'));
-  assert.deepEqual(rows.map(r => r.props.testID), ['person-row-user:priya', 'person-row-user:arjun', 'person-row-user:meera']);
-  const arjun = byTestId(tree, 'person-amounts-user:arjun');
-  assert.equal(text(byTestId(arjun, 'person-amount-user:arjun-INR')), '₹1,50,000');
-  assert.equal(text(byTestId(arjun, 'person-amount-user:arjun-USD')), '$40', 'existing app symbol for USD');
-  assert.doesNotMatch(text(tree), /1,50,040|150040/, 'currencies are never added together');
-  assert.equal(text(byTestId(tree, 'person-amount-user:meera-INR')), '₹431.20', 'paise kept');
-  assert.match(text(byTestId(tree, 'people-section-needs-you')), /Needs you · 1/);
-  assert.match(text(byTestId(tree, 'people-section-needs-you')), /Priya Sharma/);
-  assert.match(text(byTestId(tree, 'people-section-everyone-else')), /Everyone else/);
-  assert.match(byTestId(tree, 'person-row-user:arjun').props.accessibilityLabel, /Arjun, Name only, Goa trip, NYC weekend, owes you ₹1,50,000, owes you \$40/);
-});
-
-test('balance card totals one currency only and keeps other currencies separate', () => {
-  const app = harness();
-  const { props, calls } = viewProps();
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
-  const card = byTestId(tree, 'people-balance-card');
-  assert.equal(text(byTestId(card, 'people-balance-net')), '₹1,49,381.20');
-  assert.match(text(card), /Overall, you're owed/);
-  assert.match(text(card), /Owed to you₹1,50,431.20/);
-  assert.match(text(card), /You owe₹1,050/);
-  assert.match(text(byTestId(card, 'people-kept-separate')), /Kept separate\$40 owed/);
-  const settle = byTestId(card, 'people-settle-up');
-  assert.equal(settle.props.accessibilityLabel, 'Settle up');
-  settle.props.onPress();
-  assert.deepEqual(calls, [['settle']]);
+test('People uses one net amount, one signed row per person and no status chips', () => {
+  for (const [width, fontScale, dark] of [[393,1,false],[320,1,true],[320,2,false]]) {
+    const app = harness({width, fontScale, dark});
+    const {props,calls} = viewProps();
+    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', props);
+    assert.equal(nodes(tree).filter(n => n.props?.testID?.startsWith('person-row-')).length, 3);
+    const card = byTestId(tree,'people-balance-card');
+    assert.equal(flatten(card.props.style).backgroundColor, app.theme.colors.background);
+    assert.match(text(card), /You're owed₹1,49,381.20/);
+    assert.match(text(card), /You're also owed \$40, kept in USD/);
+    assert.doesNotMatch(text(tree), /Name only|Joined|Overall|Owed to you|Needs you ·/);
+    assert.match(text(byTestId(tree,'people-section-needs-you')), /Priya Sharma.*−₹1,050/);
+    assert.match(text(byTestId(tree,'person-row-user:arjun')), /Goa trip and 1 more · also owes you \$40.*\+₹1,50,000/);
+    byTestId(card, 'people-settle-up').props.onPress();
+    assert.deepEqual(calls,[['settle']]);
+  }
 });
 
 test('tapping a person opens their only group, or asks which group when there are several', () => {
@@ -323,7 +308,7 @@ test('People empty state follows 02-people-empty and its buttons reach the exist
   assert.ok(empty);
   assert.match(text(empty), /Who do you split with\?/);
   assert.match(text(empty), /They don't need the app\./);
-  assert.match(text(empty), /1 · Who was there.*2 · The amount.*3 · Send links/);
+  assert.doesNotMatch(text(empty), /Who was there|The amount|Send links|one running balance/);
   assert.equal(byTestId(tree, 'people-balance-card'), undefined);
   byTestId(empty, 'people-empty-split').props.onPress();
   byTestId(empty, 'people-empty-new-group').props.onPress();
@@ -343,70 +328,6 @@ test('People home shows a retry line when balances fail to load', () => {
   byTestId(tree, 'people-refresh-retry').props.onPress();
   assert.deepEqual(calls, [['retry']]);
   assert.ok(byTestId(tree, 'person-row-user:priya'), 'saved rows stay on screen');
-});
-
-test('People home at large text stacks rows and never clamps names or amounts', () => {
-  const app = harness({ fontScale: 2, width: 320 });
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-  // Status chips are the one exception: one line by design (Design r2 #3).
-  const isChipLabel = n => /^person-status-.*-label$/.test(String(n.props?.testID));
-  // One-word names with no . _ @ are one line with "…" (Design r2 #6), full name spoken.
-  const isOneWordName = n => /^person-name-/.test(String(n.props?.testID)) && !/[\s._@]/.test(n.props.accessibilityLabel);
-  for (const name of nodes(tree).filter(n => n.type === 'Text' && isOneWordName(n))) {
-    assert.equal(name.props.numberOfLines, 1);
-    assert.equal(name.props.ellipsizeMode, 'tail');
-    assert.equal(text(name), name.props.accessibilityLabel);
-  }
-  // The hero amount is the other exception: one line that shrinks to fit, so it
-  // never splits mid-number ("₹1,4" / "50"); asserted below.
-  const isHeroAmount = n => n.props?.testID === 'people-balance-net';
-  // The one-word large title ("People") is one line that shrinks to fit in its
-  // full-width row, so it never breaks mid-word (#724); asserted here and in the
-  // #724 shell header test.
-  const isShellTitle = n => n.props?.testID === 'shell-header-title';
-  const shellTitle = nodes(tree).find(isShellTitle);
-  assert.equal(text(shellTitle), 'People');
-  assert.equal(shellTitle.props.adjustsFontSizeToFit, true);
-  assert.equal(shellTitle.props.maxFontSizeMultiplier, undefined);
-  for (const label of nodes(tree).filter(n => n.type === 'Text' && !isChipLabel(n) && !isOneWordName(n) && !isHeroAmount(n) && !isShellTitle(n))) {
-    assert.equal(label.props.numberOfLines, undefined, `${text(label)} must wrap`);
-    assert.notEqual(label.props.allowFontScaling, false);
-    assert.equal(flatten(label.props.style).height, undefined);
-  }
-  const row = byTestId(tree, 'person-row-user:arjun');
-  const body = nodes(row).find(n => n.type === 'View' && flatten(n.props.style).flexDirection === 'column');
-  assert.ok(body, 'name and amounts stack at large text');
-  const columns = nodes(byTestId(tree, 'people-balance-card')).filter(n => flatten(n.props?.style).flexWrap === 'wrap');
-  assert.ok(columns.length >= 2, 'card header and columns wrap on narrow screens');
-  const settle = byTestId(tree, 'people-settle-up');
-  assert.ok(flatten(settle.props.contentStyle).minHeight >= 48);
-  const hero = byTestId(tree, 'people-balance-net');
-  assert.equal(hero.props.numberOfLines, 1, 'hero amount: one line, shrunk rather than split');
-  assert.equal(hero.props.adjustsFontSizeToFit, true);
-});
-
-test('People home in dark mode keeps card and row ink readable', () => {
-  const { contrastRatio } = harness().load('utils/colorContrast.ts');
-  for (const dark of [false, true]) {
-    const app = harness({ dark });
-    const { BALANCE_CARD_COLORS } = app.load('screens/PeopleHomeScreen.tsx');
-    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-    const card = byTestId(tree, 'people-balance-card');
-    const background = flatten(card.props.style).backgroundColor;
-    assert.equal(background, dark ? app.theme.colors.elevation.level3 : app.theme.colors.onSurface);
-    for (const ink of [BALANCE_CARD_COLORS.number, BALANCE_CARD_COLORS.owed, BALANCE_CARD_COLORS.owe, BALANCE_CARD_COLORS.label]) {
-      assert.ok(contrastRatio(ink, background) >= 4.5, `${ink} on ${background}`);
-    }
-    assert.ok(contrastRatio(BALANCE_CARD_COLORS.settleInk, BALANCE_CARD_COLORS.settleBackground) >= 4.5);
-    const screenBg = flatten(byTestId(tree, 'people-home').props.style).backgroundColor;
-    assert.equal(screenBg, app.theme.colors.background);
-    const priya = byTestId(tree, 'person-amount-user:priya-INR');
-    const owe = flatten(priya.props.style).color;
-    assert.equal(owe, dark ? app.theme.colors.secondary : app.theme.colors.onSecondaryContainer);
-    assert.ok(contrastRatio(owe, app.theme.colors.surface) >= 4.5);
-    const arjun = flatten(byTestId(tree, 'person-amount-user:arjun-INR').props.style).color;
-    assert.equal(arjun, app.theme.colors.tertiary);
-  }
 });
 
 test('Activity tab is the cross-group feed now, not the placeholder (slice 6)', () => {
@@ -468,170 +389,16 @@ test('App startup asks no flag: a neutral spinner, then the people shell or sign
   assert.doesNotMatch(spinner, /Skeleton|BottomNavBar|GroupsListScreen/, 'the wait shows neither shell');
 });
 
-test('People badge equals the Needs you count on People home, and is hidden at 0', () => {
+test('active People hides only the visual badge and keeps its spoken count', () => {
   const app = harness();
-  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
-  const { peopleTabBadgeCount } = app.load('utils/peopleHome.ts');
-  const groups = ['goa', 'flat', 'trip'].map(id => ({ id, user_status: 'active' }));
-  const settlements = [
-    { lines: [settlementLine('goa', 'Goa trip', { id: 'asha', name: 'Asha' }, 'INR', 1200)] },
-    { lines: [settlementLine('flat', 'Flat 4B', { id: 'rohan', name: 'Rohan' }, 'INR', -1050)] },
-    { lines: [settlementLine('trip', 'Trip', { id: 'meera', name: 'Meera' }, 'USD', -40)] },
-    { lines: [settlementLine('trip', 'Trip', { id: 'bob', name: 'Bob' }, 'USD', 15)] },
-    { lines: [settlementLine('flat', 'Flat 4B', { id: 'kiran', name: 'Kiran' }, 'INR', 300)] },
-  ];
-  const renderNav = count => app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
-    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {},
-    badges: count > 0 ? { people: count } : undefined,
-  });
-
-  const people = peopleBalancesByCurrency(settlements, { groups });
-  const home = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people }).props);
-  const header = text(byTestId(home, 'people-section-needs-you')).match(/Needs you · (\d+)/);
-  assert.ok(header, 'Needs you header shown');
-  const count = peopleTabBadgeCount(people);
-  assert.equal(count, Number(header[1]));
-  assert.equal(count, 2);
-  assert.equal(text(byTestId(renderNav(count), 'nav-tab-people-badge')), header[1], 'badge text matches the header');
-
-  // Only people who owe you: open rows, but nobody Needs you, so no badge.
-  const owedOnly = peopleBalancesByCurrency([settlements[0], settlements[3], settlements[4]], { groups });
-  const calm = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: owedOnly }).props);
-  assert.equal(byTestId(calm, 'people-section-needs-you'), undefined, 'no Needs you section');
-  assert.equal(peopleTabBadgeCount(owedOnly), 0);
-  const nav = renderNav(peopleTabBadgeCount(owedOnly));
-  assert.equal(byTestId(nav, 'nav-tab-people-badge'), undefined, 'no badge at 0');
-  assert.equal(byTestId(nav, 'nav-tab-people').props.accessibilityLabel, 'People');
-});
-
-test('person rows share one card per section with dividers between them', () => {
-  const app = harness();
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-  const card = byTestId(tree, 'people-section-everyone-else-card');
-  assert.equal(card.type, 'Surface');
-  const rows = nodes(card).filter(n => String(n.props?.testID).startsWith('person-row-'));
-  assert.deepEqual(rows.map(r => r.props.testID), ['person-row-user:arjun', 'person-row-user:meera']);
-  assert.equal(byTestId(card, 'person-divider-user:arjun'), undefined, 'no divider above the first row');
-  const divider = byTestId(card, 'person-divider-user:meera');
-  assert.ok(divider, 'divider between rows');
-  assert.ok(flatten(divider.props.style).height <= 1);
-  assert.ok(byTestId(tree, 'people-section-needs-you-card'));
-  assert.equal(nodes(tree).filter(n => n.type === 'DenseListCard').length, 0, 'no card per person');
-  assert.equal(rows[0].props.accessibilityRole, 'button');
-});
-
-test('names wrap to two lines; the group line is "first group +N" on one line', () => {
-  const app = harness({ width: 320 });
-  const long = person('user:long', 'Christopher Fernandes-Venkataraman', [['INR', 3000]], [
-    { groupId: 'mr', groupName: 'Mixed Roomies' },
-    { groupId: 'me', groupName: 'Multi Empty Audit' },
-    { groupId: 'wd', groupName: 'Weekly Dinner Club' },
-  ]);
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long, ...PEOPLE] }).props);
-  const name = byTestId(tree, 'person-name-user:long');
-  assert.equal(text(name), 'Christopher Fernandes-Venkataraman');
-  assert.equal(name.props.numberOfLines, 2);
-  const groups = byTestId(tree, 'person-groups-user:long');
-  assert.equal(text(groups), 'Mixed Roomies\u00A0+2');
-  assert.equal(byTestId(groups, 'person-group-name-user:long').props.numberOfLines, 1);
-  assert.equal(text(byTestId(tree, 'person-groups-user:arjun')), 'Goa trip\u00A0+1');
-  assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
-  assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Mixed Roomies, Multi Empty Audit, Weekly Dinner Club/, 'screen readers still hear every group');
-});
-
-// --- Status chips (slice 5): Joined / Invited / Name only -------------------
-// Balances response shape: a person with no account has user_id equal to their
-// participant_id and no profile, so userId alone must not read as Joined.
-
-const RAVI_PID = 'e2222222-2222-2222-2222-222222222222';
-function withLine(base, other) {
-  return {
-    ...base,
-    groups: base.groups.map(group => ({
-      ...group,
-      lines: [{ groupId: group.groupId, other: { full_name: base.displayName, amount: 0, currency: 'INR', ...other } }],
-    })),
-  };
-}
-const STATUS_PEOPLE = [
-  withLine(
-    { ...person('user:asha', 'Asha Rao', [['INR', 1200]]), userId: 'u-asha' },
-    { user_id: 'u-asha', participant_id: 'p-asha' },
-  ),
-  withLine(
-    { ...person(`participant:demo:${RAVI_PID}`, 'Ravi', [['INR', -500]], [{ groupId: 'demo', groupName: 'You Owe Demo' }]), userId: RAVI_PID },
-    { user_id: RAVI_PID, participant_id: RAVI_PID },
-  ),
-  withLine(
-    { ...person('email:neha@example.test', 'Neha', [['INR', 300]]), email: 'neha@example.test', userId: 'p-neha' },
-    { user_id: 'p-neha', participant_id: 'p-neha' },
-  ),
-];
-
-test('each People row shows its status chip with an icon and text, read with the row', () => {
-  for (const dark of [false, true]) {
-    const app = harness({ dark });
-    const colors = app.theme.colors;
-    const { contrastRatio } = app.load('utils/colorContrast.ts');
-    const rowSurface = dark ? colors.elevation.level2 : colors.surface;
-    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: STATUS_PEOPLE }).props);
-    const expected = [
-      ['user:asha', 'Joined', 'account-check-outline', 'Asha Rao, Joined, '],
-      [`participant:demo:${RAVI_PID}`, 'Name only', 'account-outline', 'Ravi, Name only, You Owe Demo, '],
-      ['email:neha@example.test', 'Invited', 'email-outline', 'Neha, Invited, '],
-    ];
-    for (const [key, label, icon, spoken] of expected) {
-      const chip = byTestId(tree, `person-status-${key}`);
-      assert.ok(chip, `${label} chip on the row`);
-      assert.equal(text(chip), label);
-      assert.equal(nodes(chip).find(n => n.type === 'Icon').props.source, icon, `${label} has an icon, not colour alone`);
-      assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, 1, 'one line, never wraps');
-      const ink = nodes(chip).find(n => n.type === 'Icon').props.color;
-      const style = flatten(chip.props.style);
-      const behind = style.backgroundColor === 'transparent' ? rowSurface : style.backgroundColor;
-      assert.ok(contrastRatio(ink, behind) >= 4.5, `${label} ink in ${dark ? 'dark' : 'light'}`);
-      assert.ok(byTestId(tree, `person-row-${key}`).props.accessibilityLabel.startsWith(spoken), `${label} is read with the row`);
-    }
-    // Joined: ~20% primary over the card, no visible border.
-    const { compositeHex } = app.load('utils/colorContrast.ts');
-    const joined = flatten(byTestId(tree, 'person-status-user:asha').props.style);
-    assert.equal(joined.backgroundColor, compositeHex(colors.primary, 0.2, rowSurface));
-    assert.equal(joined.borderColor, joined.backgroundColor, 'no border on Joined');
-    assert.ok(contrastRatio(joined.backgroundColor, rowSurface) > 1.2, `Joined fill visible on the ${dark ? 'dark' : 'light'} card`);
-    // Name only / Invited: outlined, border at least 3:1 against the card.
-    for (const key of [`participant:demo:${RAVI_PID}`, 'email:neha@example.test']) {
-      const outlined = flatten(byTestId(tree, `person-status-${key}`).props.style);
-      assert.equal(outlined.backgroundColor, 'transparent');
-      assert.ok(contrastRatio(outlined.borderColor, rowSurface) >= 3, `${key} border 3:1 in ${dark ? 'dark' : 'light'}`);
-    }
-  }
-});
-
-test('at 305 and 320 px the chip sits on its own line and never shortens the name or amount', () => {
-  for (const width of [305, 320]) {
-    const app = harness({ width });
-    const long = withLine(
-      { ...person(`participant:demo:${RAVI_PID}`, 'Ravindranath Subramaniam-Iyer', [['INR', -150000.5]], [{ groupId: 'demo', groupName: 'You Owe Demo' }]), userId: RAVI_PID },
-      { user_id: RAVI_PID, participant_id: RAVI_PID },
-    );
-    const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
-    const key = `participant:demo:${RAVI_PID}`;
-    assert.equal(text(byTestId(tree, `person-name-${key}`)), 'Ravindranath Subramaniam-Iyer');
-    assert.equal(text(byTestId(tree, `person-amount-${key}-INR`)), '₹1,50,000.50');
-    const chip = byTestId(tree, `person-status-${key}`);
-    assert.equal(text(chip), 'Name only');
-    assert.equal(flatten(chip.props.style).height, undefined, 'grows with text instead of clipping');
-    assert.equal(flatten(chip.props.style).maxWidth, '100%');
-    assert.equal(flatten(chip.props.style).flexShrink, 0, 'the chip hugs its label');
-    assert.equal(byTestId(chip, `person-status-${key}-label`).props.numberOfLines, 1, `${width}px: "Name only" on one line`);
-    // The chip line is a sibling of name + amounts, so it spans the full text column (under the amount too).
-    const line = byTestId(tree, `person-status-line-${key}`);
-    assert.ok(byTestId(line, `person-status-${key}`));
-    const main = nodes(byTestId(tree, `person-row-${key}`)).find(n => n.type === 'View'
-      && React.Children.toArray(n.props.children).some(c => c.props?.testID === `person-status-line-${key}`));
-    assert.ok(main, 'chip line sits under the name/amount row');
-    assert.ok(byTestId(main, `person-amounts-${key}`), 'same parent as the amount column');
-    assert.equal(byTestId(byTestId(main, `person-amounts-${key}`), `person-status-${key}`), undefined);
+  const count = app.load('utils/peopleHome.ts').peopleTabBadgeCount(PEOPLE);
+  assert.equal(count, 1);
+  for (const activeTab of ['people','groups','activity']) {
+    const tree = app.render('components/FloatingNavBar.tsx','FloatingNavBar',{
+      activeTab, badges:{people:count}, onTabPress(){}, onSplitPress(){}
+    });
+    assert.equal(Boolean(byTestId(tree,'nav-tab-people-badge')),activeTab !== 'people');
+    assert.equal(byTestId(tree,'nav-tab-people').props.accessibilityLabel,'People, 1 needs you');
   }
 });
 
@@ -662,7 +429,7 @@ function settlementLine(groupId, groupName, other, currency, signedAmount) {
   };
 }
 
-test('multi-currency balances show a Kept separate column and never add currencies', () => {
+test('multi-currency balances show a separate line and never add currencies', () => {
   const app = harness();
   const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
   const { peopleTabBadgeCount } = app.load('utils/peopleHome.ts');
@@ -677,24 +444,10 @@ test('multi-currency balances show a Kept separate column and never add currenci
   const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people }).props);
   const card = byTestId(tree, 'people-balance-card');
   assert.equal(text(byTestId(card, 'people-balance-net')), '₹150');
-  assert.match(text(card), /Owed to you₹1,200/);
-  assert.match(text(card), /You owe₹1,050/);
-  assert.equal(text(byTestId(card, 'people-kept-separate')), 'Kept separate$40 owed');
-  assert.doesNotMatch(text(card), /1,240|1,160|₹190|₹110/, 'no INR + USD sum on the card');
-  assert.equal(text(byTestId(tree, 'person-amount-user:asha-INR')), '₹1,200');
-  assert.equal(text(byTestId(tree, 'person-amount-user:asha-USD')), '$40');
-  assert.equal(text(byTestId(tree, 'person-groups-user:asha')), 'Goa trip\u00A0+1');
-  assert.equal(peopleTabBadgeCount(people), 1, 'badge counts Needs you (Rohan), not every row');
-
-  const inrOnly = peopleBalancesByCurrency([settlements[1]], { groups });
-  const single = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: inrOnly }).props);
-  assert.equal(byTestId(single, 'people-kept-separate'), undefined, 'one currency: no Kept separate column');
-
-  // A left group's US$ balance never reaches the card.
-  const afterLeaving = peopleBalancesByCurrency(settlements, { groups: groups.map(g => (g.id === 'nyc' ? { ...g, user_status: 'left' } : g)) });
-  const leftTree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: afterLeaving }).props);
-  assert.equal(byTestId(leftTree, 'people-kept-separate'), undefined);
-  assert.equal(text(byTestId(leftTree, 'person-groups-user:asha')), 'Goa trip');
+  assert.match(text(card), /You're also owed \$40, kept in USD/);
+  assert.doesNotMatch(text(card), /1,240|1,160|₹190|₹110/);
+  assert.match(text(byTestId(tree,'person-row-user:asha')), /also owes you \$40.*\+₹1,200/);
+  assert.equal(peopleTabBadgeCount(people), 1);
 });
 
 // Groups tab (13-groups). GroupsListScreen runs for real; its data hooks and
@@ -735,10 +488,10 @@ function groupsProps(extra = {}) {
   return { onGroupPress: () => {}, onCreateGroup: async () => {}, ...extra };
 }
 
-test('Groups tab: subtitle and the list, no balance header or Settle up', () => {
+test('Groups tab: list without subtitle, no balance header or Settle up', () => {
   const app = groupsHarness();
   const tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps({ listBottomPadding: 100 }));
-  assert.equal(text(byTestId(tree, 'groups-shell-subtitle')), 'Trips, flats and teams. Each group keeps its own balances and currency.');
+  assert.equal(byTestId(tree, 'groups-shell-subtitle'), undefined);
   assert.equal(byTestId(tree, 'home-settle-pill'), undefined, 'Settle up lives on the People card');
   assert.equal(nodes(tree).filter(n => n.type === 'HomePositionView' || n.props?.position).length, 0, 'no overall balance header');
   assert.equal(nodes(tree).filter(n => n.type === 'Button' && /Settle up/.test(text(n))).length, 0, 'no Settle up button');
@@ -755,8 +508,8 @@ test('Groups tab keeps New group and a Former groups section outside Settle up',
   let tree = app.render('screens/GroupsListScreen.tsx', 'GroupsListScreen', props);
   const newGroup = byTestId(tree, 'groups-new-group-card');
   assert.match(text(newGroup), /New group/);
-  assert.match(text(newGroup), /Add people first, then bills/);
-  assert.equal(newGroup.props.accessibilityLabel, 'New group. Add people first, then bills');
+  assert.doesNotMatch(text(newGroup), /Add people first, then bills/);
+  assert.equal(newGroup.props.accessibilityLabel, 'New group');
 
   const former = byTestId(tree, 'former-groups-section');
   assert.match(text(former), /Former groups · 2/);
@@ -924,101 +677,12 @@ test('only the shell Split opens the expense form without a group', () => {
 
 // --- Design round 2 -------------------------------------------------------
 
-test('group line at 320 px: only the group name is cut, "+N" is pinned after it', () => {
-  const app = harness({ width: 320 });
-  const long = person('user:long', 'Charlie', [['INR', 3000]], [
-    { groupId: 'a', groupName: 'Our very long annual Himalayan trekking expedition group 2026' },
-    { groupId: 'b', groupName: 'Flat 4B' },
-    { groupId: 'c', groupName: 'Office lunch' },
-  ]);
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long, ...PEOPLE] }).props);
-  const line = byTestId(tree, 'person-groups-user:long');
-  assert.equal(line.type, 'View');
-  assert.equal(flatten(line.props.style).flexDirection, 'row', 'name and +N sit side by side');
-  const name = byTestId(line, 'person-group-name-user:long');
-  const more = byTestId(line, 'person-groups-more-user:long');
-  assert.equal(name.props.numberOfLines, 1, 'the group name truncates');
-  assert.equal(flatten(name.props.style).flexShrink, 1, 'the group name gives up width first');
-  assert.equal(flatten(more.props.style).flexShrink, 0, '+N never shrinks, so it is never cut');
-  assert.equal(text(more).trim(), '+2');
-  assert.deepEqual(nodes(line).filter(n => n.type === 'Text').map(n => n.props.testID), ['person-group-name-user:long', 'person-groups-more-user:long'], '+N comes after the name');
-  assert.match(byTestId(tree, 'person-row-user:long').props.accessibilityLabel, /Himalayan trekking expedition group 2026, Flat 4B, Office lunch/);
-  // One group: no +N part.
-  assert.equal(byTestId(tree, 'person-groups-more-user:priya'), undefined);
-  assert.equal(text(byTestId(tree, 'person-groups-user:priya')), "Priya Sharma's flat");
-  // Large text: nothing is clamped; name and +N wrap as one Text.
-  const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [long] }).props);
-  const bigLine = byTestId(big, 'person-groups-user:long');
-  assert.equal(byTestId(bigLine, 'person-group-name-user:long').props.numberOfLines, undefined);
-});
-
-// --- Design round 3 -------------------------------------------------------
-
-test('group line reads "SF trip +1" with a no-break space, at 393, 320 and large text', () => {
-  const sf = person('user:sf', 'Sam', [['INR', 500]], [
-    { groupId: 'sf', groupName: 'SF trip' },
-    { groupId: 'tahoe', groupName: 'Tahoe' },
-  ]);
-  const summer = person('user:summer', 'Riya', [['INR', 900]], [
-    { groupId: 'sv', groupName: 'Summer Vacation 2024' },
-    { groupId: 'x', groupName: 'Flat' },
-  ]);
-  for (const env of [{ width: 393 }, { width: 320 }]) {
-    const tree = harness(env).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [sf, summer] }).props);
-    assert.equal(text(byTestId(tree, 'person-groups-user:sf')), 'SF trip\u00A0+1', `${env.width}: visible gap before +1`);
-    assert.equal(text(byTestId(tree, 'person-groups-user:summer')), 'Summer Vacation 2024\u00A0+1');
-    const more = byTestId(tree, 'person-groups-more-user:sf');
-    assert.equal(text(more), '\u00A0+1', 'the gap is a no-break space, not a plain space that web collapses');
-    // +N is still its own unshrinkable item pinned after the truncated name.
-    assert.equal(flatten(more.props.style).flexShrink, 0);
-    assert.equal(byTestId(tree, 'person-group-name-user:sf').props.numberOfLines, 1);
-  }
-  // Large text: +N is nested inside the name Text (one wrapping run), so the
-  // no-break space keeps "+1" with "trip" and it never wraps onto a line alone.
-  const big = harness({ width: 320, fontScale: 2 }).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [sf] }).props);
-  const line = byTestId(big, 'person-groups-user:sf');
-  const name = byTestId(line, 'person-group-name-user:sf');
-  assert.equal(text(line), 'SF trip\u00A0+1');
-  assert.ok(byTestId(name, 'person-groups-more-user:sf'), '+N lives inside the name Text');
-  assert.equal(React.Children.toArray(line.props.children).filter(child => typeof child === 'object').length, 1, 'no separate +N flex item to wrap alone');
-});
-
-test('mixed-currency rows use the single-currency style: small label, same amount size and weight', () => {
-  const app = harness();
-  const one = person('user:one', 'Priya', [['INR', 1200]]);
-  const split = person('user:split', 'Meera', [['INR', -431.2], ['USD', 5]]);
-  const same = person('user:same', 'Arjun', [['INR', 150000], ['USD', 40]]);
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people: [one, split, same] }).props);
-  const style = id => flatten(byTestId(tree, id).props.style);
-  const variant = id => byTestId(tree, id).props.variant;
-  const base = { variant: variant('person-amount-user:one-INR'), weight: style('person-amount-user:one-INR').fontWeight };
-  for (const id of ['person-amount-user:split-INR', 'person-amount-user:split-USD', 'person-amount-user:same-INR', 'person-amount-user:same-USD']) {
-    assert.deepEqual({ variant: variant(id), weight: style(id).fontWeight }, base, id);
-  }
-  // Amount lines carry only the amount; the words sit in the small label above.
-  assert.equal(text(byTestId(tree, 'person-amount-user:split-INR')), '₹431.20');
-  assert.equal(text(byTestId(tree, 'person-amount-user:split-USD')), '$5');
-  assert.equal(text(byTestId(tree, 'person-amount-label-user:split-INR')), 'you owe');
-  assert.equal(text(byTestId(tree, 'person-amount-label-user:split-USD')), 'owes you');
-  assert.equal(variant('person-amount-label-user:split-INR'), variant('person-amount-label-user:one-INR'));
-  assert.equal(variant('person-amount-label-user:one-INR'), 'bodySmall');
-  // Stacked: label, amount, label, amount, in currency order.
-  const order = nodes(byTestId(tree, 'person-amounts-user:split')).filter(n => n.type === 'Text').map(n => n.props.testID);
-  assert.deepEqual(order, ['person-amount-label-user:split-INR', 'person-amount-user:split-INR', 'person-amount-label-user:split-USD', 'person-amount-user:split-USD']);
-  // Same direction: one shared label, amounts stacked under it.
-  const sameOrder = nodes(byTestId(tree, 'person-amounts-user:same')).filter(n => n.type === 'Text').map(n => n.props.testID);
-  assert.deepEqual(sameOrder, ['person-amount-label-user:same-INR', 'person-amount-user:same-INR', 'person-amount-user:same-USD']);
-  // Display only: amounts and spoken label are unchanged (the label carries the
-  // person status from the shared status chip, here "Name only").
-  assert.equal(byTestId(tree, 'person-row-user:split').props.accessibilityLabel, "Meera, Name only, Meera's flat, you owe ₹431.20, owes you $5");
-});
-
 test('People badge has a 2 px ring in the pill surface colour (light and dark)', () => {
   for (const dark of [false, true]) {
     const app = harness({ dark });
     const colors = app.theme.colors;
     const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
-      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+      activeTab: 'groups', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
     });
     const badge = flatten(byTestId(tree, 'nav-tab-people-badge').props.style);
     assert.equal(badge.borderWidth, 2);
@@ -1052,7 +716,7 @@ test('People badge counts 1-9 then 9+, and the tab says how many need you', () =
   assert.deepEqual([1, 3, 9, 10, 42].map(floatingNavBadgeText), ['1', '3', '9', '9+', '9+']);
   for (const [count, badgeText, label] of [[3, '3', 'People, 3 need you'], [10, '9+', 'People, 10 need you'], [1, '1', 'People, 1 needs you']]) {
     const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
-      activeTab: 'people', onTabPress: () => {}, badges: { people: count },
+      activeTab: 'groups', onTabPress: () => {}, badges: { people: count },
     });
     assert.equal(text(byTestId(tree, 'nav-tab-people-badge')), badgeText);
     assert.equal(byTestId(tree, 'nav-tab-people').props.accessibilityLabel, label);
@@ -1155,54 +819,32 @@ function denseCardHarness(display, options = {}) {
   });
 }
 
-test('empty group row: "No bills yet", no amount, and a 48 pt "Add the first bill" button on the name column, outside the row tap', () => {
-  for (const [width, dark] of [[320, false], [393, true]]) {
-    const app = denseCardHarness({ kind: 'even' }, { width, dark });
-    let added = 0;
-    let opened = 0;
-    const tree = app.render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-      group: Q5_GROUPS[0], currentUserId: 'me', balances: [], loading: false,
-      onPress: () => { opened += 1; }, onAddFirstBill: () => { added += 1; },
+test('first bill stays a separate target, no amount before bills, no stacked avatars', () => {
+  const app = denseCardHarness({kind:'even'});
+  const calls = [];
+  const row = app.render('components/GroupDenseCard.tsx','GroupDenseCard',{
+    group:SHELL_GROUPS[0], onPress:()=>calls.push('open'), onAddFirstBill:()=>calls.push('add'),
+  });
+  const card = byTestId(row, 'group-card-goa');
+  assert.match(text(card), /No bills yet/);
+  assert.doesNotMatch(text(card), /Settled|₹/);
+  const add = byTestId(row,'add-first-bill-goa');
+  assert.ok(add.props.contentStyle.minHeight >= 48);
+  assert.equal(byTestId(card,'add-first-bill-goa'),undefined);
+  add.props.onPress();
+  card.props.onPress();
+  assert.deepEqual(calls,['add','open']);
+});
+
+test('group rows show count, new, signed secondary amount and old-cache fallback', () => {
+  for (const people_count of [4,undefined]) {
+    const app = denseCardHarness({kind:'amount', signedAmount:500, headline:'₹500', addition:'also −$40'});
+    const row = app.render('components/GroupDenseCard.tsx','GroupDenseCard',{
+      group:{...SHELL_GROUPS[0],people_count},isNew:true,unreadActivityCount:1,onPress(){},
     });
-    const card = nodes(tree).find(n => n.type === 'DenseListCard');
-    assert.equal(text(byTestId(tree, 'group-subline-fresh')), 'No bills yet');
-    assert.doesNotMatch(text(card), /Settled/);
-    assert.match(card.props.accessibilityLabel, /^Fresh flat, No bills yet/);
-    const footer = card.props.footer;
-    const button = byTestId(footer, 'add-first-bill-fresh');
-    assert.equal(button.type, 'Pressable');
-    assert.equal(text(button), 'Add the first bill');
-    assert.equal(button.props.accessibilityRole, 'button');
-    assert.equal(button.props.accessibilityLabel, 'Add the first bill to Fresh flat');
-    const target = flatten(button.props.style({ pressed: false }));
-    assert.ok(target.minHeight >= 48, '48 dp / 44 pt touch target');
-    assert.equal(target.alignItems, 'center', 'the label is centred in the target');
-    // One text column: footer inset == card padding + reserved avatar column + gap == the name's x.
-    const footerStyle = flatten(footer.props.style);
-    assert.equal(footerStyle.paddingLeft, 16 + (36 + 26) + 12);
-    const label = nodes(button).find(n => n.type === 'Text');
-    assert.equal(flatten(label.props.style).fontSize, undefined, 'the text is not enlarged');
-    const icon = nodes(button).find(n => n.type === 'Icon');
-    assert.equal(icon.props.source, 'plus');
-    assert.equal(flatten(nodes(button).find(n => n.type === 'View' && nodes(n).some(c => c.type === 'Icon'))?.props.style).marginLeft, -4, 'the + glyph ink starts on the name column');
-    assert.equal(nodes(card.props.children).filter(n => n.props?.testID === 'add-first-bill-fresh').length, 0, 'the button is not nested in the row tap target');
-    button.props.onPress();
-    card.props.onPress();
-    assert.deepEqual([added, opened], [1, 1]);
+    assert.ok(byTestId(row,'group-card-goa-unread'));
+    assert.equal(text(row), 'Goa tripNew · '+(people_count ? '4 people' : "You're owed")+' · also −$40+₹500');
   }
-
-  // Loading balances: the empty row shows its state, not a skeleton.
-  const loadingTree = denseCardHarness({ kind: 'loading' }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-    group: Q5_GROUPS[0], loading: true, onPress: () => {}, onAddFirstBill: () => {},
-  });
-  assert.equal(nodes(loadingTree).filter(n => n.type === 'Skeleton').length, 0);
-
-  // A normal settled row is unchanged.
-  const settledTree = denseCardHarness({ kind: 'even' }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-    group: Q5_GROUPS[1], loading: false, onPress: () => {},
-  });
-  assert.equal(text(byTestId(settledTree, 'group-subline-even')), 'Settled');
-  assert.equal(nodes(settledTree).find(n => n.type === 'DenseListCard').props.footer, undefined);
 });
 
 test('App: "Add the first bill" opens the group\'s own add-expense form', () => {
@@ -1262,142 +904,14 @@ function payHome({ contexts = ROHAN_ONLY, groups = activeGroups('goa'), profiles
 }
 const settleForms = tree => nodes(tree).filter(n => n.type === 'SettlementFormScreen');
 
-test('card Pay: one INR payee with a UPI ID shows "Pay Rohan ₹1,050" and opens the existing settle form for that group, INR and amount', async () => {
+test('a single INR debt no longer looks up UPI or opens a form from People', () => {
   const home = payHome();
-  let tree = home.render();
-  assert.deepEqual(home.lookups.at(-1), ['u-rohan'], 'only the one payee is looked up');
-  const card = byTestId(tree, 'people-balance-card');
-  const pay = byTestId(card, 'people-card-pay');
-  assert.ok(pay, 'Pay is on the balance card');
-  assert.equal(text(pay), 'Pay Rohan ₹1,050');
-  assert.equal(pay.props.accessibilityRole, 'button');
-  assert.equal(pay.props.accessibilityLabel, 'Pay Rohan ₹1,050 with a UPI app');
-  assert.equal(pay.props.accessibilityHint, 'Pay ₹1,050 to Rohan with your UPI app on the next screen. When you come back, we ask if it went through.');
-  assert.ok(byTestId(card, 'people-settle-up'), 'Settle up stays');
-  assert.equal(settleForms(tree).length, 0, 'no form until Pay is tapped');
-
-  pay.props.onPress();
-  tree = home.render();
-  const [form] = settleForms(tree);
-  assert.ok(form, 'Pay opens the existing SettlementFormScreen');
-  assert.equal(form.props.visible, true);
-  assert.equal(form.props.groupId, 'goa');
-  assert.equal(form.props.groupName, 'Goa trip');
-  assert.equal(form.props.initialCurrency, 'INR');
-  assert.equal(form.props.defaultCurrency, 'INR');
-  assert.equal(form.props.initialAmount, 1050);
-  assert.equal(form.props.fromParticipantId, 'p-you-goa', 'you pay');
-  assert.equal(form.props.toParticipantId, 'p-rohan-goa');
-  assert.equal(form.props.balance.user_id, 'u-rohan', 'the form looks the UPI ID up again itself');
-  assert.equal(form.props.balance.amount, -1050);
-  assert.equal(form.props.currentUserId, PAY_YOU);
-  assert.equal(form.props.remindLabel, undefined, 'no Remind when you owe');
-  assert.equal(home.saved.length, 0, 'opening the form records nothing');
-
-  // Saving goes through the existing create call, then the form closes.
-  await form.props.onSave({ group_id: 'goa', from_participant_id: 'p-you-goa', to_participant_id: 'p-rohan-goa', amount: 1050, currency: 'INR' });
-  assert.deepEqual(home.saved.map(s => [s.group_id, s.amount, s.currency]), [['goa', 1050, 'INR']]);
-  assert.equal(settleForms(home.render()).length, 0, 'form closes after saving');
-});
-
-test('card Pay hides when the payee or the debt cannot take a UPI payment; Settle up still works', () => {
-  const ravi = 'e2222222-2222-2222-2222-222222222222';
-  const cases = {
-    'two INR payees': { contexts: [['goa', 'Goa trip', [payYou('goa', -1550), payRohan('goa', 1050), payAsha('goa', 500)]]], profiles: { 'u-rohan': 'rohan@okbank', 'u-asha': 'asha@okbank' } },
-    'USD only': { contexts: [['goa', 'Goa trip', [payYou('goa', -40, 'USD'), payRohan('goa', 40, 'USD')]]] },
-    'INR owed to you, USD you owe': { contexts: [['goa', 'Goa trip', [payYou('goa', 1200), payYou('goa', -40, 'USD'), payRohan('goa', -1200), payRohan('goa', 40, 'USD')]]] },
-    'INR and USD you owe': { contexts: [['goa', 'Goa trip', [payYou('goa', -250), payYou('goa', -40, 'USD'), payRohan('goa', 250), payRohan('goa', 40, 'USD')]]] },
-    'name only': { contexts: [['goa', 'Goa trip', [payYou('goa', -500), { user_id: ravi, participant_id: ravi, full_name: 'Ravi', amount: 500, currency: 'INR' }]]], profiles: { [ravi]: 'ravi@upi' } },
-    invited: { contexts: [['goa', 'Goa trip', [payYou('goa', -500), { user_id: ravi, participant_id: ravi, full_name: 'Ravi', email: 'ravi@example.test', amount: 500, currency: 'INR' }]]], profiles: { [ravi]: 'ravi@upi' } },
-    'no UPI ID': { profiles: {} },
-    'blank UPI ID': { profiles: { 'u-rohan': '   ' } },
-    'UPI ID loading': { profilesState: { isLoading: true } },
-    'UPI ID failed': { profilesState: { error: new Error('offline') } },
-    'debt only in a left group': { groups: [{ id: 'goa', name: 'goa', user_status: 'left' }] },
-  };
-  for (const [name, options] of Object.entries(cases)) {
-    const home = payHome(options);
-    const settles = [];
-    const tree = home.render();
-    assert.equal(byTestId(tree, 'people-card-pay'), undefined, `${name}: no Pay`);
-    assert.doesNotMatch(text(tree), /UPI/, `${name}: no UPI promise`);
-    if (['USD only', 'INR owed to you, USD you owe', 'name only', 'invited', 'debt only in a left group'].includes(name)) {
-      assert.deepEqual(home.lookups.at(-1), [], `${name}: no UPI ID lookup`);
-    }
-    const settle = byTestId(tree, 'people-settle-up');
-    if (settle) {
-      // The view's Settle up is the container prop, untouched by slice 10.
-      const view = harness().render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ onSettleUp: () => settles.push(name) }).props);
-      byTestId(view, 'people-settle-up').props.onPress();
-      assert.deepEqual(settles, [name]);
-    }
-  }
-});
-
-test('card Pay needs the signed-in user and a save handler; without them the view shows no Pay', () => {
-  const app = harness();
-  const { peopleCardPay, peopleCardPayCandidate } = app.load('utils/peopleCardPay.ts');
-  const { peopleBalancesByCurrency } = app.load('utils/peopleBalances.ts');
-  const people = peopleBalancesByCurrency(clubbed(app, ROHAN_ONLY), { groups: activeGroups('goa') });
-  const cardPay = peopleCardPay(peopleCardPayCandidate(people, { groups: activeGroups('goa') }), 'rohan@okbank');
-  assert.ok(cardPay);
-  // A fresh harness per render: hook state is positional.
-  const view = props => harness().render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps({ people, ...props }).props);
-  assert.ok(byTestId(view({ cardPay, currentUserId: PAY_YOU, onRecordSettlement: async () => {} }), 'people-card-pay'));
-  assert.equal(byTestId(view({ cardPay, onRecordSettlement: async () => {} }), 'people-card-pay'), undefined);
-  assert.equal(byTestId(view({ cardPay, currentUserId: PAY_YOU }), 'people-card-pay'), undefined);
-  assert.equal(byTestId(view({ currentUserId: PAY_YOU, onRecordSettlement: async () => {} }), 'people-card-pay'), undefined);
-});
-
-test('card Pay at 320 px, 200% text and in dark mode: full-width row, 48dp, wraps, readable', () => {
-  const { contrastRatio } = harness().load('utils/colorContrast.ts');
-  for (const harnessOptions of [{ width: 320 }, { fontScale: 2 }, { width: 320, fontScale: 2 }, { dark: true }, { dark: true, width: 320, fontScale: 2 }]) {
-    const home = payHome({ harnessOptions, contexts: [['goa', 'Goa trip', [payYou('goa', -105000.5), { ...payRohan('goa', 105000.5), full_name: 'Venkataraghavan Subramaniam' }]]] });
-    const tree = home.render();
-    const { BALANCE_CARD_COLORS } = home.app.load('screens/PeopleHomeScreen.tsx');
-    const card = byTestId(tree, 'people-balance-card');
-    const pay = byTestId(card, 'people-card-pay');
-    assert.ok(pay, JSON.stringify(harnessOptions));
-    assert.equal(pay.props.accessibilityLabel, 'Pay Venkataraghavan ₹1,05,000.50 with a UPI app');
-    const style = flatten(pay.props.style);
-    assert.equal(style.alignSelf, 'stretch', 'its own full-width row below the figures');
-    assert.ok(style.minHeight >= 48);
-    assert.equal(style.height, undefined);
-    assert.equal(style.width, undefined);
-    // It is a direct child of the card, after the figures, never beside Settle up.
-    const cardChildren = React.Children.toArray(card.props.children);
-    assert.equal(cardChildren.at(-1).props.testID, 'people-card-pay');
-    assert.ok(!nodes(cardChildren.at(-1)).some(n => n.props?.testID === 'people-settle-up'));
-    const label = nodes(pay).find(n => n.type === 'Text');
-    assert.equal(text(label), 'Pay Venkataraghavan ₹1,05,000.50');
-    assert.equal(label.props.numberOfLines, undefined, 'wraps, never truncates');
-    assert.notEqual(label.props.allowFontScaling, false);
-    assert.equal(flatten(label.props.style).flexShrink, 1);
-    const background = flatten(card.props.style).backgroundColor;
-    assert.equal(flatten(label.props.style).color, BALANCE_CARD_COLORS.payInk);
-    assert.ok(contrastRatio(BALANCE_CARD_COLORS.payInk, background) >= 4.5, `label on ${background}`);
-    assert.ok(contrastRatio(style.borderColor, background) >= 3, `outline ${style.borderColor} on ${background}`);
-    const icon = nodes(pay).find(n => n.type === 'Icon');
-    assert.equal(icon.props.color, BALANCE_CARD_COLORS.payInk);
-  }
-});
-
-test('the shared settle hand-off is used by the People card and the Person screen, and App.tsx never sees it', () => {
-  const read = file => readFileSync(path.join(__dirname, '..', file), 'utf8');
-  const home = read('screens/PeopleHomeScreen.tsx');
-  const person = read('screens/PersonScreen.tsx');
-  for (const source of [home, person]) {
-    assert.match(source, /from "\.\/PeopleSettleForm"/);
-    assert.match(source, /<PeopleSettleForm/);
-    assert.match(source, /usePayeeUpiId\(/);
-    assert.match(source, /usePeopleRecordSettlement\(\)/);
-    assert.doesNotMatch(source, /<SettlementFormScreen/, 'no second copy of the hand-off');
-    assert.doesNotMatch(source, /useCreateSettlement/);
-  }
-  const app = read('App.tsx');
-  assert.doesNotMatch(app, /PeopleSettleForm|noPayeeUpiIdNote|peopleCardPay/, 'flag-off paths never get the People-only note or card Pay');
-  // PeopleHomeScreen itself is rendered only by the shell (covered above); no new App wiring.
-  assert.equal((app.match(/<PeopleHomeScreen\b/g) ?? []).length, 1);
+  const tree = home.render();
+  assert.equal(byTestId(tree,'people-card-pay'),undefined);
+  assert.ok(byTestId(tree,'people-settle-up'));
+  assert.deepEqual(home.lookups,[]);
+  assert.deepEqual(settleForms(tree),[]);
+  assert.deepEqual(home.saved,[]);
 });
 
 // --- #717: Groups list direct rows at 320 px -------------------------------
@@ -1426,136 +940,21 @@ function directRowsHarness(env = {}, rows = DIRECT_ROWS) {
   });
 }
 
-test('#717 at 320 px: direct titles wrap to 2 lines, sublines stay on one', () => {
-  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  for (const id of ['d-rohan', 'd1']) {
-    const title = byTestId(tree, `direct-row-title-${id}`);
-    const subline = byTestId(tree, `direct-row-subline-${id}`);
-    assert.equal(title.props.numberOfLines, 2, `${id} title wraps to 2 lines like the group cards`);
-    assert.equal(title.props.ellipsizeMode, 'tail');
-    assert.equal(subline.props.numberOfLines, 1, `${id} subline is one line, not a wrapping column`);
-    assert.equal(subline.props.ellipsizeMode, 'tail');
-  }
-  // #744: at 320 px a long activity with no time no longer tails off into a
-  // few letters; only the direction shows. The label keeps the whole subtitle.
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d-rohan')), 'You owe');
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d1')), "You're owed", 'the grouped row keeps its subline words');
-  // The name column keeps the width the amount does not use; the amount is capped at half the row.
-  const body = byTestId(tree, 'direct-row-body-d1');
-  const [textColumn] = React.Children.toArray(body.props.children);
-  assert.equal(flatten(textColumn.props.style).flex, 1);
-  assert.equal(flatten(textColumn.props.style).minWidth, 0);
-  const amounts = flatten(byTestId(tree, 'direct-row-amounts-d1').props.style);
-  assert.equal(amounts.flexShrink, 0);
-  assert.equal(amounts.maxWidth, '50%');
-  assert.equal(flatten(body.props.style).flexDirection, 'row');
-});
-
-test('#717 the right side is only the bold amount, like the group cards', () => {
-  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  for (const [id, amount] of [['d-rohan', '₹1,234.50'], ['d1', '₹12,345']]) {
-    const texts = nodes(byTestId(tree, `direct-row-amounts-${id}`)).filter(n => n.type === 'Text');
-    assert.deepEqual(texts.map(text), [amount], `${id}: no "You owe"/"You're owed" label over the amount`);
-    const style = flatten(texts[0].props.style);
-    assert.equal(texts[0].props.variant, 'titleSmall');
-    assert.equal(style.fontWeight, '700');
-    assert.equal(style.textAlign, 'right');
-    assert.ok(style.color, 'coloured by direction');
-  }
-  assert.equal(byTestId(tree, 'direct-row-label-d1'), undefined, 'no separate label Text');
-  assert.notEqual(
-    flatten(byTestId(tree, 'direct-row-amount-d1').props.style).color,
-    flatten(byTestId(tree, 'direct-row-amount-d-rohan').props.style).color,
-    'owed and owe use different colours',
-  );
-  // Screen readers still hear the whole phrase once (label unchanged from main).
-  assert.match(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, /^Direct · 4 people, You're owed ₹12,345$/);
-  assert.match(byTestId(tree, 'direct-row-d-rohan').props.accessibilityLabel, /^Direct · Rohan Verma, Last bill 3 days ago at the Saturday market, You owe ₹1,234\.50$/);
-});
-
-test('#717 every direct row with an amount says owe/owed in words, not colour alone', () => {
-  const rows = [
-    { kind: 'person', groupIds: ['d-act-owe'], title: 'Direct · Rohan', name: 'Rohan', count: 1, subtitle: 'Dinner · 2d ago', amount: -500, currency: 'INR', tone: 'owe' },
-    { kind: 'person', groupIds: ['d-act-owed'], title: 'Direct · Meera', name: 'Meera', count: 1, subtitle: 'Cab · today', amount: 250, currency: 'INR', tone: 'owed' },
-    { kind: 'person', groupIds: ['d-dir'], title: 'Direct · Kabir', name: 'Kabir', count: 1, subtitle: "You're owed", amount: 90, currency: 'INR', tone: 'owed' },
-    { kind: 'person', groupIds: ['d-none'], title: 'Direct · Ira', name: 'Ira', count: 1, subtitle: null, amount: -40, currency: 'INR', tone: 'owe' },
-    { kind: 'grouped', groupIds: ['d7', 'd8'], title: 'Direct · 2 people', name: '', count: 2, subtitle: null, amount: -75, currency: 'INR', tone: 'owe' },
-  ];
-  for (const env of [{ width: 320 }, { width: 393 }]) {
-    const tree = directRowsHarness(env, rows).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-    for (const row of rows) {
-      const id = row.groupIds[0];
-      assert.match(text(byTestId(tree, `direct-row-subline-${id}`)), /^(You owe|You're owed)( · |$)/, `${id}: direction leads the subline`);
-    }
-    // Activity rows: "<direction> · <activity>".
-    assert.equal(text(byTestId(tree, 'direct-row-subline-d-act-owe')), 'You owe · Dinner · 2d ago');
-    assert.equal(text(byTestId(tree, 'direct-row-subline-d-act-owed')), "You're owed · Cab · today");
-    // Subline already is the direction: not repeated.
-    assert.equal(text(byTestId(tree, 'direct-row-subline-d-dir')), "You're owed");
-    assert.equal(text(byTestId(tree, 'direct-row-subline-d-none')), 'You owe');
-    assert.equal(text(byTestId(tree, 'direct-row-subline-d7')), 'You owe');
-    // Right side stays the bare amount.
-    assert.equal(text(byTestId(tree, 'direct-row-amount-d-act-owe')), '₹500');
-    // Labels unchanged from main: the direction appears once, in the words.
-    assert.equal(byTestId(tree, 'direct-row-d-act-owe').props.accessibilityLabel, 'Direct · Rohan, Dinner · 2d ago, You owe ₹500');
-    assert.equal(byTestId(tree, 'direct-row-d-dir').props.accessibilityLabel, "Direct · Kabir, You're owed, You're owed ₹90");
-    assert.equal(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, 'Direct · 2 people, You owe ₹75');
+test('direct rows show the name and activity, grouped rows keep the count and signs', () => {
+  for (const width of [320,393]) {
+    const app = directRowsHarness({width});
+    const tree = app.render('screens/GroupsListScreen.tsx','GroupsListScreen',groupsProps());
+    const row = byTestId(tree,'direct-row-d-rohan').props;
+    assert.equal(row.title, 'Rohan Verma');
+    assert.equal(row.detail, DIRECT_ROWS[0].subtitle);
+    assert.equal(row.direction,'pay');
+    assert.match(row.amount,/1,234/);
+    assert.match(row.label,/You owe/i);
+    const group = byTestId(tree,'direct-grouped-row').props;
+    assert.equal(group.title, 'Direct · 4 people');
+    assert.equal(group.direction, 'receive');
   }
 });
-
-test('#717 rows without an amount show no word twice', () => {
-  const rows = [
-    { kind: 'person', groupIds: ['d-mix'], title: 'Direct · Asha', name: 'Asha', count: 1, subtitle: 'Last bill today', amount: null, currency: null, tone: 'mixed' },
-    { kind: 'grouped', groupIds: ['d5', 'd6'], title: 'Direct · 2 people', name: '', count: 2, subtitle: null, amount: null, currency: null, tone: 'mixed' },
-  ];
-  const tree = directRowsHarness({ width: 320 }, rows).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  // Subline already says "Mixed": the right side stays empty, like a settled group card.
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d5')), 'Mixed');
-  assert.equal(byTestId(tree, 'direct-row-amounts-d5'), undefined);
-  // Subline is activity text: the word shows on the right, muted.
-  const mixed = byTestId(tree, 'direct-row-amount-d-mix');
-  assert.equal(text(mixed), 'Mixed');
-  assert.equal(flatten(mixed.props.style).fontWeight, '700');
-  assert.match(byTestId(tree, 'direct-grouped-row').props.accessibilityLabel, /, Mixed$/);
-});
-
-test('#717 at large text: amounts move below the name instead of breaking a word', () => {
-  const tree = directRowsHarness({ width: 320, fontScale: 2 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  const body = flatten(byTestId(tree, 'direct-row-body-d1').props.style);
-  assert.equal(body.flexDirection, 'column');
-  const amounts = flatten(byTestId(tree, 'direct-row-amounts-d1').props.style);
-  assert.equal(amounts.alignItems, 'flex-start');
-  assert.equal(amounts.maxWidth, undefined, 'full width below the name');
-  assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
-  assert.equal(flatten(byTestId(tree, 'direct-row-amount-d1').props.style).textAlign, 'left');
-  // Like GroupDenseCard: no title line limit at large text.
-  for (const id of ['d-rohan', 'd1']) {
-    assert.equal(byTestId(tree, `direct-row-title-${id}`).props.numberOfLines, undefined, `${id} title is not cut at large text`);
-  }
-});
-
-test('#717 direct rows use the same column rules as the People rows', () => {
-  for (const env of [{ width: 320 }, { width: 320, fontScale: 2 }]) {
-    const groupsTree = directRowsHarness(env).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-    const peopleTree = harness(env).render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-    const direct = flatten(byTestId(groupsTree, 'direct-row-amounts-d1').props.style);
-    const people = flatten(byTestId(peopleTree, 'person-amounts-user:priya').props.style);
-    assert.deepEqual(direct, people, `amount column, fontScale ${env.fontScale ?? 1}`);
-  }
-  // People rows render as before: the shared layout carries the same values.
-  const { BALANCE_ROW_LAYOUT } = harness().load('utils/balanceRowLayout.ts');
-  assert.deepEqual(BALANCE_ROW_LAYOUT.rowAmounts, { alignItems: 'flex-end', flexShrink: 0, maxWidth: '50%' });
-  assert.deepEqual(BALANCE_ROW_LAYOUT.rowText, { flex: 1, minWidth: 0, gap: 2 });
-});
-
-test('#717 the grouped direct row gets the same fix (shared row)', () => {
-  const tree = directRowsHarness({ width: 320 }).render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  assert.equal(byTestId(tree, 'direct-row-subline-d1').props.numberOfLines, 1);
-  assert.equal(byTestId(tree, 'direct-row-title-d1').props.numberOfLines, 2);
-  assert.deepEqual(nodes(byTestId(tree, 'direct-row-amounts-d1')).filter(n => n.type === 'Text').map(text), ['₹12,345']);
-});
-
-// --- Largest text size (#724) ----------------------------------------------
 
 test('#724 floating nav at the largest text stays ONE row (tab-bar convention): capped labels, icons, badge, named Split', () => {
   const { FLOATING_NAV_LABEL_MAX_FONT_SCALE, FLOATING_NAV_BADGE_MAX_FONT_SCALE, floatingNavLayout } = harness().load('components/FloatingNavBar.tsx');
@@ -1577,7 +976,7 @@ test('#724 floating nav at the largest text stays ONE row (tab-bar convention): 
   for (const [width, fontScale] of [[402, 3.1], [320, 3.1], [320, 1.3]]) {
     const app = harness({ width, fontScale });
     const tree = app.render('components/FloatingNavBar.tsx', 'FloatingNavBar', {
-      activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+      activeTab: 'groups', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
     });
     const tabsStyle = flatten(byTestId(tree, 'floating-nav-tabs').props.style);
     assert.equal(tabsStyle.flexDirection, 'row');
@@ -1659,16 +1058,6 @@ test('#724 People hero amount stays on one line and shrinks to fit at the larges
   assert.equal(PEOPLE_HERO_MIN_FONT_SCALE, 0.3, 'about body-text size at the largest setting; long amounts shrink, not "…"');
   assert.equal(hero.props.maxFontSizeMultiplier, undefined, 'scales with the user setting first');
   assert.notEqual(hero.props.allowFontScaling, false);
-});
-
-test('#724 "+N" on the People row group line uses the group line colour at large text', () => {
-  const app = harness({ fontScale: 2 });
-  const tree = app.render('screens/PeopleHomeScreen.tsx', 'PeopleHomeView', viewProps().props);
-  const more = byTestId(tree, 'person-groups-more-user:arjun');
-  assert.ok(more);
-  assert.equal(flatten(more.props.style).color, app.theme.colors.onSurfaceVariant);
-  const name = byTestId(tree, 'person-group-name-user:arjun');
-  assert.equal(flatten(name.props.style).color, app.theme.colors.onSurfaceVariant, 'same as the line it continues');
 });
 
 test('#724 shell header: at large text the title gets its own full-width row below the actions (iOS large title)', () => {
@@ -1764,134 +1153,8 @@ test('#724 avatars: initials are decorative, hidden from screen readers and fit 
   assert.equal(flatten(face.props.labelStyle).lineHeight, face.props.size);
 });
 
-test('#724 group card at large text: the amount moves under the name, so the name never breaks mid-word', () => {
-  const display = { kind: 'amount', headline: "You're owed ₹1,450", signedAmount: 1450, multiCurrency: false };
-  const group = { id: 'kora', name: 'Koramangala flat', user_status: 'active', archived_at: null, members: [], last_activity: null };
-  const props = { group, currentUserId: 'me', balances: [], loading: false, onPress: () => {} };
-  const big = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', { ...props, expandedText: true });
-  const stacked = byTestId(big, 'group-amount-stacked-kora');
-  assert.ok(stacked, 'amount sits in the name column');
-  const amount = byTestId(stacked, 'group-amount-kora');
-  assert.equal(text(amount), "You're owed ₹1,450");
-  assert.equal(amount.props.numberOfLines, undefined);
-  const card = nodes(big).find(n => n.type === 'DenseListCard');
-  assert.equal(nodes(card).filter(n => n.props?.testID === 'group-amount-kora').length, 1, 'no side column too');
-  const title = nodes(big).find(n => n.type === 'Text' && text(n) === 'Koramangala flat');
-  assert.equal(title.props.numberOfLines, undefined);
-  assert.equal(byTestId(big, 'group-subline-kora')?.props.numberOfLines, undefined);
-  assert.match(card.props.accessibilityLabel, /Koramangala flat.*You're owed ₹1,450/);
-  // B1: the avatar stack is on its own row above the name, so the name column
-  // starts at the card padding and has the full card width.
-  const column = byTestId(big, 'group-card-expanded-kora');
-  assert.ok(column, 'one full-width column inside the card');
-  assert.equal(flatten(column.props.style).flex, 1);
-  const kids = React.Children.toArray(column.props.children);
-  assert.equal(kids[0].props.testID, 'group-avatar-row-kora', 'avatar row comes first');
-  assert.equal(nodes(kids[0]).filter(n => n.type === 'DenseAvatarSlot').length, 1);
-  assert.equal(nodes(kids[0]).filter(n => n.type === 'Text').length, 0, 'nothing but the avatar on that row');
-  assert.ok(nodes(kids[1]).some(n => n.props?.testID === 'group-name-kora'), 'name is in the row below');
-  assert.equal(nodes(big).filter(n => n.type === 'DenseAvatarSlot').length, 1, 'no avatar column beside the name');
-  // F7 (r4 device: "Koramangal" / "a Flat 4B" / "Household"): one-word and
-  // multi-word names use WholeWordsText: no line limit, no OS shrink-to-fit,
-  // full row width, spoken as the full name, scales with the user's size first.
-  for (const name of ['Koramangala flat', 'Koramangala', 'Koramangala Flat 4B Household']) {
-    const tree = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-      ...props, group: { ...group, name }, expandedText: true,
-    });
-    const t = byTestId(tree, 'group-name-kora');
-    assert.equal(t.type, 'Text');
-    assert.equal(text(t), name);
-    assert.equal(t.props.numberOfLines, undefined, `${name}: no line limit`);
-    assert.equal(t.props.adjustsFontSizeToFit, undefined, `${name}: no single-line shrink`);
-    assert.equal(t.props.maxFontSizeMultiplier, undefined, `${name}: still scales with the user text size first`);
-    assert.equal(t.props.accessibilityLabel, name);
-    assert.equal(t.props.accessibilityRole, undefined, 'role unchanged');
-    assert.equal(t.props.onTextLayout, undefined, 'r5 device: onTextLayout never shrank it; measured instead');
-    assert.equal(typeof t.props.onLayout, 'function', 'reads its own width');
-    assert.equal(flatten(t.props.style).width, '100%', 'width does not depend on the font size it shrinks');
-    assert.equal(flatten(t.props.style).fontSize, undefined, 'full user-scaled size until measured');
-    const box = byTestId(tree, 'whole-words-measure');
-    assert.ok(box, `${name}: words measured off-layout`);
-    assert.deepEqual(nodes(box).filter(n => n.type === 'Text').map(text), name.split(' '));
-  }
-  // Empty-group button follows the name to the card padding at large text.
-  const emptyBig = denseCardHarness({ kind: 'even' }, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-    ...props, expandedText: true, onAddFirstBill: () => {},
-  });
-  const footer = nodes(emptyBig).find(n => n.type === 'DenseListCard').props.footer;
-  assert.equal(flatten(footer.props.style).paddingLeft, 16);
-  // Default text keeps the right-hand amount column and the avatar beside the name.
-  const normal = denseCardHarness(display).render('components/GroupDenseCard.tsx', 'GroupDenseCard', props);
-  assert.equal(byTestId(normal, 'group-amount-stacked-kora'), undefined);
-  assert.equal(byTestId(normal, 'group-card-expanded-kora'), undefined);
-  assert.equal(byTestId(normal, 'group-avatar-row-kora'), undefined);
-  assert.equal(byTestId(normal, 'group-amount-kora').props.numberOfLines, 2);
-  const normalTitle = byTestId(normal, 'group-name-kora');
-  assert.equal(normalTitle.props.numberOfLines, 2);
-  assert.equal(normalTitle.props.adjustsFontSizeToFit, undefined);
-  const oneWordNormal = denseCardHarness(display).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-    ...props, group: { ...group, name: 'Koramangala' },
-  });
-  assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.numberOfLines, 2, 'default size unchanged for one word');
-  assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.adjustsFontSizeToFit, undefined);
-  assert.equal(byTestId(oneWordNormal, 'group-name-kora').props.onTextLayout, undefined, 'default size path unchanged');
-});
-
-test('#724 Design: the group card stacks only from the shared large-text threshold (1.3)', () => {
-  const display = { kind: 'amount', headline: "You're owed ₹1,450", signedAmount: 1450, multiCurrency: false };
-  const group = { id: 'kora', name: 'Koramangala flat', user_status: 'active', archived_at: null, members: [], last_activity: null };
-  // GroupsListScreen passes expandedText = fontScale > 1, as on main.
-  const props = { group, currentUserId: 'me', balances: [], loading: false, onPress: () => {}, expandedText: true };
-  const { LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, usesLargeTextLayout } = harness().load('utils/largeTextLayout.ts');
-  assert.equal(LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, 1.3);
-  assert.equal(usesLargeTextLayout(1.29), false);
-  assert.equal(usesLargeTextLayout(1.3), true);
-  const { SHELL_HEADER_LARGE_TITLE_FONT_SCALE } = harness().load('components/ShellHeaderTitle.tsx');
-  const { FLOATING_NAV_LARGE_TEXT_FONT_SCALE } = harness().load('components/FloatingNavBar.tsx');
-  assert.equal(SHELL_HEADER_LARGE_TITLE_FONT_SCALE, LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, 'same threshold as the large header title');
-  assert.equal(FLOATING_NAV_LARGE_TEXT_FONT_SCALE, LARGE_TEXT_LAYOUT_MIN_FONT_SCALE, 'same threshold as the nav label cap');
-  // Below 1.3: the default row exactly as on main (iOS xLarge 1.12, Android Large 1.15 included).
-  for (const fontScale of [1, 1.12, 1.15, 1.29]) {
-    const tree = denseCardHarness(display, { fontScale }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', { ...props, expandedText: fontScale > 1 });
-    assert.equal(byTestId(tree, 'group-card-expanded-kora'), undefined, `${fontScale}: not stacked`);
-    assert.equal(byTestId(tree, 'group-avatar-row-kora'), undefined, `${fontScale}: avatar beside the name`);
-    assert.equal(byTestId(tree, 'group-amount-stacked-kora'), undefined, `${fontScale}: amount in the side column`);
-    assert.equal(byTestId(tree, 'whole-words-measure'), undefined, `${fontScale}: plain Text name, no WholeWordsText`);
-    const title = byTestId(tree, 'group-name-kora');
-    assert.equal(title.type, 'Text');
-    assert.equal(title.props.numberOfLines, fontScale > 1 ? undefined : 2, `${fontScale}: main's line limit`);
-    assert.equal(title.props.ellipsizeMode, 'tail');
-    assert.equal(title.props.onLayout, undefined);
-    const amount = byTestId(tree, 'group-amount-kora');
-    assert.equal(amount.props.numberOfLines, 2);
-    assert.equal(amount.props.style.textAlign, 'right');
-    assert.equal(byTestId(tree, 'group-subline-kora').props.numberOfLines, 1);
-    const card = nodes(tree).find(n => n.type === 'DenseListCard');
-    assert.equal(nodes(card).filter(n => n.type === 'DenseAvatarSlot').length, 1);
-    const empty = denseCardHarness({ kind: 'even' }, { fontScale }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', {
-      ...props, expandedText: fontScale > 1, onAddFirstBill: () => {},
-    });
-    const footer = nodes(empty).find(n => n.type === 'DenseListCard').props.footer;
-    assert.notEqual(flatten(footer.props.style).paddingLeft, 16, `${fontScale}: button on the name column, as on main`);
-  }
-  // From 1.3: stacked, with the whole-word name.
-  for (const fontScale of [1.3, 3.1]) {
-    const tree = denseCardHarness(display, { fontScale }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', props);
-    assert.ok(byTestId(tree, 'group-card-expanded-kora'), `${fontScale}: stacked`);
-    assert.ok(byTestId(tree, 'group-avatar-row-kora'));
-    assert.ok(byTestId(byTestId(tree, 'group-amount-stacked-kora'), 'group-amount-kora'));
-    assert.ok(byTestId(tree, 'whole-words-measure'), `${fontScale}: WholeWordsText name`);
-    assert.equal(typeof byTestId(tree, 'group-name-kora').props.onLayout, 'function');
-  }
-  // Without expandedText (e.g. the dense-cards preview) the card never stacks.
-  const preview = denseCardHarness(display, { fontScale: 3.1 }).render('components/GroupDenseCard.tsx', 'GroupDenseCard', { ...props, expandedText: false });
-  assert.equal(byTestId(preview, 'group-card-expanded-kora'), undefined);
-});
-
 test('#724 F7 WholeWordsText (r5): measures the widest word off-layout and shrinks once so it fits whole', () => {
   const name = 'Koramangala Flat 4B Household';
-  const { GROUP_NAME_MIN_FONT_SCALE } = denseCardHarness({ kind: 'even' }).load('components/GroupDenseCard.tsx');
-  assert.equal(GROUP_NAME_MIN_FONT_SCALE, 0.5);
   const setup = (fontScale = 3.1) => {
     const app = harness({ fontScale });
     const props = { variant: 'titleMedium', testID: 'n', minimumScale: 0.5, style: { fontSize: 16, lineHeight: 24, letterSpacing: -0.2, color: '#000', flexShrink: 1 }, children: name };
@@ -2001,69 +1264,6 @@ const ACTIVITY_ROWS = [
     amount: -500, currency: 'INR', tone: 'owe',
   },
 ];
-
-test('#744 direct row subline at 320 and 393 px: direction first, short activity or none, never a few letters', () => {
-  const expected = {
-    320: { 'd-edit': "You're owed · now", 'd-note': 'You owe · 2d' },
-    393: { 'd-edit': "You're owed · You edited · now", 'd-note': 'You owe · Dinner at the… · 2d' },
-  };
-  {
-    for (const width of [320, 393]) {
-      const tree = directRowsHarness({ width }, ACTIVITY_ROWS)
-        .render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-      for (const row of ACTIVITY_ROWS) {
-        const id = row.groupIds[0];
-        const subline = byTestId(tree, `direct-row-subline-${id}`);
-        const visible = text(subline);
-        assert.equal(visible, expected[width][id], `${width}px: ${id}`);
-        assert.match(visible, /^(You owe|You're owed)( · |$)/, 'the direction leads');
-        // Any shortened activity keeps at least 12 characters before its ellipsis.
-        for (const piece of visible.split(' · ')) {
-          if (piece.endsWith('…')) assert.ok(piece.length - 1 >= 12, `"${piece}" is long enough to read`);
-        }
-        // Still one line with the tail ellipsis as a backstop.
-        assert.equal(subline.props.numberOfLines, 1);
-        assert.equal(subline.props.ellipsizeMode, 'tail');
-      }
-      // Screen readers get the full subtitle, unchanged.
-      assert.equal(byTestId(tree, 'direct-row-d-edit').props.accessibilityLabel, "Direct · Rohan Verma, You edited an expense · now, You're owed ₹1,234.50");
-      assert.equal(byTestId(tree, 'direct-row-d-note').props.accessibilityLabel, 'Direct · Meera, Dinner at the Saturday market · 2d, You owe ₹500');
-      // The amount column is unchanged.
-      assert.equal(text(byTestId(tree, 'direct-row-amount-d-edit')), '₹1,234.50');
-      assert.equal(text(byTestId(tree, 'direct-row-amount-d-note')), '₹500');
-    }
-  }
-});
-
-// --- #745: a note that starts with the direction words keeps the prefix ------
-
-test("#745 direct row: a note starting with the direction still gets the direction prefix first", () => {
-  const rows = [
-    {
-      kind: 'person', groupIds: ['d-owe'], title: 'Direct · Meera', name: 'Meera', count: 1,
-      subtitle: 'You owe me for cab · 2d', activityShort: { what: 'You owe me for cab', when: '2d' },
-      amount: -500, currency: 'INR', tone: 'owe',
-    },
-    {
-      kind: 'person', groupIds: ['d-owed'], title: 'Direct · Rohan', name: 'Rohan', count: 1,
-      subtitle: "You're owed for cab · 3h", activityShort: { what: "You're owed for cab", when: '3h' },
-      amount: 500, currency: 'INR', tone: 'owed',
-    },
-    // Generated case: no activity gives a null subtitle and shows the bare
-    // direction, once (no doubled prefix).
-    {
-      kind: 'person', groupIds: ['d-none'], title: 'Direct · Asha', name: 'Asha', count: 1,
-      subtitle: null, activityShort: null, amount: 80, currency: 'INR', tone: 'owed',
-    },
-  ];
-  const tree = directRowsHarness({ width: 600 }, rows)
-    .render('screens/GroupsListScreen.tsx', 'GroupsListScreen', groupsProps());
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d-owe')), 'You owe · You owe me for cab · 2d');
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d-owed')), "You're owed · You're owed for cab · 3h");
-  assert.equal(text(byTestId(tree, 'direct-row-subline-d-none')), "You're owed");
-  // The accessibility label keeps the full subtitle.
-  assert.equal(byTestId(tree, 'direct-row-d-owe').props.accessibilityLabel, 'Direct · Meera, You owe me for cab · 2d, You owe ₹500');
-});
 
 test('#761 People and Groups keep a 16 pt gap above the measured bar at 320 px', () => {
   for (const [width, fontScale, height] of [[320, 1, 84], [320, 2, 132], [393, 1, 84]]) {

@@ -231,7 +231,7 @@ test('no source outside the documented exceptions sets maxFontSizeMultiplier', (
 test('documented exception: the floating nav bar caps its item labels like a platform tab bar', () => {
   const [exception] = LARGE_TEXT_CAP_EXCEPTIONS;
   const tree = harness(3.1).render(exception.file, 'FloatingNavBar', {
-    activeTab: 'people', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
+    activeTab: 'groups', onTabPress: () => {}, onSplitPress: () => {}, badges: { people: 3 },
   });
   const texts = nodes(tree).filter(n => n.type === 'Text');
   assert.deepEqual(

@@ -56,8 +56,13 @@ export function flattenListedGroups(
     const membership = typeof group.id === 'string'
       ? membershipByGroupId.get(group.id)
       : undefined;
+    // The embedded aggregate keeps this one list query and returns no identities.
+    const { people, ...fields } = group;
+    const count = Array.isArray(people) ? people[0]?.count : undefined;
     return {
-      ...group,
+      ...fields,
+      ...(membership?.status === 'active' && Number.isSafeInteger(count) && count > 0
+        ? { people_count: count } : {}),
       user_status: membership?.status || 'active',
       archived_at: membership?.archived_at ?? null,
       hidden_at: null,
@@ -163,7 +168,8 @@ export async function loadGroupsListFromTables(
 
   const groupsQuery = supabase
     .from('groups')
-    .select(GROUPS_LIST_COLUMNS)
+    .select(GROUPS_LIST_COLUMNS + ',people:participants(count)')
+    .neq('people.type', 'former')
     .in('id', groupIds)
     .in('kind', listedGroupKinds(includeDirect, includeOneoff))
     .order('created_at', { ascending: false });

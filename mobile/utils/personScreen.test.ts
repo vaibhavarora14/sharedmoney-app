@@ -5,13 +5,11 @@ import { clubPersonSettlements, type GroupSettlementContext } from "./peopleSett
 import { peopleBalancesByCurrency, type PersonBalances } from "./peopleBalances.ts";
 import {
   personBalanceTabs,
-  personHistoryDayLabel,
-  personHistoryDays,
+  mergedPersonHistory, recentDate, type HistorySource,
   personHistoryLines,
   personPayHint,
   personPayOption,
   personRemindMessage,
-  personTabHeadline,
   personTabTitle,
   type PersonBalanceTab,
 } from "./personScreen.ts";
@@ -163,17 +161,7 @@ Deno.test("personPayHint never promises UPI when it is hidden", () => {
   assertEquals(personPayHint({ upi: false, reason: "not_paying" }, tab, "Asha"), "");
 });
 
-Deno.test("personTabHeadline names the group except for 1:1 ledgers", () => {
-  assertEquals(personTabHeadline({ direction: "receive", groupName: "Goa trip", kind: "standard" }, "Asha Rao"),
-    "Asha owes you in Goa trip");
-  assertEquals(personTabHeadline({ direction: "pay", groupName: "Asha", kind: "direct" }, "Asha Rao"), "You owe Asha");
-});
-
-Deno.test("a one-off ledger reads as a shared bill, not a named group", () => {
-  assertEquals(personTabHeadline({ direction: "receive", groupName: "Asha, Dev", kind: "oneoff" }, "Asha Rao"),
-    "Asha owes you on a shared bill");
-  assertEquals(personTabHeadline({ direction: "pay", groupName: "Asha, Dev", kind: "oneoff" }, "Asha Rao"),
-    "You owe Asha on a shared bill");
+Deno.test("balance rows distinguish direct, one-off and standard ledgers", () => {
   assertEquals(personTabTitle({ groupName: "Asha, Dev +1", kind: "oneoff" }), "Bill with Asha, Dev +1");
   assertEquals(personTabTitle({ groupName: " ", kind: "oneoff" }), "Shared bill");
   // Unchanged for named groups and 1:1 ledgers.
@@ -325,26 +313,11 @@ Deno.test("personHistoryLines keeps paise and Indian grouping, and labels your p
   ]);
 });
 
-Deno.test("personHistoryDays groups lines under day headers", () => {
+Deno.test("Recent uses calendar dates and the year only for older years", () => {
   const now = new Date(2026, 11, 17, 12);
-  assertEquals(personHistoryDayLabel({ year: 2026, month: 12, day: 17 }, now), "Today");
-  assertEquals(personHistoryDayLabel({ year: 2026, month: 12, day: 16 }, now), "Yesterday");
-  assertEquals(personHistoryDayLabel({ year: 2026, month: 12, day: 12 }, now), "Sat 12 Dec");
-  assertEquals(personHistoryDayLabel({ year: 2025, month: 12, day: 12 }, now), "Fri 12 Dec 2025");
-  assertEquals(personHistoryDayLabel(null, now), "Earlier");
-
-  const lines = personHistoryLines({
-    transactions: [bill(1, {}), bill(2, { date: "2026-12-12" }), bill(3, { date: "2026-12-16" })],
-    settlements: [],
-    groupId: "goa",
-    currency: "INR",
-    you: ME,
-    them: THEM,
-  });
-  assertEquals(
-    personHistoryDays(lines, now).map((day) => [day.label, day.lines.length]),
-    [["Yesterday", 1], ["Sat 12 Dec", 2]],
-  );
+  assertEquals(recentDate({year:2026,month:12,day:17},now),"17 Dec");
+  assertEquals(recentDate({year:2025,month:12,day:12},now),"12 Dec 2025");
+  assertEquals(recentDate(null,now),"Earlier");
 });
 
 Deno.test("personRemindMessage matches Settle up copy for app members and off-app people", () => {
@@ -444,4 +417,26 @@ Deno.test("a joined person keeps their account through the same path", () => {
   const tab = personBalanceTabs(person).find((entry) => entry.id === "nyc:INR")!;
   assertEquals(tab.line.other.user_id, "u-asha");
   assertEquals(personPayOption(tab, "asha@upi"), { upi: true });
+});
+
+Deno.test("Recent waits for a complete date across group pages and retains the source group", () => {
+  const tabs = personBalanceTabs(asha());
+  const feed = (group: string, id: number, date: string): HistorySource => ({
+    transactions: [bill(id, { group_id:group, date, paid_by_participant_id:"p-you-"+group,
+      splits:[{participant_id:"p-asha-"+group,amount:1200}] })],
+    settlements:[], loading:false, more:false, failed:false,
+  });
+  const goa = feed("goa",1,"2026-12-12");
+  const nyc = feed("nyc",2,"2026-12-13");
+  const sources = new Map([["goa",goa]]);
+  const visible = () => mergedPersonHistory(tabs,sources,YOU,"Asha").map(e => [e.groupId,e.line.id]);
+  assertEquals(visible(),[]);
+  sources.set("nyc",nyc);
+  goa.more = true;
+  assertEquals(visible(),[["nyc","bill:2"]]);
+  goa.more = false;
+  assertEquals(visible(),[["nyc","bill:2"],["goa","bill:1"]]);
+  sources.set("nyc",{...nyc,transactions:[],failed:true});
+  assertEquals(visible(),[["goa","bill:1"]]);
+  assertEquals(recentDate({year:2025,month:7,day:15},new Date(2026,11,30)),"15 Jul 2025");
 });

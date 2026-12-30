@@ -14,6 +14,7 @@ export type GroupListBalanceDisplay =
     signedAmount: number;
     headline: string;
     multiCurrency: boolean;
+    addition?: string;
   };
 
 const MATERIAL = 0.01;
@@ -79,6 +80,10 @@ export function resolveGroupListBalanceDisplay(input: {
     signedAmount: mainBalance.amount,
     headline: formatShareCurrency(Math.abs(mainBalance.amount), mainBalance.currency),
     multiCurrency: netBalances.length > 1,
+    ...(netBalances.length > 1 ? { addition: netBalances.length > 2
+      ? (netBalances.length - 1) + " more currencies"
+      : "also " + (netBalances[1].amount > 0 ? "+" : "−")
+        + formatShareCurrency(Math.abs(netBalances[1].amount), netBalances[1].currency) } : {}),
   };
 }
 

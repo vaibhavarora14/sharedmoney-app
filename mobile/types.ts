@@ -82,6 +82,7 @@ export interface GroupLastActivity {
 }
 
 export interface Group {
+  people_count?: number;
   id: string;
   name: string;
   description?: string;

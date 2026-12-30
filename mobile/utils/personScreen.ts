@@ -11,8 +11,8 @@
  */
 import type { Group, Settlement, Transaction, TransactionSplit } from "../types";
 import { getDefaultCurrency } from "./currency";
-import { resolveExpensePayers, type ExpensePayerShare } from "./expensePayers";
-import { parseLedgerDate, type LocalDate } from "./ledgerDateSections";
+import { type ExpensePayerShare, resolveExpensePayers } from "./expensePayers";
+import { type LocalDate, parseLedgerDate } from "./ledgerDateSections";
 import type { BalanceDirection, PersonBalances, PersonGroupBalance } from "./peopleBalances";
 import { formatPeopleAmount } from "./peopleHome";
 import { accountUserId } from "./personStatus";
@@ -76,17 +76,11 @@ export type PersonHistoryLine =
     accessibilityLabel: string;
   };
 
-export type PersonHistoryDay = {
-  /** "Today", "Yesterday", "Sat 12 Dec", "Mon 14 Dec 2025" or "Earlier" */
-  label: string;
-  lines: PersonHistoryLine[];
-};
-
 export type PersonHistoryInput = {
   transactions: Transaction[];
   settlements: Settlement[];
   groupId: string;
-  currency: string;
+  currency?: string;
   you: { participantId?: string | null; userId?: string | null };
   them: { participantId?: string | null; userId?: string | null; name: string };
   /** Currency for old rows stored without one (the app default otherwise). */
@@ -214,7 +208,9 @@ export function personPayHint(
 ): string {
   const first = settleFirstName(name);
   if (option.upi) {
-    return `Pay ${formatPeopleAmount(tab.amount, tab.currency)} to ${first} with your UPI app on the next screen. When you come back, we ask if it went through.`;
+    return `Pay ${
+      formatPeopleAmount(tab.amount, tab.currency)
+    } to ${first} with your UPI app on the next screen. When you come back, we ask if it went through.`;
   }
   if (option.reason === "name_only") {
     return `${first} isn't on SharedMoney, so there's no UPI ID to pay. Record cash or another way.`;
@@ -229,20 +225,6 @@ export function personPayHint(
   return "";
 }
 
-/** "Asha owes you in Goa trip" / "You owe Rohan in Flat 4B" (no group for 1:1 ledgers). */
-export function personTabHeadline(
-  tab: Pick<PersonBalanceTab, "direction" | "groupName" | "kind">,
-  name: string,
-): string {
-  const first = settleFirstName(name);
-  const where = tab.kind === "direct"
-    ? ""
-    : tab.kind === "oneoff"
-      ? " on a shared bill"
-      : ` in ${tab.groupName}`;
-  return tab.direction === "receive" ? `${first} owes you${where}` : `You owe ${first}${where}`;
-}
-
 /**
  * Tab title: the group name, "Just you two" for a 1:1 ledger, or "Bill with
  * Asha, Dev" for a one-off ledger (its name lists the people, it is not a group).
@@ -254,12 +236,6 @@ export function personTabTitle(tab: Pick<PersonBalanceTab, "groupName" | "kind">
     return name ? `Bill with ${name}` : "Shared bill";
   }
   return tab.groupName;
-}
-
-export function personTabAccessibilityLabel(tab: PersonBalanceTab, name: string): string {
-  const amount = formatPeopleAmount(tab.amount, tab.currency);
-  const words = tab.direction === "receive" ? `${settleFirstName(name)} owes you` : "you owe";
-  return `${personTabTitle(tab)}, ${tab.currency}, ${words} ${amount}`;
 }
 
 type Who = { participantId?: string | null; userId?: string | null };
@@ -318,19 +294,20 @@ function billDetail(
 
 /**
  * Bills and payments between you and this person, in one group and one
- * currency, newest first. A bill counts when one of you paid and the other
+ * optional currency, newest first. A bill counts when one of you paid and the other
  * has a share. A payment counts when it went between the two of you.
  */
 export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine[] {
   const fallback = input.fallbackCurrency || getDefaultCurrency();
-  const currency = input.currency.toUpperCase();
+  const selected = input.currency?.toUpperCase();
   const theirFirst = settleFirstName(input.them.name);
   const entries: Array<{ line: PersonHistoryLine; sort: number; tie: string }> = [];
 
   for (const transaction of input.transactions) {
     if (transaction.type === "income") continue;
     if (hasText(transaction.group_id) && transaction.group_id !== input.groupId) continue;
-    if (normalizeCurrency(transaction.currency, fallback) !== currency) continue;
+    const currency = normalizeCurrency(transaction.currency, fallback);
+    if (selected && currency !== selected) continue;
     const payers = resolveExpensePayers(transaction);
     const youPaid = payers.some((payer) => matches(payer, input.you));
     const theyPaid = payers.some((payer) => matches(payer, input.them));
@@ -374,7 +351,8 @@ export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine
 
   for (const settlement of input.settlements) {
     if (hasText(settlement.group_id) && settlement.group_id !== input.groupId) continue;
-    if (normalizeCurrency(settlement.currency, fallback) !== currency) continue;
+    const currency = normalizeCurrency(settlement.currency, fallback);
+    if (selected && currency !== selected) continue;
     const from = { participant_id: settlement.from_participant_id, user_id: settlement.from_user_id };
     const to = { participant_id: settlement.to_participant_id, user_id: settlement.to_user_id };
     const theyPaidYou = matches(from, input.them) && matches(to, input.you);
@@ -385,8 +363,9 @@ export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine
     const title = theyPaidYou ? `${theirFirst} paid you` : `You paid ${theirFirst}`;
     const detail = hasText(settlement.notes) ? settlement.notes.trim() : "";
     let recordedBy = "Recorded";
-    if (hasText(input.you.userId) && settlement.created_by === input.you.userId) recordedBy = "Recorded by you";
-    else if (hasText(input.them.userId) && settlement.created_by === input.them.userId) {
+    if (hasText(input.you.userId) && settlement.created_by === input.you.userId) {
+      recordedBy = "Recorded by you";
+    } else if (hasText(input.them.userId) && settlement.created_by === input.them.userId) {
       recordedBy = `Recorded by ${theirFirst}`;
     }
     const amountLabel = theyPaidYou ? "received" : "paid";
@@ -416,38 +395,7 @@ export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine
     .map((entry) => entry.line);
 }
 
-const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"] as const;
-
-/** "Today", "Yesterday", "Sat 12 Dec" (this year) or "Sat 12 Dec 2025". */
-export function personHistoryDayLabel(date: LocalDate | null, now: Date): string {
-  if (!date) return "Earlier";
-  const today = { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() };
-  const yesterdayClock = new Date(today.year, today.month - 1, today.day - 1);
-  if (dateValue(date) === dateValue(today)) return "Today";
-  if (
-    date.year === yesterdayClock.getFullYear()
-    && date.month === yesterdayClock.getMonth() + 1
-    && date.day === yesterdayClock.getDate()
-  ) {
-    return "Yesterday";
-  }
-  const weekday = WEEKDAYS[new Date(date.year, date.month - 1, date.day).getDay()];
-  const base = `${weekday} ${date.day} ${MONTHS[date.month - 1]}`;
-  return date.year === today.year ? base : `${base} ${date.year}`;
-}
-
-/** Consecutive lines on the same day share one header. Input order is kept. */
-export function personHistoryDays(lines: PersonHistoryLine[], now: Date): PersonHistoryDay[] {
-  const days: PersonHistoryDay[] = [];
-  for (const line of lines) {
-    const label = personHistoryDayLabel(line.date, now);
-    const last = days[days.length - 1];
-    if (last && last.label === label) last.lines.push(line);
-    else days.push({ label, lines: [line] });
-  }
-  return days;
-}
 
 /**
  * The same reminder text Settle up sends for a line (AllSettlementsScreen):
@@ -470,4 +418,55 @@ export function personRemindMessage(line: GroupSettlementLine, groupLink: string
 /** True while a figure is still open (not settled). */
 export function isOpenAmount(amount: number): boolean {
   return Math.abs(amount) >= SETTLED_EPSILON;
+}
+
+export function recentDate(date: LocalDate | null, now: Date) {
+  if (!date) return "Earlier";
+  return date.day + " " + MONTHS[date.month - 1] + (now.getFullYear() === date.year ? "" : " " + date.year);
+}
+
+export type HistorySource = {
+  transactions: Transaction[];
+  settlements: Settlement[];
+  loading: boolean;
+  failed: boolean;
+  more: boolean;
+};
+
+/** An unfinished feed can still contribute rows on its oldest day. Hold that
+ * day until the next page so equal-date ties never insert above visible rows. */
+export function mergedPersonHistory(
+  tabs: PersonBalanceTab[],
+  sources: Map<string, HistorySource>,
+  userId: string | null,
+  name: string,
+) {
+  let cutoff = -1;
+  const entries: Array<{ groupId: string; line: PersonHistoryLine; time: string }> = [];
+  const seen = new Set<string>();
+  for (const tab of tabs) {
+    if (seen.has(tab.groupId)) continue;
+    seen.add(tab.groupId);
+    const source = sources.get(tab.groupId);
+    if (!source || source.loading) return [];
+    const { transactions, settlements } = source;
+    if (source.more && transactions.length) {
+      const last = transactions[transactions.length - 1];
+      cutoff = Math.max(cutoff, dateValue(parseLedgerDate(last?.date || last?.created_at)));
+    }
+    const timestamps = new Map<string, string>();
+    for (const tx of transactions) timestamps.set("bill:" + tx.id, tx.created_at || "");
+    for (const payment of settlements) timestamps.set("payment:" + payment.id, payment.created_at || "");
+    for (
+      const line of personHistoryLines({
+        transactions,
+        settlements,
+        groupId: tab.groupId,
+        you: { participantId: tab.line.you.participant_id, userId },
+        them: { participantId: tab.line.other.participant_id, userId: accountUserId(tab.line.other), name },
+      })
+    ) entries.push({ groupId: tab.groupId, line, time: timestamps.get(line.id) ?? "" });
+  }
+  return entries.filter((entry) => dateValue(entry.line.date) > cutoff)
+    .sort((a, b) => dateValue(b.line.date) - dateValue(a.line.date) || b.time.localeCompare(a.time));
 }

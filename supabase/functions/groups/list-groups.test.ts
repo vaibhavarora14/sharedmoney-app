@@ -28,7 +28,7 @@ Deno.test("hidden memberships are omitted and left groups sort last", () => {
 
   const flattened = flattenListedGroups(
     [
-      { id: "left", name: "Old" },
+      { id: "left", name: "Old", people: [{ count: 5 }] },
       { id: "live", name: "Trip" },
       { id: "archived", name: "Archive" },
     ],
@@ -36,6 +36,8 @@ Deno.test("hidden memberships are omitted and left groups sort last", () => {
   );
   assertEquals(flattened.map((group) => group.id), ["live", "archived", "left"]);
   assertEquals(flattened.map((group) => group.hidden_at), [null, null, null]);
+  assertEquals("people_count" in flattened[2], false);
+  assertEquals("people" in flattened[2], false);
 });
 
 Deno.test("groups list recency and mute flags stay backward compatible", () => {
@@ -97,7 +99,7 @@ Deno.test("loadGroupsListFromTables loads memberships then groups, mutes, and ac
           { group_id: groupId, status: "active", archived_at: null, hidden_at: null },
         ]);
       }
-      if (table === "groups") return chain([{ id: groupId, name: "Trip" }]);
+      if (table === "groups") return chain([{ id: groupId, name: "Trip", people: [{count: 4}] }]);
       if (table === "group_balance_nudge_mutes") return chain([]);
       if (table === "profiles") return chain([]);
       if (table === "participants") return chain([]);
@@ -112,6 +114,8 @@ Deno.test("loadGroupsListFromTables loads memberships then groups, mutes, and ac
 
   const listed = await loadGroupsListFromTables(tableClient, VIEWER, true);
   assertEquals(listed[0].id, groupId);
+  assertEquals(listed[0].people_count, 4);
+  assertEquals("people" in listed[0], false);
   assertEquals(listed[0].balance_nudge_muted, false);
   assertEquals(listed[0].last_activity, null);
   assertEquals(started[0], "group_members");
