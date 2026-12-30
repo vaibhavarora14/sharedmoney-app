@@ -108,9 +108,9 @@ import { ExpensePeople } from "../components/ExpensePeople";
 import { getGroupFormDefaultCurrency } from "../hooks/useTransactions";
 import { useServerSwitch } from "../hooks/useServerSwitch";
 import { ONEOFF_GROUPS_SWITCH } from "../utils/serverSwitch";
-import { type ExpenseDraft, inLedger, forgetExpense } from "../utils/expenseDraft";
+import { type ExpenseDraft, inLedger, forgetExpense, matchesExpense, moveToGroup } from "../utils/expenseDraft";
 import { persistExpense, releaseExpensePhotos } from "../utils/keptExpense";
-import { fastPathFailureKind, newClientRequestId, oneoffAutoName, type FastPathPerson } from "../utils/splitFastPath";
+import { fastPathFailureKind, localDateString, newClientRequestId, oneoffAutoName, type FastPathPerson } from "../utils/splitFastPath";
 import { openFastPathLedger, type FastPathLedger } from "../utils/splitFastPathDraft";
 import { createOrGetDirectGroup } from "../utils/directGroup";
 import { createOneoffGroup } from "../utils/oneoffGroup";
@@ -389,7 +389,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const multiple = useServerSwitch(ONEOFF_GROUPS_SWITCH);
   const needsGroup = others.length>1 && !multiple;
   const [createdName,setCreatedName] = useState("");
-  const mapping = useRef<Map<string,string>|null>(null);
+  const mapping = useRef<{ids:Map<string,string>;previous:string[]}|null>(null);
+  const restoring = useRef(!!initialDraft);
+  const attempted = useRef(!!initialDraft);
   const currencyTouched = useRef(!!initialDraft);
   const effectiveGroupId = groupId || pickedGroupId;
   const { data: allGroups } = useGroups();
@@ -548,7 +550,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     const carried = initialDraftRef.current;
     setDescription(carried?.description ?? "");
     setAmount(carried?.amount ?? "");
-    setDate(today.toISOString().split("T")[0]);
+    setDate(localDateString(today));
     setSelectedDate(today);
     setType("expense");
     setCategory("");
@@ -589,7 +591,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     (tx: Transaction) => {
       setDescription(tx.description || "");
       setAmount(tx.amount.toString());
-      const transactionDate = tx.date ? new Date(tx.date) : new Date();
+      const transactionDate = tx.date ? new Date(tx.date+"T12:00:00") : new Date();
       setSelectedDate(transactionDate);
       setDate(tx.date || "");
       setType(tx.type || "expense");
@@ -651,16 +653,21 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   useEffect(() => {
     if (transaction) return;
+    if (restoring.current) {
+      // The first commit still closes over the pre-hydration state.
+      if (paidBy || payerMode==="multiple") restoring.current=false;
+      return;
+    }
     if (effectiveGroupId && !participants?.length) return;
-    if (mapping.current && currentUserParticipantId) {
-      const ids = mapping.current;
-      mapping.current = null;
-      ids.set("me",currentUserParticipantId);
-      const resolve = (k:string)=>ids.get(k) ?? k;
-      const translate = <T,>(values:Record<string,T>)=>Object.fromEntries(Object.entries(values).map(([k,v])=>[resolve(k),v]));
-      setPaidBy(resolve(paidBy)); setPaidAmong(paidAmong.map(resolve));
-      setPayerAmounts(translate(payerAmounts)); setPayerShares(translate(payerShares));
-      setSplitAmong(splitAmong.map(resolve)); setSplitAmounts(translate(splitAmounts)); setSplitShares(translate(splitShares));
+    if (mapping.current) {
+      if (!currentUserParticipantId || [...mapping.current.ids.values()].some(id=>!allParticipantIds.includes(id))) return;
+      const {ids,previous}=mapping.current;
+      const moved=moveToGroup(ids,currentUserParticipantId,previous,splitAmong);
+      mapping.current=null;
+      didDefaultSplitRef.current=true;
+      setPaidBy(moved.payer(paidBy));setPaidAmong(moved.translate(paidAmong));
+      setPayerAmounts(moved.fields(payerAmounts));setPayerShares(moved.fields(payerShares));
+      setSplitAmong(moved.split);setSplitAmounts(moved.fields(splitAmounts));setSplitShares(moved.fields(splitShares));
       return;
     }
     if (!isGroupExpense) {
@@ -719,7 +726,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   ]);
 
   const formatDateForInput = (date: Date): string => {
-    return date.toISOString().split("T")[0];
+    return localDateString(date);
   };
 
   const formatDateForDisplay = (dateStr: string): string => {
@@ -1080,7 +1087,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (needsGroup) setShowGroupPicker(true);
       return;
     }
-    if (effectiveGroupId && !isGroupExpense && type==="expense") {
+    if (mapping.current || (effectiveGroupId && !isGroupExpense && type==="expense")) {
       setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
       return;
     }
@@ -1140,10 +1147,25 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       const ledger = draft?.ledger;
       const body = ledger ? inLedger(payload,ledger) : payload;
       if (!stillCurrent.current) return;
+      const retrying = !transaction && attempted.current;
+      attempted.current=true;
       const saved = await onSave(body);
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
       if (!savedGroupId || (!savedId && (receiptDrafts.length || removedReceiptIds.length))) throw new Error("Save could not be confirmed.");
+      if (retrying && savedId) {
+        const {data:stored,error} = await supabase.from("transactions")
+          .select("id,group_id,amount,description,date,type,category,currency,paid_by_participant_id,splits:transaction_splits(participant_id,amount),payers:transaction_payers(participant_id,amount)")
+          .eq("user_id",user.id).eq("id",savedId).single();
+        if (error || !stored) {
+          setProblem("The bill is saved. Couldn't check its details. Your changes are kept on this phone.");
+          return;
+        }
+        if (!matchesExpense({...body,group_id:body.group_id ?? effectiveGroupId},stored as Transaction)) {
+          setProblem("The original bill is saved. These changes and photos are kept on this phone. Open the saved bill to edit it.");
+          return;
+        }
+      }
       confirmed = true;
       const matching = savedGroupId === (body.group_id ?? effectiveGroupId);
       const summary = !transaction && isGroupExpense && allParticipantIds.length>=2 && matching ? expenseSaveSummary(ledger ? payload : {
@@ -1985,7 +2007,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           }}
         >
           {problem ? <View style={{paddingBottom:8}}>
-            {kept && <Text variant="titleMedium">Not saved yet</Text>}
+            {kept && !problem.startsWith("The ") && <Text variant="titleMedium">Not saved yet</Text>}
             <Text>{problem}</Text>
           </View> : null}
           {problem.includes("session has expired") ?
@@ -2368,8 +2390,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             if (!currencyTouched.current && !amount) setCurrency(getGroupFormDefaultCurrency(queryClient,group.id));
             ledgerRef.current=undefined;
             setPickedGroupId(group.id);setCreatedName(group.name);setOthers([]);
-            if (ids && others.length===ids.size && others.every(p=>ids.has(p.key))) {
-              mapping.current=ids;
+            if (ids) {
+              mapping.current={ids,previous:allParticipantIds};
+              if (others.length) setExpanded(true);
             } else {
               didDefaultSplitRef.current=false;
               setPaidBy("");setPayerMode("single");setPaidAmong([]);setPayerAmounts({});setPayerShares({});

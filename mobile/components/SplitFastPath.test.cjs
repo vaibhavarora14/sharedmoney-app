@@ -50,7 +50,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
     }}).outputText;
     new Function('require', 'module', 'exports', code)(id => {
-      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
+      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => state[stateIndex++] ??= ({ current: v }), useState: initial => {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -141,7 +141,7 @@ test('Saved notice with "Keep them as a group" has no timer: it stays until dism
   assert.equal(dismissed, 1);
 });
 
-test('known people: only the fast path asks the directory for account ids; the old request is unchanged', () => {
+test('known people: only the expense picker asks the directory for account ids; the old request is unchanged', () => {
   const h = harness({ extraOverrides: {
     '@tanstack/react-query': { useQuery: options => options },
     '../contexts/AuthContext': { useAuth: () => ({ user: { id: 'me' } }) },
@@ -230,4 +230,21 @@ test('S5: twenty people is a hard limit',()=>{
   assert.match(text(p.render()),/20 people besides you/);
   p.button('Done').props.onPress();
   assert.equal(p.changes[0].people.length,20);
+});
+
+test("S41: a partially created group cannot add a removed member back to the split",async()=>{
+  let creates=0;
+  const p=picker({others:["Asha","Dev","Meera"].map(name=>({key:name,name,source:"typed"})),mutations:{
+    create:async()=>({id:"group"+(++creates)}),
+    add:async row=>{if(row.fullName==="Dev" && creates===1) throw Error("offline");return {id:row.fullName};},
+  }});
+  p.button("Create group").props.onPress();
+  await p.button("Create group").props.onPress();
+  assert.match(text(p.render()),/offline/);
+  p.button("Not now").props.onPress();
+  nodes(p.render()).find(n=>n.type==="Chip").props.onClose();
+  p.button("Create group").props.onPress();
+  await p.button("Create group").props.onPress();
+  assert.equal(p.changes[0].group.id,"group2");
+  assert.deepEqual([...p.changes[0].ids.keys()],["Dev","Meera"]);
 });

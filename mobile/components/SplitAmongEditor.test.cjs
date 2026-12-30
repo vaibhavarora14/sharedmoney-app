@@ -121,7 +121,7 @@ function createForm(overrides = {}) {
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
     queryClient: {},
     initialDraftRef: { current: undefined },
-    stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
+    restoring:{current:false}, attempted:{current:false}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
     participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
     setProblem:value=>{scope.problem=value;}, setKept:value=>{scope.kept=value;},
     setReceiptRetry:value=>{scope.receiptRetry=value;}, fastPathFailureKind:e=>e.message==="offline"?"offline":"failed",
@@ -1393,4 +1393,28 @@ test("S8 Save first asks before a deliberate solo expense",async()=>{
   assert.equal(form.saved.length,0);
   await form.render().handleSave(true);
   assert.equal(form.saved[0].analytics.intentional_solo,true);
+});
+
+test("S39: hydrated payer wins over viewer default, including a warm participant cache",()=>{
+  const form=createForm({restoring:{current:true},paidBy:"",splitAmong:[]});
+  form.initialize(groupPeople);
+  assert.equal(form.scope.paidBy,"");
+  form.scope.paidBy="b";
+  form.scope.splitAmong=["a","b"];
+  form.initialize(groupPeople);
+  form.initialize(groupPeople);
+  assert.equal(form.scope.paidBy,"b");
+});
+
+test("S17: a replay with a changed split must not clear the draft or send photos",async()=>{
+  const calls=[];
+  const lookup={select(){return this;},eq(){return this;},single:async()=>({data:{id:123,group_id:"group"}})};
+  const form=createForm({attempted:{current:true},receiptDrafts:[{id:"one"}],
+    onSave:async()=>({group_id:"group",id:123}),supabase:{from:()=>lookup},
+    matchesExpense:()=>false,forgetExpense:async()=>calls.push("removed"),
+    syncExpenseReceipts:async()=>calls.push("upload"),onDismiss:()=>calls.push("dismiss")});
+  await form.render().handleSave();
+  assert.deepEqual(calls,[]);
+  assert.match(form.scope.problem,/original bill is saved/);
+  assert.equal(form.scope.keptDraft.receipts[0].id,"one");
 });

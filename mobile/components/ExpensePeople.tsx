@@ -49,6 +49,9 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
   const directory = knownPeopleForPicker(known.data, userId);
   const matches = filterAndSortExistingPeople(directory, search);
   function remove(key: string) {
+    // A group created during an incomplete attempt persists. Never resume
+    // adding to that group after the user removed one of its members.
+    if (pending.current?.ids.has(key)) pending.current=null;
     setPeople(people.filter((p) => p.key !== key));
     setError("");
   }

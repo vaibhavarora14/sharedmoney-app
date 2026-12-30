@@ -897,9 +897,28 @@ function AppContent() {
     notificationFeatureResolved,
   ]);
 
+  // Queue incoming links behind either expense editor so the host screen
+  // remains mounted until Save or the normal discard decision.
+  const editorOpen=globalExpenseOpen || currentRoute==="transaction-form";
+  const editorOpenRef=React.useRef(editorOpen);
+  editorOpenRef.current=editorOpen;
+  const deferredLink=React.useRef<string|null>(null);
+  const linkHandler=React.useRef<(url:string)=>Promise<void>>(async()=>{});
+  useEffect(()=>{
+    if (!editorOpen && deferredLink.current) {
+      const url=deferredLink.current;
+      deferredLink.current=null;
+      void linkHandler.current(url).catch(()=>setBanner({type:"error",message:"Open the link again to retry."}));
+    }
+  },[editorOpen]);
+
   // Handle deep links: initial URL (cold start / web navigation) + url events.
   useEffect(() => {
     const handleUrl = async (url: string | null) => {
+      if (url && editorOpenRef.current) {
+        deferredLink.current=url;
+        return;
+      }
       if (__DEV__ && url) {
         log("dev deep link received", { url }, "debug");
       }
@@ -969,6 +988,7 @@ function AppContent() {
       }
     };
 
+    linkHandler.current=handleUrl;
     const subscription = Linking.addEventListener("url", (event) =>
       handleUrl(event.url).catch(() => {
         setBanner({ type: "error", message: "Couldn't save your invite. Open the invite link again to retry." });

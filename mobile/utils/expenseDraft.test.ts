@@ -118,3 +118,21 @@ Deno.test(
     assertThrows(() => inLedger({ ...payload, paid_by_participant_id: "unknown" }, old.ledger!));
   },
 );
+
+import {matchesExpense,moveToGroup} from "./expenseDraft.ts";
+Deno.test("S17: a replay cannot confirm a different split, payer, group or edited bill",()=>{
+  const original={id:12,group_id:"group",paid_by_participant_id:"a",amount:80,description:"Tickets",currency:"USD",date:"2026-09-16",type:"expense" as const,
+    splits:[{participant_id:"a",amount:10},{participant_id:"b",amount:70}]};
+  assertEquals(matchesExpense(original,{...original,splits:[...original.splits].reverse()}),true);
+  for (const change of [{group_id:"new"},{paid_by_participant_id:"b"},{description:"Changed"},{amount:5},
+    {splits:[{participant_id:"a",amount:70},{participant_id:"b",amount:10}]}]){
+    assertEquals(matchesExpense(original,{...original,...change}),false);
+  }
+});
+Deno.test("S41 S42: D2 keeps the old choices, includes new people, drops removed accounts",()=>{
+  const moved=moveToGroup(new Map([["old","A"],["added","B"]]),"viewer",["me","old","removed"],["old","removed"]);
+  assertEquals(moved.split,["A","B"]);
+  assertEquals(moved.payer("old"),"A");
+  assertEquals(moved.fields({old:"12",removed:"56"}),{A:"12"});
+  assertEquals(moved.translate(["old","me","removed"]),["A","viewer"]);
+});

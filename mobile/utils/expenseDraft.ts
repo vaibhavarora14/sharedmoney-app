@@ -129,3 +129,33 @@ export function inLedger<
     splits: input.splits?.map(row),
   };
 }
+
+import type {Transaction,TransactionSplit} from "../types";
+import {calculateEqualSplits} from "./splits";
+type NewBill = Omit<Transaction,"id"|"created_at"|"user_id">;
+
+// A replay may return the row from an earlier request even after the user
+// changed group or split. Only acknowledge values the server actually kept.
+export function matchesExpense(input:NewBill, stored:Transaction) {
+  const cents=(n:number)=>Math.round(Number(n)*100);
+  const allocations=(rows:TransactionSplit[])=>rows.map(row=>row.participant_id+"="+cents(row.amount)).sort().join(",");
+  const payers=(bill:NewBill)=>bill.payers?.length ? bill.payers : bill.paid_by_participant_id ?
+    [{participant_id:bill.paid_by_participant_id,amount:bill.amount}] : [];
+  const splits=input.splits?.length ? input.splits : calculateEqualSplits(input.amount,input.split_among_participant_ids ?? []);
+  return input.group_id===stored.group_id && cents(input.amount)===cents(stored.amount) &&
+    input.type===stored.type && input.currency===stored.currency && input.description===stored.description &&
+    input.date===stored.date && (input.category||"")===(stored.category||"") &&
+    allocations(payers(input))===allocations(payers(stored)) && allocations(splits)===allocations(stored.splits ?? []);
+}
+
+export function moveToGroup(ids:Map<string,string>, viewer:string, previous:string[], selected:string[]) {
+  const map=new Map(ids);
+  map.set("me",viewer);
+  const translate=(keys:string[])=>keys.flatMap(k=>map.has(k)?[map.get(k)!]:[]);
+  const added=[...ids.keys()].filter(k=>!previous.includes(k));
+  const split=translate([...new Set([...selected,...added,...(!previous.includes("me")?["me"]:[])])]);
+  function fields<T>(values:Record<string,T>):Record<string,T>{
+    return Object.fromEntries(Object.entries(values).filter(([key])=>map.has(key)).map(([key,value])=>[map.get(key)!,value]));
+  }
+  return {split,translate,fields,payer:(id:string)=>map.get(id)??viewer};
+}
