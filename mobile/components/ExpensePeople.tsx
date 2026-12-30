@@ -58,6 +58,10 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
   function choose(person: Selection) {
     if (people.some((p) => p.key === person.key)) return remove(person.key);
     if (people.length >= ONEOFF_MAX_OTHERS) return setError("A bill can have up to 20 people besides you.");
+    const emailKey=person.email?.trim().toLowerCase();
+    if (emailKey && people.some(p=>p.email?.trim().toLowerCase()===emailKey)) {
+      return setError("That email is already on this bill.");
+    }
     const duplicate = duplicatePersonError(people, person);
     if (duplicate) return setError(duplicate);
     setPeople([...people, person]);
@@ -69,6 +73,8 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
   }
   async function createWithPeople() {
     if (busy || name === null) return;
+    const emails=people.map(p=>p.email?.trim().toLowerCase()).filter(Boolean);
+    if (new Set(emails).size!==emails.length) return setError("That email is already on this bill.");
     if (!name.trim()) return setError("Add a name, like Goa trip or Flat 4B.");
     setBusy(true);
     setError("");
@@ -97,6 +103,10 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
           sourceParticipantId,
         });
         if (!member?.id) throw new Error("Could not add everyone to this group");
+        if ([...ids.values()].includes(member.id)) {
+          setError("Two names refer to the same member. Check who shared this bill.");
+          return;
+        }
         ids.set(p.key, member.id);
         if (p.source === "typed" && p.phone)
           await updateContact.mutate({ groupId: group.id, participantId: member.id, phone: p.phone });

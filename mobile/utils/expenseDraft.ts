@@ -8,6 +8,8 @@ export type ExpenseDraft = {
   version: 2;
   confirmedBill?: {id:number;group_id:string};
   photosOnly?: boolean;
+  pendingMapping?: {ids:[string,string][];previous:string[]};
+  awaitingPeople?: boolean;
   userId: string;
   clientRequestId: string;
   updatedAt: string;

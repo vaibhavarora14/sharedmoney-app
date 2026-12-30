@@ -119,7 +119,7 @@ function createForm(overrides = {}) {
     getUserFriendlyErrorMessage: (error) => String(error),
     receiptDrafts: [], removedReceiptIds: [],
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
-    queryClient: {},
+    queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
     restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
     participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
@@ -1430,4 +1430,12 @@ test("S24: Done after a failed receipt reports the missing photo instead of ordi
   await form.render().handleSave();
   await form.scope.receiptRetry.done();
   assert.deepEqual(events,["skipped","dismiss"]);
+});
+
+test("uncached group offline preserves photos and waits for real participant IDs",async()=>{
+  const form=createForm({isGroupExpense:false,onlineManager:{isOnline:()=>false},paidBy:"",splitAmong:[],receiptDrafts:[{id:"r"}]});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft.awaitingPeople,true);
+  assert.equal(form.scope.keptDraft.receipts[0].id,"r");
+  assert.equal(form.saved.length,0);
 });

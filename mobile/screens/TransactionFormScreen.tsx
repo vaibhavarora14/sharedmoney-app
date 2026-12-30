@@ -391,8 +391,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const multiple = useServerSwitch(ONEOFF_GROUPS_SWITCH);
   const needsGroup = others.length>1 && !multiple;
   const [createdName,setCreatedName] = useState("");
-  const mapping = useRef<{ids:Map<string,string>;previous:string[]}|null>(null);
-  const restoring = useRef(!!initialDraft);
+  const mapping = useRef<{ids:Map<string,string>;previous:string[]}|null>(
+    initialDraft?.pendingMapping ? {ids:new Map(initialDraft.pendingMapping.ids),previous:initialDraft.pendingMapping.previous} : null
+  );
+  const restoring = useRef(!!initialDraft && !initialDraft.awaitingPeople);
   const attempted = useRef(!!initialDraft);
   const confirmedBill = useRef(initialDraft?.confirmedBill);
   const currencyTouched = useRef(!!initialDraft);
@@ -586,7 +588,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setSplitAmong(carried.splitAmong); setSplitMode(carried.splitMode);
       setSplitAmounts(carried.splitAmounts); setSplitShares(carried.splitShares);
       setReceiptDrafts(carried.receipts);
-      didDefaultSplitRef.current = true;
+      didDefaultSplitRef.current = !carried.awaitingPeople || !!carried.splitAmong.length;
     }
   }, [effectiveDefaultCurrency]);
 
@@ -1090,7 +1092,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (needsGroup) setShowGroupPicker(true);
       return;
     }
-    if (mapping.current || (effectiveGroupId && !isGroupExpense && type==="expense")) {
+    const waitingForPeople=!!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
+    if (waitingForPeople && (transaction || onlineManager.isOnline())) {
       setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
       return;
     }
@@ -1132,12 +1135,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         draft = await persistExpense({
           version:2,confirmedBill:confirmedBill.current,userId:user.id,clientRequestId:requestId,updatedAt:new Date().toISOString(),
           groupId:effectiveGroupId,others,ledger:ledgerRef.current,amount,currency,description,date,category,
+          awaitingPeople:waitingForPeople,
+          pendingMapping:mapping.current ? {ids:[...mapping.current.ids],previous:mapping.current.previous}:undefined,
           paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
           splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
         });
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
-        if (!onlineManager.isOnline()) throw new Error("offline");
+        if (waitingForPeople || !onlineManager.isOnline()) throw new Error("offline");
         if (!effectiveGroupId && !draft.ledger) {
           const ledger = await openFastPathLedger(others,{
             viewerUserId:user.id,openDirect:createOrGetDirectGroup,
@@ -1222,6 +1227,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           await finish();
         } catch (failure) {
           const removal=removals.length>0;
+          if (!removal && stillCurrent.current) {
+            const attached=photos.flatMap(photo=>photo.kind==="saved"?[photo.receipt]:[]);
+            await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,attached).catch(()=>{});
+          }
           if (removal && stillCurrent.current && failure && typeof failure==="object" && "remaining" in failure && Array.isArray(failure.remaining)) {
             await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,failure.remaining).catch(()=>{});
           }

@@ -13,67 +13,93 @@ async function folder(draft: ExpenseDraft) {
 
 // AsyncStorage on web uses localStorage. Keep only small references there.
 // The object store holds blobs under account, request and photo identifiers.
-async function webPhoto(draft:ExpenseDraft, id?:string, blob?:Blob):Promise<Blob|undefined> {
-  const prefix=JSON.stringify([draft.userId,draft.clientRequestId])+"/";
-  const key=prefix+id;
-  return new Promise((resolve,reject)=>{
-    const open=indexedDB.open("expense-photos",1);
-    open.onupgradeneeded=()=>open.result.createObjectStore("photos");
-    open.onerror=()=>reject(open.error);
-    open.onsuccess=()=>{
-      const db=open.result;
-      const tx=db.transaction("photos",blob || !id ? "readwrite":"readonly");
-      const store=tx.objectStore("photos");
-      tx.onabort=()=>{db.close();reject(tx.error)};
-      const request=!id ? store.delete(IDBKeyRange.bound(prefix,prefix+"\uffff")) :
-        blob ? store.put(blob,key) : store.get(key);
-      tx.oncomplete=()=>{db.close();resolve(blob || !id ? undefined : request.result as Blob)};
+async function webPhoto(draft: ExpenseDraft, id?: string, blob?: Blob | null): Promise<Blob | undefined> {
+  const prefix = JSON.stringify([draft.userId, draft.clientRequestId]) + "/";
+  const key = prefix + id;
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("expense-photos", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("photos");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("photos", blob !== undefined || !id ? "readwrite" : "readonly");
+      const store = tx.objectStore("photos");
+      tx.onabort = () => {
+        db.close();
+        reject(tx.error);
+      };
+      const request = !id
+        ? store.delete(IDBKeyRange.bound(prefix, prefix + "\uffff"))
+        : blob === null
+          ? store.delete(key)
+          : blob
+            ? store.add(blob, key)
+            : store.get(key);
+      tx.oncomplete = () => {
+        db.close();
+        resolve(blob || !id ? undefined : (request.result as Blob));
+      };
     };
   });
 }
 
-export async function restoreExpensePhotos(draft:ExpenseDraft):Promise<ExpenseDraft>{
-  if (Platform.OS!=="web") return draft;
-  const receipts=await Promise.all(draft.receipts.map(async photo=>{
-    if (photo.kind==="saved" || photo.uri!=="indexeddb:photo") return photo;
-    const blob=await webPhoto(draft,photo.id);
-    if (!blob) throw new Error("Couldn't find the receipt on this device.");
-    const uri=await new Promise<string>((resolve,reject)=>{
-      const reader=new FileReader();
-      reader.onload=()=>resolve(String(reader.result));
-      reader.onerror=()=>reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
-    return {...photo,uri};
-  }));
-  return {...draft,receipts};
+export async function restoreExpensePhotos(draft: ExpenseDraft): Promise<ExpenseDraft> {
+  if (Platform.OS !== "web") return draft;
+  const receipts = await Promise.all(
+    draft.receipts.map(async (photo) => {
+      if (photo.kind === "saved" || photo.uri !== "indexeddb:photo") return photo;
+      const blob = await webPhoto(draft, photo.id);
+      if (!blob) throw new Error("Couldn't find the receipt on this device.");
+      const uri = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(blob);
+      });
+      return { ...photo, uri };
+    }),
+  );
+  return { ...draft, receipts };
 }
 
 export async function persistExpense(draft: ExpenseDraft) {
   const receipts = [];
-  for (const photo of draft.receipts) {
-    if (photo.kind === "saved" || photo.uri==="indexeddb:photo") {
-      receipts.push(photo);
-      continue;
-    }
-    if (Platform.OS === "web") {
-      const response=await fetch(photo.uri);
-      if (!response.ok) throw new Error("Could not read the selected photo.");
-      await webPhoto(draft,photo.id,await response.blob());
-      receipts.push({...photo,uri:"indexeddb:photo"});
-    } else {
-      const { fs, root } = await folder(draft);
-      const uri = root + encodeURIComponent(photo.id) + ".jpg";
-      if (!(await fs.getInfoAsync(root)).exists) await fs.makeDirectoryAsync(root, { intermediates: true });
-      if (uri !== photo.uri && !(await fs.getInfoAsync(uri)).exists) {
-        await fs.copyAsync({ from: photo.uri, to: uri });
+  const undo: Array<() => Promise<unknown>> = [];
+  try {
+    for (const photo of draft.receipts) {
+      if (photo.kind === "saved" || photo.uri === "indexeddb:photo") {
+        receipts.push(photo);
+        continue;
       }
-      receipts.push({ ...photo, uri });
+      if (Platform.OS === "web") {
+        if (await webPhoto(draft, photo.id)) {
+          receipts.push({ ...photo, uri: "indexeddb:photo" });
+          continue;
+        }
+        const response = await fetch(photo.uri);
+        if (!response.ok) throw new Error("Could not read the selected photo.");
+        await webPhoto(draft, photo.id, await response.blob());
+        undo.push(() => webPhoto(draft, photo.id, null));
+        receipts.push({ ...photo, uri: "indexeddb:photo" });
+      } else {
+        const { fs, root } = await folder(draft);
+        const uri = root + encodeURIComponent(photo.id) + ".jpg";
+        if (!(await fs.getInfoAsync(root)).exists) await fs.makeDirectoryAsync(root, { intermediates: true });
+        if (uri !== photo.uri && !(await fs.getInfoAsync(uri)).exists) {
+          undo.push(() => fs.deleteAsync(uri, { idempotent: true }));
+          await fs.copyAsync({ from: photo.uri, to: uri });
+        }
+        receipts.push({ ...photo, uri });
+      }
     }
+    const kept = { ...draft, receipts };
+    await keepExpense(AsyncStorage, kept);
+    return Platform.OS === "web" ? draft : kept;
+  } catch (error) {
+    // Reusing a kept draft must never remove its already committed photos.
+    await Promise.allSettled(undo.map((remove) => remove()));
+    throw error;
   }
-  const kept = { ...draft, receipts };
-  await keepExpense(AsyncStorage, kept);
-  return Platform.OS==="web" ? draft : kept;
 }
 
 export async function removeExpenseDraft(draft: ExpenseDraft) {
@@ -83,7 +109,7 @@ export async function removeExpenseDraft(draft: ExpenseDraft) {
 
 export async function releaseExpensePhotos(draft: ExpenseDraft) {
   if (Platform.OS === "web") {
-    if (draft.receipts.length || typeof indexedDB!=="undefined") await webPhoto(draft);
+    if (draft.receipts.length || typeof indexedDB !== "undefined") await webPhoto(draft);
   } else {
     const { fs, root } = await folder(draft);
     await fs.deleteAsync(root, { idempotent: true });

@@ -68,3 +68,21 @@ test("a lost removal reply succeeds only after the saved bill no longer has the 
     assert.deepEqual(args.removedIds,existing?["photo"]:[]);
   }
 });
+
+test("a storage failure rolls back only newly staged photos",async()=>{
+  const kept=fs.readFileSync(require.resolve("./keptExpense.ts"),"utf8");
+  const compiled=ts.transpileModule(kept,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const files=new Set(["root/expense-account-request/old.jpg"]);
+  const exports={};
+  const mock={
+    Platform:{OS:"ios"},documentDirectory:"root/",
+    getInfoAsync:async uri=>({exists:files.has(uri)||uri.endsWith("/")}),
+    copyAsync:async({to})=>files.add(to),
+    deleteAsync:async uri=>files.delete(uri),
+    keepExpense:async()=>{throw Error("quota")},
+  };
+  new Function("exports","require",compiled)(exports,()=>mock);
+  await assert.rejects(exports.persistExpense({userId:"account",clientRequestId:"request",
+    receipts:["old","new"].map(id=>({id,uri:id,kind:"local"}))}),/quota/);
+  assert.deepEqual([...files],["root/expense-account-request/old.jpg"]);
+});

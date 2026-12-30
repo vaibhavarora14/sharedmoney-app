@@ -248,3 +248,18 @@ test("S41: a partially created group cannot add a removed member back to the spl
   assert.equal(p.changes[0].group.id,"group2");
   assert.deepEqual([...p.changes[0].ids.keys()],["Dev","Meera"]);
 });
+
+test("D2 blocks email aliases and participant ID collisions",async()=>{
+  for (const aliases of [true,false]){
+    let creates=0;
+    const p=picker({others:["Ana","Raj"].map((name,index)=>({key:name,name,source:"typed",
+      email:aliases ? ["a@example.org"," A@example.org "][index]:null})),mutations:{
+      create:async()=>({id:"group"+(++creates)}),add:async()=>({id:"same"}),
+    }});
+    p.button("Create group").props.onPress();
+    await p.button("Create group").props.onPress();
+    assert.equal(p.changes.length,0);
+    assert.equal(creates,aliases?0:1);
+    assert.match(text(p.render()),aliases?/email is already/:/same member/);
+  }
+});
