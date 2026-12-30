@@ -332,8 +332,111 @@ test('pull to refresh and scroll position are reported', () => {
   assert.equal(refresh.props.refreshing, true);
   refresh.props.onRefresh();
   assert.deepEqual(model.calls, [['refresh']]);
-  view.flat.props.onScroll({ nativeEvent: { contentOffset: { y: 240 } } });
+  view.flat.props.onScroll({ nativeEvent: { contentOffset: { y: 240 },
+    layoutMeasurement: { height: 748 }, contentSize: { height: 1200 } } });
   assert.deepEqual(offsets, [240]);
+});
+
+test('Android Back restores the final drag or momentum position, including the top', () => {
+  const event = y => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 748 }, contentSize: { height: 1700 } } });
+  for (const [sample, drag, momentum, expected] of [
+    [10, 15.25, undefined, 15.25],
+    [10, 15.25, 18.5, 18.5],
+    [6, 0, undefined, 0],
+    [6, 3, 0, 0],
+    [undefined, undefined, undefined, 0],
+  ]) {
+    const app = harness({ platform: 'android' });
+    let saved = 0;
+    const mount = () => {
+      const { props } = viewProps({ kind: 'bills', initialScrollOffset: saved, onScrollOffsetChange: y => { saved = y; } });
+      return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+    };
+    const before = mount();
+    if (sample !== undefined) before.onScroll(event(sample));
+    if (drag !== undefined) before.onScrollEndDrag(event(drag));
+    if (momentum !== undefined) before.onMomentumScrollEnd(event(momentum));
+    assert.equal(saved, expected);
+    for (let visit = 0; visit < 2; visit++) {
+      const back = mount();
+      const commands = [];
+      back.ref.current = { scrollToOffset: command => commands.push(command) };
+      if (expected) {
+        back.onScroll(event(0)); // Remount sample before layout.
+        back.onContentSizeChange(390, 1700);
+        back.onLayout({ nativeEvent: { layout: { height: 748 } } });
+        back.onContentSizeChange(390, 1750);
+      }
+      app.flushEffects();
+      assert.equal(saved, expected);
+      assert.deepEqual(commands, expected ? [{ offset: expected, animated: false }] : []);
+    }
+  }
+});
+
+test('Android ignores a retired filter and lets a new drag cancel a pending restore', () => {
+  const app = harness({ platform: 'android' });
+  const offsets = [];
+  const { props, calls } = viewProps({ kind: 'bills', hasMore: true, initialScrollOffset: 120,
+    onScrollOffsetChange: y => offsets.push(y) });
+  const { flat, header } = list(app, app.render('PeopleActivityView', props));
+  const commands = [];
+  const view = flat.props;
+  view.ref.current = { scrollToOffset: v => commands.push(v) };
+  const event = y => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 748 }, contentSize: { height: 1000 } } });
+  view.onScrollBeginDrag();
+  view.onScrollEndDrag(event(8));
+  view.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  view.onContentSizeChange(390, 1000);
+  view.onEndReached();
+  byTestId(header, 'activity-chip-payments').props.onPress();
+  view.onScroll(event(19));
+  view.onScrollEndDrag(event(20));
+  view.onMomentumScrollEnd(event(21));
+  view.onEndReached();
+  app.flushEffects();
+  assert.deepEqual(calls, [['more'], ['kind', 'payments']]);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(offsets, [8]);
+});
+
+test('Android waits for rows after retry and clamps a shorter feed without a second jump', () => {
+  const app = harness({ platform: 'android', rerender: true });
+  const { props, calls } = viewProps({ kind: 'bills', initialScrollOffset: 300 });
+  const render = state => list(app, app.render('PeopleActivityView', { ...props, ...state }));
+  const commands = [];
+  const failed = render({ activities: [], loadFailed: true });
+  const flat = failed.flat.props;
+  flat.ref.current = { scrollToOffset: v => commands.push(v) };
+  flat.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  flat.onContentSizeChange(390, 800);
+  byTestId(failed.empty, 'activity-load-retry').props.onPress();
+  assert.deepEqual(calls, [['retry']]);
+  const empty = render({ activities: [] });
+  assert.match(text(empty.empty), /No bills yet/);
+  empty.flat.props.onContentSizeChange(390, 850);
+  app.flushEffects();
+  assert.deepEqual(commands, []);
+  const ready = render({ activities: ROWS.slice(0, 2) });
+  ready.flat.props.onContentSizeChange(390, 820);
+  ready.flat.props.onContentSizeChange(390, 1200);
+  assert.deepEqual(commands, [{ offset: 72, animated: false }]);
+});
+
+test('web keeps its one-shot Activity restore and existing scroll sampling', () => {
+  const app = harness({ platform: 'web' });
+  const offsets = [];
+  const { props } = viewProps({ initialScrollOffset: 130, onScrollOffsetChange: y => offsets.push(y) });
+  const flat = byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+  const commands = [];
+  flat.ref.current = { scrollToOffset: command => commands.push(command) };
+  app.flushEffects();
+  app.flushEffects();
+  assert.deepEqual(commands, [{ offset: 130, animated: false }]);
+  assert.equal(flat.onScrollEndDrag, undefined);
+  assert.equal(flat.onMomentumScrollEnd, undefined);
+  flat.onScroll({ nativeEvent: { contentOffset: { y: 70 } } });
+  assert.deepEqual(offsets, [70]);
 });
 
 test('iOS saves final drag and momentum positions and ignores retired filter events', () => {

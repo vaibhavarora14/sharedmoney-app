@@ -100,6 +100,9 @@ export type PeopleActivityViewProps = {
 // A weak key lets React Query evict pages without retaining Activity data.
 const ranges = new WeakMap<object, { layout: string; offset: number; height: number }>();
 
+// Android remounts on Back, while iOS can also uncover a retained list.
+const nativeRestoration = Platform.OS === "ios" || Platform.OS === "android";
+
 function KindChips({
   kind,
   onKindChange,
@@ -437,7 +440,7 @@ export function PeopleActivityView({
   // forward fetch. Wait for either kind of in-flight request to settle.
   const waitForFeed = Platform.OS === "ios" && (refetching || refreshFailed || loadingMore);
   const canPage = hasRows && hasMore && !loadingMore && !loadMoreFailed;
-  const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
+  const target = useRef(nativeRestoration ? initialScrollOffset : 0).current;
   const measured = useRef({ viewport: 0, content: 0 });
   const saved = useRef(pages && target > 0 ? ranges.get(pages) : undefined).current;
   const source = useRef(pages).current;
@@ -476,12 +479,12 @@ export function PeopleActivityView({
     if (offset > 0) listRef.current.scrollToOffset({ offset, animated: false });
   }
 
-  // iOS can finish between throttled samples. Preserve fractional points
+  // Native scrolling can finish between samples. Preserve fractional points
   // and ignore mount-time samples until the list can accept the target.
   const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>, scrollSample = false) => {
     if (covered || retired.current || (target > 0 && !restoredRef.current)) return;
     const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-    if (Platform.OS !== "ios") {
+    if (!nativeRestoration) {
       onScrollOffsetChange?.(contentOffset.y);
       return;
     }
@@ -518,7 +521,7 @@ export function PeopleActivityView({
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
-    if (Platform.OS === "ios" || restoredRef.current || !hasRows) return;
+    if (nativeRestoration || restoredRef.current || !hasRows) return;
     restoredRef.current = true;
     if (initialScrollOffset > 0) {
       listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
@@ -673,7 +676,7 @@ export function PeopleActivityView({
                 kind={kind}
                 onKindChange={(next) => {
                   // Ignore late callbacks even before the keyed list unmounts.
-                  if (Platform.OS === "ios") retired.current = true;
+                  if (nativeRestoration) retired.current = true;
                   onKindChange(next);
                 }}
               />
@@ -707,8 +710,8 @@ export function PeopleActivityView({
         }}
         onEndReachedThreshold={0.5}
         onScroll={(event) => saveOffset(event, true)}
-        onScrollEndDrag={Platform.OS === "ios" ? saveOffset : undefined}
-        onMomentumScrollEnd={Platform.OS === "ios" ? saveOffset : undefined}
+        onScrollEndDrag={nativeRestoration ? saveOffset : undefined}
+        onMomentumScrollEnd={nativeRestoration ? saveOffset : undefined}
         scrollEventThrottle={100}
         refreshControl={
           <RefreshControl
@@ -758,7 +761,7 @@ export function PeopleActivityScreen({
   return (
     <>
       <PeopleActivityView
-        key={Platform.OS === "ios" ? kind : undefined}
+        key={nativeRestoration ? kind : undefined}
         {...props}
         kind={kind}
         onKindChange={onKindChange}
