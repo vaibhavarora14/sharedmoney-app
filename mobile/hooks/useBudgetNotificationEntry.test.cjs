@@ -152,3 +152,18 @@ for (const initial of [true, false]) {
     h.dispose();
   });
 }
+
+test("N3 late duplicate listener after offline snapshot cannot regain access", async () => {
+  const h = native(alert, false);
+  await tick();
+  h.setOnline(true);
+  h.tap(structuredClone(alert));
+  await tick();
+  assert.deepEqual(h.calls, [["neutral", true], ["neutral", true]]);
+  const next = structuredClone(alert);
+  next.notification.request.identifier = "b";
+  h.tap(next);
+  await tick();
+  assert.deepEqual(h.calls.at(-1), [uuid, true]);
+  h.dispose();
+});

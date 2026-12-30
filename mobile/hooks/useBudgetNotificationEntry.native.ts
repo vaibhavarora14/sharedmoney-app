@@ -1,18 +1,19 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import * as Notifications from "expo-notifications";
-// A native source must provide current and transition evidence. Unknown
-// connectivity is not proof, even when the query library defaults online.
-export interface BudgetConnectivity {
-  online(): boolean | undefined;
-  subscribe(listener: (online: boolean | undefined) => void): () => void;
-}
 import { supabase } from "../supabase";
 import type { GroupWithMembers } from "../types";
 import { getAuthToken } from "../utils/api";
 import { APP_VERSION } from "../constants/version";
 import { authenticatedRequestHeaders } from "../utils/authenticatedRequestHeaders";
 import { budgetBoundary, type Access } from "../utils/budgetAlert";
+
+// A native source must provide current and transition evidence. Unknown
+// connectivity is not proof, even when the query library defaults online.
+export interface BudgetConnectivity {
+  online(): boolean | undefined;
+  subscribe(listener: (online: boolean | undefined) => void): () => void;
+}
 
 // Mount above the native preview tree, independent of inbox availability.
 // The host must hide visual and accessibility trees (including portals) while
@@ -27,6 +28,10 @@ export function useBudgetNotificationEntry(
   replace: (group: GroupWithMembers | null) => void,
 ) {
   const [covered, setCovered] = useState(true);
+  // An Expo response can arrive twice (native snapshot and listener).
+  // Once dropped offline, a duplicate cannot prove a distinct tap. Remember
+  // only existing native request IDs for this mounted root, never payloads.
+  const dropped = useRef(new Set<string>());
   const current = useRef({ access, replace, afterNativeDispatch });
   const boundary = useRef<ReturnType<typeof budgetBoundary<GroupWithMembers>> | null>(null);
   useLayoutEffect(() => {
@@ -36,9 +41,13 @@ export function useBudgetNotificationEntry(
 
   useLayoutEffect(() => {
     setCovered(true);
+    let outstanding: string | undefined;
     const gate = budgetBoundary<GroupWithMembers>({
       cover: setCovered,
-      replace: group => current.current.replace(group),
+      replace(group) {
+        outstanding = undefined;
+        current.current.replace(group);
+      },
       async verify(hint, signal) {
         if (connectivity.online() !== true || signal.aborted) return null;
         const result = await supabase.rpc("open_budget_alert", { p_hint: hint })
@@ -68,7 +77,10 @@ export function useBudgetNotificationEntry(
         const last = Notifications.getLastNotificationResponse();
         const data = (response ?? last)?.notification.request.content.data;
         if (data?.event !== "group_budget") return;
-        gate.tap(connectivity.online() === true
+        const id = (response ?? last)?.notification.request.identifier;
+        outstanding = id;
+        if (id && connectivity.online() !== true) dropped.current.add(id);
+        gate.tap(id && !dropped.current.has(id)
           ? data as Record<string, unknown> : { event: "group_budget" });
         if (last?.notification.request.content.data?.event === "group_budget" &&
             (!response || (last.notification.request.identifier === response.notification.request.identifier &&
@@ -81,7 +93,10 @@ export function useBudgetNotificationEntry(
       }
     }
     const disconnect = connectivity.subscribe(online => {
-      if (online !== true) gate.offline();
+      if (online !== true) {
+        if (outstanding) dropped.current.add(outstanding);
+        gate.offline();
+      }
     });
     const listener = Notifications.addNotificationResponseReceivedListener(inspect);
     let activation: AbortController | undefined;
