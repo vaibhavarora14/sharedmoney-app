@@ -430,7 +430,9 @@ export function PeopleActivityView({
   // request belongs to this viewer, filter and page depth, not the old cursor.
   const pageDepth = Array.isArray(pages) ? pages.length : 0;
   const endKey = JSON.stringify([currentUserId, kind, pageDepth]);
-  const waitForRefresh = Platform.OS === "ios" && (refetching || refreshFailed);
+  // During re-enable the optimistic result may still report the previous
+  // forward fetch. Wait for either kind of in-flight request to settle.
+  const waitForFeed = Platform.OS === "ios" && (refetching || refreshFailed || loadingMore);
   const canPage = hasRows && hasMore && !loadingMore && !loadMoreFailed;
   const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
   const measured = useRef({ viewport: 0, content: 0 });
@@ -499,11 +501,11 @@ export function PeopleActivityView({
   // VirtualizedList signals the end only once per content length. Resume
   // a missed request on Back only if the same page still needs it.
   useEffect(() => {
-    if (covered || waitForRefresh || !pendingEnd.current) return;
+    if (covered || waitForFeed || !pendingEnd.current) return;
     const pending = pendingEnd.current;
     pendingEnd.current = undefined;
     if (!retired.current && pending === endKey && canPage) onLoadMore();
-  }, [covered, waitForRefresh, endKey, canPage, onLoadMore]);
+  }, [covered, waitForFeed, endKey, canPage, onLoadMore]);
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -685,8 +687,8 @@ export function PeopleActivityView({
         onEndReached={() => {
           if (retired.current) return;
           if (!covered) restoreMeasured(true);
-          if (covered || waitForRefresh) {
-            pendingEnd.current = canPage ? endKey : undefined;
+          if (covered || waitForFeed) {
+            if (canPage) pendingEnd.current = endKey;
             return;
           }
           pendingEnd.current = undefined;

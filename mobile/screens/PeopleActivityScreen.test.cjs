@@ -850,8 +850,15 @@ test('iOS waits for invalidated Activity to refresh before resuming the same pag
       return byTestId(tree, 'activity-list').props;
     }
     show(true).onEndReached();
+    // Optimistic re-enable can still carry the previous forward direction.
+    data.isFetchingNextPage = true;
+    const optimistic = show(false);
+    if (outcome === 'replaced') optimistic.onEndReached();
+    assert.deepEqual(calls, []);
+    data.isFetchingNextPage = false;
     data.isRefetching = true;
-    show(false).onEndReached();
+    const refreshing = show(false);
+    if (outcome === 'error') refreshing.onEndReached();
     assert.deepEqual(calls, []);
     if (outcome === 'replaced') data.pages = [{}];
     if (outcome === 'appended') data.pages = [{}, {}];
