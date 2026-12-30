@@ -4,6 +4,7 @@ import { Modal, ScrollView, View } from "react-native";
 import { Button, Card, Text, useTheme } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { listExpenses, type ExpenseDraft } from "../utils/expenseDraft";
+import { queryKeys } from "../hooks/queryKeys";
 import { useQueryClient } from "@tanstack/react-query";
 import { currentExpenseReceipts, syncExpenseReceipts } from "../utils/expenseReceiptActions";
 import { commitExpenseReceiptsToCache } from "../utils/transactionOptimisticCache";
@@ -45,13 +46,17 @@ export function KeptExpenses({
       if (owner.current!==row.userId) return;
       if (!bill || !row.photosOnly) return onResume(row);
       const photos=[...row.receipts];
-      const refresh=async()=>{
+      const refresh=()=> (async()=>{
         const current=await currentExpenseReceipts({
           ownerId:row.userId,isCurrent:()=>owner.current===row.userId,
           groupId:bill.group_id,transactionId:bill.id,
         });
         await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,current);
-      };
+      })().catch(()=>{
+        if (owner.current===row.userId) {
+          void queryClient.invalidateQueries({queryKey:queryKeys.transactionsFeed(bill.group_id)});
+        }
+      });
       await syncExpenseReceipts({
         ownerId:row.userId,isCurrent:()=>owner.current===row.userId,
         groupId:bill.group_id,transactionId:bill.id,drafts:photos,removedIds:[],

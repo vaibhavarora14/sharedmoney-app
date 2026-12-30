@@ -8,7 +8,7 @@ export type RpcClient = {
   rpc: (
     fn: string,
     args: Record<string, unknown>,
-  ) => PromiseLike<{ data: unknown; error: { message?: string | null } | null }>;
+  ) => PromiseLike<{ status?:number; data: unknown; error: { message?: string | null } | null }>;
 };
 
 export type OneoffGroupRef = { groupId: string; created: boolean };
@@ -18,8 +18,8 @@ export async function createOneoffGroup(
   client: RpcClient,
   people: Array<Record<string, string>>,
 ): Promise<OneoffGroupRef> {
-  const { data, error } = await client.rpc("create_oneoff_group", { p_people: people });
-  if (error) throw new Error(error.message || "Could not open this bill");
+  const { data, error, status } = await client.rpc("create_oneoff_group", { p_people: people });
+  if (error) throw Object.assign(new Error(error.message || "Could not open this bill"),{status});
   const row = (data ?? {}) as { group_id?: unknown; created?: unknown };
   if (typeof row.group_id !== "string" || !row.group_id) {
     throw new Error("Could not open this bill");

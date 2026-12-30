@@ -1511,3 +1511,14 @@ test("cache refresh failure after upload cannot trigger another upload",async()=
   assert.equal(done,1);
   assert.equal(form.scope.receiptRetry,null);
 });
+
+test("in-place offline retry also rechecks members before POST",async()=>{
+  const form=createForm({onlineManager:{isOnline:()=>false},splitAmong:["a","b"],paidBy:"b",
+    queryClient:{setQueryData(){}},fetchParticipants:async()=>[{id:"a",type:"member"}]});
+  await form.render().handleSave();
+  form.scope.onlineManager.isOnline=()=>true;
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.paidBy,"");
+  assert.match(form.scope.problem,/Someone left/);
+});

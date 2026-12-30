@@ -1118,6 +1118,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     submitting.current = true;
     setLoading(true);
     setProblem("");
+    const retrying = !transaction && attempted.current;
     let draft: ExpenseDraft | undefined;
     let confirmed = false;
     try {
@@ -1154,6 +1155,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
           splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
         });
+        attempted.current=true;
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
         if (waitingForPeople) {
@@ -1173,7 +1175,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       const ledger = draft?.ledger;
       const body = ledger ? inLedger(payload,ledger) : payload;
       if (!stillCurrent.current) return;
-      const retrying = !transaction && attempted.current;
       const destination=body.group_id ?? effectiveGroupId;
       if (retrying && !confirmedBill.current && destination && type==="expense") {
         const latest=await fetchParticipants(destination,true);
@@ -1197,7 +1198,6 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           return;
         }
       }
-      attempted.current=true;
       const saved: Partial<Transaction> | void | null = confirmedBill.current ?? await onSave(retrying ? {...body,recoveringDraft:true} : body);
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
@@ -1284,7 +1284,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       await upload();
     } catch (error) {
       const api=error as {code?:string;status?:number}|null;
-      if (draft && (api?.status===401 || /^(Unauthorized|Not authenticated)$/i.test((error as Error)?.message ?? ""))) {
+      if (draft && (api?.status===401 || /^(Unauthorized|Not authenticated|JWT expired|JWT has expired)$/i.test((error as Error)?.message ?? ""))) {
         setProblem("Your session has expired. Please sign in again. This bill is kept on this phone.");
       } else if (api?.code==="PERMISSION_DENIED" || (api?.status===403 && !/guest can have/i.test(getUserFriendlyErrorMessage(error)))) {
         setProblem("You don't have permission to perform this action.");
