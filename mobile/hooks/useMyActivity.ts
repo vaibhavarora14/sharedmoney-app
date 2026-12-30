@@ -123,6 +123,14 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     error: query.error ?? null,
     isRefetchError: query.isRefetchError,
     isFetchNextPageError: query.isFetchNextPageError,
-    refetch: query.refetch,
+    refetch: () => {
+      // A deliberate pull or retry must read the latest rows, even when
+      // an automatic refresh has already fetched its first page.
+      if (Platform.OS === "ios") {
+        const entry = client.getQueryCache().find({ queryKey: config.queryKey, exact: true });
+        if (entry) requestsByFeed.delete(entry);
+      }
+      return query.refetch();
+    },
   };
 }

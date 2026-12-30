@@ -686,7 +686,8 @@ export function PeopleActivityView({
         ListFooterComponent={
           <ListFooter
             hasRows={hasRows}
-            loadingMore={loadingMore}
+            // Preserve bottom clearance while the interrupted page resumes.
+            loadingMore={loadingMore || (pendingEnd.current === endKey && canPage && !refreshFailed)}
             loadMoreFailed={loadMoreFailed}
             hasMore={hasMore}
             onLoadMore={onLoadMore}

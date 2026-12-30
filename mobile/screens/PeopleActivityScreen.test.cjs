@@ -1372,3 +1372,51 @@ for (const scenario of ['forward retry', 'refresh', 'refresh retry']) test('cove
     client.clear();
   }
 });
+
+test('a deliberate pull replaces an unfinished multi-page Activity refresh', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, observer, finish;
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const id = ++requests;
+      if (id === 2) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ? last : { ...first, activities: [activity(String(id))] } };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return observer?.getCurrentResult() ?? {}; } },
+  } });
+  const render = () => app.render('PeopleActivityScreen', {
+    kind: 'bills', onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render();
+  client.setQueryData(options.queryKey, { pages: [first, last], pageParams: [null, 'next'] });
+  observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const initial = observer.refetch();
+    await new Promise(resolve => setImmediate(resolve));
+    byTestId(render(), 'activity-list').props.refreshControl.props.onRefresh();
+    finish();
+    await initial;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(observer.getCurrentResult().data.pages[0].activities[0].id, '3');
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+test('bottom Activity loading footer survives cover and first Back frame', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const { props } = viewProps({ pages: [{}], hasMore: true });
+  for (const [covered, loadingMore] of [[false, true], [true, true], [true, false], [false, false], [false, true]]) {
+    const view = list(app, app.render('PeopleActivityView', { ...props, covered, loadingMore }));
+    assert.ok(byTestId(view.footer, 'activity-loading-more'));
+    app.flushEffects();
+  }
+});
