@@ -29,25 +29,21 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const client = useQueryClient();
-  const forward = useRef<{
-    data: unknown;
-    key: string;
-    request: Promise<MyActivityPage>;
-  } | null>(null);
+  const inFlight = useRef(new Map<string, Promise<MyActivityPage>>());
   const config = myActivityQueryOptions(userId, kind, (filter, cursor, limit) => {
-    // Query cancellation stops retries, but the current HTTP call can still
-    // finish. A quick Back can share that call only for the same cached feed.
+    if (Platform.OS !== "ios") return fetchMyActivityPage(filter, cursor, limit);
+    // Cancellation stops further pages, but the current HTTP call can still
+    // finish. Share only within one cache revision. Even identical successful
+    // refreshes increment dataUpdateCount, retiring any older pending page.
     const state = client.getQueryState(queryKeys.myActivity(userId, filter));
-    if (Platform.OS !== "ios" || !cursor || !state?.data || state.fetchMeta?.fetchMore?.direction !== "forward") {
-      return fetchMyActivityPage(filter, cursor, limit);
-    }
-    const key = JSON.stringify([userId, filter, cursor, limit]);
-    const current = forward.current;
-    if (current && current.key === key && current.data === state.data) return current.request;
+    const key = JSON.stringify([userId, filter, cursor, limit, state?.dataUpdateCount,
+      state?.fetchMeta?.fetchMore?.direction]);
+    const current = inFlight.current.get(key);
+    if (current) return current;
     const request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
-      if (forward.current?.request === request) forward.current = null;
+      inFlight.current.delete(key);
     });
-    forward.current = { data: state.data, key, request };
+    inFlight.current.set(key, request);
     return request;
   }, Platform.OS === "ios");
   const query = useInfiniteQuery({

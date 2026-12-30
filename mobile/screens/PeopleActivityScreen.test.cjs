@@ -1145,3 +1145,52 @@ test('fast Back reuses a slow next-page transport for the same cached Activity r
     client.clear();
   }
 });
+
+for (const invalidate of [false, true]) {
+  test(invalidate ? 'identical refresh replaces pre-invalidation pagination' : 'fast Back shares an unfinished Activity refresh', async () => {
+    const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+    let options, finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    let requests = 0;
+    const app = harness({ platform: 'ios', rerender: true, overrides: {
+      '../hooks/useMyActivity': undefined,
+      '../utils/api': { fetchWithAuth: async path => {
+        const id = ++requests;
+        if (id === 1) await pending;
+        return { ok: true, json: async () => path.includes('before=') ?
+          { activities: [activity(String(id))], has_more: false, next_cursor: null } : { ...first } };
+      } },
+      '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+        useInfiniteQuery: config => { options = config; return {}; } },
+    } });
+    const render = covered => app.render('PeopleActivityScreen', {
+      kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+    });
+    render(false);
+    client.setQueryData(options.queryKey, { pages: [first], pageParams: [null] });
+    const observer = new InfiniteQueryObserver(client, options);
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      const request = invalidate ? observer.fetchNextPage() : observer.refetch();
+      render(true);
+      observer.setOptions(options);
+      app.flushEffects();
+      if (invalidate) await client.invalidateQueries({ queryKey: options.queryKey });
+      render(false);
+      observer.setOptions(options);
+      app.flushEffects();
+      await new Promise(resolve => setImmediate(resolve));
+      const resumed = invalidate ? observer.fetchNextPage({ cancelRefetch: false }) : null;
+      finish();
+      await Promise.all([request, resumed]);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(requests, invalidate ? 3 : 1);
+      if (invalidate) assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '3');
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+}
