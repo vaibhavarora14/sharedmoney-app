@@ -67,7 +67,15 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
       request.expires = Math.min(request.expires, Date.now() + 30_000);
       throw new Error("Activity refresh superseded");
     }
-    if (requests.get(key) === request) requests.delete(key);
+    // An infinite refresh commits all pages together. Keep earlier pages
+    // until that commit so a covered refresh can resume without rereads.
+    request.expires = Math.min(request.expires, Date.now() + 30_000);
+    const release = () => {
+      if (requests.get(key) === request) requests.delete(key);
+    };
+    void run?.then(release, () => {
+      if (entry.state.status === "error") release();
+    });
     return page;
   });
   const query = useInfiniteQuery({
@@ -87,8 +95,13 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     // An interrupted refresh is stale, but a later edit invalidates it.
     // Keep those cases distinct so only an unchanged return can share a
     // still-running transport. Do not change the cached rows or page count.
+    const entry = client.getQueryCache().find(filter);
     if (state.fetchMeta?.fetchMore?.direction !== "forward") {
-      client.getQueryCache().find(filter)?.setState({ dataUpdatedAt: 0, isInvalidated: false });
+      entry?.setState({ dataUpdatedAt: 0, isInvalidated: false });
+    } else if (entry?.state.status === "error" && entry.state.data) {
+      // A cancelled retry reverts to the previous failure. Keep the retry
+      // pending instead of clearing its response with a full refresh.
+      entry.setState({ status: "success", error: null, isInvalidated: false });
     }
   }, [client, covered, userId, kind]);
 

@@ -1319,3 +1319,53 @@ for (const remount of [false, true]) test('Activity shares an active fetch acros
     client.clear();
   }
 });
+
+for (const retry of [false, true]) test('covered Activity preserves ' + (retry ? 'successful retry' : 'refresh prefix'), async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finish;
+  const requests = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const id = requests.push(path);
+      if (retry && id === 1) return { ok: false, status: 503 };
+      if (id === 2) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ? last : first };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, retry ? { pages: [first], pageParams: [null] }
+    : { pages: [first, last], pageParams: [null, 'next'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const transition = covered => {
+    render(covered);
+    observer.setOptions(options);
+    app.flushEffects();
+  };
+  try {
+    if (retry) await observer.fetchNextPage();
+    const initial = retry ? observer.fetchNextPage() : observer.refetch();
+    await new Promise(resolve => setImmediate(resolve));
+    transition(true);
+    finish();
+    await initial;
+    await new Promise(resolve => setImmediate(resolve));
+    transition(false);
+    await new Promise(resolve => setImmediate(resolve));
+    if (retry && observer.getCurrentResult().hasNextPage) await observer.fetchNextPage();
+    assert.equal(requests.length, 2);
+    assert.equal(observer.getCurrentResult().data.pages.length, 2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
