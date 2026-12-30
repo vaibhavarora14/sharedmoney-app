@@ -983,7 +983,9 @@ test('iOS resumes an interrupted next page once on uncover without a second end 
   assert.deepEqual(calls, [['more']]);
 });
 
-test('covering Activity stops a successful refresh before its second page', async () => {
+test('covering Activity stops a successful refresh before its second page', async (t) => {
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1017,11 +1019,13 @@ test('covering Activity stops a successful refresh before its second page', asyn
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.length, 1);
     assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).isStaleByTime(30_000), true);
+    Date.now.mock.mockImplementation(() => now + 5000);
     render(false);
     observer.setOptions(options);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.length, 2, "reuse the completed first page and fetch only the missing second page");
     assert.match(requests[1], /before=next/);
+    assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 5000);
     assert.equal(observer.getCurrentResult().data.pages.length, 2);
   } finally {
     unsubscribe();

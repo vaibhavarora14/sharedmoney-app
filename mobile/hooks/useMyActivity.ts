@@ -74,11 +74,12 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     const release = () => {
       if (requests.get(key) === request) requests.delete(key);
     };
-    void run?.then(() => {
+    void run?.then((result) => {
       release();
       // Replaying a completed page must not extend its freshness window.
-      // Use the oldest reused page, and only touch this exact query commit.
-      if (Number.isFinite(completedAt)) queueMicrotask(() => {
+      // A multi-page result is complete only when its final page arrives.
+      const pages = (result as { pages: MyActivityPage[] }).pages;
+      if (Number.isFinite(completedAt) && pages[pages.length - 1] === page) queueMicrotask(() => {
         if (entry.state.fetchStatus === "idle" && entry.state.dataUpdateCount === state.dataUpdateCount + 1 &&
             entry.state.dataUpdatedAt > completedAt) {
           entry.setState({ dataUpdatedAt: completedAt });
