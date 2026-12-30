@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import { useEffect } from "react";
 import { queryKeys } from "./queryKeys";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { isCancelledError, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import type { MyActivityKind, MyActivityPage } from "../types";
 import { fetchWithAuth } from "../utils/api";
@@ -73,8 +73,8 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     const release = () => {
       if (requests.get(key) === request) requests.delete(key);
     };
-    void run?.then(release, () => {
-      if (entry.state.status === "error") release();
+    void run?.then(release, (error) => {
+      if (!isCancelledError(error)) release();
     });
     return page;
   });

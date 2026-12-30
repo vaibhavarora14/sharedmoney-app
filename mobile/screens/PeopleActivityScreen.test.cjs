@@ -1320,7 +1320,9 @@ for (const remount of [false, true]) test('Activity shares an active fetch acros
   }
 });
 
-for (const retry of [false, true]) test('covered Activity preserves ' + (retry ? 'successful retry' : 'refresh prefix'), async () => {
+for (const scenario of ['forward retry', 'refresh', 'refresh retry']) test('covered Activity preserves ' + scenario, async () => {
+  const retry = scenario === 'forward retry';
+  const failedRefresh = scenario === 'refresh retry';
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1331,8 +1333,8 @@ for (const retry of [false, true]) test('covered Activity preserves ' + (retry ?
     '../hooks/useMyActivity': undefined,
     '../utils/api': { fetchWithAuth: async path => {
       const id = requests.push(path);
-      if (retry && id === 1) return { ok: false, status: 503 };
-      if (id === 2) await new Promise(resolve => { finish = resolve; });
+      if ((retry || failedRefresh) && id === 1) return { ok: false, status: 503 };
+      if (id === (failedRefresh ? 3 : 2)) await new Promise(resolve => { finish = resolve; });
       return { ok: true, json: async () => path.includes('before=') ? last : first };
     } },
     '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
@@ -1353,6 +1355,7 @@ for (const retry of [false, true]) test('covered Activity preserves ' + (retry ?
   };
   try {
     if (retry) await observer.fetchNextPage();
+    if (failedRefresh) await observer.refetch();
     const initial = retry ? observer.fetchNextPage() : observer.refetch();
     await new Promise(resolve => setImmediate(resolve));
     transition(true);
@@ -1362,7 +1365,7 @@ for (const retry of [false, true]) test('covered Activity preserves ' + (retry ?
     transition(false);
     await new Promise(resolve => setImmediate(resolve));
     if (retry && observer.getCurrentResult().hasNextPage) await observer.fetchNextPage();
-    assert.equal(requests.length, 2);
+    assert.equal(requests.length, failedRefresh ? 3 : 2);
     assert.equal(observer.getCurrentResult().data.pages.length, 2);
   } finally {
     unsubscribe();
