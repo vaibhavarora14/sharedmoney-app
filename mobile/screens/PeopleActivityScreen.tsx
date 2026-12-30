@@ -21,6 +21,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useModeration, type SafetyTarget } from "../hooks/useModeration";
 import { useMyActivity } from "../hooks/useMyActivity";
 import type { MyActivityItem, MyActivityKind } from "../types";
+import { activityOpenTarget } from "../utils/activityOpenTarget";
 import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
 import { isGuestUser } from "../utils/guestMode";
 import {
@@ -211,6 +212,8 @@ export function MyActivityRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const surface = denseCardSurface(theme);
   const model = myActivityRowModel(activity, currentUserId, now);
+  const hint = Platform.OS === "web" ? undefined
+    : activityOpenTarget(activity).kind === "group" ? "Opens the group" : "Opens the bill or payment";
   const badge = badgeColors(model, theme.colors);
   // The person who edited or deleted a bill can differ from its creator.
   const actorId = activity.changed_by?.id;
@@ -247,7 +250,7 @@ export function MyActivityRow({
           testID={`activity-row-${activity.id}`}
           accessibilityRole="button"
           accessibilityLabel={model.accessibilityLabel}
-          accessibilityHint="Opens the bill or payment"
+          accessibilityHint={hint}
           onPress={() => onPress(activity)}
           style={({ pressed }) => [
             styles.row,
