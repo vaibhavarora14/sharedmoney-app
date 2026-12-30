@@ -354,6 +354,33 @@ test('iOS saves final drag and momentum positions and ignores retired filter eve
   assert.deepEqual(offsets, []);
 });
 
+test('iOS restores once after measurement, clamps short feeds and yields to a drag', () => {
+  function mount(activities) {
+    const app = harness({ platform: 'ios' });
+    const { props } = viewProps({ activities, initialScrollOffset: 1800 });
+    const { flat } = list(app, app.render('PeopleActivityView', props));
+    const commands = [];
+    flat.props.ref.current = { scrollToOffset: options => commands.push(options) };
+    flat.props.onLayout({ nativeEvent: { layout: { height: 748 } } });
+    assert.deepEqual(commands, []);
+    return { list: flat.props, commands };
+  }
+  const feed = Array.from({ length: 65 }, (_, i) => activity(String(i)));
+  const deep = mount(feed);
+  deep.list.onContentSizeChange(390, 900);
+  assert.deepEqual(deep.commands, []);
+  deep.list.onContentSizeChange(390, 3000);
+  deep.list.onContentSizeChange(390, 4000);
+  assert.deepEqual(deep.commands, [{ offset: 1800, animated: false }]);
+  const interrupted = mount(feed);
+  interrupted.list.onScrollBeginDrag();
+  interrupted.list.onContentSizeChange(390, 3000);
+  assert.deepEqual(interrupted.commands, []);
+  const short = mount(ROWS);
+  short.list.onContentSizeChange(390, 900);
+  assert.deepEqual(short.commands, [{ offset: 152, animated: false }]);
+});
+
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
   const app = harness({ width: 320, fontScale: 2 });
   const { props } = viewProps();

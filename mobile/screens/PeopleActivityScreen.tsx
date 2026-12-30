@@ -406,7 +406,7 @@ export function PeopleActivityView({
   now,
 }: PeopleActivityViewProps) {
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, height: screenHeight } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const entries = useMemo(() => buildMyActivityEntries(activities, now), [activities, now]);
   const hasRows = entries.length > 0;
@@ -427,9 +427,42 @@ export function PeopleActivityView({
     }
   };
 
-  // Coming back from a group: put the list where it was, once rows are there.
+  // On iOS the first virtualized batch may not reach the saved position.
+  // Include just enough cached rows to cover it, without fetching more.
+  const [target, setTarget] = useState(Platform.OS === "ios" ? initialScrollOffset : 0);
+  const measured = useRef({ viewport: 0, content: 0 });
+  const initialCount = useMemo(() => {
+    if (!(target > 0)) return undefined;
+    let remaining = target + screenHeight;
+    let count = 0;
+    for (const entry of entries) {
+      count++;
+      if (entry.kind !== "header") remaining -= DENSE_ROW_MIN_HEIGHT;
+      if (remaining <= 0) break;
+    }
+    return Math.max(10, count);
+  }, [entries, screenHeight, target]);
+
+  function finishRestore() {
+    restoredRef.current = true;
+    // Release the extra initial cells so deep returns do not pin them.
+    setTarget(0);
+  }
+
+  function restoreMeasured() {
+    const { viewport, content } = measured.current;
+    if (!hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
+    const limit = Math.max(0, content - viewport);
+    if (limit < target && entries.length > (initialCount ?? 0)) return;
+    finishRestore();
+    const offset = Math.min(target, limit);
+    if (offset > 0) listRef.current.scrollToOffset({ offset, animated: false });
+    onScrollOffsetChange?.(offset);
+  }
+
+  // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
-    if (restoredRef.current || !hasRows) return;
+    if (Platform.OS === "ios" || restoredRef.current || !hasRows) return;
     restoredRef.current = true;
     if (initialScrollOffset > 0) {
       listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
@@ -558,6 +591,16 @@ export function PeopleActivityView({
       </ShellHeader>
       <FlatList
         ref={listRef}
+        initialNumToRender={initialCount}
+        onLayout={target > 0 ? (event) => {
+          measured.current.viewport = event.nativeEvent.layout.height;
+          restoreMeasured();
+        } : undefined}
+        onContentSizeChange={target > 0 ? (_, height) => {
+          measured.current.content = hasRows ? height : 0;
+          restoreMeasured();
+        } : undefined}
+        onScrollBeginDrag={target > 0 ? finishRestore : undefined}
         testID="activity-list"
         data={entries}
         keyExtractor={(entry) => entry.key}
