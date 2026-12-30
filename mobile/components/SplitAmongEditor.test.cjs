@@ -1449,3 +1449,21 @@ test("a native online default cannot bypass persistence when the group has not l
   assert.equal(form.saved.length,0);
   assert.match(form.scope.problem,/kept on this phone/);
 });
+
+test("pending defaults keep the draft while deliberate deselection still blocks Save",async()=>{
+  for (const deliberate of [true,false]) {
+    const form=createForm({didDefaultSplitRef:{current:deliberate},groupDefaultQuery:{isFetched:false},splitAmong:[]});
+    await form.render().handleSave();
+    assert.equal(form.saved.length,0);
+    if(deliberate) assert.match(form.scope.splitAmongError,/select at least one/);
+    else assert.equal(form.scope.keptDraft.awaitingPeople,true);
+  }
+});
+test("permission errors preserve user input and do not present a network error",async()=>{
+  for (const metadata of [{status:403},{code:"PERMISSION_DENIED"}]){
+    const form=createForm({onSave:async()=>{throw Object.assign(Error("Not a member"),metadata)}});
+    await form.render().handleSave();
+    assert.equal(form.scope.problem,"You don't have permission to perform this action.");
+    assert.equal(form.scope.description,"Dinner");
+  }
+});

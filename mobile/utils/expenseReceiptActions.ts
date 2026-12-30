@@ -154,6 +154,18 @@ export async function uploadLocalReceipt(params: ReceiptOwner & {
   return data as TransactionReceipt;
 }
 
+export async function currentExpenseReceipts(params: ReceiptOwner & {
+  groupId:string;transactionId:number;
+}): Promise<TransactionReceipt[]> {
+  await verifyOwner(params);
+  const {data,error}=await supabase.from("transaction_receipts")
+    .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
+    .eq("transaction_id",params.transactionId).eq("group_id",params.groupId).order("sort_order");
+  if (error || !data) throw error ?? new Error("Could not check the saved receipts.");
+  await verifyOwner(params);
+  return data;
+}
+
 export async function syncExpenseReceipts(params: ReceiptOwner & {
   groupId: string;
   transactionId: number;

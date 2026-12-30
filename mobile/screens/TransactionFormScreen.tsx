@@ -961,6 +961,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   );
 
   // Analytics keeps its historical description-first order. The UI follows screen order.
+  const waitingForDefaults = !transaction && !!effectiveGroupId && isGroupExpense &&
+    !didDefaultSplitRef.current && !splitAmong.length && allParticipantIds.length>1 &&
+    !groupDefaultQuery.isFetched && !groupDefaultQuery.error;
   const validateForm = () => {
     let target: Field | null = null;
     let firstInvalid: ExpenseValidationErrorCode | null = null;
@@ -1040,7 +1043,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           invalid("PAYERS_INVALID");
         }
       }
-      if (effectiveSplitIds.length === 0) {
+      if (waitingForDefaults) {
+        // No choice has been made. Never turn an unloaded default into a
+        // deliberate empty selection or an equal split.
+      } else if (effectiveSplitIds.length === 0) {
         setSplitAmongError("Please select at least one person to split the expense among");
         invalid("SPLITS_INVALID");
       } else if (parsedTotalAmount && splitMode === "unequal") {
@@ -1093,7 +1099,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (needsGroup) setShowGroupPicker(true);
       return;
     }
-    const waitingForPeople=!!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
+    const waitingForPeople=waitingForDefaults || !!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
     if (waitingForPeople && transaction) {
       setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
       return;
@@ -1244,7 +1250,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       }
       await upload();
     } catch (error) {
-      if (confirmed || transaction || !draft) {
+      const api=error as {code?:string;status?:number}|null;
+      if (api?.code==="PERMISSION_DENIED" || (api?.status===403 && !/guest can have/i.test(getUserFriendlyErrorMessage(error)))) {
+        setProblem("You don't have permission to perform this action.");
+      } else if (confirmed || transaction || !draft) {
         setProblem(getUserFriendlyErrorMessage(error));
       } else {
         const message = getUserFriendlyErrorMessage(error);

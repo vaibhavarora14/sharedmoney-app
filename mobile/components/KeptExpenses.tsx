@@ -5,7 +5,7 @@ import { Button, Card, Text, useTheme } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { listExpenses, type ExpenseDraft } from "../utils/expenseDraft";
 import { useQueryClient } from "@tanstack/react-query";
-import { syncExpenseReceipts } from "../utils/expenseReceiptActions";
+import { currentExpenseReceipts, syncExpenseReceipts } from "../utils/expenseReceiptActions";
 import { commitExpenseReceiptsToCache } from "../utils/transactionOptimisticCache";
 import { persistExpense, restoreExpensePhotos, removeExpenseDraft } from "../utils/keptExpense";
 import { formatShareCurrency } from "../utils/settleShareMessage";
@@ -45,21 +45,27 @@ export function KeptExpenses({
       if (owner.current!==row.userId) return;
       if (!bill || !row.photosOnly) return onResume(row);
       const photos=[...row.receipts];
-      const receipts=await syncExpenseReceipts({
+      const refresh=async()=>{
+        const current=await currentExpenseReceipts({
+          ownerId:row.userId,isCurrent:()=>owner.current===row.userId,
+          groupId:bill.group_id,transactionId:bill.id,
+        });
+        await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,current);
+      };
+      await syncExpenseReceipts({
         ownerId:row.userId,isCurrent:()=>owner.current===row.userId,
         groupId:bill.group_id,transactionId:bill.id,drafts:photos,removedIds:[],
         onUploaded:async(index,receipt)=>{
           photos[index]={kind:"saved",receipt};
           if (owner.current!==row.userId) throw new Error("Receipt upload interrupted.");
-          await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,
-            photos.flatMap(photo=>photo.kind==="saved"?[photo.receipt]:[]));
-          if (owner.current!==row.userId) throw new Error("Receipt upload interrupted.");
+
           const updated=await persistExpense({...row,receipts:[...photos]});
           setRows(items=>items.map(item=>item.clientRequestId===row.clientRequestId ? updated : item));
+          await refresh();
         },
       });
       if (owner.current!==row.userId) return;
-      await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,receipts);
+      await refresh();
       if (owner.current!==row.userId) return;
       await removeExpenseDraft(row);
       setRows(items=>items.filter(item=>item.clientRequestId!==row.clientRequestId));
