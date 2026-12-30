@@ -1164,10 +1164,12 @@ for (const remount of [false, true, 'completed', 'stale']) test('fast Back reuse
   }
 });
 
-for (const scenario of ['quick', 'page', 'edit']) {
+for (const scenario of ['quick', 'page', 'edit', 'delayed']) {
   const invalidate = scenario === 'page';
   const edit = scenario === 'edit';
-  test(edit ? 'an edit invalidates a refresh still running beneath detail' : invalidate ? 'identical refresh replaces pre-invalidation pagination' : 'fast Back shares an unfinished Activity refresh', async () => {
+  test(edit ? 'an edit invalidates a refresh still running beneath detail' : invalidate ? 'identical refresh replaces pre-invalidation pagination' : 'Back shares an Activity refresh ' + scenario, async (t) => {
+    const now = Date.now();
+    if (scenario === 'delayed') t.mock.method(Date, 'now', () => now);
     const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1197,6 +1199,11 @@ for (const scenario of ['quick', 'page', 'edit']) {
       render(true);
       observer.setOptions(options);
       app.flushEffects();
+      if (scenario === 'delayed') {
+        finish();
+        await new Promise(resolve => setImmediate(resolve));
+        Date.now.mock.mockImplementation(() => now + 25_000);
+      }
       if (invalidate || edit) await client.invalidateQueries({ queryKey: options.queryKey });
       render(false);
       observer.setOptions(options);
@@ -1206,6 +1213,11 @@ for (const scenario of ['quick', 'page', 'edit']) {
       finish();
       await Promise.all([request, resumed]);
       await new Promise(resolve => setImmediate(resolve));
+      if (scenario === 'delayed') {
+        assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now);
+        Date.now.mock.mockImplementation(() => now + 35_000);
+        assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).isStaleByTime(30_000), true);
+      }
       assert.equal(requests, edit ? 2 : invalidate ? 3 : 1);
       if (edit) assert.equal(observer.getCurrentResult().data.pages[0].activities[0].id, '2');
       if (invalidate) assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '3');

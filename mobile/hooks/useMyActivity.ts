@@ -61,6 +61,7 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
       if (requests.get(key) === request) requests.delete(key);
       throw error;
     }
+    const completedAt = request.expires - 30_000;
     if (entry.promise !== run || entry.state.fetchStatus === "idle") {
       // The covered observer cancelled this run. Keep an already delivered
       // page for one return inside Activity's normal 30-second freshness window.
@@ -73,7 +74,17 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     const release = () => {
       if (requests.get(key) === request) requests.delete(key);
     };
-    void run?.then(release, (error) => {
+    void run?.then(() => {
+      release();
+      // Replaying a completed page must not extend its freshness window.
+      // Use the oldest reused page, and only touch this exact query commit.
+      if (Number.isFinite(completedAt)) queueMicrotask(() => {
+        if (entry.state.fetchStatus === "idle" && entry.state.dataUpdateCount === state.dataUpdateCount + 1 &&
+            entry.state.dataUpdatedAt > completedAt) {
+          entry.setState({ dataUpdatedAt: completedAt });
+        }
+      });
+    }, (error) => {
       if (!isCancelledError(error)) release();
     });
     return page;
