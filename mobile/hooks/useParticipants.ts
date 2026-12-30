@@ -47,10 +47,10 @@ export function useParticipants(
 }
 
 export async function fetchExistingPeople(
-  groupId: string,
+  groupId: string, preserveEditor=false,
 ): Promise<ExistingPerson[]> {
   const response = await fetchWithAuth(
-    `/participants?available_for_group_id=${encodeURIComponent(groupId)}`,
+    `/participants?available_for_group_id=${encodeURIComponent(groupId)}`,{},preserveEditor?"throw":"sign-out-local",
   );
   if (!response.ok) {
     throw new Error(`Failed to fetch existing people: ${response.status}`);
@@ -58,11 +58,11 @@ export async function fetchExistingPeople(
   return response.json();
 }
 
-export function useExistingPeople(groupId: string | null, enabled = true) {
+export function useExistingPeople(groupId: string | null, enabled = true, preserveEditor=false) {
   const { user } = useAuth();
   const query = useQuery<ExistingPerson[], Error>({
     queryKey: ["existing-people", groupId],
-    queryFn: () => fetchExistingPeople(groupId as string),
+    queryFn: () => fetchExistingPeople(groupId as string,preserveEditor),
     enabled: Boolean(user?.id && groupId && enabled),
     placeholderData: [],
     staleTime: 60_000,

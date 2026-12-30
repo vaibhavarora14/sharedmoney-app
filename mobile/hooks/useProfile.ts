@@ -30,7 +30,7 @@ export type ProfileUpdate = Partial<Profile> & {
   accept_terms?: true;
 };
 
-export function useProfile() {
+export function useProfile(preserveEditor=false) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
 
@@ -41,7 +41,7 @@ export function useProfile() {
     enabled: !!user?.id,
     queryFn: async () => {
       try {
-        const response = await fetchWithAuth("/profile");
+        const response = await fetchWithAuth("/profile",{},preserveEditor?"throw":"sign-out-local");
         if (!response.ok) {
           throw new Error(`Failed to fetch profile: ${response.status}`);
         }

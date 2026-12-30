@@ -102,7 +102,7 @@ function createForm(overrides = {}) {
     lastExpenseSplitQuery: { isFetched: true, data: ["a"] },
     defaultSplitAmong: ["a"], effectiveGroupId: "group", savedSummary: null,
     Keyboard: { dismiss() {} },
-    transaction: undefined, didDefaultSplitRef: {}, isPresetCategory: () => false,
+    transaction: undefined, earlySelection:{current:false}, didDefaultSplitRef: {}, isPresetCategory: () => false,
     amount: "100", splitAmong: ["a"], allParticipantIds: ["a", "b"],
     splitMode: "equal", splitAmounts: {}, splitShares: {}, splitAmongError: "",
     description: "Dinner", date: "2026-09-16", type: "expense", category: "",
