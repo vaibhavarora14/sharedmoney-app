@@ -74,3 +74,15 @@ Deno.test("settings: archived groups offer Unarchive and Remove from my lists", 
   assertEquals(rows.includes("archive"), false);
   assertEquals(rows.slice(-2), ["unarchive", "remove-from-lists"]);
 });
+
+Deno.test("S1/S20/S22/S35 budget requires verified ordinary active membership", () => {
+  const active = { ...owner, isOwner: false, budgetVerified: true };
+  const rows = groupSettingsRows(active);
+  const index = rows.indexOf("budget");
+  assertEquals(rows.slice(index - 1, index + 2), ["default-split", "budget", "balance-nudges"]);
+  assertEquals(groupMenuItems(active), groupMenuItems(owner));
+  for (const change of [{ hiddenLedger: true }, { isDirect: true }, { budgetVerified: false },
+    { isActiveMember: false, isFormerMember: true }, { isActiveMember: false }]) {
+    assertEquals(groupSettingsRows({ ...active, ...change }).includes("budget"), false);
+  }
+});

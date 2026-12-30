@@ -1,3 +1,6 @@
+import { GroupBudgetCard } from "../components/GroupBudgetCard";
+import { GroupBudgetSheet } from "../components/GroupBudgetSheet";
+import { useGroupBudget } from "../hooks/useGroupBudget";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -26,6 +29,7 @@ import {
   Menu,
   Portal,
   RadioButton,
+  Snackbar,
   Switch,
   Text,
   TextInput,
@@ -372,6 +376,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const [calmReady, setCalmReady] = useState(false);
   const [safetyAction, setSafetyAction] = useState<SafetyAction | null>(null);
   const [safetyTarget, setSafetyTarget] = useState<SafetyTarget | null>(null);
+  const budgetAnchor = useRef({ height: 0, offset: 0 });
   const mainListRef = React.useRef<FlatList<GroupDetailsListRow>>(null);
   const scrollPerfRef = React.useRef(new GroupListScrollPerfMonitor());
   const [listRefreshing, setListRefreshing] = useState(false);
@@ -1786,7 +1791,10 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const canManageMembers = isActiveMember;
   const canManageInvites = isActiveMember && !isHiddenLedger(group.kind);
   const showGroupMenu = (isActiveMember || isFormerMember) && !showMembers && !showSettings;
+  const budget = useGroupBudget(group.id, currentUserId,
+    !guest && !groupError && isActiveMember && group.kind === "standard", transactions, groupData);
   const menuAccess: GroupMenuAccess = {
+    budgetVerified: !!budget.current,
     isActiveMember,
     isFormerMember,
     isArchivedForMe,
@@ -2615,6 +2623,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
             setShowDefaultSplit(true);
           },
         };
+      case "budget":
+        return { title: "Budget", icon: "gauge", onPress: budget.open, disabled: !budget.ready };
       case "balance-nudges":
         return {
           title: "Balance nudges",
@@ -2925,6 +2935,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           keyExtractor={(row) => row.key}
           showsVerticalScrollIndicator={false}
           onScroll={(event) => {
+            budgetAnchor.current.offset = event.nativeEvent.contentOffset.y;
             const next = event.nativeEvent.contentOffset.y > 72;
             setCompactHeader((current) => (current === next ? current : next));
           }}
@@ -2939,6 +2950,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
             <RefreshControl
               refreshing={loadingTreatment.showRefreshControlLoader}
               onRefresh={() => {
+                void budget.refresh();
                 void handlePullToRefresh();
               }}
             />
@@ -2997,6 +3009,29 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                 }}
                 onOpenCurrencySettings={() => setShowCurrencySettings(true)}
               />
+              <View onLayout={({ nativeEvent: { layout } }) => {
+                const anchor = budgetAnchor.current;
+                const delta = layout.height - anchor.height;
+                if (delta && anchor.offset > layout.y + anchor.height) {
+                  anchor.offset += delta;
+                  mainListRef.current?.scrollToOffset({ offset: anchor.offset, animated: false });
+                }
+                anchor.height = layout.height;
+              }}>
+              {budget.current?.status ? (
+                <GroupBudgetCard status={budget.current.status} onPress={budget.open} />
+              ) : budget.current?.incarnation ? (
+                <View style={{ marginHorizontal: 16, marginTop: 20, marginBottom: 16, minHeight: 88 }}>
+                  {budget.current.failed ? (
+                    <>
+                      <Text variant="titleSmall">Budget</Text>
+                      <Text>Couldn’t load budget</Text>
+                      <Button accessibilityLabel="Retry budget" onPress={() => void budget.refresh()}>Retry</Button>
+                    </>
+                  ) : <ActivityIndicator />}
+                </View>
+              ) : null}
+              </View>
               </>
               )}
 
@@ -3483,6 +3518,13 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
           </Dialog>
         </Portal>
       )}
+      {budget.editing ? (
+        <GroupBudgetSheet {...budget.sheet} groupName={group.name}
+          defaultCurrency={group.settlement_currency || preferredCurrency || getDefaultCurrency()} />
+      ) : null}
+      {budget.current && budget.notice ? (
+        <Snackbar visible onDismiss={budget.clearNotice}>{budget.notice}</Snackbar>
+      ) : null}
       {expenseSavedSummary && onExpenseSavedDismiss ? (
         <ExpenseSavedSnackbar
           summary={expenseSavedSummary}

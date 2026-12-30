@@ -13,6 +13,7 @@ export type GroupSettingsRowId =
   | "stats"
   | "rates"
   | "default-split"
+  | "budget"
   | "balance-nudges"
   | "recurring"
   | "settlement-currency"
@@ -32,6 +33,7 @@ export type GroupMenuAccess = {
   isDirect: boolean;
   publicYouOweEnabled: boolean;
   canImportSplitwise: boolean;
+  budgetVerified?: boolean;
 };
 
 export function groupSettingsRows(access: GroupMenuAccess): GroupSettingsRowId[] {
@@ -39,7 +41,11 @@ export function groupSettingsRows(access: GroupMenuAccess): GroupSettingsRowId[]
   if (access.isActiveMember) {
     if (access.isOwner && !access.hiddenLedger) rows.push("edit-details");
     rows.push("stats", "rates");
-    if (!access.hiddenLedger) rows.push("default-split", "balance-nudges", "recurring");
+    if (!access.hiddenLedger) {
+      rows.push("default-split");
+      if (access.budgetVerified && !access.isDirect) rows.push("budget");
+      rows.push("balance-nudges", "recurring");
+    }
     rows.push("settlement-currency");
     if (access.isDirect && access.publicYouOweEnabled) rows.push("share-balance-link");
     if (access.canImportSplitwise) rows.push("import-splitwise");

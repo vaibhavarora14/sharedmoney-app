@@ -1,3 +1,4 @@
+import { afterBudgetExpense } from '../_shared/budget-expense.ts';
 import { verifyAuth } from '../_shared/auth.ts';
 import { isUniqueViolation, parseClientRequestId } from '../_shared/clientRequestId.ts';
 import { canWriteGroupRecord, loadCallerMembership } from '../_shared/active-membership.ts';
@@ -560,6 +561,7 @@ Deno.serve(async (req: Request) => {
         }
       }
 
+      afterBudgetExpense(transaction, user.id);
       const notificationSnapshot = await loadExpenseSnapshot(supabase, transaction.id);
       await safelyCreateTransactionNotifications({
         actorUserId: user.id,
@@ -946,6 +948,7 @@ Deno.serve(async (req: Request) => {
           .filter((id: string | null): id is string => !!id);
       }
 
+      afterBudgetExpense(transaction, user.id);
       const notificationAfter = await loadExpenseSnapshot(supabase, transaction.id);
       await safelyCreateTransactionNotifications({
         actorUserId: user.id,
