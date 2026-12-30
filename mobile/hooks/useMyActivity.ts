@@ -68,6 +68,13 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     error: query.error ?? null,
     isRefetchError: query.isRefetchError,
     isFetchNextPageError: query.isFetchNextPageError,
-    refetch: query.refetch,
+    refetch: () => {
+      // Switching filters can abort an iOS pull. Keep that filter stale
+      // until its refresh succeeds, even inside the normal freshness window.
+      if (Platform.OS === "ios") {
+        void client.invalidateQueries({ queryKey: config.queryKey, exact: true, refetchType: "none" });
+      }
+      return query.refetch();
+    },
   };
 }
