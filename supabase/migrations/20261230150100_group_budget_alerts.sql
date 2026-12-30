@@ -5,6 +5,7 @@
 create table budget_private.devices (
   device_id text primary key check(length(trim(device_id))>0),
   account uuid not null references auth.users on delete cascade,
+  verified_cycle uuid,
   shared boolean not null default false
 );
 create table budget_private.phones (
@@ -12,12 +13,19 @@ create table budget_private.phones (
   account uuid not null references auth.users on delete cascade,
   session_id uuid references auth.sessions on delete cascade,
   registered timestamptz not null,
+  binding_cycle uuid,
   bound_at timestamptz not null default clock_timestamp(),
   shared boolean not null default false
 );
 create function budget_private.invalidate_phone() returns trigger
 language plpgsql security definer set search_path='' as $$
 begin
+  perform 1 from budget_private.activation for share;
+  if not found then return new; end if;
+  if not exists (select 1 from budget_private.access where account=new.user_id)
+    and not exists (select 1 from budget_private.phones where token_id=new.id)
+    and not exists (select 1 from budget_private.devices where device_id=new.device_id)
+    then return new; end if;
   if nullif(trim(new.device_id),'') is not null and (
     exists(select 1 from budget_private.devices where device_id=new.device_id and account<>new.user_id)
     or exists(select 1 from public.push_tokens where device_id=new.device_id and user_id<>new.user_id)
@@ -47,14 +55,15 @@ language plpgsql security definer set search_path='' as $$
 declare sid uuid:=(auth.jwt()->>'session_id')::uuid;
 begin
   if not public.is_app_feature_enabled('group_budgets') then return false; end if;
-  insert into budget_private.phones(token_id,account,session_id,registered)
-    select t.id,t.user_id,s.id,t.updated_at from public.push_tokens t
+  insert into budget_private.phones(token_id,account,session_id,registered,binding_cycle)
+    select t.id,t.user_id,s.id,t.updated_at,activation.cycle from public.push_tokens t
     join auth.sessions s on s.user_id=t.user_id and s.id=sid
     join budget_private.access a on a.account=t.user_id
     join budget_private.devices dv on dv.device_id=t.device_id and dv.account=t.user_id and not dv.shared
+    join budget_private.activation activation on activation.cycle=dv.verified_cycle
     where t.id=p_token and t.active and t.user_id=auth.uid() and t.last_seen_at>now()-interval '1 minute'
     for update of t
-  on conflict(token_id) do update set session_id=excluded.session_id,registered=excluded.registered,bound_at=clock_timestamp()
+  on conflict(token_id) do update set session_id=excluded.session_id,registered=excluded.registered,bound_at=clock_timestamp(),binding_cycle=excluded.binding_cycle
     where not phones.shared and phones.account=excluded.account;
   return found;
 end $$;
@@ -121,8 +130,9 @@ language sql stable set search_path='' as $$
     join public.notification_preferences p on p.user_id=gm.user_id and p.push_enabled and p.permission_status='granted'
     join public.push_tokens t on t.user_id=gm.user_id and t.active
     join budget_private.devices dv on dv.device_id=t.device_id and dv.account=t.user_id and not dv.shared
+    join budget_private.activation activation on activation.cycle=dv.verified_cycle
     join budget_private.phones ph on ph.token_id=t.id and ph.account=gm.user_id and not ph.shared
-      and ph.registered=t.updated_at and ph.bound_at<=cutoff
+      and ph.registered=t.updated_at and ph.bound_at<=cutoff and ph.binding_cycle=activation.cycle
     join auth.sessions s on s.id=ph.session_id and s.user_id=gm.user_id
     join auth.users u on u.id=gm.user_id and not coalesce(u.is_anonymous,false)
     where gm.group_id=gid and gm.status='active' and gm.joined_at<=cutoff
@@ -200,9 +210,10 @@ language sql stable security definer set search_path='' as $$
     join public.groups g on g.id=r.group_id and g.kind='standard'
     join budget_private.access a on a.account=gm.user_id and a.granted_at<=r.cutoff
     join auth.sessions s on s.id=r.session_id and s.user_id=gm.user_id
-    join budget_private.phones ph on ph.token_id=r.token_id and ph.session_id=s.id and not ph.shared
+    join budget_private.phones ph on ph.token_id=r.token_id and ph.session_id=s.id and not ph.shared and ph.binding_cycle=r.cycle
     join public.push_tokens t on t.id=ph.token_id and t.active and t.user_id=gm.user_id
     join budget_private.devices dv on dv.device_id=t.device_id and dv.account=gm.user_id and not dv.shared
+      and dv.verified_cycle=r.cycle
     where r.hint=p_hint and r.claimed and r.created>now()-interval '1 day'
       and exists(select 1 from budget_private.activation where cycle=r.cycle)
       and (s.not_after is null or s.not_after>now())

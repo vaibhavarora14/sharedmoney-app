@@ -85,6 +85,14 @@ create temp table pre_toggle as select pg_temp.budget('lookup') ||
 select pg_temp.budget('prepare',request) from pre_toggle;
 update public.app_feature_flags set enabled=false where key='group_budgets';
 select ok(pg_temp.budget('lookup') is null,'S35 disabled');
+insert into auth.users(id) values('55555555-5555-4555-8555-555555555555');
+insert into public.push_tokens(id,user_id,platform,expo_push_token,device_id)
+  values('66666666-6666-4666-8666-666666666666',auth.uid(),'ios','synthetic-fixture-822','synthetic-device-822');
+update public.push_tokens set user_id='55555555-5555-4555-8555-555555555555'
+  where id='66666666-6666-4666-8666-666666666666';
+select ok(not exists(select 1 from budget_private.phones where token_id='66666666-6666-4666-8666-666666666666')
+  and not exists(select 1 from budget_private.devices where device_id='synthetic-device-822'),
+  'S35 disabled registration and reassignment write no budget records');
 update public.app_feature_flags set enabled=true where key='group_budgets';
 select isnt(pg_temp.budget('lookup')->>'epoch',(select request->>'epoch' from pre_toggle),'fresh feature activation');
 select ok((select pg_temp.budget('save',request) is null from pre_toggle),'S35 pending write not replayed');
