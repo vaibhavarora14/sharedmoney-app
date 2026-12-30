@@ -74,6 +74,7 @@ export function KeptExpenses({
       if (owner.current!==row.userId) return;
       await refresh();
       if (owner.current!==row.userId) return;
+      if (row.unreadPhotos?.length) return;
       await removeExpenseDraft(row);
       setRows(items=>items.filter(item=>item.clientRequestId!==row.clientRequestId));
     } catch {
@@ -102,7 +103,7 @@ export function KeptExpenses({
   return (
     <SafeAreaView edges={["top"]} style={{ maxHeight: "38%", backgroundColor: theme.colors.background }}>
       <ScrollView contentContainerStyle={{ padding: 12, gap: 8 }}>
-        {missing && <Button onPress={()=>setMissing(false)}>Photo unavailable. Add it in Edit. Dismiss</Button>}
+        {missing && <Button onPress={()=>setMissing(false)}>Photo unavailable. Retry later or discard the local copy. Dismiss</Button>}
         {error && <Text>Couldn't update the expenses kept on this phone.</Text>}
         {rows
           .filter((row) => row.userId === userId)

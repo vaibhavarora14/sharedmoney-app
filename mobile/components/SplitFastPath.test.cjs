@@ -162,7 +162,7 @@ function picker({ multiple=false, others=[], width=393, fontScale=1, directory={
     '@tanstack/react-query':{onlineManager:{isOnline:()=>mutations.online!==false}},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},
     '../hooks/useBillSplit':{useBillSplitPeople:()=>({data:[],...directory})},
-    '../hooks/useParticipants':{useUpdateParticipantContact:()=>({mutate:mutations.update})},
+    '../hooks/useParticipants':{fetchParticipants:mutations.roster,useUpdateParticipantContact:()=>({mutate:mutations.update})},
     '../hooks/useGroupMutations':{
       useCreateGroup:()=>({mutate:mutations.create}),useAddMember:()=>({mutate:mutations.add}),
     },
@@ -282,4 +282,19 @@ test("a hidden email is not attached to a typed name",()=>{
   p.button("Add Ali").props.onPress();
   p.button("Done").props.onPress();
   assert.ok(!p.changes[0].people[0].email);
+});
+
+test("a lost add response cannot silently reuse a group containing a removed person",async()=>{
+  const p=picker({others:["Ana","Bo","Cy"].map(name=>({key:name,name,source:"typed"})),mutations:{
+    create:async()=>({id:"group",name:"Weekend"}),add:async()=>{throw Error("offline")},
+    roster:async()=>[{id:"viewer",user_id:"me"},{id:"Ana"}],
+  }});
+  p.button("Create group").props.onPress();
+  await p.button("Create group").props.onPress();
+  p.button("Not now").props.onPress();
+  nodes(p.render()).find(n=>n.type==="Chip").props.onClose();
+  p.button("Create group").props.onPress();
+  await p.button("Create group").props.onPress();
+  assert.match(text(p.render()),/group changed/);
+  assert.deepEqual(p.changes,[]);
 });

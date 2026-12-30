@@ -96,6 +96,7 @@ test("unavailable web photo does not hide the rest of the kept expense",async()=
     {kind:"local",uri:"indexeddb:photo",id:"missing"},{kind:"saved",receipt:{id:"ok"}}]});
   assert.equal(result.description,"Lunch");
   assert.equal(result.missingPhotos,true);
+  assert.equal(result.unreadPhotos[0].id,"missing");
   assert.deepEqual(result.receipts,[{kind:"saved",receipt:{id:"ok"}}]);
 });
 
@@ -108,5 +109,6 @@ test("one missing native receipt still restores later local photos from the acco
   const result=await exports.restoreExpensePhotos({userId:"account",clientRequestId:"request",
     receipts:["missing","ok"].map(id=>({kind:"local",id,uri:"old-path"}))});
   assert.equal(result.missingPhotos,true);
+  assert.equal(result.unreadPhotos[0].id,"missing");
   assert.deepEqual(result.receipts.map(p=>p.uri),["root/expense-account-request/ok.jpg"]);
 });

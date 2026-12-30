@@ -44,8 +44,9 @@ async function webPhoto(draft: ExpenseDraft, id?: string, blob?: Blob | null): P
 }
 
 export async function restoreExpensePhotos(draft: ExpenseDraft): Promise<ExpenseDraft> {
+  const originals=[...draft.receipts,...(draft.unreadPhotos??[])];
   const receipts = await Promise.allSettled(
-    draft.receipts.map(async (photo) => {
+    originals.map(async (photo) => {
       if (photo.kind === "saved") return photo;
       if (Platform.OS!=="web") {
         const {fs,root}=await folder(draft);
@@ -66,7 +67,7 @@ export async function restoreExpensePhotos(draft: ExpenseDraft): Promise<Expense
       return { ...photo, uri };
     }),
   );
-  return { ...draft, missingPhotos: receipts.some(result=>result.status==="rejected"),
+  return { ...draft, unreadPhotos: originals.filter((_,index)=>receipts[index].status==="rejected"), missingPhotos: receipts.some(result=>result.status==="rejected"),
     receipts:receipts.flatMap(result=>result.status==="fulfilled"?[result.value]:[]) };
 }
 

@@ -384,7 +384,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [expanded,setExpanded] = useState(false);
   const [showSolo,setShowSolo] = useState(false);
   const [amountFocused,setAmountFocused] = useState(false);
-  const [problem,setProblem] = useState(initialDraft?.missingPhotos ? "A receipt is unavailable. Add it again before saving." : "");
+  const [problem,setProblem] = useState(initialDraft?.missingPhotos ? "A receipt is unavailable. It will stay on this phone for retry." : "");
   const [kept,setKept] = useState(!!initialDraft);
   const [receiptRetry,setReceiptRetry] = useState<{removal:boolean; retry:()=>Promise<void>; done:()=>void}|null>(null);
   const [confirm,setConfirm] = useState<"back"|"skip"|"delete"|"signin"|null>(null);
@@ -712,7 +712,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             groupDefault,
             availableParticipantIds: allParticipantIds,
           });
-          automaticChange.current=fingerprint;
+          if (JSON.stringify([splitAmong,splitShares,splitMode,splitAmounts]) !==
+              JSON.stringify([prefill.selectedIds,prefill.shares,prefill.mode,{}])) {
+            automaticChange.current=fingerprint;
+          }
           setSplitAmong(prefill.selectedIds);
           setSplitShares(prefill.shares);
           setSplitMode(prefill.mode);
@@ -1108,7 +1111,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
    * either way.
    */
   const saveSnapshot=(ownerId:string,waitingForPeople:boolean,override?:Partial<ExpenseDraft>)=>persistExpense({
-          version:2,confirmedBill:confirmedBill.current,userId:ownerId,clientRequestId:requestId,updatedAt:new Date().toISOString(),
+          version:2,unreadPhotos:initialDraftRef.current?.unreadPhotos,confirmedBill:confirmedBill.current,userId:ownerId,clientRequestId:requestId,updatedAt:new Date().toISOString(),
           groupId:effectiveGroupId,others,ledger:ledgerRef.current,amount,currency,description,date,category,
           awaitingPeople:waitingForPeople,
           pendingMapping:mapping.current ? {ids:[...mapping.current.ids],previous:mapping.current.previous}:undefined,
@@ -1262,7 +1265,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       },availableParticipants,user.id) : null;
       const finish = async (skipped=false,removal=false) => {
         if (!stillCurrent.current) return;
-        if (draft) {
+        if (draft?.unreadPhotos?.length) {
+          skipped=true;
+          await persistExpense({...draft,photosOnly:true,receipts:photos});
+        } else if (draft) {
           const completed=draft;
           await releaseExpensePhotos(completed).then(()=>forgetExpense(AsyncStorage,completed)).catch(()=>{});
         }

@@ -9,6 +9,7 @@ export type ExpenseDraft = {
   confirmedBill?: {id:number;group_id:string};
   photosOnly?: boolean;
   missingPhotos?: boolean;
+  unreadPhotos?: ReceiptDraft[];
   pendingCreation?: {group:{id:string;name:string};ids:[string,string][]};
   pendingMapping?: {ids:[string,string][];previous:string[]};
   awaitingPeople?: boolean;

@@ -3,7 +3,7 @@ import React, { useRef, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Chip, List, Text, TextInput, useTheme } from "react-native-paper";
-import { useUpdateParticipantContact } from "../hooks/useParticipants";
+import { fetchParticipants,useUpdateParticipantContact } from "../hooks/useParticipants";
 import { useBillSplitPeople } from "../hooks/useBillSplit";
 import { useAddMember, useCreateGroup } from "../hooks/useGroupMutations";
 import { getUserFriendlyErrorMessage } from "../utils/errorMessages";
@@ -92,6 +92,19 @@ export function ExpensePeople({ deferRefresh,pendingRef,onExpired,userId, groups
       // Reuse the group and successful adds after a partial failure.
       if (pending.current && [...pending.current.ids.keys()].some(key=>!people.some(p=>p.key===key))) {
         pending.current=null;
+      }
+      if (pending.current) {
+        const {group,ids}=pending.current;
+        const roster=await fetchParticipants(group.id,true);
+        const active=roster.filter(p=>p.user_id!==userId && p.type!=="former");
+        // An add may have committed despite a lost response. Do not guess
+        // identity from a display name or reuse a group with extra members.
+        const expected=new Set(ids.values());
+        if (!roster.some(p=>p.user_id===userId && p.type!=="former") ||
+            expected.size!==active.length || active.some(p=>!expected.has(p.id))) {
+          pending.current=null;
+          return setError("The group changed. Check its members before choosing it, or create another group.");
+        }
       }
       if (!pending.current) {
         const group = await create.mutate({ name: name.trim() });
