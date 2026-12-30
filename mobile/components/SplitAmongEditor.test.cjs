@@ -119,7 +119,7 @@ function createForm(overrides = {}) {
     getUserFriendlyErrorMessage: (error) => String(error),
     receiptDrafts: [], removedReceiptIds: [],
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
-    queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
+    participantsError:null,currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
     restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
     participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
@@ -336,7 +336,7 @@ test("receipt upload and cache work complete before feedback and dismissal", asy
   assert.deepEqual(events, []);
   await new Promise(resolve=>setImmediate(resolve));
   resolveReceipts([]);
-  await Promise.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(events, []);
   assert.equal(form.scope.loading, true);
   resolveCache();
@@ -1466,4 +1466,29 @@ test("permission errors preserve user input and do not present a network error",
     assert.equal(form.scope.problem,"You don't have permission to perform this action.");
     assert.equal(form.scope.description,"Dinner");
   }
+});
+
+test("denied participant lookup keeps the expense and explains the missing access",async()=>{
+  const form=createForm({participantsError:{status:403},isGroupExpense:false,paidBy:"",splitAmong:[]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.keptDraft.description,"Dinner");
+  assert.equal(form.scope.problem,"You don't have permission to perform this action.");
+});
+test("a 401 after persistence prompts the original account to sign in",async()=>{
+  const form=createForm({onSave:async()=>{throw Object.assign(Error("Unauthorized"),{status:401})}});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft.userId,"user-a");
+  assert.match(form.scope.problem,/Your session has expired. Please sign in again/);
+});
+test("partial and complete receipt retries always refresh current server attachments",async()=>{
+  const commits=[];
+  let tries=0;
+  const form=createForm({receiptDrafts:[{id:"old"}],onSave:async()=>({id:34,group_id:"group"}),
+    syncExpenseReceipts:async()=>{if(!(tries++)) throw Error("lost response");return [{id:"old"}]},
+    currentExpenseReceipts:async()=>[{id:"current"}],
+    commitExpenseReceiptsToCache:async(_q,_g,_id,list)=>commits.push(list)});
+  await form.render().handleSave();
+  await form.scope.receiptRetry.retry();
+  assert.deepEqual(commits,[[{id:"current"}],[{id:"current"}]]);
 });

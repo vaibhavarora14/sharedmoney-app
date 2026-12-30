@@ -1439,7 +1439,8 @@ function AppContent() {
   const removeMemberMutation = useRemoveMember(refetchSelectedGroup);
 
   // Transaction mutations
-  const createTx = useCreateTransaction();
+  // The editor keeps the draft and offers local sign-out after a 401.
+  const createTx = useCreateTransaction(undefined, true);
   const updateTx = useUpdateTransaction();
   const deleteTx = useDeleteTransaction();
 

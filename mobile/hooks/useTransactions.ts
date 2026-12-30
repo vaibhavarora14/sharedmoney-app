@@ -305,7 +305,7 @@ type UpdateTransactionInput = BaseTransactionInput & {
 };
 
 // Mutation hooks
-export function useCreateTransaction(onSuccess?: () => void) {
+export function useCreateTransaction(onSuccess?: () => void, recoverDraft = false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -326,7 +326,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
       const response = await fetchWithAuth("/transactions", {
         method: "POST",
         body: JSON.stringify(payload),
-      });
+      }, recoverDraft && payload.client_request_id ? "throw" : "sign-out-local");
 
       if (!response.ok) {
         throw await createTransactionResponseError(

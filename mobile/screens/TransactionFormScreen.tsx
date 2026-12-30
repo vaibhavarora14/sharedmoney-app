@@ -52,7 +52,7 @@ import { useParticipants } from "../hooks/useParticipants";
 import { Participant, Transaction } from "../types";
 import { keyboardLift } from "../utils/addMemberSheetLayout";
 import { normalizeTransactionReceipts } from "../utils/expenseReceipts";
-import { syncExpenseReceipts, type ReceiptDraft } from "../utils/expenseReceiptActions";
+import { currentExpenseReceipts, syncExpenseReceipts, type ReceiptDraft } from "../utils/expenseReceiptActions";
 import { commitExpenseReceiptsToCache } from "../utils/transactionOptimisticCache";
 import {
     filterCurrencies,
@@ -1099,8 +1099,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (needsGroup) setShowGroupPicker(true);
       return;
     }
-    const waitingForPeople=waitingForDefaults || !!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
+    const memberError=participantsError as {status?:number;code?:string;message?:string}|null;
+    const denied=!!effectiveGroupId && (memberError?.status===403 || memberError?.code==="PERMISSION_DENIED" ||
+      memberError?.message==="Failed to fetch participants: 403");
+    const permissionMessage="You don't have permission to perform this action.";
+    const waitingForPeople=denied || waitingForDefaults || !!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
     if (waitingForPeople && transaction) {
+      if (denied) {setProblem(permissionMessage);return;}
       setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
       return;
     }
@@ -1150,7 +1155,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
         if (waitingForPeople) {
-          setProblem("This bill is kept on this phone. Load the group members before trying again.");
+          setProblem(denied ? permissionMessage : "This bill is kept on this phone. Load the group members before trying again.");
           return;
         }
         if (!onlineManager.isOnline()) throw new Error("offline");
@@ -1221,12 +1226,19 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         draft=await persistExpense({...draft,photosOnly:true});
       }
       let busy=false;
+      async function refreshReceipts() {
+        const current=await currentExpenseReceipts({
+          ownerId:user!.id,isCurrent:()=>stillCurrent.current,
+          groupId:savedGroupId!,transactionId:savedId!,
+        });
+        if (stillCurrent.current) await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,current);
+      }
       async function upload() {
         if (busy) return;
         busy=true;
         setLoading(true);
         try {
-          const receipts = await syncExpenseReceipts({
+          await syncExpenseReceipts({
             ownerId:user!.id,isCurrent:()=>stillCurrent.current,
             groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removals,
             onUploaded:async(index,receipt)=>{
@@ -1234,24 +1246,20 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               if (draft) draft=await persistExpense({...draft,receipts:[...photos]});
             },
           });
-          await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,receipts);
+          await refreshReceipts();
           await finish();
         } catch (failure) {
           const removal=removals.length>0;
-          if (!removal && stillCurrent.current) {
-            const attached=photos.flatMap(photo=>photo.kind==="saved"?[photo.receipt]:[]);
-            await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,attached).catch(()=>{});
-          }
-          if (removal && stillCurrent.current && failure && typeof failure==="object" && "remaining" in failure && Array.isArray(failure.remaining)) {
-            await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,failure.remaining).catch(()=>{});
-          }
+          if (stillCurrent.current) await refreshReceipts().catch(()=>{});
           setReceiptRetry({removal,retry:upload,done:()=>finish(true,removal)});
         } finally {busy=false;setLoading(false);}
       }
       await upload();
     } catch (error) {
       const api=error as {code?:string;status?:number}|null;
-      if (api?.code==="PERMISSION_DENIED" || (api?.status===403 && !/guest can have/i.test(getUserFriendlyErrorMessage(error)))) {
+      if (draft && (api?.status===401 || /^(Unauthorized|Not authenticated)$/i.test((error as Error)?.message ?? ""))) {
+        setProblem("Your session has expired. Please sign in again. This bill is kept on this phone.");
+      } else if (api?.code==="PERMISSION_DENIED" || (api?.status===403 && !/guest can have/i.test(getUserFriendlyErrorMessage(error)))) {
         setProblem("You don't have permission to perform this action.");
       } else if (confirmed || transaction || !draft) {
         setProblem(getUserFriendlyErrorMessage(error));
