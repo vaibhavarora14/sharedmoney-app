@@ -1522,3 +1522,14 @@ test("in-place offline retry also rechecks members before POST",async()=>{
   assert.equal(form.scope.paidBy,"");
   assert.match(form.scope.problem,/Someone left/);
 });
+
+test("a failed weights request cannot silently turn into an equal saved split",async()=>{
+  const form=createForm({splitAmong:[],groupDefaultQuery:{error:Error("offline"),isFetched:true}});
+  form.initialize(groupPeople);
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.deepEqual(form.scope.keptDraft.splitAmong,[]);
+  form.render().handleSplitModeChange("equal");
+  await form.render().handleSave();
+  assert.equal(form.saved.length,1);
+});

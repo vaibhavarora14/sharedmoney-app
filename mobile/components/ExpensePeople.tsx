@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import React, { useRef, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -76,9 +77,13 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
     const emails=people.map(p=>p.email?.trim().toLowerCase()).filter(Boolean);
     if (new Set(emails).size!==emails.length) return setError("That email is already on this bill.");
     if (!name.trim()) return setError("Add a name, like Goa trip or Flat 4B.");
+    const checkOnline=()=>{
+      if (!onlineManager.isOnline()) throw new Error("Unable to connect to the server. Check your internet connection and try again.");
+    };
     setBusy(true);
     setError("");
     try {
+      checkOnline();
       // Reuse the group and successful adds after a partial failure.
       if (!pending.current) {
         const group = await create.mutate({ name: name.trim() });
@@ -87,6 +92,7 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
       }
       const { group, ids } = pending.current;
       for (const p of people) {
+        checkOnline();
         if (ids.has(p.key)) {
           if (p.source === "typed" && p.phone)
             await updateContact.mutate({ groupId: group.id, participantId: ids.get(p.key)!, phone: p.phone });
@@ -108,6 +114,7 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
           return;
         }
         ids.set(p.key, member.id);
+        checkOnline();
         if (p.source === "typed" && p.phone)
           await updateContact.mutate({ groupId: group.id, participantId: member.id, phone: p.phone });
       }
@@ -156,6 +163,7 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
                 value={search}
                 onChangeText={(v) => {
                   setSearch(v);
+                  setEmail("");setPhone("");setContact(false);
                   setError("");
                 }}
               />
@@ -193,7 +201,7 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
               <Button onPress={back}>Cancel</Button>
               {!!search.trim() && (
                 <>
-                  <Button onPress={() => setContact(!contact)}>Add email or phone</Button>
+                  <Button onPress={() => {setEmail("");setPhone("");setContact(!contact);}}>Add email or phone</Button>
                   {contact && (
                     <>
                       <TextInput label="Email" autoCapitalize="none" value={email} onChangeText={setEmail} />
@@ -207,7 +215,7 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
                   )}
                   <Button
                     onPress={() => {
-                      const result = validateTypedPerson({ name: search, email, phone });
+                      const result = validateTypedPerson({ name: search, email:contact?email:"", phone:contact?phone:"" });
                       if (!result.ok) return setError(result.error);
                       choose({ ...result.person, source: "typed", key: "t:" + newClientRequestId() });
                     }}

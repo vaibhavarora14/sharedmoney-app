@@ -385,7 +385,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [problem,setProblem] = useState("");
   const [kept,setKept] = useState(!!initialDraft);
   const [receiptRetry,setReceiptRetry] = useState<{removal:boolean; retry:()=>Promise<void>; done:()=>void}|null>(null);
-  const [confirm,setConfirm] = useState<"back"|"skip"|"delete"|null>(null);
+  const [confirm,setConfirm] = useState<"back"|"skip"|"delete"|"signin"|null>(null);
   const [requestId] = useState(()=>initialDraft?.clientRequestId ?? newClientRequestId());
   const ledgerRef = useRef(initialDraft?.ledger);
   const submitting = useRef(false);
@@ -686,7 +686,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     } else {
       // Prefill once with all active members, preserving saved group weights.
       // Subsequent deselections (including an empty selection) stay intentional.
-      if (!didDefaultSplitRef.current && splitAmong.length === 0 && allParticipantIds.length > 0) {
+      if (!didDefaultSplitRef.current && (!splitAmong.length || (groupDefaultQuery.data && !groupDefaultQuery.error)) && allParticipantIds.length > 0) {
         const defaultReady = !effectiveGroupId || groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
         if (allParticipantIds.length === 1 || defaultReady) {
           const groupDefault = allParticipantIds.length === 1
@@ -700,7 +700,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           setSplitShares(prefill.shares);
           setSplitMode(prefill.mode);
           setSplitAmounts({});
-          didDefaultSplitRef.current = true;
+          // Offline fallback is a preview, not consent to replace stored weights.
+          didDefaultSplitRef.current = allParticipantIds.length===1 || !effectiveGroupId || !groupDefaultQuery.error || !!groupDefaultQuery.data;
         }
       }
 
@@ -963,8 +964,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   // Analytics keeps its historical description-first order. The UI follows screen order.
   const waitingForDefaults = !transaction && !!effectiveGroupId && isGroupExpense &&
-    !didDefaultSplitRef.current && !splitAmong.length && allParticipantIds.length>1 &&
-    !groupDefaultQuery.isFetched && !groupDefaultQuery.error;
+    !didDefaultSplitRef.current && allParticipantIds.length>1 &&
+    ((!splitAmong.length && !groupDefaultQuery.isFetched) || (!!groupDefaultQuery.error && !groupDefaultQuery.data));
   const validateForm = () => {
     let target: Field | null = null;
     let firstInvalid: ExpenseValidationErrorCode | null = null;
@@ -1114,6 +1115,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     if (solo && !effectiveGroupId) {setGroupPickError("A split needs at least one more person. Add who shared it.");setShowGroupPicker(true);return;}
     if (solo && !intentionalSolo) {setShowSolo(true);setExpanded(true);return;}
     if (!user?.id) return;
+    if (transaction && !onlineManager.isOnline()) {
+      setProblem("Unable to connect to the server. Please check your internet connection and try again.");
+      return;
+    }
     const amountValue = parseFloat(amount);
     submitting.current = true;
     setLoading(true);
@@ -1153,13 +1158,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           awaitingPeople:waitingForPeople,
           pendingMapping:mapping.current ? {ids:[...mapping.current.ids],previous:mapping.current.previous}:undefined,
           paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
-          splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
+          splitAmong:waitingForDefaults ? [] : splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
         });
         attempted.current=true;
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
         if (waitingForPeople) {
-          setProblem(expired ? "Your session has expired. Please sign in again. This bill is kept on this phone." : denied ? permissionMessage : "This bill is kept on this phone. Load the group members before trying again.");
+          setProblem(waitingForDefaults ? "This bill is kept on this phone. Choose a split or reload group settings." : expired ? "Your session has expired. Please sign in again. This bill is kept on this phone." : denied ? permissionMessage : "This bill is kept on this phone. Load the group members before trying again.");
           return;
         }
         if (!onlineManager.isOnline()) throw new Error("offline");
@@ -1198,6 +1203,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           return;
         }
       }
+      if (!onlineManager.isOnline()) throw new Error("offline");
       const saved: Partial<Transaction> | void | null = confirmedBill.current ?? await onSave(retrying ? {...body,recoveringDraft:true} : body);
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
@@ -1301,6 +1307,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   const handleDelete = () => {
     if (!onDelete || !transaction || loading) return;
+    if (!onlineManager.isOnline()) {
+      setProblem("Unable to connect to the server. Please check your internet connection and try again.");
+      return;
+    }
     const deleteTransaction = async () => {
       setLoading(true);
       try {
@@ -1806,6 +1816,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 </View>
                 {isGlobalAddExpense && <Icon source="chevron-right" size={22}/>}
               </Pressable>
+              {waitingForDefaults && groupDefaultQuery.error && <>
+                <Text>Couldn't load the usual split. Choose a split or reload group settings.</Text>
+                <Button onPress={()=>void groupDefaultQuery.refetch()}>Reload group settings</Button>
+              </>}
               {participantsError && effectiveGroupId ? <Button onPress={()=>void refreshParticipants()}>Try again</Button> : null}
               {groupPickError ? <Text style={{color:theme.colors.error}}>{groupPickError}</Text> : null}
               {isGroupExpense && <>
@@ -2097,7 +2111,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             <Text>{problem}</Text>
           </View> : null}
           {problem.includes("session has expired") ?
-            <Button mode="contained" onPress={()=>void signOut()}>Sign in</Button>
+            <Button mode="contained" onPress={()=>{if (baseline.current!==fingerprint) setConfirm("signin");else void signOut();}}>Sign in</Button>
           : !effectiveGroupId && !others.length && groupPickError ?
             <Button mode="contained" onPress={()=>setShowGroupPicker(true)}>Add who shared it</Button>
           : needsGroup ? <>
@@ -2498,13 +2512,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               <Button mode="contained" disabled={loading} onPress={receiptRetry.retry}>Try again</Button>
               <Button disabled={loading} onPress={receiptRetry.done}>Done</Button>
             </> : <>
-              <Text variant="titleLarge">{confirm==="delete"?"Delete this expense?":transaction?"Discard your changes?":"Discard this expense?"}</Text>
-              <Text>{confirm==="delete"?"Balances will be recalculated. This cannot be undone.":transaction?"The expense stays as it was.":"What you entered won't be saved."}</Text>
+              <Text variant="titleLarge">{confirm==="delete"?"Delete this expense?":confirm==="signin"?"Discard your latest changes?":transaction?"Discard your changes?":"Discard this expense?"}</Text>
+              <Text>{confirm==="delete"?"Balances will be recalculated. This cannot be undone.":confirm==="signin"?"Your earlier draft stays on this phone. Changes since the last save attempt will be lost.":transaction?"The expense stays as it was.":"What you entered won't be saved."}</Text>
               <Button onPress={()=>setConfirm(null)}>{confirm==="delete"?"Cancel":"Keep editing"}</Button>
               <Button textColor={theme.colors.error} onPress={()=>{
                 setConfirm(null);
-                if (confirm==="delete") handleDelete(); else if (confirm) leave(confirm);
-              }}>{confirm==="delete"?"Delete":"Discard"}</Button>
+                if (confirm==="delete") handleDelete(); else if (confirm==="signin") void signOut(); else if (confirm) leave(confirm);
+              }}>{confirm==="delete"?"Delete":confirm==="signin"?"Discard and sign in":"Discard"}</Button>
             </>}
           </Surface>
         </View>

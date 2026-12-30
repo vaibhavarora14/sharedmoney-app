@@ -159,6 +159,7 @@ test('known people: only the expense picker asks the directory for account ids; 
 function picker({ multiple=false, others=[], width=393, fontScale=1, directory={}, mutations={} }={}) {
   const changes=[];
   const h=harness({width,fontScale,extraOverrides:{
+    '@tanstack/react-query':{onlineManager:{isOnline:()=>mutations.online!==false}},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},
     '../hooks/useBillSplit':{useBillSplitPeople:()=>({data:[],...directory})},
     '../hooks/useParticipants':{useUpdateParticipantContact:()=>({mutate:mutations.update})},
@@ -262,4 +263,23 @@ test("D2 blocks email aliases and participant ID collisions",async()=>{
     assert.equal(creates,aliases?0:1);
     assert.match(text(p.render()),aliases?/email is already/:/same member/);
   }
+});
+
+test("offline group creation returns to the kept selection without queuing a write",async()=>{
+  const p=picker({others:["Ali","Bo"].map(name=>({key:name,name,source:"typed"})),mutations:{online:false}});
+  p.button("Create group").props.onPress();
+  await p.button("Create group").props.onPress();
+  assert.match(text(p.render()),/internet connection/);
+  p.button("Not now").props.onPress();
+  assert.ok(p.button("Create group"));
+});
+test("a hidden email is not attached to a typed name",()=>{
+  const p=picker();
+  p.field().props.onChangeText("Ali");
+  p.button("Add email or phone").props.onPress();
+  nodes(p.render()).find(n=>n.props.label==="Email").props.onChangeText("a@example.com");
+  p.button("Add email or phone").props.onPress();
+  p.button("Add Ali").props.onPress();
+  p.button("Done").props.onPress();
+  assert.ok(!p.changes[0].people[0].email);
 });
