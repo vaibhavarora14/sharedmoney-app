@@ -166,3 +166,12 @@ export function moveToGroup(ids:Map<string,string>, viewer:string, previous:stri
   }
   return {split,translate,fields,payer:(id:string)=>map.get(id)??viewer};
 }
+
+// Equal splits award the remainder in selection order. Both Done and
+// session recovery must keep that order when the picker lists people differently.
+export function pickerSplitOrder(chosen:string[], previous:string[], roster:string[]) {
+  const selected=new Set(chosen);
+  const known=new Set(previous);
+  return [...chosen.filter(id=>roster.includes(id)),
+    ...roster.filter(id=>!known.has(id) && !selected.has(id))];
+}

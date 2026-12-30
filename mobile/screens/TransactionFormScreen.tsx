@@ -108,7 +108,7 @@ import { ExpensePeople } from "../components/ExpensePeople";
 import { getGroupFormDefaultCurrency } from "../hooks/useTransactions";
 import { useServerSwitch } from "../hooks/useServerSwitch";
 import { ONEOFF_GROUPS_SWITCH } from "../utils/serverSwitch";
-import { type ExpenseDraft, inLedger, forgetExpense, matchesExpense, moveToGroup } from "../utils/expenseDraft";
+import { type ExpenseDraft, inLedger, forgetExpense, matchesExpense, moveToGroup, pickerSplitOrder } from "../utils/expenseDraft";
 import { persistExpense, releaseExpensePhotos } from "../utils/keptExpense";
 import { fastPathFailureKind, localDateString, newClientRequestId, oneoffAutoName, type FastPathPerson } from "../utils/splitFastPath";
 import { openFastPathLedger, type FastPathLedger } from "../utils/splitFastPathDraft";
@@ -1478,7 +1478,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (people) {
         const selected=new Set(["me",...people.map(p=>p.key)]);
         const pending=pendingCreation.current;
-        const split=[...selected].filter(id=>splitAmong.includes(id)||!allParticipantIds.includes(id));
+        const split=pickerSplitOrder(splitAmong,allParticipantIds,[...selected]);
         const payer=selected.has(paidBy)?paidBy:"me";
         const payers=paidAmong.filter(id=>selected.has(id));
         await saveSnapshot(user.id,false,{others:people,groupId:undefined,ledger:undefined,pendingMapping:undefined,
@@ -2561,8 +2561,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           setPaidBy(ids.includes(paidBy)?paidBy:"me");
           setPaidAmong(paidAmong.filter(id=>ids.includes(id)));
           // Keep the rounding order of an existing split. New members go last.
-          setSplitAmong([...splitAmong.filter(id=>ids.includes(id)),
-            ...ids.filter(id=>!allParticipantIds.includes(id) && !splitAmong.includes(id))]);
+          setSplitAmong(pickerSplitOrder(splitAmong,allParticipantIds,ids));
           didDefaultSplitRef.current=true;
           setShowGroupPicker(false);setGroupPickError("");
         }}

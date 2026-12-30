@@ -1,5 +1,5 @@
 import { assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
-import { forgetExpense, fromSplit, inLedger, keepExpense, listExpenses } from "./expenseDraft.ts";
+import { pickerSplitOrder, forgetExpense, fromSplit, inLedger, keepExpense, listExpenses } from "./expenseDraft.ts";
 import { keepFastPathDraft, type FastPathDraft } from "./splitFastPathDraft.ts";
 
 function memory() {
@@ -135,4 +135,16 @@ Deno.test("S41 S42: D2 keeps the old choices, includes new people, drops removed
   assertEquals(moved.payer("old"),"A");
   assertEquals(moved.fields({old:"12",removed:"56"}),{A:"12"});
   assertEquals(moved.translate(["old","me","removed"]),["A","viewer"]);
+});
+
+import { calculateEqualSplits } from "./splits.ts";
+Deno.test("S17 S29 S41: picker recovery preserves the recipient of the rounding cent",()=>{
+  const selected=pickerSplitOrder(["A","me"],["me","A","excluded"],["me","A","excluded","B"]);
+  assertEquals(selected,["A","me","B"]);
+  assertEquals(calculateEqualSplits(10,selected),[
+    {participant_id:"A",amount:3.34},
+    {participant_id:"me",amount:3.33},
+    {participant_id:"B",amount:3.33},
+  ]);
+  assertEquals(pickerSplitOrder(selected,["me","A","B"],["me","A","B"]),selected);
 });
