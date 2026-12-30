@@ -575,5 +575,6 @@ test('a stale picker row cannot proceed to a settlement or reminder', async () =
     assert.equal(!!settleForm(draw()),false);
     assert.deepEqual(calls,[]);
     assert.equal(byType(draw(),'Dialog').length,1);
+    assert.match(text(byType(draw(),'Dialog')[0]), /try again/i);
   }
 });

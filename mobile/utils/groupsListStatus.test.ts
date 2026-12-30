@@ -28,3 +28,7 @@ Deno.test("offline with nothing saved does not claim saved groups", () => {
     hasError: true,
   }), { kind: "refresh-error", text: "Couldn’t refresh · Retry" });
 });
+
+Deno.test("offline first load is recoverable even if paused before an error", () => {
+  assertEquals(groupsListStatusLine({offline:true,hasSavedGroups:false,hasError:false})?.kind,"refresh-error");
+});

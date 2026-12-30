@@ -185,11 +185,13 @@ export function PersonView({
   const [picker, setPicker] = useState<"record" | "remind" | null>(null);
   const refresh = useRef(refreshChoice);
   refresh.current = refreshChoice;
+  const [verification, setVerification] = useState("");
   const checking = useRef(false);
   const selection = useRef(0);
   const dismissPicker = () => {
     selection.current++;
     checking.current = false;
+    setVerification("");
     setPicker(null);
   };
   useEffect(() => {
@@ -231,10 +233,20 @@ export function PersonView({
     if (refreshChoice) {
       checking.current = true;
       const version = ++selection.current;
-      const valid = await refreshChoice(entry.groupId);
+      setVerification("Checking balance…");
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const valid = await Promise.race([
+        refreshChoice(entry.groupId).catch(() => false),
+        new Promise<boolean>((resolve) => {
+          timeout = setTimeout(() => resolve(false), 10000);
+        }),
+      ]).finally(() => clearTimeout(timeout));
       if (selection.current !== version) return;
       checking.current = false;
-      if (!valid) return;
+      if (!valid) {
+        setVerification("Couldn’t confirm this balance. Check the list and tap a balance to try again.");
+        return;
+      }
     }
     choose(intent, entry);
   };
@@ -537,6 +549,7 @@ export function PersonView({
               style={{ maxHeight: "85%" }}
             >
               <Dialog.Title>Which balance?</Dialog.Title>
+              {verification ? <Dialog.Content><Text>{verification}</Text></Dialog.Content> : null}
               <Dialog.ScrollArea>
                 <ScrollView>
                   {choices.map((entry) => (
@@ -620,20 +633,24 @@ function GroupFeed({ id, owner, publish }: {
   owner?: string;
   publish: (id: string, feed: Feed | null) => void;
 }) {
+  const retryOwner = useRef<{ owner?: string } | null>(null);
   const tx = useTransactions(id);
   const payments = useSettlements(id);
   const { data, isLoading, error, hasNextPage, isFetchingNextPage, fetchNextPage, refetch } = tx;
   const { data: paid, isLoading: pending, error: failed, refetch: retryPayments } = payments;
   useEffect(() => {
+    if (!isLoading && !pending && !error && !failed) retryOwner.current = null;
     publish(id, {
       owner,
       transactions: data,
       settlements: paid.settlements,
       loading: isLoading || pending,
+      retrying: retryOwner.current !== null && retryOwner.current.owner === owner,
       failed: Boolean(error || failed),
       more: Boolean(hasNextPage),
       loadingMore: isFetchingNextPage,
       retry: () => {
+        retryOwner.current = { owner };
         void refetch();
         void retryPayments();
       },

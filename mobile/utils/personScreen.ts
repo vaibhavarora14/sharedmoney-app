@@ -448,6 +448,7 @@ export type HistorySource = {
   transactions: Transaction[];
   settlements: Settlement[];
   loading: boolean;
+  retrying?: boolean;
   failed: boolean;
   more: boolean;
 };
@@ -467,7 +468,7 @@ export function mergedPersonHistory(
     if (seen.has(tab.groupId)) continue;
     seen.add(tab.groupId);
     const source = sources.get(tab.groupId);
-    if (!source || source.loading) return [];
+    if (!source || (source.loading && !source.retrying)) return [];
     const { transactions, settlements } = source;
     if (source.more && transactions.length) {
       const last = transactions[transactions.length - 1];

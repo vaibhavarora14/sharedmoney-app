@@ -438,6 +438,8 @@ Deno.test("Recent waits for a complete date across group pages and retains the s
   assertEquals(visible(),[["nyc","bill:2"],["goa","bill:1"]]);
   sources.set("nyc",{...nyc,transactions:[],failed:true});
   assertEquals(visible(),[["goa","bill:1"]]);
+  sources.set("nyc", {...nyc, transactions:[], loading:true, retrying:true});
+  assertEquals(visible(),[["goa","bill:1"]]);
   assertEquals(recentDate({year:2025,month:7,day:15},new Date(2026,11,30)),"15 Jul 2025");
 });
 

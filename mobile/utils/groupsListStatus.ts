@@ -16,7 +16,7 @@ export function groupsListStatusLine(input: {
   if (input.offline && input.hasSavedGroups) {
     return { kind: "offline", text: "Offline · showing saved groups" };
   }
-  if (input.hasError) {
+  if (input.hasError || input.offline) {
     return { kind: "refresh-error", text: "Couldn’t refresh · Retry" };
   }
   return null;
