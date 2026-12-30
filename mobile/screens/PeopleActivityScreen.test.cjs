@@ -469,6 +469,26 @@ test('iOS recovery with structurally shared pages drops transient banner and foo
   }
 });
 
+test('iOS preserves measured date-header space near the bottom of an unchanged long feed', () => {
+  const app = harness({ platform: 'ios' });
+  const activities = Array.from({ length: 500 }, (_, i) =>
+    activity(String(i), { changed_at: at(17 - Math.floor(i / 15), 9) }));
+  const pages = [{ activities }];
+  const render = initialScrollOffset => {
+    const { props } = viewProps({ activities, pages, initialScrollOffset });
+    return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+  };
+  render(0).onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 38000 },
+    layoutMeasurement: { height: 748 }, contentSize: { height: 40000 } } });
+  const back = render(38000);
+  const commands = [];
+  back.ref.current = { scrollToOffset: command => commands.push(command) };
+  back.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  back.onContentSizeChange(390, flatten(back.contentContainerStyle).minHeight);
+  back.onContentSizeChange(390, 40000);
+  assert.deepEqual(commands, [{ offset: 38000, animated: false }]);
+});
+
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
   const app = harness({ width: 320, fontScale: 2 });
   const { props } = viewProps();

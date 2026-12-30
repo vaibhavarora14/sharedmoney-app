@@ -95,7 +95,7 @@ export type PeopleActivityViewProps = {
 };
 
 // A weak key lets React Query evict pages without retaining Activity data.
-const ranges = new WeakMap<object, { width: number; fontScale: number; height: number }>();
+const ranges = new WeakMap<object, { layout: string; offset: number; height: number }>();
 
 function KindChips({
   kind,
@@ -441,10 +441,13 @@ export function PeopleActivityView({
     }
     return total;
   }, [entries, height, target]);
-  // React Query may reuse pages after a retry removes an error banner
-  // or footer. Never reserve that transient space below the actual rows.
-  const minHeight = pages === source && saved?.width === width && saved.fontScale === fontScale
-    ? Math.min(saved.height, rowFloor) : rowFloor;
+  // React Query can preserve the same pages when a retry removes a
+  // banner or footer. Reuse measured date-header space only when the
+  // surrounding layout also matches the one that produced the offset.
+  const layout = [width, height, fontScale, listBottomPadding, refreshFailed,
+    refreshing, loadingMore, loadMoreFailed, hasMore].join("|");
+  const minHeight = pages === source && saved?.layout === layout && saved.offset === target
+    ? saved.height : rowFloor;
 
   function restoreMeasured(atEnd = false) {
     const { viewport, content } = measured.current;
@@ -469,7 +472,7 @@ export function PeopleActivityView({
     }
     const offset = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
     if (pages && hasRows) {
-      ranges.set(pages, { width, fontScale, height: offset + layoutMeasurement.height });
+      ranges.set(pages, { layout, offset, height: offset + layoutMeasurement.height });
     }
     onScrollOffsetChange?.(offset);
   };
