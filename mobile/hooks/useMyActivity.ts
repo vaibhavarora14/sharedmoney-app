@@ -60,7 +60,14 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
       request = { run, data: state.data, result: fetchMyActivityPage(filter, cursor, limit), expires: Infinity };
       requests.set(key, request);
     }
-    request.run = run;
+    // Move the whole prefix, not just the current cursor. Otherwise
+    // looking up page two can expire page one during the same replay.
+    const previousRun = request.run;
+    if (previousRun !== run) {
+      for (const item of requests.values()) {
+        if (item.run === previousRun) item.run = run;
+      }
+    }
     let page: MyActivityPage;
     try {
       page = await request.result;

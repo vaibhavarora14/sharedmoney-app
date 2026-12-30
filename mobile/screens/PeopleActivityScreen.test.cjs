@@ -1441,3 +1441,57 @@ test('bottom Activity loading footer survives cover and first Back frame', () =>
     app.flushEffects();
   }
 });
+
+test('three-page refresh retains its prefix across two interrupted returns', async t => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const now = Date.now();
+  let seconds = 0;
+  t.mock.method(Date, 'now', () => now + seconds * 1000);
+  const pages = ['p2', 'p3', null].map(next_cursor => ({ activities: ROWS, has_more: !!next_cursor, next_cursor }));
+  let options, resume;
+  const calls = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const index = path.includes('before=p2') ? 1 : path.includes('before=p3') ? 2 : 0;
+      calls.push(index);
+      if (index) await new Promise(resolve => { resume = resolve; });
+      return { ok: true, json: async () => pages[index] };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages, pageParams: [null, 'p2', 'p3'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const transition = covered => {
+    render(covered);
+    observer.setOptions(options);
+    app.flushEffects();
+  };
+  try {
+    const initial = observer.refetch();
+    await tick();
+    for (const [complete, back] of [[10, 31], [35, 36]]) {
+      transition(true);
+      seconds = complete;
+      resume();
+      await tick();
+      seconds = back;
+      transition(false);
+      await tick();
+    }
+    await initial;
+    assert.deepEqual(calls, [0, 1, 2]);
+    assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 35000);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
