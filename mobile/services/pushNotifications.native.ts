@@ -120,7 +120,8 @@ export function subscribeToNotificationResponses(
   onResponse: (data: Record<string, unknown>) => void,
 ): () => void {
   const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
-    onResponse(response.notification.request.content.data as Record<string, unknown>);
+    const data = response.notification.request.content.data;
+    if (data && data.event !== "group_budget") onResponse(data as Record<string, unknown>);
   });
   return () => subscription.remove();
 }
@@ -141,8 +142,10 @@ export function subscribeToPushTokenChanges(
 }
 
 export async function getLastNotificationResponseData(): Promise<Record<string, unknown> | null> {
-  const response = await Notifications.getLastNotificationResponseAsync();
+  const response = Notifications.getLastNotificationResponse();
   const data = (response?.notification.request.content.data as Record<string, unknown> | undefined) ?? null;
+  // Only the privacy boundary consumes a budget response, including on cold start.
+  if (data?.event === "group_budget") return null;
   if (response) Notifications.clearLastNotificationResponse();
   return data;
 }

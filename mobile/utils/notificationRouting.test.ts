@@ -49,3 +49,12 @@ Deno.test("balance nudge payloads open the group settle list", () => {
     group_id: "not-an-id",
   }), null);
 });
+
+Deno.test("budget event cannot fall through to a legacy settle or inbox route", () => {
+  for (const route of ["settle", "notification-detail", "notifications"]) {
+    const id = "12345678-1234-4123-8123-123456789abc";
+    assertEquals(resolveNotificationRoute({
+      event: "group_budget", route, schema_version: 1, group_id: id, notification_id: id,
+    }), null);
+  }
+});

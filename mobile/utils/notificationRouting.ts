@@ -10,6 +10,8 @@ function isSchemaVersion1(data: Record<string, unknown>): boolean {
 }
 
 export function resolveNotificationRoute(data: Record<string, unknown>): NotificationRoute | null {
+  // Budget responses, even malformed ones, must never take an ordinary route.
+  if (data.event === "group_budget") return null;
   if (
     isSchemaVersion1(data) &&
     data.route === "notification-detail" &&
