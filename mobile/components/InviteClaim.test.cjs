@@ -1729,12 +1729,31 @@ test("a group link cannot finish navigation after an account switch",async()=>{
     const open=new Function("scope","with(scope){"+code+"; return openGroupDeepLink;}")({
       React:{useCallback:fn=>fn}, currentUserId:"first",inviteAuthRef,
       openingGroupDeepLinkRef:{current:null},editorOpenRef:{current:false},closeFirstRun(){},
-      queryKeys:{group:id=>[id]},queryClientInstance:{fetchQuery:async()=>{
+      queryKeys:{group:id=>[id]},queryClientInstance:{},fetchGroupDetails:async()=>{
         inviteAuthRef.current={id:"second"};
         if(fail)throw Error("unavailable");
         return {id:"first-group"};
-      }},
+      },
     });
     assert.equal(await open("first-group"),false);
+  }
+});
+
+test("late saves cannot publish feedback to another editor or account",async()=>{
+  const full=appSource().getFullText();
+  const code=ts.transpileModule(full.slice(full.indexOf("  const handleSaveGlobalTransaction ="),full.indexOf("  const keepFastPathAsGroup =")),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  for(const change of ["account","editor","none"]){
+    const inviteAuthRef={current:{id:"a"}},editorGeneration={current:1},globalExpenseResultRef={current:null};
+    const save=new Function("scope","with(scope){"+code+"; return handleSaveGlobalTransaction;}")({
+      currentUserId:"a",inviteAuthRef,editorGeneration,globalExpenseResultRef,
+      createTx:{mutate:async()=>{
+        if(change==="account") inviteAuthRef.current={id:"b"};
+        if(change==="editor") editorGeneration.current++;
+        return {id:1,group_id:"g"};
+      }},
+    });
+    assert.equal((await save({group_id:"g"})).id,1);
+    assert.equal(globalExpenseResultRef.current?.groupId,change==="none"?"g":undefined);
   }
 });

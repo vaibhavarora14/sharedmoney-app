@@ -386,6 +386,7 @@ function AppContent() {
       setGlobalExpenseOpen(false);
     }
   }, [globalExpenseOpen, currentRoute]);
+  const editorGeneration = React.useRef(0);
   const globalExpenseResultRef = React.useRef<{
     groupId: string;
     summary: ExpenseSaveSummary | null;
@@ -417,6 +418,8 @@ function AppContent() {
   });
   const currentUserId = session?.user?.id ?? null;
   useEffect(()=>{
+    editorGeneration.current++;
+    globalExpenseResultRef.current=null;
     setGlobalExpenseOpen(false);
     setResumeExpense(undefined);
     setFastPathSaved(null);
@@ -701,14 +704,11 @@ function AppContent() {
     closeFirstRun();
 
     try {
-      const group = await queryClientInstance.fetchQuery({
-        queryKey: queryKeys.group(groupId),
-        queryFn: () => fetchGroupDetails(groupId),
-        staleTime: 60_000,
-      });
-
+      // An account-independent cache hit cannot authorize a queued link.
+      const group = await fetchGroupDetails(groupId);
       if (!stillOwned()) return false;
       if (deferGroup()) return true;
+      queryClientInstance.setQueryData(queryKeys.group(groupId), group);
       setBanner(null);
       setShowAddMember(false);
       setEditingTransaction(null);
@@ -734,9 +734,6 @@ function AppContent() {
       });
       return false;
     } finally {
-      if (stillOwned()) await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY).catch(
-        () => {}
-      );
       openingGroupDeepLinkRef.current = null;
     }
   }, [closeFirstRun, queryClientInstance,currentUserId]);
@@ -1322,7 +1319,11 @@ function AppContent() {
     (async () => {
       try {
         const groupId = await AsyncStorage.getItem(PENDING_GROUP_DEEP_LINK_KEY);
-        if (!groupId || cancelled) return;
+        if (!groupId || cancelled || inviteAuthRef.current?.id !== session.user.id) return;
+        // Claim once before any network work. Editor deferral stays in the
+        // account-bound in-memory queue, never a second persisted handoff.
+        await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY);
+        if (inviteAuthRef.current?.id !== session.user.id) return;
         await openGroupDeepLink(groupId);
       } catch (err) {
         logError(err, { context: "pending group deep link processing" });
@@ -1804,6 +1805,7 @@ function AppContent() {
   };
 
   const openGlobalExpense = () => {
+    editorGeneration.current++;
     globalExpenseResultRef.current = null;
     setResumeExpense(undefined);
     setFastPathSaved(null);
@@ -1819,7 +1821,9 @@ function AppContent() {
 
   const handleSaveGlobalTransaction = async (transactionData: any) => {
     if (!transactionData.group_id) throw new Error("Choose a group or people");
+    const generation = editorGeneration.current;
     const saved = await createTx.mutate(transactionData);
+    if (generation !== editorGeneration.current || currentUserId !== inviteAuthRef.current?.id) return saved;
     globalExpenseResultRef.current = {groupId:saved?.group_id ?? transactionData.group_id,summary:null};
     return saved;
   };
@@ -1834,6 +1838,7 @@ function AppContent() {
   };
 
   const closeGlobalExpense = () => {
+    editorGeneration.current++;
     setGlobalExpenseOpen(false);
     setResumeExpense(undefined);
     const result = globalExpenseResultRef.current;
