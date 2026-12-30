@@ -6,15 +6,14 @@ import {
   Linking,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
 } from "react-native";
-import {
-  Button,
-  Text,
-  useTheme,
-} from "react-native-paper";
+import { Text, useTheme } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { StatusPanel, useKeyboardRing } from "./StatusPanel";
+import { layout, spacing } from "../themeTokens";
 import { recordCrash } from "../utils/crashSession";
 import { logError } from "../utils/logger";
 import { buildCrashSupportEmailUrl } from "../utils/supportEmail";
@@ -46,6 +45,9 @@ export function CrashErrorFallback({
   preview?: CrashErrorFallbackPreview;
 }) {
   const theme = useTheme();
+  const referenceFocus = useKeyboardRing(theme.colors.primary);
+  const contactFocus = useKeyboardRing(theme.colors.primary);
+  const reloadStarted = useRef(false);
   const reportedRef = useRef(false);
   const [supportReferenceId, setSupportReferenceId] = useState<string | null>(
     preview?.supportReferenceId ?? null,
@@ -78,7 +80,8 @@ export function CrashErrorFallback({
   const platform = Platform.OS;
 
   const handleReload = () => {
-    if (reloading) return;
+    if (reloadStarted.current) return;
+    reloadStarted.current = true;
     setReloading(true);
     // Let the spinner paint before remounting the tree.
     requestAnimationFrame(() => {
@@ -125,91 +128,52 @@ export function CrashErrorFallback({
       edges={["top", "bottom", "left", "right"]}
       testID="crash-error-fallback"
     >
-      <View style={styles.content}>
-        <Image
-          source={LOGO_MARK}
-          style={styles.logoMark}
-          resizeMode="contain"
-          accessibilityLabel="SharedMoney"
-          testID="crash-logo-mark"
+      <ScrollView contentContainerStyle={styles.content} testID="crash-scroll">
+        <StatusPanel
+          icon={<Image source={LOGO_MARK} style={styles.logoMark} resizeMode="contain" testID="crash-logo-mark" />}
+          caption="SharedMoney"
+          title="Something went wrong"
+          detail="Your saved expenses are safe. Reload to pick up where you left off."
+          beforeAction={supportReferenceId ? (
+            <Pressable
+              {...referenceFocus.events}
+              onPress={handleCopyReference}
+              accessibilityRole="button"
+              accessibilityLabel={`Support reference ${supportReferenceId}. Tap to copy.`}
+              testID="crash-support-reference"
+              style={[styles.referencePill, { backgroundColor: theme.colors.surfaceVariant }, referenceFocus.ring]}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[styles.referenceText, { color: theme.colors.onSurfaceVariant }]}
+              >
+                {supportReferenceId}
+              </Text>
+            </Pressable>
+          ) : null}
+          action={{
+            label: "Reload",
+            onPress: handleReload,
+            busyLabel: reloading ? "Reloading" : undefined,
+            testID: "crash-reload",
+          }}
+          afterAction={supportReferenceId ? (
+            <Pressable
+              {...contactFocus.events}
+              onPress={handleContactSupport}
+              accessibilityRole="link"
+              accessibilityLabel="Contact support"
+              testID="crash-contact-support"
+              style={[styles.contactLink, contactFocus.ring]}
+            >
+              <Text style={{ color: theme.colors.primary, textAlign: "center", fontSize: 16 }}>
+                Contact support
+              </Text>
+            </Pressable>
+          ) : null}
         />
-        <Text
-          variant="headlineSmall"
-          style={[styles.wordmark, { color: theme.colors.onBackground }]}
-          accessibilityRole="header"
-          accessibilityLabel="SharedMoney"
-        >
-          SharedMoney
-        </Text>
-
-        <Text
-          variant="titleLarge"
-          style={[styles.title, { color: theme.colors.onBackground }]}
-        >
-          Something went wrong
-        </Text>
-
-        <Text
-          variant="bodyLarge"
-          style={[styles.body, { color: theme.colors.onSurfaceVariant }]}
-        >
-          Your saved expenses are safe. Reload to pick up where you left off.
-        </Text>
-
-        {supportReferenceId ? (
-          <Pressable
-            onPress={() => void handleCopyReference()}
-            accessibilityRole="button"
-            accessibilityLabel={`Support reference ${supportReferenceId}. Tap to copy.`}
-            testID="crash-support-reference"
-            style={[
-              styles.referencePill,
-              { backgroundColor: theme.colors.surfaceVariant },
-            ]}
-          >
-            <Text
-              style={[
-                styles.referenceText,
-                { color: theme.colors.onSurfaceVariant },
-              ]}
-            >
-              {supportReferenceId}
-            </Text>
-          </Pressable>
-        ) : null}
-
-        <View style={styles.reloadWrap}>
-          <Button
-            mode="contained"
-            onPress={handleReload}
-            disabled={reloading}
-            loading={reloading}
-            style={styles.reload}
-            contentStyle={styles.reloadContent}
-            testID="crash-reload"
-            accessibilityLabel={reloading ? "Reloading" : "Reload"}
-          >
-            Reload
-          </Button>
-        </View>
-
-        {supportReferenceId ? (
-          <Pressable
-            onPress={() => void handleContactSupport()}
-            accessibilityRole="link"
-            accessibilityLabel="Contact support"
-            testID="crash-contact-support"
-            style={styles.contactLink}
-          >
-            <Text
-              variant="bodyMedium"
-              style={{ color: theme.colors.primary, textAlign: "center" }}
-            >
-              Contact support
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
+      </ScrollView>
 
       {copiedVisible ? (
         <View
@@ -233,40 +197,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: "center",
-    alignItems: "center",
-    paddingHorizontal: 24,
-    gap: 12,
-    width: "100%",
+    padding: layout.screenMargin,
   },
-  logoMark: {
-    width: 56,
-    height: 56,
-    marginBottom: 4,
-  },
-  wordmark: {
-    fontWeight: "700",
-    letterSpacing: -0.3,
-    marginBottom: 8,
-    textAlign: "center",
-  },
-  title: {
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  body: {
-    textAlign: "center",
-    lineHeight: 24,
-    maxWidth: 340,
-    marginBottom: 8,
-  },
+  logoMark: { width: 56, height: 56 },
   referencePill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    minHeight: layout.minTarget,
+    maxWidth: "100%",
+    justifyContent: "center",
+    paddingHorizontal: spacing.s4,
+    paddingVertical: spacing.s2,
     borderRadius: 999,
-    marginTop: 4,
-    marginBottom: 4,
+    marginTop: spacing.s4,
   },
   referenceText: {
     fontFamily: Platform.select({
@@ -277,22 +220,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     letterSpacing: 0.5,
   },
-  reloadWrap: {
-    alignSelf: "stretch",
-    width: "100%",
-    marginTop: 12,
-  },
-  reload: {
-    width: "100%",
-    borderRadius: 24,
-  },
-  reloadContent: {
-    height: 48,
-  },
   contactLink: {
-    marginTop: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
+    minHeight: layout.minTarget,
+    justifyContent: "center",
+    marginTop: spacing.s2,
+    paddingVertical: spacing.s2,
+    paddingHorizontal: spacing.s3,
   },
   copiedToast: {
     position: "absolute",

@@ -1,6 +1,6 @@
 import { MD3LightTheme, MD3DarkTheme, configureFonts } from "react-native-paper";
 import { Platform } from "react-native";
-import { darkThemeTokens } from "./themeTokens";
+import { darkThemeTokens, layout, spacing, typography } from "./themeTokens";
 
 const BRAND_CANVAS = "#F7F9FC";
 const BRAND_INK = "#17202A";
@@ -95,6 +95,7 @@ export const lightTheme = {
   colors: lightColors,
   fonts: configureFonts({config: fontConfig}),
   roundness: 8,
+  layout, spacing, typography,
 };
 
 export const darkTheme = {
@@ -102,4 +103,5 @@ export const darkTheme = {
   colors: darkColors,
   fonts: configureFonts({config: fontConfig}),
   roundness: 8,
+  layout, spacing, typography,
 };
