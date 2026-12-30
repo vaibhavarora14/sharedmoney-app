@@ -39,9 +39,9 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     const key = JSON.stringify([userId, filter, cursor, limit, state?.dataUpdateCount,
       state?.fetchMeta?.fetchMore?.direction]);
     const current = inFlight.current.get(key);
-    if (current) return current;
+    if (current && !state?.isInvalidated) return current;
     const request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
-      inFlight.current.delete(key);
+      if (inFlight.current.get(key) === request) inFlight.current.delete(key);
     });
     inFlight.current.set(key, request);
     return request;
@@ -60,9 +60,11 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     const state = client.getQueryState(filter.queryKey);
     if (!state || state.fetchStatus === "idle") return;
     void client.cancelQueries(filter);
-    // Cancellation reverts the query state. Preserve an interrupted refresh.
+    // An interrupted refresh is stale, but a later edit invalidates it.
+    // Keep those cases distinct so only an unchanged return can share a
+    // still-running transport. Do not change the cached rows or page count.
     if (state.fetchMeta?.fetchMore?.direction !== "forward") {
-      void client.invalidateQueries({ ...filter, refetchType: "none" });
+      client.getQueryCache().find(filter)?.setState({ dataUpdatedAt: 0, isInvalidated: false });
     }
   }, [client, covered, userId, kind]);
 

@@ -1016,7 +1016,7 @@ test('covering Activity stops a successful refresh before its second page', asyn
     await request;
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.length, 1);
-    assert.equal(client.getQueryState(options.queryKey).isInvalidated, true);
+    assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).isStaleByTime(30_000), true);
     render(false);
     observer.setOptions(options);
     await new Promise(resolve => setImmediate(resolve));
@@ -1146,8 +1146,10 @@ test('fast Back reuses a slow next-page transport for the same cached Activity r
   }
 });
 
-for (const invalidate of [false, true]) {
-  test(invalidate ? 'identical refresh replaces pre-invalidation pagination' : 'fast Back shares an unfinished Activity refresh', async () => {
+for (const scenario of ['quick', 'page', 'edit']) {
+  const invalidate = scenario === 'page';
+  const edit = scenario === 'edit';
+  test(edit ? 'an edit invalidates a refresh still running beneath detail' : invalidate ? 'identical refresh replaces pre-invalidation pagination' : 'fast Back shares an unfinished Activity refresh', async () => {
     const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1160,7 +1162,7 @@ for (const invalidate of [false, true]) {
         const id = ++requests;
         if (id === 1) await pending;
         return { ok: true, json: async () => path.includes('before=') ?
-          { activities: [activity(String(id))], has_more: false, next_cursor: null } : { ...first } };
+          { activities: [activity(String(id))], has_more: false, next_cursor: null } : { ...first, activities: edit ? [activity(String(id))] : ROWS } };
       } },
       '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
         useInfiniteQuery: config => { options = config; return {}; } },
@@ -1177,7 +1179,7 @@ for (const invalidate of [false, true]) {
       render(true);
       observer.setOptions(options);
       app.flushEffects();
-      if (invalidate) await client.invalidateQueries({ queryKey: options.queryKey });
+      if (invalidate || edit) await client.invalidateQueries({ queryKey: options.queryKey });
       render(false);
       observer.setOptions(options);
       app.flushEffects();
@@ -1186,7 +1188,8 @@ for (const invalidate of [false, true]) {
       finish();
       await Promise.all([request, resumed]);
       await new Promise(resolve => setImmediate(resolve));
-      assert.equal(requests, invalidate ? 3 : 1);
+      assert.equal(requests, edit ? 2 : invalidate ? 3 : 1);
+      if (edit) assert.equal(observer.getCurrentResult().data.pages[0].activities[0].id, '2');
       if (invalidate) assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '3');
     } finally {
       unsubscribe();
