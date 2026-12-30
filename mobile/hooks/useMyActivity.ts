@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { useEffect } from "react";
 import { queryKeys } from "./queryKeys";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,7 +29,7 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const client = useQueryClient();
-  const config = myActivityQueryOptions(userId, kind, fetchMyActivityPage);
+  const config = myActivityQueryOptions(userId, kind, fetchMyActivityPage, Platform.OS === "ios");
   const query = useInfiniteQuery({
     ...config,
     enabled: !!userId && options?.enabled !== false,

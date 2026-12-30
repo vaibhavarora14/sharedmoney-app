@@ -982,3 +982,48 @@ test('iOS resumes an interrupted next page once on uncover without a second end 
   render(false, false);
   assert.deepEqual(calls, [['more']]);
 });
+
+test('covering Activity stops a successful refresh before its second page', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finish;
+  const requests = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      requests.push(path);
+      if (requests.length === 1) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ? last : first };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages: [first, last], pageParams: [null, 'next'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const request = observer.refetch();
+    render(true);
+    observer.setOptions(options);
+    app.flushEffects();
+    finish();
+    await request;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    assert.equal(client.getQueryState(options.queryKey).isInvalidated, true);
+    render(false);
+    observer.setOptions(options);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 3);
+    assert.match(requests[2], /before=next/);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
