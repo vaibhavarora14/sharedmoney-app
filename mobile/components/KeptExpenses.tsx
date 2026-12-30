@@ -50,6 +50,10 @@ export function KeptExpenses({
         groupId:bill.group_id,transactionId:bill.id,drafts:photos,removedIds:[],
         onUploaded:async(index,receipt)=>{
           photos[index]={kind:"saved",receipt};
+          if (owner.current!==row.userId) throw new Error("Receipt upload interrupted.");
+          await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,
+            photos.flatMap(photo=>photo.kind==="saved"?[photo.receipt]:[]));
+          if (owner.current!==row.userId) throw new Error("Receipt upload interrupted.");
           const updated=await persistExpense({...row,receipts:[...photos]});
           setRows(items=>items.map(item=>item.clientRequestId===row.clientRequestId ? updated : item));
         },

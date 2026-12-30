@@ -1396,9 +1396,10 @@ test("S8 Save first asks before a deliberate solo expense",async()=>{
 });
 
 test("S39: hydrated payer wins over viewer default, including a warm participant cache",()=>{
-  const form=createForm({restoring:{current:true},paidBy:"",splitAmong:[]});
+  const form=createForm({restoring:{current:true},date:"",paidBy:"",splitAmong:[]});
   form.initialize(groupPeople);
   assert.equal(form.scope.paidBy,"");
+  form.scope.date="2026-09-16";
   form.scope.paidBy="b";
   form.scope.splitAmong=["a","b"];
   form.initialize(groupPeople);
@@ -1438,4 +1439,13 @@ test("uncached group offline preserves photos and waits for real participant IDs
   assert.equal(form.scope.keptDraft.awaitingPeople,true);
   assert.equal(form.scope.keptDraft.receipts[0].id,"r");
   assert.equal(form.saved.length,0);
+});
+
+test("a native online default cannot bypass persistence when the group has not loaded",async()=>{
+  const form=createForm({isGroupExpense:false,onlineManager:{isOnline:()=>true},paidBy:"",splitAmong:[],receiptDrafts:[{id:"r"}]});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft.awaitingPeople,true);
+  assert.equal(form.scope.keptDraft.receipts[0].id,"r");
+  assert.equal(form.saved.length,0);
+  assert.match(form.scope.problem,/kept on this phone/);
 });

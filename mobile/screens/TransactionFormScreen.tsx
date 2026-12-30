@@ -394,7 +394,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const mapping = useRef<{ids:Map<string,string>;previous:string[]}|null>(
     initialDraft?.pendingMapping ? {ids:new Map(initialDraft.pendingMapping.ids),previous:initialDraft.pendingMapping.previous} : null
   );
-  const restoring = useRef(!!initialDraft && !initialDraft.awaitingPeople);
+  const restoring = useRef(!!initialDraft);
   const attempted = useRef(!!initialDraft);
   const confirmedBill = useRef(initialDraft?.confirmedBill);
   const currencyTouched = useRef(!!initialDraft);
@@ -660,8 +660,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     if (transaction) return;
     if (restoring.current) {
       // The first commit still closes over the pre-hydration state.
-      if (paidBy || payerMode==="multiple") restoring.current=false;
-      return;
+      if (!date) return;
+      restoring.current=false;
     }
     if (effectiveGroupId && !participants?.length) return;
     if (mapping.current) {
@@ -718,6 +718,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     }
   }, [
     isGroupExpense,
+    date,
     transaction,
     allParticipantIds,
     availableParticipants,
@@ -1093,7 +1094,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       return;
     }
     const waitingForPeople=!!mapping.current || !!(effectiveGroupId && !isGroupExpense && type==="expense");
-    if (waitingForPeople && (transaction || onlineManager.isOnline())) {
+    if (waitingForPeople && transaction) {
       setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
       return;
     }
@@ -1142,7 +1143,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         });
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
-        if (waitingForPeople || !onlineManager.isOnline()) throw new Error("offline");
+        if (waitingForPeople) {
+          setProblem("This bill is kept on this phone. Load the group members before trying again.");
+          return;
+        }
+        if (!onlineManager.isOnline()) throw new Error("offline");
         if (!effectiveGroupId && !draft.ledger) {
           const ledger = await openFastPathLedger(others,{
             viewerUserId:user.id,openDirect:createOrGetDirectGroup,
