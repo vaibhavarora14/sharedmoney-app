@@ -880,3 +880,22 @@ test('iOS waits for invalidated Activity to refresh before resuming the same pag
     assert.deepEqual(calls, outcome === 'appended' ? [] : [{ cancelRefetch: false }]);
   }
 });
+
+test('only a scroll sample rearms the native end threshold during refresh', () => {
+  for (const event of ['onScroll', 'onScrollEndDrag', 'onMomentumScrollEnd']) {
+    const app = harness({ platform: 'ios', rerender: true });
+    const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+    const sample = y => ({ nativeEvent: {
+      contentOffset: { y }, contentSize: { height: 2000 }, layoutMeasurement: { height: 748 },
+    } });
+    const render = refetching => byTestId(app.render('PeopleActivityView', { ...props, refetching }), 'activity-list').props;
+    const flat = render(true);
+    app.flushEffects();
+    flat.onScroll(sample(880));
+    flat.onEndReached();
+    flat[event](sample(876));
+    render(false);
+    app.flushEffects();
+    assert.deepEqual(calls.filter(([name]) => name === 'more'), event === 'onScroll' ? [] : [['more']]);
+  }
+});

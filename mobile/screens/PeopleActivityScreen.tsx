@@ -475,7 +475,7 @@ export function PeopleActivityView({
 
   // iOS can finish between throttled samples. Preserve fractional points
   // and ignore mount-time samples until the list can accept the target.
-  const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+  const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>, scrollSample = false) => {
     if (covered || retired.current || (target > 0 && !restoredRef.current)) return;
     const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
     if (Platform.OS !== "ios") {
@@ -483,7 +483,9 @@ export function PeopleActivityView({
       return;
     }
     const offset = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
-    if (contentSize.height - layoutMeasurement.height - offset > layoutMeasurement.height * 0.5) {
+    // Only onScroll updates VirtualizedList’s end latch. Final drag and
+    // momentum events refine the position without rearming pagination.
+    if (scrollSample && contentSize.height - layoutMeasurement.height - contentOffset.y > layoutMeasurement.height * 0.5) {
       pendingEnd.current = undefined;
     }
     if (pages && hasRows) {
@@ -695,7 +697,7 @@ export function PeopleActivityView({
           if (canPage) onLoadMore();
         }}
         onEndReachedThreshold={0.5}
-        onScroll={saveOffset}
+        onScroll={(event) => saveOffset(event, true)}
         onScrollEndDrag={Platform.OS === "ios" ? saveOffset : undefined}
         onMomentumScrollEnd={Platform.OS === "ios" ? saveOffset : undefined}
         scrollEventThrottle={100}
