@@ -349,6 +349,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [bottomBarHeight, setBottomBarHeight] = useState(0);
   const didDefaultSplitRef = useRef(false);
   const earlySelection=useRef(false);
+  const automaticChange=useRef<string|null>(null);
   const isGlobalAddExpense = !groupId && !transaction;
   const keyboard = useKeyboardOverlap(true, { animateLayout: true });
   const keyboardLiftPx = keyboardLift({
@@ -410,7 +411,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     rateBook,
     setGroupRate,
     clearGroupRate,
-  } = useCurrencyPreferences(effectiveGroupId);
+  } = useCurrencyPreferences(effectiveGroupId,{preserveEditor:true});
   const settlementCurrency = groupSettings?.settlementCurrency;
   const [loading, setLoading] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
@@ -683,6 +684,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (!currentUserParticipantId || [...mapping.current.ids.values()].some(id=>!allParticipantIds.includes(id))) return;
       const {ids,previous}=mapping.current;
       const moved=moveToGroup(ids,currentUserParticipantId,previous,splitAmong);
+      automaticChange.current=fingerprint;
       mapping.current=null;
       didDefaultSplitRef.current=true;
       setPaidBy(moved.payer(paidBy));setPaidAmong(moved.translate(paidAmong));
@@ -710,6 +712,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             groupDefault,
             availableParticipantIds: allParticipantIds,
           });
+          automaticChange.current=fingerprint;
           setSplitAmong(prefill.selectedIds);
           setSplitShares(prefill.shares);
           setSplitMode(prefill.mode);
@@ -728,6 +731,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           currentUserParticipant
           ?? (availableParticipants.length === 1 ? availableParticipants[0] : undefined);
         if (defaultPayer) {
+          automaticChange.current=fingerprint;
           setPaidBy(defaultPayer.id);
         }
       }
@@ -1485,6 +1489,12 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     } finally {setLoading(false);}
   };
   useEffect(()=>{
+    // Only absorb automatic allocation changes when the preceding state
+    // was clean. Edits made while the query was loading stay dirty.
+    if (automaticChange.current!==null && automaticChange.current!==fingerprint) {
+      if (baseline.current===automaticChange.current) baseline.current=fingerprint;
+      automaticChange.current=null;
+    }
     if (date && baseline.current===null && (!groupId || transaction || (!earlyChanges && !earlySelection.current && didDefaultSplitRef.current && paidBy && splitAmong.length))) {
       baseline.current=fingerprint;
     }

@@ -1822,7 +1822,10 @@ function AppContent() {
     if (!result) return;
     // Save returns to the group with the short "who owes whom" message.
     const group = homeGroups.find((item) => item.id === result.groupId);
-    if (!group) return;
+    if (!group) {
+      setBanner(current=>current ?? {type:"success",message:result.summary?.named ?? result.summary?.aggregate ?? "Saved"});
+      return;
+    }
     handleGroupPress(group);
     if (result.summary) {
       setExpenseSavedFeedback({ groupId: group.id, summary: result.summary });

@@ -95,7 +95,7 @@ async function writePreferences(next: CurrencyPreferences): Promise<void> {
   await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
 }
 
-export async function fetchRates(groupId?: string): Promise<RatesResponse | null> {
+export async function fetchRates(groupId?: string,preserveEditor=false): Promise<RatesResponse | null> {
   const diskEntry = await readRatesDiskCache(AsyncStorage, groupId);
   try {
     const path = groupId
@@ -104,7 +104,7 @@ export async function fetchRates(groupId?: string): Promise<RatesResponse | null
     const response = await fetchWithAuth(
       path,
       {},
-      "sign-out-local",
+      preserveEditor ? "throw" : "sign-out-local",
       RATES_FETCH_TIMEOUT_MS,
     );
     const payload = (await response.json()) as RatesResponse;
@@ -160,8 +160,9 @@ function isMissingEndpointError(error: unknown): boolean {
 
 export function useCurrencyPreferences(
   groupId?: string,
-  options?: { fetchSharedData?: boolean },
+  options?: { fetchSharedData?: boolean;preserveEditor?:boolean },
 ) {
+  const preserveEditor=!!options?.preserveEditor;
   const fetchSharedData = options?.fetchSharedData !== false;
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -195,11 +196,11 @@ export function useCurrencyPreferences(
     return next;
   }, []);
 
-  const { data: profile } = useProfile();
-  const { data: groups } = useGroups({ enabled: fetchSharedData });
+  const { data: profile } = useProfile(preserveEditor);
+  const { data: groups } = useGroups({ enabled: fetchSharedData,preserveEditor });
   const groupDetailsQuery = useQuery({
     queryKey: groupId ? queryKeys.group(groupId) : queryKeys.group(""),
-    queryFn: () => fetchGroupDetails(groupId as string),
+    queryFn: () => fetchGroupDetails(groupId as string,preserveEditor),
     enabled: false,
   });
   const groupFromServer = groupDetailsQuery.data
@@ -208,7 +209,7 @@ export function useCurrencyPreferences(
 
   const marketRatesQuery = useQuery({
     queryKey: queryKeys.marketRates,
-    queryFn: () => fetchRates(),
+    queryFn: () => fetchRates(undefined,preserveEditor),
     enabled: !!user?.id && fetchSharedData,
     staleTime: 60 * 60 * 1000,
   });
@@ -221,7 +222,7 @@ export function useCurrencyPreferences(
 
   const groupRatesQuery = useQuery({
     queryKey: groupId ? queryKeys.groupRates(groupId) : queryKeys.marketRates,
-    queryFn: () => fetchRates(groupId),
+    queryFn: () => fetchRates(groupId,preserveEditor),
     enabled: !!user?.id && !!groupId && unifyEnabled && !viewerLeftGroup,
     staleTime: 5 * 60 * 1000,
   });
@@ -340,7 +341,7 @@ export function useCurrencyPreferences(
           rate: variables.rate,
           source: variables.source,
         }),
-      });
+      },preserveEditor?"throw":"sign-out-local");
       return response.json();
     },
     onSuccess: (_data, variables) => {
@@ -360,7 +361,7 @@ export function useCurrencyPreferences(
     mutationFn: async (variables: { id: string; from: string; to: string }) => {
       await fetchWithAuth(
         `/rates?group_id=${encodeURIComponent(variables.id)}&from=${encodeURIComponent(variables.from)}&to=${encodeURIComponent(variables.to)}`,
-        { method: "DELETE" }
+        { method: "DELETE" },preserveEditor?"throw":"sign-out-local"
       );
     },
     onSuccess: (_data, variables) => {

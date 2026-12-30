@@ -44,10 +44,17 @@ async function webPhoto(draft: ExpenseDraft, id?: string, blob?: Blob | null): P
 }
 
 export async function restoreExpensePhotos(draft: ExpenseDraft): Promise<ExpenseDraft> {
-  if (Platform.OS !== "web") return draft;
   const receipts = await Promise.allSettled(
     draft.receipts.map(async (photo) => {
-      if (photo.kind === "saved" || photo.uri !== "indexeddb:photo") return photo;
+      if (photo.kind === "saved") return photo;
+      if (Platform.OS!=="web") {
+        const {fs,root}=await folder(draft);
+        const uri=root+encodeURIComponent(photo.id)+".jpg";
+        const info=await fs.getInfoAsync(uri);
+        if (!info.exists || info.isDirectory || info.size===0) throw new Error("Receipt unavailable.");
+        return {...photo,uri};
+      }
+      if (photo.uri !== "indexeddb:photo") return photo;
       const blob = await webPhoto(draft, photo.id);
       if (!blob) throw new Error("Couldn't find the receipt on this device.");
       const uri = await new Promise<string>((resolve, reject) => {
