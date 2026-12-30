@@ -688,7 +688,7 @@ export function PeopleActivityView({
           if (retired.current) return;
           if (!covered) restoreMeasured(true);
           if (covered || waitForFeed) {
-            if (canPage) pendingEnd.current = endKey;
+            if (hasRows && hasMore && !loadMoreFailed) pendingEnd.current = endKey;
             return;
           }
           pendingEnd.current = undefined;

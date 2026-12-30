@@ -835,7 +835,7 @@ test('iOS resumes a covered end event once for the same page, without bypassing 
 });
 
 test('iOS waits for invalidated Activity to refresh before resuming the same page', () => {
-  for (const outcome of ['same', 'replaced', 'error', 'appended']) {
+  for (const outcome of ['same', 'replaced', 'error', 'appended', 'firstOptimistic']) {
     const calls = [];
     const data = feed({ activities: ROWS, pages: [{}], hasNextPage: true, hasData: true,
       fetchNextPage: options => calls.push(options) });
@@ -849,11 +849,12 @@ test('iOS waits for invalidated Activity to refresh before resuming the same pag
       app.flushEffects();
       return byTestId(tree, 'activity-list').props;
     }
-    show(true).onEndReached();
+    const hidden = show(true);
+    if (outcome !== 'firstOptimistic') hidden.onEndReached();
     // Optimistic re-enable can still carry the previous forward direction.
     data.isFetchingNextPage = true;
     const optimistic = show(false);
-    if (outcome === 'replaced') optimistic.onEndReached();
+    if (outcome === 'replaced' || outcome === 'firstOptimistic') optimistic.onEndReached();
     assert.deepEqual(calls, []);
     data.isFetchingNextPage = false;
     data.isRefetching = true;
