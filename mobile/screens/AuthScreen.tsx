@@ -1,3 +1,4 @@
+import MaterialCommunityIcons from "@expo/vector-icons/MaterialCommunityIcons";
 import * as AppleAuthentication from "expo-apple-authentication";
 import * as Crypto from "expo-crypto";
 import React, { useEffect, useRef, useState } from "react";
@@ -6,6 +7,7 @@ import {
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -25,6 +27,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CountryCodePicker } from "../components/CountryCodePicker";
 import { isAuthDesktopWebViewport } from "../constants/layout";
+import { STORE_URL_ANDROID, STORE_URL_IOS } from "../constants/storeUrls";
 import {
   handleSocialAuthFailure,
   prefetchAppleAuthNonce,
@@ -68,8 +71,10 @@ import {
 import {
   captureAuthFailed,
   captureAuthMethodSelected,
+  captureAnalyticsEvent,
   captureAuthScreenViewed,
 } from "../utils/posthogAnalytics";
+import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import {
   getBrowserUnavailableAlertActions,
   readSocialAuthKind,
@@ -326,6 +331,15 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     return () => {
       mounted = false;
     };
+  }, []);
+
+  useEffect(() => {
+    // #804: this frozen build shows an update card instead of the guest link
+    // on phones. Count it once per screen mount (enum props only).
+    if (Platform.OS === "web") return;
+    captureAnalyticsEvent(ANALYTICS_EVENTS.APP_UPDATE_PROMPT_SHOWN, {
+      source: "auth_update_card",
+    });
   }, []);
 
   useEffect(() => {
@@ -851,7 +865,38 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         ) : null}
       </View>
 
-      {guestEntryEnabled ? (
+      {Platform.OS !== "web" ? (
+        // #804: guest start cannot work on this old phone build, so an update
+        // card replaces the guest link. Shown at once, not tied to the flag.
+        <View
+          testID="update-app-card"
+          style={[styles.updateCard, { backgroundColor: theme.colors.surface }]}
+        >
+          <View style={styles.updateCardRow}>
+            <View style={[styles.updateCardIcon, { backgroundColor: theme.colors.primaryContainer }]}>
+              <MaterialCommunityIcons name="cellphone-arrow-down" size={24} color={theme.colors.primary} />
+            </View>
+            <Text style={[styles.updateCardText, { color: theme.colors.onSurface }]}>
+              This version of SharedMoney is out of date. Update the app, or sign in above.
+            </Text>
+          </View>
+          <Button
+            mode="outlined"
+            icon="download"
+            onPress={() => {
+              captureAnalyticsEvent(ANALYTICS_EVENTS.APP_UPDATE_STARTED, {
+                source: "auth_update_card",
+              });
+              Linking.openURL(Platform.OS === "ios" ? STORE_URL_IOS : STORE_URL_ANDROID).catch(() => {});
+            }}
+            style={styles.methodButton}
+            contentStyle={styles.methodButtonContent}
+            testID="update-app-button"
+          >
+            Update SharedMoney
+          </Button>
+        </View>
+      ) : guestEntryEnabled ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Try it without an account"
@@ -1409,6 +1454,30 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     paddingVertical: 12,
+  },
+  updateCard: {
+    marginTop: 20,
+    width: "100%",
+    borderRadius: 14,
+    padding: 16,
+    gap: 16,
+  },
+  updateCardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  updateCardIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  updateCardText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
   },
   methodButton: {
     width: "100%",
