@@ -378,8 +378,7 @@ test('iOS restores once after measurement, clamps short feeds and yields to a dr
   for (let height = 1500; height <= 27000; height += 1500) {
     pages.list.onContentSizeChange(390, height);
   }
-  assert.equal(pages.commands.at(-1).offset, 24000);
-  assert.equal(pages.commands.filter(c => c.offset === 24000).length, 1);
+  assert.deepEqual(pages.commands, [{ offset: 24000, animated: false }]);
   const shrunk = mount(feed, 24000);
   shrunk.list.onContentSizeChange(390, 5100);
   shrunk.list.onEndReached();
