@@ -1,0 +1,120 @@
+import { assertEquals, assertRejects, assertThrows } from "jsr:@std/assert@1";
+import { forgetExpense, fromSplit, inLedger, keepExpense, listExpenses } from "./expenseDraft.ts";
+import { keepFastPathDraft, type FastPathDraft } from "./splitFastPathDraft.ts";
+
+function memory() {
+  const rows = new Map<string, string>();
+  return {
+    getItem: (key: string) => Promise.resolve(rows.get(key) ?? null),
+    setItem: async (key: string, value: string) => {
+      rows.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      rows.delete(key);
+    },
+    getAllKeys: async () => [...rows.keys()],
+  };
+}
+const old: FastPathDraft = {
+  version: 1,
+  clientRequestId: "bill",
+  userId: "first",
+  updatedAt: "2026-08-05T01:02:03Z",
+  others: [{ key: "t:1", source: "typed", name: "Asha" }],
+  amount: "80",
+  currency: "USD",
+  date: "2026-08-05",
+  description: "Tickets",
+  payerKey: "t:1",
+  ledger: { groupId: "direct", kind: "direct", viewerParticipantId: "a", byKey: { "t:1": "b" } },
+};
+Deno.test(
+  "S18 S29 S39: old bills survive an account switch and upgrade without duplicating the retry",
+  async () => {
+    const store = memory();
+    await keepFastPathDraft(store, old);
+    assertEquals(await listExpenses(store, "second"), []);
+    const [found] = await listExpenses(store, "first");
+    assertEquals(found.paidBy, "t:1");
+    assertEquals(found.splitAmong, ["me", "t:1"]);
+    assertEquals(found.ledger, old.ledger);
+    const next = {
+      ...found,
+      category: "Travel",
+      payerMode: "multiple" as const,
+      paidAmong: ["me", "t:1"],
+      payerAmounts: { me: "30", "t:1": "50" },
+      splitMode: "shares" as const,
+      splitShares: { me: 1, "t:1": 3 },
+      receipts: [{ kind: "local" as const, id: "test", uri: "file:///test", mimeType: "image/jpeg" }],
+    };
+    await keepExpense(store, next);
+    assertEquals(await listExpenses(store, "first"), [next]);
+    assertEquals(await listExpenses(store, "second"), []);
+    assertEquals(await listExpenses(store, ""), []);
+    await forgetExpense(store, next);
+    assertEquals(await listExpenses(store, "first"), []);
+  },
+);
+Deno.test(
+  "S15 S16: failed local writes never acknowledge persistence and group bills are independent",
+  async () => {
+    const store = memory();
+    const bill = { ...fromSplit(old), groupId: "group", others: [], ledger: undefined };
+    await assertRejects(
+      () =>
+        keepExpense(
+          {
+            ...store,
+            setItem: async () => {
+              throw new Error("full");
+            },
+          },
+          bill,
+        ),
+      Error,
+      "full",
+    );
+    await Promise.all([keepExpense(store, bill), keepExpense(store, { ...bill, clientRequestId: "other" })]);
+    await forgetExpense(store, bill);
+    assertEquals(
+      (await listExpenses(store, "first")).map((row) => row.clientRequestId),
+      ["other"],
+    );
+  },
+);
+Deno.test(
+  "S9-S12 S17: transfer paid-by, payers and splits without changing amounts, ordering or request identity",
+  () => {
+    const payload = {
+      client_request_id: "same",
+      paid_by_participant_id: "t:1",
+      split_among_participant_ids: ["me", "t:1"],
+      payers: [
+        { participant_id: "t:1", amount: 50 },
+        { participant_id: "me", amount: 30 },
+      ],
+      splits: [
+        { participant_id: "me", amount: 20 },
+        { participant_id: "t:1", amount: 60 },
+      ],
+    };
+    const mapped = inLedger(payload, old.ledger!);
+    assertEquals(mapped, {
+      client_request_id: "same",
+      group_id: "direct",
+      paid_by_participant_id: "b",
+      split_among_participant_ids: ["a", "b"],
+      payers: [
+        { participant_id: "b", amount: 50 },
+        { participant_id: "a", amount: 30 },
+      ],
+      splits: [
+        { participant_id: "a", amount: 20 },
+        { participant_id: "b", amount: 60 },
+      ],
+    });
+    assertEquals(inLedger(payload, old.ledger!), mapped);
+    assertThrows(() => inLedger({ ...payload, paid_by_participant_id: "unknown" }, old.ledger!));
+  },
+);

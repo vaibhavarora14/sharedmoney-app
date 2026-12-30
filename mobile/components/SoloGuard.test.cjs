@@ -366,16 +366,16 @@ test("a phone invite from the guard opens the share sheet only after a separate,
 
 // ---------------------------------------------------------------- Item 3
 
-test("return state: after adding someone they show selected, the notice is gone and Save expense is back", async () => {
+test("return state: after adding someone they show selected, the notice is gone and Save is back", async () => {
   const source = readFileSync(path.join(mobileRoot, "screens/TransactionFormScreen.tsx"), "utf8");
-  const block = source.slice(source.indexOf("  const soloGuardActive = isGroupExpense"), source.indexOf("  const handleBack = useCallback"));
+  const block = source.slice(source.indexOf("  const solo = isGroupExpense"), source.indexOf("  const fingerprint ="));
   const guard = loadModule(path.join(mobileRoot, "utils/soloGuard.ts"), {}, React);
   const runner = hookRunner();
   const scope = {
     ...guard,
     useEffect: runner.react.useEffect,
     Platform: { OS: "web" }, Keyboard: { dismiss() {} },
-    isGroupExpense: true, soloGuardFlag: true, transaction: undefined, loading: false,
+    isGroupExpense: true, showSolo:true, soloGuardFlag: true, transaction: undefined, loading: false,
     splitAmong: ["me"], payerMode: "single", paidBy: "me", paidAmong: [],
     currentUserParticipantId: "me", activeParticipants: [me], effectiveGroupId: "group",
     soloPendingAddIds: [], splitAmongError: "", showSoloPeoplePicker: false, showSoloAddPeople: false,
@@ -417,7 +417,7 @@ test("return state: after adding someone they show selected, the notice is gone 
   assert.equal(hasId(editor, "solo-guard-notice"), false);
 
   const footer = renderActions({ soloGuardActive: form.soloGuardActive, saveIntentionalSolo: form.saveIntentionalSolo });
-  assert.equal(text(byId(footer.tree, "save-expense-button")), "Save expense");
+  assert.equal(text(byId(footer.tree, "save-expense-button")), "Save");
   assert.equal(hasId(footer.tree, "solo-guard-add-people-button"), false);
   assert.equal(hasId(footer.tree, "solo-guard-just-mine-button"), false);
   byId(footer.tree, "save-expense-button").props.onPress();

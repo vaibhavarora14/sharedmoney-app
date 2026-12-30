@@ -79,10 +79,11 @@ Deno.test("draft store: one draft per client_request_id, per account", async () 
   await keepFastPathDraft(storage, draft({ clientRequestId: "22222222-2222-4222-8222-222222222222", userId: "someone-else" }));
   const mine = await listFastPathDrafts(storage, "me");
   assertEquals(mine.map((d) => [d.clientRequestId, d.amount]), [[ID, "600"]]);
-  // Another account's draft is removed from this phone.
-  assertEquals(Object.keys(JSON.parse(storage.data.get(FAST_PATH_DRAFTS_KEY)!)), [ID]);
+  // Signing into a different account cannot erase the original bill.
+  const other = await listFastPathDrafts(storage, "someone-else");
+  assertEquals(other.map(d=>d.clientRequestId), ["22222222-2222-4222-8222-222222222222"]);
   await clearFastPathDraft(storage, ID);
-  assertEquals(storage.data.has(FAST_PATH_DRAFTS_KEY), false);
+  assertEquals(await listFastPathDrafts(storage, "someone-else"), other);
   assertEquals(await listFastPathDrafts(storage, "me"), []);
 });
 
@@ -355,7 +356,7 @@ Deno.test("a confirmed save whose draft cannot be cleared still counts as saved,
   assertEquals(server.expenses.size, 1);
 });
 
-Deno.test("sign-out clears every kept draft on this phone", async () => {
+Deno.test("explicit legacy cleanup removes only Split storage", async () => {
   const storage = memoryStorage();
   await keepFastPathDraft(storage, draft());
   await keepFastPathDraft(storage, draft({ clientRequestId: "22222222-2222-4222-8222-222222222222", userId: "other" }));

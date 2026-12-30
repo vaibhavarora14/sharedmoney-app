@@ -88,3 +88,17 @@ export function normalizeTransactionReceipts(value: unknown): TransactionReceipt
     && typeof (item as TransactionReceipt).transaction_id === "number"
   )).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.created_at || "").localeCompare(b.created_at || ""));
 }
+
+export type LocalReceiptDraft = {
+  kind: "local";
+  id: string;
+  uri: string;
+  mimeType: string;
+};
+
+export type SavedReceiptDraft = {
+  kind: "saved";
+  receipt: TransactionReceipt;
+};
+
+export type ReceiptDraft = LocalReceiptDraft | SavedReceiptDraft;

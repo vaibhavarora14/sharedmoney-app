@@ -177,7 +177,8 @@ export function settlementFromBillSession(
 export function summarizeUnsettledOneTimeBills(
   bills: RecentBillSplit[],
 ): OneTimeBillsHomeSummary | null {
-  const unsettled = bills.filter((bill) => !bill.settled && Math.abs(bill.your_net_minor) >= 1);
+  const unsettled = bills.filter((bill) => !bill.settled && Math.abs(bill.your_net_minor) >= 1 &&
+    Date.now()-Date.parse(bill.remembered_at) < 30*86400000);
   if (unsettled.length === 0) return null;
 
   const byCurrency = new Map<string, number>();
@@ -256,6 +257,9 @@ export async function rememberRecentBillSplit(
     your_net_minor,
   };
   const existing = await listRecentBillSplits(userId);
+  // Reopening a link must not renew its 30-day lifetime.
+  const earlier = existing.find(row=>row.token===entry.token);
+  if (earlier) next.remembered_at=earlier.remembered_at;
   const merged = [next, ...existing.filter((row) => row.token !== next.token)].slice(0, MAX_STORED);
   try {
     await AsyncStorage.setItem(storageKey(userId), JSON.stringify(merged));

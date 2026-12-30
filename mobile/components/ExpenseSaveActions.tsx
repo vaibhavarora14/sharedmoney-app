@@ -12,6 +12,7 @@ interface ExpenseSaveActionsProps {
   /** Solo-bill guard is showing (only you on a new bill). */
   soloGuardActive: boolean;
   isEditing: boolean;
+  retry?: boolean;
   loading: boolean;
   isSaveDisabled: boolean;
   /** Hide the primary icon at very large text so the label keeps its room. */
@@ -30,7 +31,7 @@ interface ExpenseSaveActionsProps {
  */
 export function ExpenseSaveActions({
   soloGuardActive,
-  isEditing,
+  retry,
   loading,
   isSaveDisabled,
   largeText,
@@ -51,7 +52,7 @@ export function ExpenseSaveActions({
         style={styles.saveButton}
         contentStyle={styles.saveButtonContent}
       >
-        {isEditing ? "Update" : "Save expense"}
+        {retry ? "Try again" : "Save"}
       </Button>
     );
   }

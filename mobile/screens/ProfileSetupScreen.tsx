@@ -84,20 +84,17 @@ import {
   isWebProfileShellActive,
   writeWebProfileHero,
 } from "../utils/webProfileShell";
-import { SplitBillScreen } from "./SplitBillScreen";
 import { isHiddenLedger } from "../../shared/groupKind";
 
 interface ProfileSetupScreenProps {
   onComplete: () => void;
   onBack?: () => void;
   /** Opens the one-time bill split screen (Recent bills live there). */
-  onOpenOneTimeBills?: () => void;
 }
 
 export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   onComplete,
   onBack,
-  onOpenOneTimeBills,
 }) => {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
@@ -112,7 +109,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
   );
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [supportSheetVisible, setSupportSheetVisible] = useState(false);
-  const [showOneTimeBills, setShowOneTimeBills] = useState(false);
   const [loading, setLoading] = useState(false);
   const [notificationWorking, setNotificationWorking] = useState(false);
   const theme = useTheme();
@@ -649,45 +645,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
             </View>
 
             {!isGuest ? (<>
-            <Pressable
-              testID="profile-one-time-bills"
-              accessibilityRole="button"
-              accessibilityLabel="One-time bills"
-              disabled={profileFieldsLocked}
-              onPress={() => {
-                if (onOpenOneTimeBills) onOpenOneTimeBills();
-                else setShowOneTimeBills(true);
-              }}
-              style={[
-                styles.notificationSetting,
-                {
-                  // No top hairline — this row is not a divided settings stack item.
-                  borderTopWidth: 0,
-                  opacity: profileFieldsLocked ? 0.5 : 1,
-                },
-              ]}
-            >
-              <View style={styles.notificationSettingCopy}>
-                <Text
-                  variant="titleSmall"
-                  style={{ color: theme.colors.onSurface, fontWeight: "700" }}
-                >
-                  One-time bills
-                </Text>
-                <Text
-                  variant="bodySmall"
-                  style={{ color: theme.colors.onSurfaceVariant }}
-                >
-                  Split a bill without a group.
-                </Text>
-              </View>
-              <Icon
-                source="chevron-right"
-                size={20}
-                color={theme.colors.onSurfaceVariant}
-              />
-            </Pressable>
-
             {notificationsEnabled ? (
               <View
                 style={[
@@ -1176,9 +1133,6 @@ export const ProfileSetupScreen: React.FC<ProfileSetupScreenProps> = ({
         </Modal>
       </Portal>
 
-      {showOneTimeBills && !onOpenOneTimeBills ? (
-        <SplitBillScreen onDismiss={() => setShowOneTimeBills(false)} />
-      ) : null}
     </View>
   );
 };

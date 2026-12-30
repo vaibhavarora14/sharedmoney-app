@@ -1,10 +1,10 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import {
     AccessibilityInfo,
     type LayoutChangeEvent,
-    Alert,
     BackHandler,
     FlatList,
     InputAccessoryView,
@@ -27,6 +27,7 @@ import {
     Card,
     Chip,
     Divider,
+    Icon,
     IconButton,
     Searchbar,
     Surface,
@@ -103,11 +104,18 @@ import { isSoloGuardActive, mergeLoadedSoloAdds, SOLO_GUARD_COPY } from "../util
 import { SoloGuardNotice } from "../components/SoloGuardNotice";
 import { ExpenseSaveActions } from "../components/ExpenseSaveActions";
 import { AddMemberScreen } from "./AddMemberScreen";
-import {
-  SplitBillScreen,
-  splitDraftFromExpense,
-  type SplitBillDraft,
-} from "./SplitBillScreen";
+import { ExpensePeople } from "../components/ExpensePeople";
+import { getGroupFormDefaultCurrency } from "../hooks/useTransactions";
+import { useServerSwitch } from "../hooks/useServerSwitch";
+import { ONEOFF_GROUPS_SWITCH } from "../utils/serverSwitch";
+import { type ExpenseDraft, inLedger, forgetExpense } from "../utils/expenseDraft";
+import { persistExpense, releaseExpensePhotos } from "../utils/keptExpense";
+import { fastPathFailureKind, newClientRequestId, oneoffAutoName, type FastPathPerson } from "../utils/splitFastPath";
+import { openFastPathLedger, type FastPathLedger } from "../utils/splitFastPathDraft";
+import { createOrGetDirectGroup } from "../utils/directGroup";
+import { createOneoffGroup } from "../utils/oneoffGroup";
+import { fetchParticipants } from "../hooks/useParticipants";
+import { supabase } from "../supabase";
 import { resolveParticipantNameString } from "../utils/memberDisplayName";
 import { isHiddenLedger } from "../../shared/groupKind";
 
@@ -123,29 +131,12 @@ interface TransactionFormScreenProps {
   groupId?: string;
   groupName?: string;
   /**
-   * Global Add expense only (!groupId). Opens one-time split with amount/currency carry-over.
-   * When omitted, a local SplitBillScreen modal is used.
-   */
-  onOpenOneTimeSplit?: (draft: SplitBillDraft) => void;
-  /**
    * First-run onboarding step 2: shows a Skip action and step hint. Called when
    * the user leaves without saving. A save still ends in onDismiss.
    */
   onSkipFirstRun?: (via: "skip" | "back") => void;
-  /**
-   * Global Add expense only: amount, description and currency carried over
-   * from the one-off bill fast path ("Pick a group instead"). Read once.
-   */
-  initialDraft?: {
-    amount?: string;
-    description?: string;
-    currency?: string;
-    /**
-     * A failed fast-path bill's request id: sent with the new bill so a bill
-     * the server already saved is returned instead of saved twice.
-     */
-    clientRequestId?: string;
-  };
+  initialDraft?: ExpenseDraft;
+  onPeopleSaved?: (result: {ledger: FastPathLedger; message: string; autoName: string}) => void;
 }
 
 const AMOUNT_INPUT_ACCESSORY_ID = "transaction-amount-accessory";
@@ -327,15 +318,21 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   defaultCurrency,
   groupId,
   groupName,
-  onOpenOneTimeSplit,
+  onPeopleSaved,
   onSkipFirstRun,
   initialDraft,
 }) => {
-  const effectiveDefaultCurrency = defaultCurrency || getDefaultCurrency();
+  const effectiveDefaultCurrency = useRef(defaultCurrency || getDefaultCurrency()).current;
   const initialDraftRef = useRef(initialDraft);
   const queryClient = useQueryClient();
   const theme = useTheme();
-  const { session, user } = useAuth();
+  const { session, user, signOut } = useAuth();
+  const editorOwner = useRef(user?.id);
+  const stillCurrent = useRef(true);
+  useEffect(()=>{
+    stillCurrent.current=editorOwner.current===user?.id;
+    return ()=>{stillCurrent.current=false;};
+  },[user?.id]);
   const insets = useSafeAreaInsets();
   const { fontScale, width } = useWindowDimensions();
   const amountInputRef = useRef<TextInputInstance>(null);
@@ -375,11 +372,25 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [showCurrencyPicker, setShowCurrencyPicker] = useState(false);
   const [currencySearch, setCurrencySearch] = useState("");
   const [showRateEditor, setShowRateEditor] = useState(false);
-  const [pickedGroupId, setPickedGroupId] = useState<string | undefined>();
+  const [pickedGroupId, setPickedGroupId] = useState<string | undefined>(initialDraft?.groupId);
   const [showGroupPicker, setShowGroupPicker] = useState(false);
   const [groupPickError, setGroupPickError] = useState("");
-  const [showOneTimeSplit, setShowOneTimeSplit] = useState(false);
-  const [oneTimeSplitDraft, setOneTimeSplitDraft] = useState<SplitBillDraft | undefined>();
+  const [others,setOthers] = useState<FastPathPerson[]>(initialDraft?.others ?? []);
+  const [expanded,setExpanded] = useState(false);
+  const [showSolo,setShowSolo] = useState(false);
+  const [amountFocused,setAmountFocused] = useState(false);
+  const [problem,setProblem] = useState("");
+  const [kept,setKept] = useState(!!initialDraft);
+  const [receiptRetry,setReceiptRetry] = useState<{retry:()=>Promise<void>; done:()=>void}|null>(null);
+  const [confirm,setConfirm] = useState<"back"|"skip"|"delete"|null>(null);
+  const [requestId] = useState(()=>initialDraft?.clientRequestId ?? newClientRequestId());
+  const ledgerRef = useRef(initialDraft?.ledger);
+  const submitting = useRef(false);
+  const multiple = useServerSwitch(ONEOFF_GROUPS_SWITCH);
+  const needsGroup = others.length>1 && !multiple;
+  const [createdName,setCreatedName] = useState("");
+  const mapping = useRef<Map<string,string>|null>(null);
+  const currencyTouched = useRef(!!initialDraft);
   const effectiveGroupId = groupId || pickedGroupId;
   const { data: allGroups } = useGroups();
   const groupDefaultQuery = useGroupDetails(
@@ -425,14 +436,19 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   // Fetch participants
   const {
-    data: participants,
+    data: groupParticipants,
     isLoading: isLoadingParticipants,
-    error: participantsError,
+    error: participantsError, refetch: refreshParticipants,
   } = useParticipants(effectiveGroupId || null);
+
+  const participants = useMemo<Participant[]|undefined>(()=>effectiveGroupId ? groupParticipants :
+    others.length ? [{id:"me",group_id:"",type:"member",user_id:user?.id,full_name:"You"},
+      ...others.map(p=>({id:p.key,group_id:"",type:"member" as const,user_id:p.userId,full_name:p.name}))] : undefined,
+    [effectiveGroupId,groupParticipants,others,user?.id]);
 
   // Memoized values
   const isGroupExpense = useMemo(
-    () => type === "expense" && !!effectiveGroupId && (participants?.length || 0) > 0,
+    () => type === "expense" && (participants?.length || 0) > 0,
     [type, effectiveGroupId, participants?.length]
   );
   const pickedGroup = useMemo(
@@ -557,6 +573,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     setSplitAmongError("");
     setReceiptDrafts([]);
     setRemovedReceiptIds([]);
+    if (carried) {
+      setDate(carried.date); setSelectedDate(new Date(carried.date+"T12:00:00"));
+      setCategory(carried.category); setUseCustomCategoryInput(!!carried.category && !isPresetCategory(carried.category));
+      setPaidBy(carried.paidBy); setPayerMode(carried.payerMode); setPaidAmong(carried.paidAmong);
+      setPayerSplitMode(carried.payerSplitMode); setPayerAmounts(carried.payerAmounts); setPayerShares(carried.payerShares);
+      setSplitAmong(carried.splitAmong); setSplitMode(carried.splitMode);
+      setSplitAmounts(carried.splitAmounts); setSplitShares(carried.splitShares);
+      setReceiptDrafts(carried.receipts);
+      didDefaultSplitRef.current = true;
+    }
   }, [effectiveDefaultCurrency]);
 
   const loadTransactionData = useCallback(
@@ -625,6 +651,18 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   useEffect(() => {
     if (transaction) return;
+    if (effectiveGroupId && !participants?.length) return;
+    if (mapping.current && currentUserParticipantId) {
+      const ids = mapping.current;
+      mapping.current = null;
+      ids.set("me",currentUserParticipantId);
+      const resolve = (k:string)=>ids.get(k) ?? k;
+      const translate = <T,>(values:Record<string,T>)=>Object.fromEntries(Object.entries(values).map(([k,v])=>[resolve(k),v]));
+      setPaidBy(resolve(paidBy)); setPaidAmong(paidAmong.map(resolve));
+      setPayerAmounts(translate(payerAmounts)); setPayerShares(translate(payerShares));
+      setSplitAmong(splitAmong.map(resolve)); setSplitAmounts(translate(splitAmounts)); setSplitShares(translate(splitShares));
+      return;
+    }
     if (!isGroupExpense) {
       setSplitAmong([]);
       setSplitMode("equal");
@@ -636,7 +674,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       // Prefill once with all active members, preserving saved group weights.
       // Subsequent deselections (including an empty selection) stay intentional.
       if (!didDefaultSplitRef.current && splitAmong.length === 0 && allParticipantIds.length > 0) {
-        const defaultReady = groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
+        const defaultReady = !effectiveGroupId || groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
         if (allParticipantIds.length === 1 || defaultReady) {
           const groupDefault = allParticipantIds.length === 1
             ? normalizeGroupDefaultSplit(null)
@@ -1025,14 +1063,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
    * either way.
    */
   const handleSave = async (intentionalSolo?: boolean) => {
-    if (loading) return;
-    // Global Add expense saves into the picked group; without one there is
-    // nowhere to save it, so ask for a group (or Split once) first.
-    if (isGlobalAddExpense && !pickedGroupId) {
-      setGroupPickError("Choose a group, or split once without one");
-      setShowGroupPicker(true);
-      return;
-    }
+    if (loading || submitting.current || receiptRetry) return;
     const { firstInvalid: invalidField, target } = validateForm();
     if (invalidField && target) {
       guideToError(target);
@@ -1044,8 +1075,24 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       return;
     }
 
+    if (!effectiveGroupId && (!others.length || needsGroup)) {
+      setGroupPickError("A split needs at least one more person. Add who shared it.");
+      if (needsGroup) setShowGroupPicker(true);
+      return;
+    }
+    if (effectiveGroupId && !isGroupExpense && type==="expense") {
+      setGroupPickError(isLoadingParticipants ? "Loading people…" : "Couldn't load the people you know.");
+      return;
+    }
+    if (solo && !effectiveGroupId) {setGroupPickError("A split needs at least one more person. Add who shared it.");setShowGroupPicker(true);return;}
+    if (solo && !intentionalSolo) {setShowSolo(true);setExpanded(true);return;}
+    if (!user?.id) return;
     const amountValue = parseFloat(amount);
+    submitting.current = true;
     setLoading(true);
+    setProblem("");
+    let draft: ExpenseDraft | undefined;
+    let confirmed = false;
     try {
       const payload = {
         description: description.trim(),
@@ -1069,43 +1116,82 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             }
           : {}),
         ...(isGlobalAddExpense && pickedGroupId ? { group_id: pickedGroupId } : {}),
-        ...(!transaction && initialDraftRef.current?.clientRequestId
-          ? { client_request_id: initialDraftRef.current.clientRequestId }
-          : {}),
+        ...(!transaction ? {client_request_id:requestId} : {}),
       };
-      const saved = await onSave(payload);
-      const savedId = saved?.id ?? transaction?.id;
-      const savedGroupId = saved?.group_id ?? transaction?.group_id ?? effectiveGroupId;
-      if (savedId && savedGroupId && (receiptDrafts.length > 0 || removedReceiptIds.length > 0)) {
-        const receipts = await syncExpenseReceipts({
-          groupId: savedGroupId,
-          transactionId: savedId,
-          drafts: receiptDrafts,
-          removedIds: removedReceiptIds,
+      if (!transaction) {
+        draft = await persistExpense({
+          version:2,userId:user.id,clientRequestId:requestId,updatedAt:new Date().toISOString(),
+          groupId:effectiveGroupId,others,ledger:ledgerRef.current,amount,currency,description,date,category,
+          paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
+          splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
         });
-        setRemovedReceiptIds([]);
-        await commitExpenseReceiptsToCache(queryClient, savedGroupId, savedId, receipts);
-      }
-      if (!transaction && isGroupExpense && allParticipantIds.length >= 2) {
-        // The API can return a basic row if its post-save detail fetch fails.
-        const summary = expenseSaveSummary({
-          ...payload,
-          ...saved,
-          splits: saved?.splits?.length ? saved.splits : payload.splits,
-          payers: saved?.payers?.length ? saved.payers : payload.payers,
-        }, availableParticipants, user?.id);
-        if (summary) {
-          Keyboard.dismiss();
-          onExpenseSaved?.(summary);
+        setKept(true); baseline.current=fingerprint;
+        if (!stillCurrent.current) return;
+        if (!onlineManager.isOnline()) throw new Error("offline");
+        if (!effectiveGroupId && !draft.ledger) {
+          const ledger = await openFastPathLedger(others,{
+            viewerUserId:user.id,openDirect:createOrGetDirectGroup,
+            openOneoff:people=>createOneoffGroup(supabase,people),fetchParticipants,
+          });
+          ledgerRef.current=ledger;
+          draft = await persistExpense({...draft,ledger});
         }
       }
-      onDismiss();
+      const ledger = draft?.ledger;
+      const body = ledger ? inLedger(payload,ledger) : payload;
+      if (!stillCurrent.current) return;
+      const saved = await onSave(body);
+      const savedId = saved?.id ?? transaction?.id;
+      const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
+      if (!savedGroupId || (!savedId && (receiptDrafts.length || removedReceiptIds.length))) throw new Error("Save could not be confirmed.");
+      confirmed = true;
+      const matching = savedGroupId === (body.group_id ?? effectiveGroupId);
+      const summary = !transaction && isGroupExpense && allParticipantIds.length>=2 && matching ? expenseSaveSummary(ledger ? payload : {
+        ...payload, ...saved,
+        splits:saved?.splits?.length ? saved.splits : payload.splits,
+        payers:saved?.payers?.length ? saved.payers : payload.payers,
+      },availableParticipants,user.id) : null;
+      const finish = () => {
+        if (draft) void releaseExpensePhotos(draft).catch(()=>{});
+        if (!stillCurrent.current) return;
+        if (ledger && matching && onPeopleSaved) {
+          onPeopleSaved({ledger,autoName:oneoffAutoName(others),message:summary?.named ?? summary?.aggregate ?? "Saved"});
+          return;
+        }
+        if (summary) onExpenseSaved?.(summary);
+        onDismiss();
+      };
+      // A confirmed expense is never submitted again to retry a photo.
+      const photos = [...(draft?.receipts ?? receiptDrafts)];
+      if (draft) await forgetExpense(AsyncStorage,draft).catch(()=>{});
+      if (!stillCurrent.current || !matching || (!photos.length && !removedReceiptIds.length)) {finish();return;}
+      let busy=false;
+      async function upload() {
+        if (busy) return;
+        busy=true;
+        setLoading(true);
+        try {
+          const receipts = await syncExpenseReceipts({
+            groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removedReceiptIds,
+            onUploaded:(index,receipt)=>{photos[index]={kind:"saved",receipt};},
+          });
+          await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,receipts);
+          finish();
+        } catch {
+          setReceiptRetry({retry:upload,done:finish});
+        } finally {busy=false;setLoading(false);}
+      }
+      await upload();
     } catch (error) {
-      // The mutation reports save errors. This alert also handles receipt sync.
-      Alert.alert("Error", getUserFriendlyErrorMessage(error));
-    } finally {
-      setLoading(false);
-    }
+      if (confirmed || transaction || !draft) {
+        setProblem(getUserFriendlyErrorMessage(error));
+      } else {
+        const message = getUserFriendlyErrorMessage(error);
+        setProblem(/session has expired/i.test(message) ? "Your session has expired. Please sign in again. This bill is kept on this phone." :
+          fastPathFailureKind(error,onlineManager.isOnline())==="offline" ? "This bill is kept on this phone. Tap Try again when you're back online." :
+          /permission|guest can have/i.test(message) ? message : "SharedMoney couldn't save it just now. It's kept on this phone, so nothing is lost.");
+      }
+    } finally {submitting.current=false;setLoading(false);}
   };
 
   const handleDelete = () => {
@@ -1115,7 +1201,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       try {
         await onDelete();
       } catch (error) {
-        Alert.alert("Error", getUserFriendlyErrorMessage(error));
+        setProblem(getUserFriendlyErrorMessage(error));
       } finally {
         setLoading(false);
       }
@@ -1137,12 +1223,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     }
   }, [showCurrencyPicker]);
 
-  const soloGuardActive = isGroupExpense && isSoloGuardActive({
+  const solo = isGroupExpense && isSoloGuardActive({
     isEditing: !!transaction,
     splitParticipantIds: splitAmong,
     payerParticipantIds: payerMode === "single" ? [paidBy] : paidAmong,
     currentParticipantId: currentUserParticipantId,
   });
+  const soloGuardActive = solo && showSolo;
   // New bill: tag every create with intentional_solo. Edits: undefined, payload as today.
   const saveIntentionalSolo = !transaction ? false : undefined;
   const otherActiveParticipants = activeParticipants
@@ -1220,15 +1307,27 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     return result;
   };
 
-  const handleBack = useCallback(() => {
-    if (onSkipFirstRun) {
-      onSkipFirstRun("back");
-    } else {
-      onDismiss();
+  const fingerprint = JSON.stringify([amount,description,date,category,currency,pickedGroupId,others,paidBy,
+    payerMode,paidAmong,payerAmounts,payerShares,payerSplitMode,splitAmong,splitMode,splitAmounts,splitShares,
+    receiptDrafts,removedReceiptIds]);
+  const baseline = useRef<string|null>(null);
+  useEffect(()=>{
+    if (date && baseline.current===null && (!groupId || transaction || didDefaultSplitRef.current && paidBy && splitAmong.length && !amount && !description && !receiptDrafts.length && !category)) {
+      baseline.current=fingerprint;
     }
-  }, [onDismiss, onSkipFirstRun]);
-
+  },[date,groupId,transaction,paidBy,splitAmong,fingerprint]);
+  const leave = (via:"skip"|"back")=>onSkipFirstRun ? onSkipFirstRun(via) : onDismiss();
+  const requestLeave = (via:"skip"|"back")=>{
+    if (loading) return;
+    if (receiptRetry) return receiptRetry.done();
+    if (baseline.current===null ? !!(description || amount || category || receiptDrafts.length) : baseline.current!==fingerprint) {
+      setConfirm(via);
+    } else leave(via);
+  };
+  const handleBack = ()=>requestLeave("back");
   const handleHardwareBack = useCallback(() => {
+    if (confirm) {setConfirm(null);return true;}
+    if (showGroupPicker) {setShowGroupPicker(false);return true;}
     if (showCurrencyPicker) {
       setShowCurrencyPicker(false);
       return true;
@@ -1254,7 +1353,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", handleHardwareBack);
-    return () => subscription.remove();
+    const key=(event:KeyboardEvent)=>{
+      if (event.key==="Escape" && !showSoloPeoplePicker && !showSoloAddPeople && !showRateEditor) {
+        event.preventDefault();handleHardwareBack();
+      }
+    };
+    if (Platform.OS==="web") document.addEventListener("keydown",key);
+    return () => {
+      subscription.remove();
+      if (Platform.OS==="web") document.removeEventListener("keydown",key);
+    };
   }, [handleHardwareBack]);
 
   const categoryPickerItems = useMemo(
@@ -1288,6 +1396,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const guidance = useSaveGuidance(scrollViewRef, amountInputRef, descriptionInputRef,
     bottomBarHeight, isKeyboardVisible, largeText, soloGuardActive && width <= 320);
   function guideToError(field: Field) {
+    if (field !== "AMOUNT_INVALID" && field !== "DESCRIPTION_INVALID") setExpanded(true);
     revealDetailsCardRef.current = false;
     guidance.guide(field);
   }
@@ -1338,8 +1447,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     requestAnimationFrame(revealDetailsCard);
   }, [revealDetailsCard]);
 
+  const displayAmount = transaction && !amountFocused ? amount.replace(/^\d+/,v=>v.replace(/\B(?=(\d{3})+(?!\d))/g,",")) : amount;
   const heroAmountInputSize = getHeroAmountInputWidth(
-    amount.length,
+    displayAmount.length,
     heroAmountWidth,
     fontScale
   );
@@ -1362,10 +1472,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       {/* Header */}
       <Appbar.Header style={[styles.header, { backgroundColor: theme.colors.background }]}>
         <IconButton
-          icon="arrow-left"
+          icon="close"
           iconColor={theme.colors.onSurface}
           onPress={handleBack}
-          accessibilityLabel="Navigate back"
+          accessibilityLabel="Close"
           testID="transaction-form-back-button"
         />
         {onSkipFirstRun ? (
@@ -1378,15 +1488,15 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           </Text>
         ) : (
           <Appbar.Content
-            title={transaction ? "Edit expense" : "Add expense"}
-            titleStyle={{ fontWeight: "600" }}
+            title={transaction ? "Edit expense" : "New expense"}
+            titleStyle={{ fontWeight: "600", textAlign:"center", fontSize:17, marginRight:transaction?0:48 }}
           />
         )}
         {onSkipFirstRun ? (
           <Button
             mode="text"
             compact
-            onPress={() => onSkipFirstRun("skip")}
+            onPress={() => requestLeave("skip")}
             disabled={loading}
             testID="first-run-skip-expense"
             contentStyle={styles.firstRunSkipContent}
@@ -1397,7 +1507,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         {transaction && onDelete && (
           <Appbar.Action
             icon="delete-outline"
-            onPress={handleDelete}
+            onPress={()=>setConfirm("delete")}
             iconColor={theme.colors.error}
             accessibilityLabel="Delete expense"
             testID="delete-expense-button"
@@ -1467,7 +1577,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 </Text>
                 <RNTextInput
                   ref={amountInputRef}
-                  value={amount}
+                  value={displayAmount}
                   onChangeText={(text) => {
                     // Only allow numbers and one decimal point
                     const cleaned = text.replace(/[^0-9.]/g, '');
@@ -1495,8 +1605,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     webHeroAmountInputStyle,
                   ]}
                   testID="amount-input"
-                  onFocus={() => guidance.focus("AMOUNT_INVALID")}
-                  onBlur={() => guidance.blur("AMOUNT_INVALID")}
+                  onFocus={() => {setAmountFocused(true);guidance.focus("AMOUNT_INVALID");}}
+                  onBlur={() => {setAmountFocused(false);guidance.blur("AMOUNT_INVALID");}}
                   accessibilityLabel={[`Expense amount, ${currency}`, amountError].filter(Boolean).join(". ")}
                   autoFocus={!transaction}
                   selectTextOnFocus
@@ -1511,7 +1621,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             </View>
             {/* Currency Chip */}
             <Chip 
-              mode="outlined" 
+              mode="flat"
               onPress={() => setShowCurrencyPicker(true)}
               style={styles.currencyChip}
               disabled={loading}
@@ -1529,23 +1639,20 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             ) : null}
           </View>
 
-          {/* DETAILS CARD */}
-          <Card
-            style={styles.card}
-            mode="outlined"
+          <View
+            style={{marginBottom:20,alignSelf:"center",width:"80%",maxWidth:400}}
             onLayout={(event) => {
               const { y, height } = event.nativeEvent.layout;
               detailsCardLayoutRef.current = { y, height };
             }}
           >
-            <Card.Content>
               <View {...guidance.block("DESCRIPTION_INVALID")}>
                 <TextInput
                   ref={descriptionInputRef}
                   onFocus={() => guidance.focus("DESCRIPTION_INVALID")}
                   testID="description-input"
                   accessibilityLabel={["Description", descriptionError].filter(Boolean).join(". ")}
-                  label="Description"
+
                   value={description}
                   onChangeText={(text) => {
                     guidance.cancel();
@@ -1555,16 +1662,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                   mode="flat"
                   disabled={loading}
                   error={!!descriptionError}
-                  style={styles.flatInput}
+                  style={[styles.flatInput,{fontSize:20,textAlign:"center"}]}
                   contentStyle={Platform.OS === "web" ? {
                     outlineStyle: "solid", outlineWidth: guidance.ring === "DESCRIPTION_INVALID" ? 2 : 0,
                     outlineColor: theme.colors.primary,
                   } : undefined}
-                  underlineColor="transparent"
-                  activeUnderlineColor="transparent"
-                  underlineStyle={styles.hiddenUnderline}
-                  left={largeText ? undefined : <TextInput.Icon icon="pencil-outline" />}
-                  placeholder="What was this for?"
+                  underlineColor={theme.colors.outlineVariant}
+                  placeholder="What was it for?"
                   returnKeyType="done"
                   onSubmitEditing={Keyboard.dismiss}
                   onBlur={() => {
@@ -1579,169 +1683,37 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                 )}
 
               </View>
-              <Divider style={styles.divider} />
+          </View>
 
-              <View {...guidance.block("DATE_INVALID")}>
-                {sectionError("DATE_INVALID", dateError)}
-                <Pressable onPress={() => setShowDatePicker(true)} disabled={loading}>
-                  <View style={styles.dateRow}>
-                    <IconButton icon="calendar-outline" size={24} accessible={false} importantForAccessibility="no" />
-                    <View style={{ flex: 1 }}>
-                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                        Date
-                      </Text>
-                      <Text variant="bodyLarge">
-                        {formatDateForDisplay(date)}
-                      </Text>
-                    </View>
-                    <IconButton icon="chevron-right" size={24} accessible={false} importantForAccessibility="no" />
-                  </View>
-                </Pressable>
-              </View>
-
-              <Divider style={styles.divider} />
-
-              <Pressable
-                onPress={() => setShowCategoryPicker(true)}
-                disabled={loading}
-              >
-                <View style={styles.selectRow}>
-                  <IconButton icon="tag-outline" size={24} accessible={false} importantForAccessibility="no" />
-                  <View style={styles.selectRowContent}>
-                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                      Category
-                    </Text>
-                    <Text
-                      variant="bodyLarge"
-                      numberOfLines={1}
-                      style={{
-                        color: category.trim() || useCustomCategoryInput
-                          ? theme.colors.onSurface
-                          : theme.colors.onSurfaceVariant,
-                      }}
-                    >
-                      {useCustomCategoryInput
-                        ? category.trim() || "Custom"
-                        : category.trim()
-                          ? getCategoryDisplayLabel(category)
-                          : "No category"}
-                    </Text>
-                  </View>
-                  <IconButton icon="chevron-down" size={24} accessible={false} importantForAccessibility="no" />
+          <Card mode="contained" style={[styles.card,{backgroundColor:theme.colors.surface,marginBottom:4}]}>
+            <Card.Content>
+              <Pressable accessibilityRole="button" disabled={!isGlobalAddExpense || loading}
+                onPress={()=>setShowGroupPicker(true)} style={styles.summaryRow}>
+                <Icon source="account-multiple-outline" size={24} color={theme.colors.onSurfaceVariant}/>
+                <View style={{flex:1}}>
+                <Text variant="titleMedium">Who's in?</Text>
+                <Text variant="bodyLarge">{targetGroupName || createdName || others.map(p=>p.name).join(", ") || "Choose a group or people"}</Text>
+                {!!effectiveGroupId && activeParticipants.length===1 && <Text>Just you so far</Text>}
+                {!!effectiveGroupId && activeParticipants.length>1 && <Text>{activeParticipants.map(p=>p.user_id===user?.id?"You":p.full_name).join(", ")}</Text>}
                 </View>
+                {isGlobalAddExpense && <Icon source="chevron-right" size={22}/>}
               </Pressable>
-
-              {useCustomCategoryInput && (
-                <TextInput
-                  label="Custom category"
-                  value={category}
-                  onChangeText={setCategory}
-                  mode="flat"
-                  disabled={loading}
-                  style={[styles.flatInput, styles.customCategoryInput]}
-                  left={<TextInput.Icon icon="pencil-outline" />}
-                  right={
-                    category.trim() ? (
-                      <TextInput.Icon icon="close" accessibilityLabel="Clear custom category" onPress={() => setCategory("")} />
-                    ) : undefined
-                  }
-                  placeholder="Write your own category"
-                />
-              )}
+              {participantsError && effectiveGroupId ? <Button onPress={()=>void refreshParticipants()}>Try again</Button> : null}
+              {groupPickError ? <Text style={{color:theme.colors.error}}>{groupPickError}</Text> : null}
+              {isGroupExpense && <>
+                <Divider/>
+                <Pressable accessibilityRole="button" accessibilityState={{expanded}} disabled={loading}
+                  onPress={()=>{Keyboard.dismiss();setExpanded(!expanded);}} style={styles.summaryRow}>
+                  <Icon source="call-split" size={24} color={theme.colors.onSurfaceVariant}/>
+                  <Text accessibilityLiveRegion="polite" variant="titleMedium" style={{flex:1}}>
+                    Paid by {payerMode==="multiple" ? "several people" : paidBy===currentUserParticipantId ? "you" : paidByParticipant?.full_name} · split {splitMode==="equal"?"equally":splitMode==="shares"?"by shares":"by amounts"}
+                  </Text>
+                  <Icon source={expanded?"chevron-up":"chevron-down"} size={22}/>
+                </Pressable>
+              </>}
             </Card.Content>
           </Card>
-
-          {effectiveGroupId || transaction?.group_id ? (
-            <Card style={styles.card} mode="outlined" testID="expense-receipts-card">
-              <Card.Content>
-                <ExpenseReceiptEditor
-                  drafts={receiptDrafts}
-                  disabled={loading}
-                  onChange={(next) => {
-                    const keptIds = new Set(
-                      next.filter((draft) => draft.kind === "saved").map((draft) => draft.receipt.id),
-                    );
-                    const dropped = receiptDrafts
-                      .filter((draft) => draft.kind === "saved" && !keptIds.has(draft.receipt.id))
-                      .map((draft) => draft.kind === "saved" ? draft.receipt.id : "")
-                      .filter(Boolean);
-                    if (dropped.length > 0) {
-                      setRemovedReceiptIds((current) => [...new Set([...current, ...dropped])]);
-                    }
-                    setReceiptDrafts(next);
-                  }}
-                />
-              </Card.Content>
-            </Card>
-          ) : null}
-
-          {/* Global Add expense: pick a group, or split once without one. */}
-          {isGlobalAddExpense ? (
-            <Card style={styles.card} mode="outlined" testID="global-expense-group-picker">
-              <Card.Content>
-                <Pressable
-                  onPress={() => setShowGroupPicker(true)}
-                  disabled={loading}
-                  accessibilityRole="button"
-                  accessibilityLabel={pickedGroup ? `Group, ${pickedGroup.name}` : "Choose a group"}
-                >
-                  <View style={styles.selectRow}>
-                    <IconButton icon="account-group-outline" size={24} accessible={false} importantForAccessibility="no" />
-                    <View style={styles.selectRowContent}>
-                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                        Group
-                      </Text>
-                      <Text
-                        variant="bodyLarge"
-                        numberOfLines={1}
-                        style={{
-                          color: pickedGroup ? theme.colors.onSurface : theme.colors.onSurfaceVariant,
-                        }}
-                      >
-                        {pickedGroup?.name || "Choose a group"}
-                      </Text>
-                    </View>
-                    <IconButton icon="chevron-down" size={24} accessible={false} importantForAccessibility="no" />
-                  </View>
-                </Pressable>
-                {groupPickError && !pickedGroupId ? (
-                  <Text
-                    variant="bodySmall"
-                    accessibilityLiveRegion="polite"
-                    testID="global-expense-group-error"
-                    style={{ color: theme.colors.error, marginLeft: 12 }}
-                  >
-                    {groupPickError}
-                  </Text>
-                ) : null}
-                <Button
-                  mode="text"
-                  compact
-                  testID="split-once-link"
-                  onPress={() => {
-                    // Carry the symbol currency shown on this form — never last-used split currency.
-                    const draft = splitDraftFromExpense({
-                      amount,
-                      currency: currency || effectiveDefaultCurrency,
-                    });
-                    if (onOpenOneTimeSplit) {
-                      onOpenOneTimeSplit(draft);
-                      return;
-                    }
-                    setOneTimeSplitDraft(draft);
-                    setShowOneTimeSplit(true);
-                  }}
-                  style={{ alignSelf: "flex-start", marginTop: 4 }}
-                  labelStyle={{ fontWeight: "500" }}
-                >
-                  Not in a group? Split once
-                </Button>
-              </Card.Content>
-            </Card>
-          ) : null}
-
-          {/* SPLITTING CARD - Only for group expenses */}
-          {isGroupExpense && (
+          {isGroupExpense && expanded && (
             <Card style={styles.card} mode="outlined">
               <Card.Content>
                 <View {...guidance.block("PAYERS_INVALID")}>
@@ -1901,9 +1873,98 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                     onSplitRemaining={handleSplitRemaining}
                   />
                 </View>
+              <Divider style={styles.divider} />
+
+              <View {...guidance.block("DATE_INVALID")}>
+                {sectionError("DATE_INVALID", dateError)}
+                <Pressable onPress={() => setShowDatePicker(true)} disabled={loading}>
+                  <View style={styles.dateRow}>
+                    <IconButton icon="calendar-outline" size={24} accessible={false} importantForAccessibility="no" />
+                    <View style={{ flex: 1 }}>
+                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                        Date
+                      </Text>
+                      <Text variant="bodyLarge">
+                        {formatDateForDisplay(date)}
+                      </Text>
+                    </View>
+                    <IconButton icon="chevron-right" size={24} accessible={false} importantForAccessibility="no" />
+                  </View>
+                </Pressable>
+              </View>
+
+              <Divider style={styles.divider} />
+
+              <Pressable
+                onPress={() => setShowCategoryPicker(true)}
+                disabled={loading}
+              >
+                <View style={styles.selectRow}>
+                  <IconButton icon="tag-outline" size={24} accessible={false} importantForAccessibility="no" />
+                  <View style={styles.selectRowContent}>
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      Category
+                    </Text>
+                    <Text
+                      variant="bodyLarge"
+                      numberOfLines={1}
+                      style={{
+                        color: category.trim() || useCustomCategoryInput
+                          ? theme.colors.onSurface
+                          : theme.colors.onSurfaceVariant,
+                      }}
+                    >
+                      {useCustomCategoryInput
+                        ? category.trim() || "Custom"
+                        : category.trim()
+                          ? getCategoryDisplayLabel(category)
+                          : "No category"}
+                    </Text>
+                  </View>
+                  <IconButton icon="chevron-down" size={24} accessible={false} importantForAccessibility="no" />
+                </View>
+              </Pressable>
+
+              {useCustomCategoryInput && (
+                <TextInput
+                  label="Custom category"
+                  value={category}
+                  onChangeText={setCategory}
+                  mode="flat"
+                  disabled={loading}
+                  style={[styles.flatInput, styles.customCategoryInput]}
+                  left={<TextInput.Icon icon="pencil-outline" />}
+                  right={
+                    category.trim() ? (
+                      <TextInput.Icon icon="close" accessibilityLabel="Clear custom category" onPress={() => setCategory("")} />
+                    ) : undefined
+                  }
+                  placeholder="Write your own category"
+                />
+              )}
               </Card.Content>
             </Card>
           )}
+            <View style={{marginTop:8}} testID="expense-receipts-card">
+                <ExpenseReceiptEditor
+                  group={!!effectiveGroupId}
+                  drafts={receiptDrafts}
+                  disabled={loading}
+                  onChange={(next) => {
+                    const keptIds = new Set(
+                      next.filter((draft) => draft.kind === "saved").map((draft) => draft.receipt.id),
+                    );
+                    const dropped = receiptDrafts
+                      .filter((draft) => draft.kind === "saved" && !keptIds.has(draft.receipt.id))
+                      .map((draft) => draft.kind === "saved" ? draft.receipt.id : "")
+                      .filter(Boolean);
+                    if (dropped.length > 0) {
+                      setRemovedReceiptIds((current) => [...new Set([...current, ...dropped])]);
+                    }
+                    setReceiptDrafts(next);
+                  }}
+                />
+            </View>
 
           </View>
         </ScrollView>
@@ -1923,7 +1984,19 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             setBottomBarHeight((prev) => (prev === nextHeight ? prev : nextHeight));
           }}
         >
-          <ExpenseSaveActions
+          {problem ? <View style={{paddingBottom:8}}>
+            {kept && <Text variant="titleMedium">Not saved yet</Text>}
+            <Text>{problem}</Text>
+          </View> : null}
+          {problem.includes("session has expired") ?
+            <Button mode="contained" onPress={()=>void signOut()}>Sign in</Button>
+          : !effectiveGroupId && !others.length && groupPickError ?
+            <Button mode="contained" onPress={()=>setShowGroupPicker(true)}>Add who shared it</Button>
+          : needsGroup ? <>
+            <Text>To split with two or more people, put them in a group.</Text>
+            <Button mode="contained" onPress={()=>setShowGroupPicker(true)}>Create group</Button>
+          </> : <ExpenseSaveActions
+            retry={kept}
             soloGuardActive={soloGuardActive}
             isEditing={!!transaction}
             loading={loading}
@@ -1931,8 +2004,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             largeText={fontScale >= 1.5}
             onSave={(intentionalSolo) => void handleSave(intentionalSolo)}
             saveIntentionalSolo={saveIntentionalSolo}
-            onAddWhoShared={handleAddWhoShared}
-          />
+            onAddWhoShared={effectiveGroupId ? handleAddWhoShared : ()=>setShowGroupPicker(true)}
+          />}
         </Surface>}
       </View>
 
@@ -2235,7 +2308,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
                       isSelected && { backgroundColor: theme.colors.primaryContainer },
                     ]}
                     onPress={() => {
-                      setCurrency(item.code);
+                      currencyTouched.current=true; setCurrency(item.code);
                       setShowCurrencyPicker(false);
                     }}
                   >
@@ -2277,95 +2350,54 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         />
       ) : null}
 
-      <Modal
-        visible={showGroupPicker}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowGroupPicker(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setShowGroupPicker(false)}
-        >
-          <View
-            style={[styles.pickerModal, { backgroundColor: theme.colors.surface }]}
-            onStartShouldSetResponder={() => true}
-          >
-            <View style={styles.pickerHeader}>
-              <Text variant="titleMedium" style={{ fontWeight: "700" }}>
-                Choose a group
-              </Text>
-              <IconButton icon="close" onPress={() => setShowGroupPicker(false)} />
-            </View>
-            <FlatList
-              data={selectableGroups}
-              keyExtractor={(item) => item.id}
-              testID="global-expense-group-list"
-              contentContainerStyle={styles.pickerList}
-              ListEmptyComponent={
-                <Text
-                  variant="bodyMedium"
-                  style={{ color: theme.colors.onSurfaceVariant, padding: 16 }}
-                >
-                  No active groups yet.
-                </Text>
-              }
-              renderItem={({ item }) => {
-                const selected = item.id === pickedGroupId;
-                return (
-                  <TouchableOpacity
-                    testID={`global-expense-group-${item.id}`}
-                    onPress={() => {
-                      if (item.id !== pickedGroupId) {
-                        // People belong to one group: drop the previous group's
-                        // payer and split so the new group's defaults fill in.
-                        setPaidBy("");
-                        setPayerMode("single");
-                        setPaidAmong([]);
-                        setPayerSplitMode("unequal");
-                        setPayerAmounts({});
-                        setPayerShares({});
-                        setSplitAmong([]);
-                        setSplitMode("equal");
-                        setSplitAmounts({});
-                        setSplitShares({});
-                        setPaidByError("");
-                        setSplitAmongError("");
-                      }
-                      setPickedGroupId(item.id);
-                      didDefaultSplitRef.current = false;
-                      setShowGroupPicker(false);
-                    }}
-                    style={[
-                      styles.pickerItem,
-                      selected && { backgroundColor: theme.colors.primaryContainer },
-                    ]}
-                  >
-                    <Text variant="bodyLarge" style={{ flex: 1 }} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                    {selected ? (
-                      <IconButton icon="check" size={20} iconColor={theme.colors.primary} accessible={false} importantForAccessibility="no" />
-                    ) : null}
-                  </TouchableOpacity>
-                );
-              }}
-            />
-          </View>
-        </TouchableOpacity>
-      </Modal>
-
-      {showOneTimeSplit ? (
-        <SplitBillScreen
-          key={`one-time-${oneTimeSplitDraft?.currency ?? "xxx"}-${oneTimeSplitDraft?.amount ?? ""}`}
-          draft={oneTimeSplitDraft}
-          onDismiss={() => {
-            setShowOneTimeSplit(false);
-            setOneTimeSplitDraft(undefined);
-          }}
-        />
-      ) : null}
+      {showGroupPicker && user && <ExpensePeople userId={user.id} groups={selectableGroups} others={others}
+        multiple={multiple} onClose={()=>setShowGroupPicker(false)}
+        onPeople={people=>{
+          const ids=["me",...people.map(p=>p.key)];
+          if (JSON.stringify(others)!==JSON.stringify(people)) ledgerRef.current=undefined;
+          if (pickedGroupId) {setPayerMode("single");setSplitMode("equal");setSplitAmounts({});setSplitShares({});}
+          setOthers(people); setPickedGroupId(undefined);setCreatedName("");
+          setPaidBy(ids.includes(paidBy)?paidBy:"me");
+          setPaidAmong(paidAmong.filter(id=>ids.includes(id)));
+          setSplitAmong(ids.filter(id=>splitAmong.includes(id) || !allParticipantIds.includes(id)));
+          didDefaultSplitRef.current=true;
+          setShowGroupPicker(false);setGroupPickError("");
+        }}
+        onGroup={(group,ids)=>{
+          if (group.id!==pickedGroupId) {
+            if (!currencyTouched.current && !amount) setCurrency(getGroupFormDefaultCurrency(queryClient,group.id));
+            ledgerRef.current=undefined;
+            setPickedGroupId(group.id);setCreatedName(group.name);setOthers([]);
+            if (ids && others.length===ids.size && others.every(p=>ids.has(p.key))) {
+              mapping.current=ids;
+            } else {
+              didDefaultSplitRef.current=false;
+              setPaidBy("");setPayerMode("single");setPaidAmong([]);setPayerAmounts({});setPayerShares({});
+              setSplitAmong([]);setSplitAmounts({});setSplitShares({});setSplitMode("equal");
+            }
+          }
+          setShowGroupPicker(false);setGroupPickError("");
+        }}/>}
+      {(confirm || receiptRetry) && <Modal visible transparent onRequestClose={()=>{if (!loading) {if (receiptRetry) receiptRetry.done(); else setConfirm(null);}}}>
+        <View style={styles.modalOverlay}>
+          <Surface style={{padding:24,borderRadius:20,maxWidth:420,gap:12}}>
+            {receiptRetry ? <>
+              <Text variant="titleLarge">The bill is saved</Text>
+              <Text>The receipt didn't upload. Try again, or add it later.</Text>
+              <Button mode="contained" disabled={loading} onPress={receiptRetry.retry}>Try again</Button>
+              <Button disabled={loading} onPress={receiptRetry.done}>Done</Button>
+            </> : <>
+              <Text variant="titleLarge">{confirm==="delete"?"Delete this expense?":transaction?"Discard your changes?":"Discard this expense?"}</Text>
+              <Text>{confirm==="delete"?"Balances will be recalculated. This cannot be undone.":transaction?"The expense stays as it was.":"What you entered won't be saved."}</Text>
+              <Button onPress={()=>setConfirm(null)}>{confirm==="delete"?"Cancel":"Keep editing"}</Button>
+              <Button textColor={theme.colors.error} onPress={()=>{
+                setConfirm(null);
+                if (confirm==="delete") handleDelete(); else if (confirm) leave(confirm);
+              }}>{confirm==="delete"?"Delete":"Discard"}</Button>
+            </>}
+          </Surface>
+        </View>
+      </Modal>}
 
       {/* Solo guard: who shared it, from the group's other people */}
       <Modal
@@ -2510,13 +2542,14 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   
+  summaryRow:{flexDirection:"row",alignItems:"center",gap:12,minHeight:60},
   // Hero Amount
   heroAmountContainer: {
     alignItems: "center",
     alignSelf: "stretch",
     width: "100%",
     maxWidth: "100%",
-    paddingVertical: 32,
+    paddingVertical: 10,
     marginBottom: 8,
   },
   firstRunHeroAmountContainer: {
@@ -2532,14 +2565,14 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   heroAmountText: {
-    fontWeight: "300",
+    fontWeight: "600",
     letterSpacing: HERO_AMOUNT_LETTER_SPACING,
     marginRight: 2,
     flexShrink: 0,
   },
   heroAmountInput: {
     fontSize: HERO_AMOUNT_FONT_SIZE,
-    fontWeight: "300",
+    fontWeight: "600",
     letterSpacing: HERO_AMOUNT_LETTER_SPACING,
     textAlign: "left",
     padding: 0,
@@ -2549,7 +2582,7 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   currencyChip: {
-    marginTop: 12,
+    marginTop: 8,
   },
 
   // Cards

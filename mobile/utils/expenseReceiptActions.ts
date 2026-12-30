@@ -12,19 +12,8 @@ import {
   type TransactionReceipt,
 } from "./expenseReceipts";
 
-export type LocalReceiptDraft = {
-  kind: "local";
-  id: string;
-  uri: string;
-  mimeType: string;
-};
-
-export type SavedReceiptDraft = {
-  kind: "saved";
-  receipt: TransactionReceipt;
-};
-
-export type ReceiptDraft = LocalReceiptDraft | SavedReceiptDraft;
+import type { LocalReceiptDraft, ReceiptDraft } from "./expenseReceipts";
+export type { LocalReceiptDraft, ReceiptDraft, SavedReceiptDraft } from "./expenseReceipts";
 
 export async function pickExpenseReceipts(source: "camera" | "library"): Promise<LocalReceiptDraft[]> {
   const permission = source === "camera"
@@ -54,6 +43,9 @@ export async function pickExpenseReceipts(source: "camera" | "library"): Promise
   for (const asset of result.assets || []) {
     if (!asset.uri) continue;
     const compressed = await compressReceiptAsset(asset);
+    if ((await readUriAsArrayBuffer(compressed.uri)).byteLength > MAX_EXPENSE_RECEIPT_BYTES) {
+      throw new Error("That photo is too large. Try another or take a closer crop.");
+    }
     drafts.push({
       kind: "local",
       id: newReceiptId(),
@@ -132,6 +124,7 @@ export async function syncExpenseReceipts(params: {
   transactionId: number;
   drafts: ReceiptDraft[];
   removedIds: string[];
+  onUploaded?: (index: number, receipt: TransactionReceipt) => void;
 }): Promise<TransactionReceipt[]> {
   for (const receiptId of params.removedIds) {
     await deleteSavedReceipt(receiptId);
@@ -151,6 +144,7 @@ export async function syncExpenseReceipts(params: {
       draft,
       sortOrder,
     }));
+    params.onUploaded?.(sortOrder, saved[sortOrder]);
     sortOrder += 1;
   }
   return saved;

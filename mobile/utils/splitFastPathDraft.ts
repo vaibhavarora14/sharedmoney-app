@@ -102,15 +102,11 @@ export async function clearFastPathDraft(storage: KeyValueStorage, clientRequest
 }
 
 /**
- * This account's kept drafts, newest first. Drafts another account left on
- * this phone are removed, so a shared phone never shows someone else's bill.
+ * This account's kept drafts, newest first. Never expose or remove another account’s drafts.
  */
 export async function listFastPathDrafts(storage: KeyValueStorage, userId: string): Promise<FastPathDraft[]> {
   const file = await readFile(storage);
   const mine = Object.values(file).filter((draft) => draft.userId === userId);
-  if (mine.length !== Object.keys(file).length) {
-    await writeFile(storage, Object.fromEntries(mine.map((draft) => [draft.clientRequestId, draft])));
-  }
   return mine.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 

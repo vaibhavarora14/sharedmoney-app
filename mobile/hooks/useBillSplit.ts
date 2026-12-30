@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import { supabase } from "../supabase";
 import { fetchWithAuth } from "../utils/api";
-import { BILL_TOKEN_PATTERN, type BillSplitMode, type BillSplitSession } from "../utils/billSplit";
+import type { BillSplitSession } from "../utils/billSplit";
 import { isBenignConnectivityError } from "../utils/networkErrors";
 import type { ExistingPerson } from "../utils/peoplePicker";
 
@@ -17,7 +17,7 @@ export class BillSplitNetworkError extends Error {
 }
 
 /**
- * People you already share a group with. `withAccounts` (Split fast path only)
+ * People you already share a group with. `withAccounts` (expense picker)
  * also returns each person's account id, so a known person who has the app is
  * added as themselves rather than as a new name.
  */
@@ -42,18 +42,6 @@ export function billSplitPeoplePath(withAccounts: boolean): string {
   return withAccounts
     ? "/participants?directory=true&with_accounts=1"
     : "/participants?directory=true";
-}
-
-export async function createBillSplit(input: {
-  amount: number; currency: string; people: string[]; mode: BillSplitMode; values: number[];
-}): Promise<string> {
-  const { data, error } = await supabase.rpc("create_bill_split_session", {
-    p_amount_minor: input.amount, p_currency: input.currency, p_people: input.people,
-    p_mode: input.mode, p_values: input.mode === "equal" ? null : input.values,
-  });
-  if (error) throw new Error("Could not create this bill. Please try again.");
-  if (typeof data !== "string" || !BILL_TOKEN_PATTERN.test(data)) throw new Error("Could not create this bill.");
-  return data;
 }
 
 function isOfflineBillRead(status: number, error: { message: string }) {
