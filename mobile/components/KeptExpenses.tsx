@@ -25,6 +25,7 @@ export function KeptExpenses({
   const [error, setError] = useState(false);
   const theme = useTheme();
   const queryClient = useQueryClient();
+  const [missing,setMissing]=useState(false);
   const [uploading,setUploading] = useState(false);
   const activeUpload = React.useRef(false);
   const owner = React.useRef(userId);
@@ -45,6 +46,7 @@ export function KeptExpenses({
       row=await restoreExpensePhotos(row);
       if (owner.current!==row.userId) return;
       if (!bill || !row.photosOnly) return onResume(row);
+      setMissing(!!row.missingPhotos);
       const photos=[...row.receipts];
       const refresh=()=> (async()=>{
         const current=await currentExpenseReceipts({
@@ -94,12 +96,13 @@ export function KeptExpenses({
       active = false;
     };
   }, [userId, groupId]);
-  if (!rows.length && !error) return null;
+  if (!rows.length && !error && !missing) return null;
   const label = (row: ExpenseDraft) =>
     row.description + ", " + formatShareCurrency(Number(row.amount), row.currency);
   return (
     <SafeAreaView edges={["top"]} style={{ maxHeight: "38%", backgroundColor: theme.colors.background }}>
       <ScrollView contentContainerStyle={{ padding: 12, gap: 8 }}>
+        {missing && <Button onPress={()=>setMissing(false)}>Photo unavailable. Add it in Edit. Dismiss</Button>}
         {error && <Text>Couldn't update the expenses kept on this phone.</Text>}
         {rows
           .filter((row) => row.userId === userId)

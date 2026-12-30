@@ -380,7 +380,7 @@ test("return state: after adding someone they show selected, the notice is gone 
     currentUserParticipantId: "me", activeParticipants: [me], effectiveGroupId: "group",
     soloPendingAddIds: [], splitAmongError: "", showSoloPeoplePicker: false, showSoloAddPeople: false,
     didDefaultSplitRef: { current: true }, soloAddAfterPickerRef: { current: false },
-    onlineManager:{isOnline:()=>false},
+    refreshParticipants:async()=>{},onlineManager:{isOnline:()=>false},
     addMember: { mutate: async () => ({ id: "asha", full_name: "Asha" }) },
   };
   for (const key of ["splitAmong", "splitAmongError", "soloPendingAddIds", "showSoloPeoplePicker", "showSoloAddPeople"]) {

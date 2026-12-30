@@ -99,7 +99,7 @@ import {
     sumSelectedAmounts,
 } from "../utils/splits";
 import { useGroupDetails, useGroups } from "../hooks/useGroups";
-import { useAddMember } from "../hooks/useGroupMutations";
+import { invalidateGroupAdjacents,useAddMember } from "../hooks/useGroupMutations";
 import { isSoloGuardActive, mergeLoadedSoloAdds, SOLO_GUARD_COPY } from "../utils/soloGuard";
 import { SoloGuardNotice } from "../components/SoloGuardNotice";
 import { ExpenseSaveActions } from "../components/ExpenseSaveActions";
@@ -383,7 +383,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [expanded,setExpanded] = useState(false);
   const [showSolo,setShowSolo] = useState(false);
   const [amountFocused,setAmountFocused] = useState(false);
-  const [problem,setProblem] = useState("");
+  const [problem,setProblem] = useState(initialDraft?.missingPhotos ? "A receipt is unavailable. Add it again before saving." : "");
   const [kept,setKept] = useState(!!initialDraft);
   const [receiptRetry,setReceiptRetry] = useState<{removal:boolean; retry:()=>Promise<void>; done:()=>void}|null>(null);
   const [confirm,setConfirm] = useState<"back"|"skip"|"delete"|"signin"|null>(null);
@@ -432,7 +432,20 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [soloPendingAddIds, setSoloPendingAddIds] = useState<string[]>([]);
   // iOS can't present a modal while another is closing; open the add sheet on the picker's onDismiss.
   const soloAddAfterPickerRef = useRef(false);
-  const addMember = useAddMember(undefined,true);
+  const pendingCreation=useRef(initialDraft?.pendingCreation ?
+    {group:initialDraft.pendingCreation.group,ids:new Map(initialDraft.pendingCreation.ids)} : null);
+  const refreshAfterExit=useRef(new Set<string>());
+  const deferRefresh=useCallback((id:string)=>{
+    if (!stillCurrent.current) {invalidateGroupAdjacents(queryClient,id);return;}
+    refreshAfterExit.current.add(id);
+  },[queryClient]);
+  useEffect(()=>()=> {
+    if (!refreshAfterExit.current.size) return;
+    for (const id of refreshAfterExit.current) invalidateGroupAdjacents(queryClient,id);
+    void queryClient.invalidateQueries({queryKey:["existing-people"]});
+    refreshAfterExit.current.clear();
+  },[queryClient]);
+  const addMember = useAddMember(undefined,true,deferRefresh);
 
   // Error states
   const [descriptionError, setDescriptionError] = useState<string>("");
@@ -1090,13 +1103,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
    * false for a normal save. Analytics only; the saved bill is the same
    * either way.
    */
-  const saveSnapshot=(ownerId:string,waitingForPeople:boolean)=>persistExpense({
+  const saveSnapshot=(ownerId:string,waitingForPeople:boolean,override?:Partial<ExpenseDraft>)=>persistExpense({
           version:2,confirmedBill:confirmedBill.current,userId:ownerId,clientRequestId:requestId,updatedAt:new Date().toISOString(),
           groupId:effectiveGroupId,others,ledger:ledgerRef.current,amount,currency,description,date,category,
           awaitingPeople:waitingForPeople,
           pendingMapping:mapping.current ? {ids:[...mapping.current.ids],previous:mapping.current.previous}:undefined,
           paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
-          splitAmong:waitingForDefaults ? [] : splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
+          splitAmong:waitingForDefaults ? [] : splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,...override,
         });
 
   const handleSave = async (intentionalSolo?: boolean) => {
@@ -1424,6 +1437,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       sourceParticipantId: person.sourceParticipantId,
     });
     // A name or email add returns the participant; a phone add returns an invitation.
+    void refreshParticipants();
     const addedId = !person.phone && result && typeof result === "object"
       ? (result as { id?: unknown }).id
       : undefined;
@@ -1440,18 +1454,30 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const initialLocalDate=useRef(localDateString(new Date()));
   const earlyChanges=!!(amount || description || category || receiptDrafts.length ||
     currencyTouched.current || (date && date!==initialLocalDate.current) || payerMode!=="single" ||
-    (paidBy && paidBy!==currentUserParticipantId) || splitMode!=="equal" ||
+    (paidBy && paidBy!==currentUserParticipantId) ||
     paidAmong.length || Object.keys(splitAmounts).length || (didDefaultSplitRef.current && !splitAmong.length));
-  const expireSolo=async()=>{
+  const expireSolo=async(people?:FastPathPerson[])=>{
+    setShowGroupPicker(false);
     setShowSoloAddPeople(false);
     if (!user?.id || !stillCurrent.current) return;
     if (transaction) {setProblem("Your session has expired. Please sign in again.");return;}
     setLoading(true);
     try {
-      await saveSnapshot(user.id,false);
+      if (people) {
+        const selected=new Set(["me",...people.map(p=>p.key)]);
+        const pending=pendingCreation.current;
+        const split=[...selected].filter(id=>splitAmong.includes(id)||!allParticipantIds.includes(id));
+        const payer=selected.has(paidBy)?paidBy:"me";
+        const payers=paidAmong.filter(id=>selected.has(id));
+        await saveSnapshot(user.id,false,{others:people,groupId:undefined,ledger:undefined,pendingMapping:undefined,
+          paidBy:payer,paidAmong:payers,splitAmong:split,
+          pendingCreation:pending?{group:pending.group,ids:[...pending.ids]}:undefined});
+        setOthers(people);setPickedGroupId(undefined);setPaidBy(payer);setPaidAmong(payers);setSplitAmong(split);
+        mapping.current=null;ledgerRef.current=undefined;
+      } else await saveSnapshot(user.id,false);
       if (!stillCurrent.current) return;
       attempted.current=true;
-      baseline.current=fingerprint;
+      baseline.current=people?null:fingerprint;
       setKept(true);
       setProblem("Your session has expired. Please sign in again. This bill is kept on this phone.");
     } catch {
@@ -2505,6 +2531,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       ) : null}
 
       {showGroupPicker && user && <ExpensePeople userId={user.id} groups={selectableGroups} others={others}
+        deferRefresh={deferRefresh} pendingRef={pendingCreation} onExpired={people=>void expireSolo(people)}
         multiple={multiple} onClose={()=>setShowGroupPicker(false)}
         onPeople={people=>{
           mapping.current=null;
@@ -2519,6 +2546,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           setShowGroupPicker(false);setGroupPickError("");
         }}
         onGroup={(group,ids)=>{
+          pendingCreation.current=null;
           if (group.id!==pickedGroupId) {
             mapping.current=null;
             if (!currencyTouched.current && !amount) setCurrency(getGroupFormDefaultCurrency(queryClient,group.id));

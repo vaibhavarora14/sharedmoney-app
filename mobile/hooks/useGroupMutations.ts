@@ -11,7 +11,7 @@ import {
 import { ANALYTICS_EVENTS } from "../utils/posthogEvents";
 import { queryKeys } from "./queryKeys";
 
-function invalidateGroupAdjacents(queryClient: QueryClient, groupId?: string) {
+export function invalidateGroupAdjacents(queryClient: QueryClient, groupId?: string) {
   queryClient.invalidateQueries({ queryKey: queryKeys.groups });
   if (!groupId) return;
   queryClient.invalidateQueries({ queryKey: queryKeys.group(groupId) });
@@ -25,7 +25,7 @@ function invalidateGroupAdjacents(queryClient: QueryClient, groupId?: string) {
   queryClient.invalidateQueries({ queryKey: queryKeys.participants(groupId) });
 }
 
-export function useCreateGroup(onSuccess?: () => void, preserveEditor=false) {
+export function useCreateGroup(onSuccess?: () => void, preserveEditor=false, deferRefresh?:(id:string)=>void) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -49,9 +49,10 @@ export function useCreateGroup(onSuccess?: () => void, preserveEditor=false) {
       return response.json();
     },
     onSuccess: (result, variables) => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.groups });
-      if (result?.id) {
-        queryClient.invalidateQueries({ queryKey: queryKeys.group(result.id) });
+      if (deferRefresh && result?.id) deferRefresh(result.id);
+      else {
+        queryClient.invalidateQueries({ queryKey: queryKeys.groups });
+        if (result?.id) queryClient.invalidateQueries({ queryKey: queryKeys.group(result.id) });
       }
       // Ensure distinct_id is the signed-in auth user before activation capture.
       captureIdentifiedAnalyticsEvent(user?.id, ANALYTICS_EVENTS.GROUP_CREATED, {
@@ -327,7 +328,7 @@ export function useUpdateGroupDefaultSplit(onSuccess?: () => void) {
   };
 }
 
-export function useAddMember(onSuccess?: () => void, preserveEditor=false) {
+export function useAddMember(onSuccess?: () => void, preserveEditor=false, deferRefresh?:(id:string)=>void) {
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
@@ -372,6 +373,12 @@ export function useAddMember(onSuccess?: () => void, preserveEditor=false) {
       return response.status === 204 ? null : await response.json();
     },
     onSuccess: (_data, variables) => {
+      if (deferRefresh) {
+        deferRefresh(variables.groupId);
+        void queryClient.invalidateQueries({queryKey:queryKeys.participants(variables.groupId),refetchType:"none"});
+        onSuccess?.();
+        return;
+      }
       invalidateGroupAdjacents(queryClient, variables.groupId);
       queryClient.invalidateQueries({ queryKey: ["existing-people"] });
       onSuccess?.();

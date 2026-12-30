@@ -20,7 +20,11 @@ import {
 
 type Selection = FastPathPerson & { sourceParticipantId?: string };
 type Group = { id: string; name: string };
+type Pending = {group:Group;ids:Map<string,string>};
 type Props = {
+  deferRefresh?:(id:string)=>void;
+  pendingRef?:React.MutableRefObject<Pending|null>;
+  onExpired?:(people:Selection[])=>void;
   userId: string;
   groups: Group[];
   others: Selection[];
@@ -30,13 +34,13 @@ type Props = {
   onClose: () => void;
 };
 
-export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGroup, onClose }: Props) {
+export function ExpensePeople({ deferRefresh,pendingRef,onExpired,userId, groups, others, multiple, onPeople, onGroup, onClose }: Props) {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
   const known = useBillSplitPeople({ withAccounts: true,preserveEditor:true });
-  const create = useCreateGroup(undefined,true);
-  const add = useAddMember(undefined,true);
-  const updateContact = useUpdateParticipantContact(undefined,true);
+  const create = useCreateGroup(undefined,true,deferRefresh);
+  const add = useAddMember(undefined,true,deferRefresh);
+  const updateContact = useUpdateParticipantContact(undefined,true,deferRefresh);
   const [people, setPeople] = useState(others);
   const [search, setSearch] = useState("");
   const [contact, setContact] = useState(false);
@@ -45,7 +49,8 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
   const [error, setError] = useState("");
   const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const pending = useRef<{ group: Group; ids: Map<string, string> } | null>(null);
+  const localPending=useRef<Pending|null>(null);
+  const pending=pendingRef??localPending;
   const needsGroup = people.length > 1 && !multiple;
   const directory = knownPeopleForPicker(known.data, userId);
   const matches = filterAndSortExistingPeople(directory, search);
@@ -85,6 +90,9 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
     try {
       checkOnline();
       // Reuse the group and successful adds after a partial failure.
+      if (pending.current && [...pending.current.ids.keys()].some(key=>!people.some(p=>p.key===key))) {
+        pending.current=null;
+      }
       if (!pending.current) {
         const group = await create.mutate({ name: name.trim() });
         if (!group?.id) throw new Error("Could not create group");
@@ -120,6 +128,10 @@ export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGr
       }
       onGroup(group, ids);
     } catch (e) {
+      if (onExpired && ((e as {status?:number})?.status===401 || /session has expired/i.test(getUserFriendlyErrorMessage(e)))) {
+        onExpired(people);
+        return;
+      }
       setError(getUserFriendlyErrorMessage(e));
     } finally {
       setBusy(false);

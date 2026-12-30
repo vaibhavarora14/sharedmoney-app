@@ -217,7 +217,7 @@ export interface UpdateParticipantContactInput {
   countryCode?: string | null;
 }
 
-export function useUpdateParticipantContact(onSuccess?: () => void, preserveEditor=false) {
+export function useUpdateParticipantContact(onSuccess?: () => void, preserveEditor=false, deferRefresh?:(id:string)=>void) {
   const queryClient = useQueryClient();
 
   const mutation = useMutation<Participant, Error, UpdateParticipantContactInput>({
@@ -254,7 +254,8 @@ export function useUpdateParticipantContact(onSuccess?: () => void, preserveEdit
             person.id === updatedParticipant.id ? updatedParticipant : person
           ),
       );
-      invalidateParticipantAdjacents(queryClient, variables.groupId);
+      if (deferRefresh) deferRefresh(variables.groupId);
+      else invalidateParticipantAdjacents(queryClient, variables.groupId);
       onSuccess?.();
     },
   });

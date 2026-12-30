@@ -86,3 +86,15 @@ test("a storage failure rolls back only newly staged photos",async()=>{
     receipts:["old","new"].map(id=>({id,uri:id,kind:"local"}))}),/quota/);
   assert.deepEqual([...files],["root/expense-account-request/old.jpg"]);
 });
+
+test("unavailable web photo does not hide the rest of the kept expense",async()=>{
+  const compiled=ts.transpileModule(fs.readFileSync(require.resolve("./keptExpense.ts"),"utf8"),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const exports={};
+  new Function("exports","require","indexedDB",compiled)(exports,()=>({Platform:{OS:"web"}}),undefined);
+  const result=await exports.restoreExpensePhotos({description:"Lunch",receipts:[
+    {kind:"local",uri:"indexeddb:photo",id:"missing"},{kind:"saved",receipt:{id:"ok"}}]});
+  assert.equal(result.description,"Lunch");
+  assert.equal(result.missingPhotos,true);
+  assert.deepEqual(result.receipts,[{kind:"saved",receipt:{id:"ok"}}]);
+});
