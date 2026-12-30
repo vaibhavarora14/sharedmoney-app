@@ -173,8 +173,7 @@ export function moveToGroup(ids:Map<string,string>, viewer:string, previous:stri
   const map=new Map(ids);
   map.set("me",viewer);
   const translate=(keys:string[])=>keys.flatMap(k=>map.has(k)?[map.get(k)!]:[]);
-  const added=[...ids.keys()].filter(k=>!previous.includes(k));
-  const split=translate([...new Set([...selected,...added,...(!previous.includes("me")?["me"]:[])])]);
+  const split=translate(pickerSplitOrder(selected,previous,["me",...ids.keys()]));
   function fields<T>(values:Record<string,T>):Record<string,T>{
     return Object.fromEntries(Object.entries(values).filter(([key])=>map.has(key)).map(([key,value])=>[map.get(key)!,value]));
   }

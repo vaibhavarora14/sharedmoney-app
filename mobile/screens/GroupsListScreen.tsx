@@ -287,7 +287,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
   const [showSplitBill, setShowSplitBill] = useState(false);
   const [splitBillToken, setSplitBillToken] = useState<string | undefined>();
-  const [recentBills, setRecentBills] = useState<RecentBillSplit[]>([]);
+  const [recent, setRecentBills] = useState<{owner:string;rows:RecentBillSplit[]} | null>(null);
   const [formerGroupsExpanded, setFormerGroupsExpanded] = useState<boolean>(false);
   const [archivedGroupsExpanded, setArchivedGroupsExpanded] = useState<boolean>(false);
   const [settledGroupsExpanded, setSettledGroupsExpanded] = useState<boolean>(false);
@@ -375,12 +375,12 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   // Recent one-time bills so closing a bill still leaves a reopen path on Home.
   useEffect(() => {
     if (!user?.id) {
-      setRecentBills([]);
+      setRecentBills(null);
       return;
     }
     let mounted = true;
     listRecentBillSplits(user.id).then((rows) => {
-      if (mounted) setRecentBills(rows);
+      if (mounted) setRecentBills({owner:user.id,rows});
     });
     return () => {
       mounted = false;
@@ -391,7 +391,23 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
     setSplitBillToken(token);
     setShowSplitBill(true);
   };
+  const recentBills = recent && recent.owner === user?.id ? recent.rows : [];
   const oneTimeSummary: OneTimeBillsHomeSummary | null = summarizeUnsettledOneTimeBills(recentBills);
+
+  const recentBillsRow = oneTimeSummary ? (
+    <TouchableOpacity
+      testID="one-time-bills-row"
+      style={[styles.textRow, { borderBottomColor: theme.colors.outlineVariant }]}
+      onPress={() => openSplitBill()}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={`One-time bills, ${oneTimeSummary.unsettled_count} open`}
+    >
+      <Text style={[styles.textRowLabel, { color: theme.colors.onSurface }]}>
+        {`One-time bills · ${oneTimeSummary.unsettled_count} open`}
+      </Text>
+    </TouchableOpacity>
+  ) : null;
 
   const markGroupOpened = (group: Group) => {
     if (user?.id) {
@@ -719,6 +735,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
               >
                 Split one bill
               </Text>
+              {recentBillsRow}
               {isGuest ? <GuestDeviceLine /> : null}
             </View>
           ) : (
@@ -892,20 +909,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
                 </View>
               ) : null}
 
-              {oneTimeSummary ? (
-                <TouchableOpacity
-                  testID="one-time-bills-row"
-                  style={[styles.textRow, { borderBottomColor: theme.colors.outlineVariant }]}
-                  onPress={() => openSplitBill()}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={`One-time bills, ${oneTimeSummary.unsettled_count} open`}
-                >
-                  <Text style={[styles.textRowLabel, { color: theme.colors.onSurface }]}>
-                    {`One-time bills · ${oneTimeSummary.unsettled_count} open`}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+              {recentBillsRow}
 
               <DenseListCard
                 testID="groups-new-group-card"

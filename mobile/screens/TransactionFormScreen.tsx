@@ -1493,7 +1493,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     if (!owner || user?.id !== owner) return;
     interrupted.current = () => {
       if (transaction || !date || discarded.current || submitting.current || keepingSelection.current || receiptRetry) return;
-      const people = showGroupPicker || pendingCreation.current ? selectionRef.current : null;
+      const people = showGroupPicker ? selectionRef.current : null;
       const changedSelection = people && JSON.stringify(people) !== JSON.stringify(others);
       const dirty = baseline.current === null ? earlyChanges || earlySelection.current : baseline.current !== fingerprint;
       if (!dirty && !changedSelection && !pendingCreation.current) return;
@@ -1551,10 +1551,15 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       setConfirm(via);
     } else leave(via);
   };
+  const cancelPicker = () => {
+    selectionRef.current=null;
+    pendingCreation.current=null;
+    setShowGroupPicker(false);
+  };
   const handleBack = ()=>requestLeave("back");
   const handleHardwareBack = useCallback(() => {
     if (confirm) {setConfirm(null);return true;}
-    if (showGroupPicker) {setShowGroupPicker(false);return true;}
+    if (showGroupPicker) {cancelPicker();return true;}
     if (showCurrencyPicker) {
       setShowCurrencyPicker(false);
       return true;
@@ -2587,8 +2592,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
 
       {showGroupPicker && user && <ExpensePeople selectionRef={selectionRef} userId={user.id} groups={selectableGroups} others={others}
         deferRefresh={deferRefresh} pendingRef={pendingCreation} onExpired={people=>void expireSolo(people)}
-        multiple={multiple} onClose={()=>setShowGroupPicker(false)}
+        multiple={multiple} onClose={cancelPicker}
         onPeople={people=>{
+          pendingCreation.current=null;selectionRef.current=null;
           mapping.current=null;
           const ids=["me",...people.map(p=>p.key)];
           if (JSON.stringify(others)!==JSON.stringify(people)) ledgerRef.current=undefined;

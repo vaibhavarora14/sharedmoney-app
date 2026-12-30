@@ -148,3 +148,12 @@ Deno.test("S17 S29 S41: picker recovery preserves the recipient of the rounding 
   ]);
   assertEquals(pickerSplitOrder(selected,["me","A","B"],["me","A","B"]),selected);
 });
+
+Deno.test("S29 S41: a fresh group awards the same cent before and after recovery",()=>{
+  const ids=new Map([["a","A"],["b","B"]]);
+  const direct=moveToGroup(ids,"viewer",[],[]).split;
+  const selection=pickerSplitOrder([],[],["me","a","b"]);
+  const resumed=moveToGroup(ids,"viewer",["me","a","b"],selection).split;
+  assertEquals(calculateEqualSplits(10,direct),calculateEqualSplits(10,resumed));
+  assertEquals(direct,["viewer","A","B"]);
+});

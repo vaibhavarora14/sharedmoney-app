@@ -171,7 +171,7 @@ function createForm(overrides = {}) {
   }
   const render = new Function("scope", `with (scope) { ${compile(block)}; return { handleToggleSplitMember, handleToggleAllMembers, handleSplitModeChange, handleSplitAmountChange, handleShareChange, handleSplitRemaining, handlePayerRemaining, handlePayerAmountChange, handleSave, isSaveDisabled }; }`);
   const interruption = source.slice(source.indexOf("  const selectionRef ="), source.indexOf("  const expireSolo="));
-  const interrupt = new Function("scope", `with (scope) { ${compile(block + interruption)}; return {selectionRef, discarded}; }`);
+  const interrupt = new Function("scope", `with (scope) { ${compile(block + interruption + source.slice(source.indexOf("  const cancelPicker ="),source.indexOf("  const handleBack = ()=>requestLeave")))}; return {selectionRef, discarded, cancelPicker}; }`);
   const loadBlock = source.slice(source.indexOf("  const loadTransactionData ="), source.indexOf("  // Handle loading transaction data for editing"));
   const load = new Function("scope", `with (scope) { ${compile(loadBlock)}; loadTransactionData(transaction); }`);
   if (scope.transaction) load(scope);
@@ -1625,4 +1625,16 @@ test("S29: background expiry in the picker retains selections and the partially 
   assert.deepEqual(form.scope.keptDraft.pendingCreation.ids,[["a","p1"]]);
   assert.deepEqual(form.scope.keptDraft.splitAmong,["b","a","me"]);
   assert.equal(form.scope.keptDraft.paidBy,"b");
+});
+
+test("S29: cancelling a partial picker keeps the original group on session expiry",()=>{
+  const form=createForm({showGroupPicker:true,effectiveGroupId:"original",
+    pendingCreation:{current:{group:{id:"partial",name:"Trip"},ids:new Map([["a","p1"]])}}});
+  const editor=form.mountForInterruption();
+  editor.selectionRef.current=[{key:"a",name:"A"},{key:"b",name:"B"}];
+  editor.cancelPicker();
+  editor.unmount();
+  assert.equal(form.scope.keptDraft.groupId,"original");
+  assert.equal(form.scope.keptDraft.pendingCreation,undefined);
+  assert.deepEqual(form.scope.keptDraft.others,[]);
 });

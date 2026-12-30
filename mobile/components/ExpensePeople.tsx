@@ -1,3 +1,4 @@
+import { supabase } from "../supabase";
 import { onlineManager } from "@tanstack/react-query";
 import React, { useRef, useState } from "react";
 import { Modal, ScrollView, View, useWindowDimensions } from "react-native";
@@ -46,6 +47,11 @@ export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,
   React.useLayoutEffect(() => {
     if (selectionRef) selectionRef.current = people;
   }, [selectionRef, people]);
+  const owner = useRef<string | null>(userId);
+  React.useLayoutEffect(() => {
+    owner.current = userId;
+    return () => { owner.current = null; };
+  }, [userId]);
   const [search, setSearch] = useState("");
   const [contact, setContact] = useState(false);
   const [email, setEmail] = useState("");
@@ -89,10 +95,21 @@ export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,
     const checkOnline=()=>{
       if (!onlineManager.isOnline()) throw new Error("Unable to connect to the server. Check your internet connection and try again.");
     };
+    const verifyOwner = async () => {
+      if (owner.current !== userId) return false;
+      const { data, error } = await supabase.auth.getSession();
+      if (owner.current !== userId) return false;
+      if (error || data.session?.user.id !== userId) {
+        throw Object.assign(new Error("Your session has expired. Please sign in again."), {status:401});
+      }
+      checkOnline();
+      return true;
+    };
     setBusy(true);
     setError("");
     try {
       checkOnline();
+      if (!await verifyOwner()) return;
       // Reuse the group and successful adds after a partial failure.
       if (pending.current && [...pending.current.ids.keys()].some(key=>!people.some(p=>p.key===key))) {
         pending.current=null;
@@ -100,6 +117,7 @@ export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,
       if (pending.current) {
         const {group,ids}=pending.current;
         const roster=await fetchParticipants(group.id,true);
+        if (!await verifyOwner()) return;
         const active=roster.filter(p=>p.user_id!==userId && p.type!=="former");
         // An add may have committed despite a lost response. Do not guess
         // identity from a display name or reuse a group with extra members.
@@ -112,12 +130,13 @@ export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,
       }
       if (!pending.current) {
         const group = await create.mutate({ name: name.trim() });
+        if (owner.current !== userId) return;
         if (!group?.id) throw new Error("Could not create group");
         pending.current = { group, ids: new Map() };
       }
       const { group, ids } = pending.current;
       for (const p of people) {
-        checkOnline();
+        if (!await verifyOwner()) return;
         if (ids.has(p.key)) {
           if (p.source === "typed" && p.phone)
             await updateContact.mutate({ groupId: group.id, participantId: ids.get(p.key)!, phone: p.phone });
@@ -139,12 +158,13 @@ export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,
           return;
         }
         ids.set(p.key, member.id);
-        checkOnline();
+        if (!await verifyOwner()) return;
         if (p.source === "typed" && p.phone)
           await updateContact.mutate({ groupId: group.id, participantId: member.id, phone: p.phone });
       }
-      onGroup(group, ids);
+      if (await verifyOwner()) onGroup(group, ids);
     } catch (e) {
+      if (owner.current !== userId) return;
       if (onExpired && ((e as {status?:number})?.status===401 || /session has expired/i.test(getUserFriendlyErrorMessage(e)))) {
         onExpired(people);
         return;

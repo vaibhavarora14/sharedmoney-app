@@ -171,7 +171,7 @@ function harnessWithFormer(loading = false, empty = false) {
     "../utils/posthogEvents": { ANALYTICS_EVENTS: {} },
     "../utils/recentBillSplits": {
       listRecentBillSplits: async () => [],
-      summarizeUnsettledOneTimeBills: () => null,
+      summarizeUnsettledOneTimeBills: rows => rows.length ? {unsettled_count:rows.length} : null,
       RECENT_BILLS_PREVIEW_COUNT: 3,
       formatRecentBillAmount: (minor, currency) => `$${(minor / 100).toFixed(2)}`,
       relativeBillDate: () => "Today",
@@ -301,6 +301,7 @@ function harnessWithFormer(loading = false, empty = false) {
     skeleton() {
       return load(path.join(__dirname, "../screens/GroupsListScreen.tsx")).GroupsHomeSkeleton();
     },
+    setRecent(owner) { state[3] = {owner,rows:[{}]}; },
     setFormerExpanded(expanded) {
       // showCreateGroup, quickSettleOpen, quickSettleSource, showSplitBill,
       // splitBillToken, recentBills, formerGroupsExpanded
@@ -414,4 +415,16 @@ test("Home empty state: Create a group primary + tertiary one-time split link", 
   assert.equal(opens, 1);
   assert.equal(link.type, "Text");
   assert.ok(nodes(empty).some((n) => n.props?.testID === "groups-empty-create"));
+});
+
+test("empty groups retain a separate Recent entry only for this account", () => {
+  const app=harnessWithFormer(false,true);
+  const render=()=>app.render({onSplitPress:()=>assert.fail("opened editor for a recent bill")});
+  app.setRecent("other");
+  assert.equal(nodes(render()).some(n=>n.props?.testID==="one-time-bills-row"),false);
+  app.setRecent("me");
+  const row=nodes(render()).find(n=>n.props?.testID==="one-time-bills-row");
+  assert.ok(row);
+  row.props.onPress();
+  assert.ok(nodes(render()).some(n=>n.type==="SplitBillScreen"));
 });

@@ -159,6 +159,7 @@ test('known people: only the expense picker asks the directory for account ids; 
 function picker({ multiple=false, others=[], width=393, fontScale=1, directory={}, mutations={} }={}) {
   const changes=[];
   const h=harness({width,fontScale,extraOverrides:{
+    '../supabase':{supabase:{auth:{getSession:async()=>({data:{session:{user:{id:mutations.owner??'me'}}}})}}},
     '@tanstack/react-query':{onlineManager:{isOnline:()=>mutations.online!==false}},
     'react-native-safe-area-context':{SafeAreaView:'SafeAreaView'},
     '../hooks/useBillSplit':{useBillSplitPeople:()=>({data:[],...directory})},
@@ -297,4 +298,20 @@ test("a lost add response cannot silently reuse a group containing a removed per
   await p.button("Create group").props.onPress();
   assert.match(text(p.render()),/group changed/);
   assert.deepEqual(p.changes,[]);
+});
+
+test("S29: a changed account cannot continue a pending group or contact write",async()=>{
+  for (const stage of ["create","add"]) {
+    const calls=[];
+    const mutations={
+      create:async()=>{calls.push("create");if(stage==="create") mutations.owner="other";return {id:"g"};},
+      add:async()=>{calls.push("add");mutations.owner="other";return {id:"member"};},
+      update:async()=>calls.push("update"),
+    };
+    const p=picker({others:["A","B"].map(name=>({key:name,name,phone:"1234567890",source:"typed"})),mutations});
+    p.button("Create group").props.onPress();
+    await p.button("Create group").props.onPress();
+    assert.deepEqual(calls,stage==="create"?["create"]:["create","add"]);
+    assert.equal(p.changes.length,0);
+  }
 });
