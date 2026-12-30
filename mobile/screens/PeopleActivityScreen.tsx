@@ -190,7 +190,6 @@ export function MyActivityRow({
   expandedText,
   now,
   onPress,
-  onLastLayout,
   onSafety,
 }: {
   activity: MyActivityItem;
@@ -200,7 +199,6 @@ export function MyActivityRow({
   expandedText: boolean;
   now?: Date;
   onPress: (activity: MyActivityItem) => void;
-  onLastLayout?: () => void;
   onSafety?: PeopleActivityViewProps["onSafety"];
 }) {
   const theme = useTheme();
@@ -228,7 +226,6 @@ export function MyActivityRow({
   };
   return (
     <View
-      onLayout={onLastLayout}
       style={[
         styles.rowCard,
         { backgroundColor: surface.backgroundColor },
@@ -417,7 +414,7 @@ export function PeopleActivityView({
   now,
 }: PeopleActivityViewProps) {
   const theme = useTheme();
-  const { fontScale, width } = useWindowDimensions();
+  const { fontScale, width, height } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const entries = useMemo(() => buildMyActivityEntries(activities, now), [activities, now]);
   const hasRows = entries.length > 0;
@@ -426,20 +423,33 @@ export function PeopleActivityView({
 
   const retired = useRef(false);
   const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
-  const measured = useRef({ viewport: 0, content: 0, last: false });
+  const measured = useRef({ viewport: 0, content: 0 });
   const saved = useRef(pages && target > 0 ? ranges.get(pages) : undefined).current;
   const source = useRef(pages).current;
 
   // FlatList only measures a window on mount. Reuse the known scrollable
   // range on Back, without forcing a larger batch or scrolling through pages.
+  // New pages can arrive during detail. Each unique bill/payment occupies
+  // at least one row. Ignore headers in this lower bound so it cannot create
+  // a blank tail, and never pad beyond the requested screen.
+  const rowFloor = useMemo(() => {
+    if (!target) return 0;
+    let total = 0;
+    for (const entry of entries) {
+      if (entry.kind === "item") total += DENSE_ROW_MIN_HEIGHT;
+      if (total >= target + height) return target + height;
+    }
+    return total;
+  }, [entries, height, target]);
   const minHeight = pages === source && saved?.width === width && saved.fontScale === fontScale
-    ? saved.height : 0;
+    ? saved.height : rowFloor;
 
   function restoreMeasured(atEnd = false) {
     const { viewport, content } = measured.current;
     if (covered || !target || !hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
     const limit = Math.max(0, content - viewport);
-    if (target > limit && !atEnd && !measured.current.last && entries.length > 10) return;
+    // Native layout rounds fractional points to the device pixel grid.
+    if (target > limit && !atEnd && content + 0.5 < minHeight) return;
     restoredRef.current = true;
     const offset = Math.min(target, limit);
     onScrollOffsetChange?.(offset);
@@ -461,6 +471,12 @@ export function PeopleActivityView({
     }
     onScrollOffsetChange?.(offset);
   };
+
+  // A detour through group stats can mount the list underneath detail.
+  // Layout need not fire again when the overlay closes.
+  useEffect(() => {
+    if (!covered && target > 0 && !restoredRef.current) restoreMeasured();
+  });
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -494,10 +510,6 @@ export function PeopleActivityView({
         last={!next || next.kind === "header"}
         expandedText={expandedText}
         now={now}
-        onLastLayout={target > 0 && !next ? () => {
-          measured.current.last = true;
-          restoreMeasured();
-        } : undefined}
         onPress={onOpenActivity}
         onSafety={onSafety}
       />
@@ -644,7 +656,7 @@ export function PeopleActivityView({
           />
         }
         onEndReached={() => {
-          if (covered) return;
+          if (covered || retired.current) return;
           restoreMeasured(true);
           if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
         }}

@@ -19,9 +19,12 @@ function text(tree) {
 }
 const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
 
-function harness({ platform = 'android', width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
+function harness({ rerender = false, platform = 'android', width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
   let stateIndex = 0;
   const state = [];
+  const refs = [];
+  let refIndex = 0;
+  let effects = [];
   const paper = Object.fromEntries(['Button', 'Icon', 'Text'].map(key => [key, key]));
   Object.assign(paper, {
     MD3LightTheme: { dark: false, colors: {} },
@@ -48,7 +51,7 @@ function harness({ platform = 'android', width = 393, fontScale = 1, dark = fals
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
     }}).outputText;
     new Function('require', 'module', 'exports', code)(id => {
-      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
+      if (id === 'react') return { ...React, useEffect: fn => effects.push(fn), useMemo: fn => fn(), useRef: v => rerender ? (refs[refIndex++] ??= { current: v }) : { current: v }, useState: initial => {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -87,8 +90,10 @@ function harness({ platform = 'android', width = 393, fontScale = 1, dark = fals
   return {
     theme,
     expand,
+    flushEffects() { effects.forEach(fn => fn()); },
     render(name, props) {
-      stateIndex = 0;
+      stateIndex = refIndex = 0;
+      effects = [];
       return expand(React.createElement(load(path.join(__dirname, 'PeopleActivityScreen.tsx'))[name], props));
     },
   };
@@ -334,7 +339,7 @@ test('pull to refresh and scroll position are reported', () => {
 test('iOS saves final drag and momentum positions and ignores retired filter events', () => {
   const app = harness({ platform: 'ios' });
   const offsets = [];
-  const model = viewProps({ kind: 'bills', onScrollOffsetChange: y => offsets.push(y) });
+  const model = viewProps({ kind: 'bills', hasMore: true, onScrollOffsetChange: y => offsets.push(y) });
   const { flat, header } = list(app, app.render('PeopleActivityView', model.props));
   const event = y => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 748 }, contentSize: { height: 1000 } } });
   flat.props.onScroll(event(25));
@@ -351,6 +356,8 @@ test('iOS saves final drag and momentum positions and ignores retired filter eve
   flat.props.onScroll(event(20));
   flat.props.onScrollEndDrag(event(21));
   flat.props.onMomentumScrollEnd(event(22));
+  flat.props.onEndReached();
+  assert.deepEqual(model.calls, [['kind', 'payments']]);
   assert.deepEqual(offsets, []);
 });
 
@@ -418,8 +425,28 @@ test('iOS remount uses the previously measured range only for the same cached pa
   back.onLayout({ nativeEvent: { layout: { height: 748 } } });
   back.onContentSizeChange(390, 30000);
   assert.deepEqual(commands, [{ offset: 24000, animated: false }]);
-  assert.equal(flatten(mount([...pages], 24000).contentContainerStyle).minHeight, undefined);
+  // A replacement feed must use its own row bounds, never the old cached height.
+  assert.equal(flatten(mount([...pages], 24000).contentContainerStyle).minHeight, 24800);
   assert.equal(flatten(mount(pages, 0).contentContainerStyle).minHeight, undefined);
+});
+
+test('iOS remount behind group stats uses already measured bounds once when uncovered', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const activities = Array.from({ length: 65 }, (_, i) => activity(String(i)));
+  const { props } = viewProps({ activities, pages: [{}], initialScrollOffset: 24000 });
+  const render = covered => byTestId(app.render('PeopleActivityView', { ...props, covered }), 'activity-list').props;
+  const hidden = render(true);
+  const commands = [];
+  hidden.ref.current = { scrollToOffset: command => commands.push(command) };
+  hidden.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  hidden.onContentSizeChange(390, 5100);
+  app.flushEffects();
+  assert.deepEqual(commands, []);
+  const visible = render(false);
+  app.flushEffects();
+  assert.deepEqual(commands, [{ offset: 4352, animated: false }]);
+  visible.onContentSizeChange(390, 5200);
+  assert.equal(commands.length, 1);
 });
 
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
