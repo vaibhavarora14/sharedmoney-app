@@ -1,3 +1,4 @@
+import { useIsOffline } from "../hooks/useIsOffline";
 import { WEB_MAX_WIDTH } from "../constants/layout";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, Platform, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -680,6 +681,7 @@ export function PersonScreen(
   { personKey, fallbackName, onBack, onOpenGroup, onOpenBill }: PersonScreenProps,
 ) {
   const { user, signOut } = useAuth();
+  const offline = useIsOffline();
   const settlements = usePeopleSettlements();
   // Observe the same global cache without a second mount fetch. Refresh only
   // while choosing, and require a new tap if the selected group's data changed.
@@ -782,8 +784,8 @@ export function PersonScreen(
       <PersonView
         person={person}
         fallbackName={lastName.current || "Someone"}
-        loading={settlements.isLoading}
-        failed={Boolean(settlements.error)}
+        loading={!offline && settlements.isLoading}
+        failed={offline || Boolean(settlements.error)}
         onRetryBalances={() => {
           void settlements.refetch();
         }}

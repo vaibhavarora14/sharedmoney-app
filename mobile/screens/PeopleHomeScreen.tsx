@@ -1,3 +1,4 @@
+import { useIsOffline } from "../hooks/useIsOffline";
 import { WEB_MAX_WIDTH } from "../constants/layout";
 import React, { useMemo, useState } from "react";
 import { ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -351,6 +352,7 @@ type PeopleHomeScreenProps =
 
 /** People home: one row per person across active groups, per currency. */
 export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenProps) {
+  const offline = useIsOffline();
   const settlements = usePeopleSettlements();
   const { data: groups } = useGroups();
   const [creatingGroup, setCreatingGroup] = useState(false);
@@ -365,9 +367,9 @@ export function PeopleHomeScreen({ onCreateGroup, ...props }: PeopleHomeScreenPr
         {...props}
         people={people}
         preferredCurrency={settlements.preferredCurrency}
-        loading={settlements.isLoading}
+        loading={!offline && settlements.isLoading}
         retrying={settlements.isFetching}
-        refreshFailed={Boolean(settlements.error)}
+        refreshFailed={offline || Boolean(settlements.error)}
         hasActiveGroups={hasActiveGroups}
         onRetry={() => {
           void settlements.refetch();

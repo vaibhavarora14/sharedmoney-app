@@ -1480,3 +1480,19 @@ test('settled status survives a populated participant count', () => {
   });
   assert.match(text(tree), /Settled/);
 });
+
+test('paused offline web queries preserve saved People or show Retry on first load', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine:false } });
+    for (const contexts of [ROHAN_ONLY, []]) {
+      const tree = payHome({contexts,harnessOptions:{platform:'web'}}).render();
+      assert.ok(byTestId(tree,'people-refresh-retry'));
+      assert.match(text(tree),contexts.length ? /Showing the last balances/ : /Couldn’t load balances/);
+      if (contexts.length) assert.match(text(tree), /Rohan/);
+    }
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  }
+});
