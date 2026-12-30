@@ -1,3 +1,5 @@
+import { Platform } from "react-native";
+import { requireOptionalNativeModule } from "expo-modules-core";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import { supabase } from "../supabase";
@@ -54,12 +56,28 @@ export async function createBillSplit(input: {
   return data;
 }
 
+function isOfflineBillRead(status: number, error: { message: string }) {
+  if (Platform.OS !== "android") return isBenignConnectivityError(error);
+
+  // Only transport failures without an HTTP response qualify. A refused
+  // connection can look identical to a disconnected device in Expo fetch.
+  if (status !== 0 || /timeout|timed out|abort|cancel/i.test(error.message)) return false;
+  if (!/fetch failed|network request failed|failed to fetch/i.test(error.message)) return false;
+  try {
+    const signal = requireOptionalNativeModule<{ isDisconnected(): boolean }>("BillConnectivity");
+    return signal?.isDisconnected() === true;
+  } catch {
+    // No reliable snapshot (e.g. denied access). Keep the generic Retry UI.
+    return false;
+  }
+}
+
 export async function readBillSplit(token: string): Promise<BillSplitSession | null> {
-  const { data, error } = await supabase.rpc("get_bill_split_session", { p_token: token });
+  const { data, error, status } = await supabase.rpc("get_bill_split_session", { p_token: token });
   if (error) {
     // Dead/expired tokens return null data with no error from the RPC.
     // Preserve connectivity failures so the screen can show "You're offline" + Retry.
-    if (isBenignConnectivityError(error)) {
+    if (isOfflineBillRead(status, error)) {
       throw new BillSplitNetworkError();
     }
     throw new Error("Could not load this bill. Please try again.");
