@@ -1081,3 +1081,23 @@ test('#761 Activity keeps the measured nav clearance below the last event at 320
     assert.equal(flatten(byTestId(view.footer, 'activity-list-clearance').props.style).height, height + 16);
   }
 });
+
+test('iOS does not restart a slow page on Back after leaving the end threshold', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+  function render(covered, loadingMore) {
+    const tree = app.render('PeopleActivityView', { ...props, covered, loadingMore });
+    app.flushEffects();
+    return byTestId(tree, 'activity-list').props;
+  }
+  render(false, false).onEndReached();
+  render(false, true).onScroll({ nativeEvent: {
+    contentOffset: { y: 50 }, contentSize: { height: 3000 }, layoutMeasurement: { height: 748 },
+  } });
+  render(true, true);
+  render(true, false);
+  render(false, false);
+  assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more']]);
+  render(false, false).onEndReached();
+  assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more'], ['more']]);
+});

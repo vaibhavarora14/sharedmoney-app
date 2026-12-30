@@ -427,6 +427,7 @@ export function PeopleActivityView({
   const restoredRef = useRef(false);
 
   const retired = useRef(false);
+  const leftEnd = useRef(false);
   const pendingEnd = useRef<string | undefined>(undefined);
   // A refresh can replace every page without changing list height. The
   // request belongs to this viewer, filter and page depth, not the old cursor.
@@ -487,8 +488,9 @@ export function PeopleActivityView({
     const offset = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
     // Only onScroll updates VirtualizedList’s end latch. Final drag and
     // momentum events refine the position without rearming pagination.
-    if (scrollSample && contentSize.height - layoutMeasurement.height - contentOffset.y > layoutMeasurement.height * 0.5) {
-      pendingEnd.current = undefined;
+    if (scrollSample) {
+      leftEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y > layoutMeasurement.height * 0.5;
+      if (leftEnd.current) pendingEnd.current = undefined;
     }
     if (pages && hasRows) {
       ranges.set(pages, { layout, offset, height: offset + layoutMeasurement.height });
@@ -507,7 +509,7 @@ export function PeopleActivityView({
   useEffect(() => {
     // Covering cancels an in-flight page. Preserve its intent even if
     // VirtualizedList already reported the end before navigation.
-    if (covered && loadingMore && hasMore && hasRows) pendingEnd.current = endKey;
+    if (covered && loadingMore && hasMore && hasRows && !leftEnd.current) pendingEnd.current = endKey;
     if (covered || waitForFeed || !pendingEnd.current || isPageBusy?.()) return;
     const pending = pendingEnd.current;
     pendingEnd.current = undefined;
@@ -693,6 +695,7 @@ export function PeopleActivityView({
         }
         onEndReached={() => {
           if (retired.current) return;
+          leftEnd.current = false;
           if (!covered) restoreMeasured(true);
           if (covered || waitForFeed || isPageBusy?.()) {
             if (hasRows && hasMore && !loadMoreFailed) pendingEnd.current = endKey;
