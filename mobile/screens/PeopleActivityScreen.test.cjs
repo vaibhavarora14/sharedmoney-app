@@ -1101,3 +1101,47 @@ test('iOS does not restart a slow page on Back after leaving the end threshold',
   render(false, false).onEndReached();
   assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more'], ['more']]);
 });
+
+test('fast Back reuses a slow next-page transport for the same cached Activity rows', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async () => {
+      requests++;
+      await pending;
+      return { ok: true, json: async () => last };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages: [first], pageParams: [null] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const initial = observer.fetchNextPage();
+    render(true);
+    observer.setOptions(options);
+    app.flushEffects();
+    render(false);
+    observer.setOptions(options);
+    app.flushEffects();
+    const resumed = observer.fetchNextPage({ cancelRefetch: false });
+    finish();
+    await Promise.all([initial, resumed]);
+    assert.equal(requests, 1);
+    assert.equal(observer.getCurrentResult().data.pages.length, 2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});

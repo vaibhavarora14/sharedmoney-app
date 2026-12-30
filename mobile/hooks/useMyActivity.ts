@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { queryKeys } from "./queryKeys";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
@@ -29,7 +29,27 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const client = useQueryClient();
-  const config = myActivityQueryOptions(userId, kind, fetchMyActivityPage, Platform.OS === "ios");
+  const forward = useRef<{
+    data: unknown;
+    key: string;
+    request: Promise<MyActivityPage>;
+  } | null>(null);
+  const config = myActivityQueryOptions(userId, kind, (filter, cursor, limit) => {
+    // Query cancellation stops retries, but the current HTTP call can still
+    // finish. A quick Back can share that call only for the same cached feed.
+    const state = client.getQueryState(queryKeys.myActivity(userId, filter));
+    if (Platform.OS !== "ios" || !cursor || !state?.data || state.fetchMeta?.fetchMore?.direction !== "forward") {
+      return fetchMyActivityPage(filter, cursor, limit);
+    }
+    const key = JSON.stringify([userId, filter, cursor, limit]);
+    const current = forward.current;
+    if (current && current.key === key && current.data === state.data) return current.request;
+    const request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
+      if (forward.current?.request === request) forward.current = null;
+    });
+    forward.current = { data: state.data, key, request };
+    return request;
+  }, Platform.OS === "ios");
   const query = useInfiniteQuery({
     ...config,
     enabled: !!userId && options?.enabled !== false,
