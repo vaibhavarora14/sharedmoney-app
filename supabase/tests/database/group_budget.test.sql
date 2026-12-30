@@ -16,9 +16,6 @@ insert into public.groups(id,name,created_by) values
 insert into public.group_members(group_id,user_id,role,status) values
   ('33333333-3333-4333-8333-333333333333','11111111-1111-4111-8111-111111111111','owner','active')
   on conflict(group_id,user_id) do nothing;
-insert into public.participants(id,group_id,user_id,type,role,full_name) values
-  ('44444444-4444-4444-8444-444444444444','33333333-3333-4333-8333-333333333333',
-   '11111111-1111-4111-8111-111111111111','member','owner','Fixture');
 set local request.jwt.claims='{"sub":"11111111-1111-4111-8111-111111111111","session_id":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
 create function pg_temp.budget(action text, args jsonb default '{}') returns jsonb
 language sql as $$
@@ -35,9 +32,12 @@ select is((select pg_temp.budget('save',request)->>'outcome' from original),'app
 create temp table saved as select pg_temp.budget('lookup') as snapshot;
 select is((select pg_temp.budget('save',request)->>'outcome' from original),'applied','W4 duplicate receipt');
 select is(pg_temp.budget('lookup'),(select snapshot from saved),'S37 no revision change');
+-- The membership trigger already created the payer for this group and user.
 insert into public.transactions(id,amount,description,date,type,currency,user_id,paid_by_participant_id,group_id)
   values(822001,79.99,'test',current_date,'expense','INR',auth.uid(),
-    '44444444-4444-4444-8444-444444444444','33333333-3333-4333-8333-333333333333');
+    (select id from public.participants
+      where group_id='33333333-3333-4333-8333-333333333333' and user_id=auth.uid()),
+    '33333333-3333-4333-8333-333333333333');
 select is((select pg_temp.budget('totals',snapshot)->>'level' from saved),'under','79.99');
 update public.transactions set amount=80 where id=822001;
 select is((select pg_temp.budget('totals',snapshot)->>'level' from saved),'near','80.00');
