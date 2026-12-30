@@ -90,7 +90,27 @@ export async function uploadLocalReceipt(params: {
   const { error: uploadError } = await supabase.storage
     .from(EXPENSE_RECEIPT_BUCKET)
     .upload(path, body, { contentType: "image/jpeg", upsert: false });
-  if (uploadError) throw uploadError;
+  // Reconcile both lost responses. Never overwrite an existing object or
+  // remove a photo whose metadata insert may already have committed.
+  const existing = async () => {
+    const result = await supabase.from("transaction_receipts")
+      .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
+      .eq("id", params.draft.id).eq("group_id", params.groupId)
+      .eq("transaction_id", params.transactionId).eq("storage_path", path).maybeSingle();
+    if (result.error) throw result.error;
+    return result.data as TransactionReceipt | null;
+  };
+  if (uploadError) {
+    const receipt = await existing();
+    if (receipt) return receipt;
+    const url = await createReceiptSignedUrl(path);
+    if (!url) throw uploadError;
+    const response = await fetch(url);
+    if (!response.ok) throw uploadError;
+    const uploaded = new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(body);
+    if (uploaded.length !== bytes.length || !uploaded.every((byte,i)=>byte===bytes[i])) throw uploadError;
+  }
 
   const { data, error } = await supabase
     .from("transaction_receipts")
@@ -108,7 +128,8 @@ export async function uploadLocalReceipt(params: {
     .single();
 
   if (error || !data) {
-    await supabase.storage.from(EXPENSE_RECEIPT_BUCKET).remove([path]).catch(() => undefined);
+    const receipt = await existing();
+    if (receipt) return receipt;
     throw error || new Error("Failed to save receipt");
   }
   return data as TransactionReceipt;

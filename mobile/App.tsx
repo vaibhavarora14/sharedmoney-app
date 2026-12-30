@@ -648,11 +648,42 @@ function AppContent() {
     // `user` changes on every token refresh; only its identity matters here.
   }, [currentUserId, initialUrlProcessed, devForceFirstRun]);
 
+  // Queue incoming links behind either expense editor so the host screen
+  // remains mounted until Save or the normal discard decision.
+  const editorOpen=globalExpenseOpen || currentRoute==="transaction-form";
+  const editorOpenRef=React.useRef(editorOpen);
+  editorOpenRef.current=editorOpen;
+  const deferredLink=React.useRef<string|null>(null);
+  const linkHandler=React.useRef<(url:string)=>Promise<void>>(async()=>{});
+  useEffect(()=>{
+    if (!editorOpen && deferredLink.current) {
+      const url=deferredLink.current;
+      deferredLink.current=null;
+      void linkHandler.current(url).catch(()=>setBanner({type:"error",message:"Open the link again to retry."}));
+    }
+  },[editorOpen]);
+
+  const deferredNavigation=React.useRef<{user:string|null;open:()=>void}|null>(null);
+  useEffect(()=>{
+    if (editorOpen) return;
+    const pending=deferredNavigation.current;
+    deferredNavigation.current=null;
+    if (pending && pending.user===currentUserId) pending.open();
+  },[editorOpen,currentUserId]);
+
   const openGroupDeepLink = React.useCallback(async (
     groupId: string,
     transactionId: number | null = null,
     canOpen: () => boolean = () => true,
   ) => {
+    const deferGroup=()=>{
+      if (!editorOpenRef.current) return false;
+      deferredNavigation.current={user:currentUserId,open:()=>{
+        if (canOpen()) void openGroupDeepLink(groupId,transactionId,canOpen);
+      }};
+      return true;
+    };
+    if (deferGroup()) return true;
     if (openingGroupDeepLinkRef.current === groupId) return;
     openingGroupDeepLinkRef.current = groupId;
     closeFirstRun();
@@ -665,6 +696,7 @@ function AppContent() {
       });
 
       if (!canOpen()) return false;
+      if (deferGroup()) return true;
       setBanner(null);
       setShowAddMember(false);
       setEditingTransaction(null);
@@ -678,6 +710,7 @@ function AppContent() {
       return true;
     } catch (err) {
       if (!canOpen()) return false;
+      if (deferGroup()) return true;
       logError(err, { context: "openGroupDeepLink", groupId });
       setSelectedGroup(null);
       setHighlightedTransactionId(null);
@@ -694,7 +727,7 @@ function AppContent() {
       );
       openingGroupDeepLinkRef.current = null;
     }
-  }, [closeFirstRun, queryClientInstance]);
+  }, [closeFirstRun, queryClientInstance,currentUserId]);
 
   const openNotificationGroup = React.useCallback((
     groupReference: NotificationGroupReference,
@@ -765,6 +798,10 @@ function AppContent() {
   }, [desktopNotificationRoute, usesDesktopNotificationPanel]);
 
   const handleNotificationResponse = React.useCallback((data: Record<string, unknown>) => {
+    if (editorOpenRef.current) {
+      deferredNavigation.current={user:currentUserId,open:()=>handleNotificationResponse(data)};
+      return;
+    }
     const destination = resolveNotificationRoute(data);
     if (!destination) return;
     if (destination.screen === "settle") {
@@ -782,7 +819,7 @@ function AppContent() {
       setSelectedNotificationId(null);
       setCurrentRoute("notifications");
     }
-  }, [closeFirstRun, notificationFeatureEnabled, openGroupDeepLink]);
+  }, [closeFirstRun, notificationFeatureEnabled, openGroupDeepLink,currentUserId]);
 
   useEffect(() => {
     if (!session?.user?.id || !hasAcceptedCurrentTerms || !notificationFeatureResolved) {
@@ -896,21 +933,6 @@ function AppContent() {
     notificationFeatureEnabled,
     notificationFeatureResolved,
   ]);
-
-  // Queue incoming links behind either expense editor so the host screen
-  // remains mounted until Save or the normal discard decision.
-  const editorOpen=globalExpenseOpen || currentRoute==="transaction-form";
-  const editorOpenRef=React.useRef(editorOpen);
-  editorOpenRef.current=editorOpen;
-  const deferredLink=React.useRef<string|null>(null);
-  const linkHandler=React.useRef<(url:string)=>Promise<void>>(async()=>{});
-  useEffect(()=>{
-    if (!editorOpen && deferredLink.current) {
-      const url=deferredLink.current;
-      deferredLink.current=null;
-      void linkHandler.current(url).catch(()=>setBanner({type:"error",message:"Open the link again to retry."}));
-    }
-  },[editorOpen]);
 
   // Handle deep links: initial URL (cold start / web navigation) + url events.
   useEffect(() => {
@@ -1044,7 +1066,7 @@ function AppContent() {
   // resume this intent. Wait for initial URL/referrer persistence before reading.
   useEffect(() => {
     const userId = session?.user?.id;
-    if (!userId || !hasAcceptedCurrentTerms || !initialUrlProcessed) return;
+    if (editorOpen || !userId || !hasAcceptedCurrentTerms || !initialUrlProcessed) return;
     // URL updates can replace this effect while an RPC is in flight. Only an
     // identity change/unmount invalidates the result, not a duplicate URL event.
     const isCurrent = () => inviteMountedRef.current && inviteAuthRef.current?.id === userId
@@ -1152,7 +1174,7 @@ function AppContent() {
       inviteClaimPrompt.settle();
     });
   }, [session?.user?.id, user?.is_anonymous, hasAcceptedCurrentTerms,
-    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
+    editorOpen, initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
 
   // A new account or signing out never inherits an open "Is that you?" step.
   useEffect(() => () => {
@@ -1245,7 +1267,7 @@ function AppContent() {
 
   // After authentication and onboarding, open a profile link saved while logged out.
   useEffect(() => {
-    if (!session?.user?.id || !hasAcceptedCurrentTerms) return;
+    if (editorOpen || !session?.user?.id || !hasAcceptedCurrentTerms) return;
 
     let cancelled = false;
     (async () => {
@@ -1266,11 +1288,11 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id, hasAcceptedCurrentTerms, closeFirstRun]);
+  }, [editorOpen,session?.user?.id, hasAcceptedCurrentTerms, closeFirstRun]);
 
   // After authentication and onboarding, open any saved group deep link.
   useEffect(() => {
-    if (!session?.user?.id || !hasAcceptedCurrentTerms) return;
+    if (editorOpen || !session?.user?.id || !hasAcceptedCurrentTerms) return;
 
     let cancelled = false;
     (async () => {
@@ -1286,7 +1308,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id, hasAcceptedCurrentTerms, openGroupDeepLink]);
+  }, [editorOpen,session?.user?.id, hasAcceptedCurrentTerms, openGroupDeepLink]);
 
   useEffect(() => {
     if (session) dismissWebAuthShell();

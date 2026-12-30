@@ -44,7 +44,7 @@ export function KeptExpenses({
           .filter((row) => row.userId === userId)
           .map((row) => (
             <Card mode="outlined" key={row.clientRequestId}>
-              <Card.Title title="Not saved yet" subtitle={label(row)} />
+              <Card.Title title={row.confirmedBill ? "Bill saved · Check changes or photos" : "Not saved yet"} subtitle={label(row)} />
               <Card.Actions>
                 <Button onPress={() => setDiscard(row)}>Discard</Button>
                 <Button onPress={() => onResume(row)}>Try again</Button>
@@ -58,9 +58,9 @@ export function KeptExpenses({
             style={{ flex: 1, backgroundColor: theme.colors.backdrop, justifyContent: "center", padding: 24 }}
           >
             <Card>
-              <Card.Title title="Discard this expense?" />
+              <Card.Title title={discard.confirmedBill ? "Discard local changes and photos?" : "Discard this expense?"} />
               <Card.Content>
-                <Text>{label(discard)}, was never saved.</Text>
+                <Text>{label(discard)}. This removes the copy on this phone. Any saved bill stays in the group.</Text>
               </Card.Content>
               <Card.Actions>
                 <Button onPress={() => setDiscard(null)}>Keep it</Button>

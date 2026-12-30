@@ -392,6 +392,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const mapping = useRef<{ids:Map<string,string>;previous:string[]}|null>(null);
   const restoring = useRef(!!initialDraft);
   const attempted = useRef(!!initialDraft);
+  const confirmedBill = useRef(initialDraft?.confirmedBill);
   const currencyTouched = useRef(!!initialDraft);
   const effectiveGroupId = groupId || pickedGroupId;
   const { data: allGroups } = useGroups();
@@ -1127,7 +1128,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       };
       if (!transaction) {
         draft = await persistExpense({
-          version:2,userId:user.id,clientRequestId:requestId,updatedAt:new Date().toISOString(),
+          version:2,confirmedBill:confirmedBill.current,userId:user.id,clientRequestId:requestId,updatedAt:new Date().toISOString(),
           groupId:effectiveGroupId,others,ledger:ledgerRef.current,amount,currency,description,date,category,
           paidBy,payerMode,paidAmong,payerSplitMode,payerAmounts,payerShares,
           splitAmong,splitMode,splitAmounts,splitShares,receipts:receiptDrafts,
@@ -1149,10 +1150,15 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (!stillCurrent.current) return;
       const retrying = !transaction && attempted.current;
       attempted.current=true;
-      const saved = await onSave(body);
+      const saved: Partial<Transaction> | void | null = confirmedBill.current ?? await onSave(body);
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
       if (!savedGroupId || (!savedId && (receiptDrafts.length || removedReceiptIds.length))) throw new Error("Save could not be confirmed.");
+      if (draft && savedId && savedGroupId) {
+        confirmed=true;
+        confirmedBill.current={id:savedId,group_id:savedGroupId};
+        draft=await persistExpense({...draft,confirmedBill:confirmedBill.current});
+      }
       if (retrying && savedId) {
         const {data:stored,error} = await supabase.from("transactions")
           .select("id,group_id,amount,description,date,type,category,currency,paid_by_participant_id,splits:transaction_splits(participant_id,amount),payers:transaction_payers(participant_id,amount)")
@@ -1173,8 +1179,11 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         splits:saved?.splits?.length ? saved.splits : payload.splits,
         payers:saved?.payers?.length ? saved.payers : payload.payers,
       },availableParticipants,user.id) : null;
-      const finish = () => {
-        if (draft) void releaseExpensePhotos(draft).catch(()=>{});
+      const finish = async () => {
+        if (draft) {
+          const completed=draft;
+          await releaseExpensePhotos(completed).then(()=>forgetExpense(AsyncStorage,completed)).catch(()=>{});
+        }
         if (!stillCurrent.current) return;
         if (ledger && matching && onPeopleSaved) {
           onPeopleSaved({ledger,autoName:oneoffAutoName(others),message:summary?.named ?? summary?.aggregate ?? "Saved"});
@@ -1185,8 +1194,8 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       };
       // A confirmed expense is never submitted again to retry a photo.
       const photos = [...(draft?.receipts ?? receiptDrafts)];
-      if (draft) await forgetExpense(AsyncStorage,draft).catch(()=>{});
-      if (!stillCurrent.current || !matching || (!photos.length && !removedReceiptIds.length)) {finish();return;}
+      if (!stillCurrent.current || !matching) return;
+      if (!photos.length && !removedReceiptIds.length) {await finish();return;}
       let busy=false;
       async function upload() {
         if (busy) return;
@@ -1198,7 +1207,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             onUploaded:(index,receipt)=>{photos[index]={kind:"saved",receipt};},
           });
           await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,receipts);
-          finish();
+          await finish();
         } catch {
           setReceiptRetry({retry:upload,done:finish});
         } finally {busy=false;setLoading(false);}
@@ -2007,7 +2016,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           }}
         >
           {problem ? <View style={{paddingBottom:8}}>
-            {kept && !problem.startsWith("The ") && <Text variant="titleMedium">Not saved yet</Text>}
+            {kept && <Text variant="titleMedium">{confirmedBill.current ? "Bill saved · Check changes or photos" : "Not saved yet"}</Text>}
             <Text>{problem}</Text>
           </View> : null}
           {problem.includes("session has expired") ?
@@ -2375,6 +2384,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       {showGroupPicker && user && <ExpensePeople userId={user.id} groups={selectableGroups} others={others}
         multiple={multiple} onClose={()=>setShowGroupPicker(false)}
         onPeople={people=>{
+          mapping.current=null;
           const ids=["me",...people.map(p=>p.key)];
           if (JSON.stringify(others)!==JSON.stringify(people)) ledgerRef.current=undefined;
           if (pickedGroupId) {setPayerMode("single");setSplitMode("equal");setSplitAmounts({});setSplitShares({});}
@@ -2387,6 +2397,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         }}
         onGroup={(group,ids)=>{
           if (group.id!==pickedGroupId) {
+            mapping.current=null;
             if (!currencyTouched.current && !amount) setCurrency(getGroupFormDefaultCurrency(queryClient,group.id));
             ledgerRef.current=undefined;
             setPickedGroupId(group.id);setCreatedName(group.name);setOthers([]);

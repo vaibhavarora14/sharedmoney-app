@@ -121,7 +121,7 @@ function createForm(overrides = {}) {
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
     queryClient: {},
     initialDraftRef: { current: undefined },
-    restoring:{current:false}, attempted:{current:false}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
+    restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
     participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
     setProblem:value=>{scope.problem=value;}, setKept:value=>{scope.kept=value;},
     setReceiptRetry:value=>{scope.receiptRetry=value;}, fastPathFailureKind:e=>e.message==="offline"?"offline":"failed",
@@ -1417,4 +1417,5 @@ test("S17: a replay with a changed split must not clear the draft or send photos
   assert.deepEqual(calls,[]);
   assert.match(form.scope.problem,/original bill is saved/);
   assert.equal(form.scope.keptDraft.receipts[0].id,"one");
+  assert.equal(form.scope.keptDraft.confirmedBill.id,123);
 });

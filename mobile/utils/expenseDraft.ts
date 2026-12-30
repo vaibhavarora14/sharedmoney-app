@@ -6,6 +6,7 @@ import type { FastPathPerson } from "./splitFastPath";
 type Mode = "equal" | "unequal" | "shares";
 export type ExpenseDraft = {
   version: 2;
+  confirmedBill?: {id:number;group_id:string};
   userId: string;
   clientRequestId: string;
   updatedAt: string;
