@@ -124,7 +124,7 @@ function createForm(overrides = {}) {
     queryKeys:{participants:id=>[id],transactionsFeed:id=>[id]},setExpanded(){},currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
     restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
-    discarded:{current:false}, pendingCreation:{current:null}, participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
+    editorOwner:{current:"user-a"}, discarded:{current:false}, pendingCreation:{current:null}, participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
     setProblem:value=>{scope.problem=value;}, setKept:value=>{scope.kept=value;},
     setReceiptRetry:value=>{scope.receiptRetry=value;}, fastPathFailureKind:e=>e.message==="offline"?"offline":"failed",
     requestId:overrides.initialDraftRef?.current?.clientRequestId ?? "new-request",
@@ -1649,4 +1649,11 @@ test("S29: a retry lookup 401 offers Sign in and retains the confirmed bill and 
     assert.equal(form.scope.keptDraft.confirmedBill.id,123);
     assert.equal(form.scope.keptDraft.receipts[0].id,"photo");
   }
+});
+
+test("S29: Save cannot move a previous account's draft across a direct switch",async()=>{
+  const form=createForm({user:{id:"other"}});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft,undefined);
+  assert.equal(form.saved.length,0);
 });

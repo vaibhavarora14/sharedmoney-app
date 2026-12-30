@@ -1123,6 +1123,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         }));
 
   const handleSave = async (intentionalSolo?: boolean) => {
+    if (!stillCurrent.current || !user?.id || editorOwner.current !== user.id) return;
     if (loading || submitting.current || receiptRetry) return;
     const { firstInvalid: invalidField, target } = validateForm();
     if (invalidField && target) {
@@ -1516,7 +1517,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const expireSolo=async(people?:FastPathPerson[])=>{
     setShowGroupPicker(false);
     setShowSoloAddPeople(false);
-    if (!user?.id || !stillCurrent.current) return;
+    if (!user?.id || editorOwner.current!==user.id || !stillCurrent.current || keepingSelection.current) return;
     if (transaction) {setProblem("Your session has expired. Please sign in again.");return;}
     keepingSelection.current=true;
     setLoading(true);

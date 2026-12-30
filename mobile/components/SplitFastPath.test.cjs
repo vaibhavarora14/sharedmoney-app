@@ -50,7 +50,7 @@ function harness({ width = 393, fontScale = 1, dark = false, extraOverrides = {}
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
     }}).outputText;
     new Function('require', 'module', 'exports', code)(id => {
-      if (id === 'react') return { ...React, useLayoutEffect: fn => fn(), useEffect: () => {}, useMemo: fn => fn(), useRef: v => state[stateIndex++] ??= ({ current: v }), useState: initial => {
+      if (id === 'react') return { ...React, useLayoutEffect: fn => fn(), useEffect: fn => fn(), useMemo: fn => fn(), useRef: v => state[stateIndex++] ??= ({ current: v }), useState: initial => {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -170,7 +170,7 @@ function picker({ multiple=false, others=[], width=393, fontScale=1, directory={
     '../utils/errorMessages':{getUserFriendlyErrorMessage:e=>e.message},
   }});
   const render=()=>h.render('components/ExpensePeople.tsx','ExpensePeople',{
-    userId:'me',groups:[{id:'g',name:'Weekend'}],others,multiple,
+    onExpired:mutations.expire,userId:'me',groups:[{id:'g',name:'Weekend'}],others,multiple,
     onGroup:(group,ids)=>changes.push({group,ids}),onPeople:people=>changes.push({people}),onClose:noop,
   });
   const button=label=>nodes(render()).find(n=>n.type==='Button' && text(n)===label);
@@ -314,4 +314,16 @@ test("S29: a changed account cannot continue a pending group or contact write",a
     assert.deepEqual(calls,stage==="create"?["create"]:["create","add"]);
     assert.equal(p.changes.length,0);
   }
+});
+
+test("S29: directory expiry transfers the live picker back to the editor once",()=>{
+  const directory={isError:false};
+  const events=[];
+  const p=picker({directory,mutations:{expire:people=>events.push(people)}});
+  p.add("Asha");
+  Object.assign(directory,{isError:true,error:{status:401}});
+  p.render();
+  p.render();
+  assert.equal(events.length,1);
+  assert.equal(events[0][0].name,"Asha");
 });

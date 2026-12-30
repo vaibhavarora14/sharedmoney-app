@@ -515,6 +515,8 @@ function AppContent() {
     mode: GroupStatsMode;
   } | null>(null);
   const prevSessionRef = React.useRef<Session | null>(null);
+  const switchingEditorOwner = editorOpen && !!prevSessionRef.current &&
+    prevSessionRef.current.user.id !== currentUserId;
   const groupsListRefetchRef = React.useRef<(() => void) | null>(null);
   const lastLoggedStateRef = React.useRef<string | null>(null);
   const stuckTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -684,10 +686,12 @@ function AppContent() {
     transactionId: number | null = null,
     canOpen: () => boolean = () => true,
   ) => {
+    const stillOwned = () => !!currentUserId && inviteAuthRef.current?.id === currentUserId && canOpen();
+    if (!stillOwned()) return false;
     const deferGroup=()=>{
       if (!editorOpenRef.current) return false;
       deferredNavigation.current={user:currentUserId,open:()=>{
-        if (canOpen()) void openGroupDeepLink(groupId,transactionId,canOpen);
+        if (stillOwned()) void openGroupDeepLink(groupId,transactionId,canOpen);
       }};
       return true;
     };
@@ -703,7 +707,7 @@ function AppContent() {
         staleTime: 60_000,
       });
 
-      if (!canOpen()) return false;
+      if (!stillOwned()) return false;
       if (deferGroup()) return true;
       setBanner(null);
       setShowAddMember(false);
@@ -717,7 +721,7 @@ function AppContent() {
       setCurrentRoute("group-details");
       return true;
     } catch (err) {
-      if (!canOpen()) return false;
+      if (!stillOwned()) return false;
       if (deferGroup()) return true;
       logError(err, { context: "openGroupDeepLink", groupId });
       setSelectedGroup(null);
@@ -730,7 +734,7 @@ function AppContent() {
       });
       return false;
     } finally {
-      await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY).catch(
+      if (stillOwned()) await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY).catch(
         () => {}
       );
       openingGroupDeepLinkRef.current = null;
@@ -1476,7 +1480,7 @@ function AppContent() {
     }
 
     if (
-      routeAfterSessionChange({
+      switchingEditorOwner || routeAfterSessionChange({
         hadSession,
         hasSession,
         initialRoute: initialRouteRef.current,
@@ -1489,7 +1493,7 @@ function AppContent() {
     }
 
     prevSessionRef.current = session;
-  }, [session]);
+  }, [session, switchingEditorOwner]);
 
   // Lightweight screen analytics for the custom (non-React-Navigation) router.
   useEffect(() => {
@@ -2017,7 +2021,7 @@ function AppContent() {
     needsTerms: !!profile && needsTermsAcceptance(profile),
     hasProfile: !!profile,
   });
-  if (startupChrome === "spinner") {
+  if (switchingEditorOwner || startupChrome === "spinner") {
     return (
       <View
         style={[

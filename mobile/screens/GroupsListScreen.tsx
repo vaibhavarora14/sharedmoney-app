@@ -285,7 +285,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   onAddFirstBill,
 }) => {
   const [showCreateGroup, setShowCreateGroup] = useState<boolean>(false);
-  const [showSplitBill, setShowSplitBill] = useState(false);
+  const [recentOwner, setRecentOwner] = useState<string | null>(null);
   const [splitBillToken, setSplitBillToken] = useState<string | undefined>();
   const [recent, setRecentBills] = useState<{owner:string;rows:RecentBillSplit[]} | null>(null);
   const [formerGroupsExpanded, setFormerGroupsExpanded] = useState<boolean>(false);
@@ -297,6 +297,8 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
   const expandedText = fontScale > 1;
   const queryClient = useQueryClient();
   const { signOut, user } = useAuth();
+  const showSplitBill = !!user?.id && recentOwner === user.id;
+  useEffect(() => {setRecentOwner(null);setSplitBillToken(undefined);}, [user?.id]);
   const isGuest = isGuestUser(user);
   const { cleanupEnabled } = useGuestFlags();
   const [cleanupDismissed, dismissCleanupBanner] = useGuestCleanupBannerDismiss();
@@ -389,7 +391,7 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
 
   const openSplitBill = (token?: string) => {
     setSplitBillToken(token);
-    setShowSplitBill(true);
+    setRecentOwner(user?.id ?? null);
   };
   const recentBills = recent && recent.owner === user?.id ? recent.rows : [];
   const oneTimeSummary: OneTimeBillsHomeSummary | null = summarizeUnsettledOneTimeBills(recentBills);
@@ -1065,10 +1067,10 @@ export const GroupsListScreen: React.FC<GroupsListScreenProps> = ({
 
       {showSplitBill ? (
         <SplitBillScreen
-          key={splitBillToken ?? "new-bill"}
+          key={JSON.stringify([recentOwner,splitBillToken])}
           token={splitBillToken}
           onDismiss={() => {
-            setShowSplitBill(false);
+            setRecentOwner(null);
             setSplitBillToken(undefined);
           }}
         />

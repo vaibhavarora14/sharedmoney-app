@@ -1718,3 +1718,23 @@ test("expense editor releases queued links only to their owner and respects Late
   release(state);
   assert.equal(revisions,1);
 });
+
+test("a group link cannot finish navigation after an account switch",async()=>{
+  const full=appSource().getFullText();
+  const start=full.indexOf("  const openGroupDeepLink = React.useCallback");
+  const code=ts.transpileModule(full.slice(start,full.indexOf("  const openNotificationGroup =",start)),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  for(const fail of [false,true]){
+    const inviteAuthRef={current:{id:"first"}};
+    const open=new Function("scope","with(scope){"+code+"; return openGroupDeepLink;}")({
+      React:{useCallback:fn=>fn}, currentUserId:"first",inviteAuthRef,
+      openingGroupDeepLinkRef:{current:null},editorOpenRef:{current:false},closeFirstRun(){},
+      queryKeys:{group:id=>[id]},queryClientInstance:{fetchQuery:async()=>{
+        inviteAuthRef.current={id:"second"};
+        if(fail)throw Error("unavailable");
+        return {id:"first-group"};
+      }},
+    });
+    assert.equal(await open("first-group"),false);
+  }
+});

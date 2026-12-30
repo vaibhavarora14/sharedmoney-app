@@ -72,6 +72,7 @@ test("Archived and Former children stay compact divider rows, not cards", () => 
 });
 
 function harnessWithFormer(loading = false, empty = false) {
+  let account='me';
   let stateIndex = 0;
   const state = [];
   const theme = {
@@ -117,7 +118,7 @@ function harnessWithFormer(loading = false, empty = false) {
   });
   const overrides = {
     "@tanstack/react-query": { useQueryClient: () => ({}) },
-    "../contexts/AuthContext": { useAuth: () => ({ user: { id: "me" } }) },
+    "../contexts/AuthContext": { useAuth: () => ({ user: { id: account } }) },
     "../hooks/useGroups": {
       useGroups: () => ({ data: loading || empty ? [] : [active, plain, former], isLoading: loading }),
     },
@@ -301,6 +302,7 @@ function harnessWithFormer(loading = false, empty = false) {
     skeleton() {
       return load(path.join(__dirname, "../screens/GroupsListScreen.tsx")).GroupsHomeSkeleton();
     },
+    switchTo(id) {account=id;},
     setRecent(owner) { state[3] = {owner,rows:[{}]}; },
     setFormerExpanded(expanded) {
       // showCreateGroup, quickSettleOpen, quickSettleSource, showSplitBill,
@@ -427,4 +429,6 @@ test("empty groups retain a separate Recent entry only for this account", () => 
   assert.ok(row);
   row.props.onPress();
   assert.ok(nodes(render()).some(n=>n.type==="SplitBillScreen"));
+  app.switchTo("other");
+  assert.equal(nodes(render()).some(n=>n.type==="SplitBillScreen"),false);
 });

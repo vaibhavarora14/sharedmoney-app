@@ -26,7 +26,7 @@ type Props = {
   deferRefresh?:(id:string)=>void;
   selectionRef?: React.MutableRefObject<Selection[] | null>;
   pendingRef?:React.MutableRefObject<Pending|null>;
-  onExpired?:(people:Selection[])=>void;
+  onExpired?:(people?:Selection[])=>void;
   userId: string;
   groups: Group[];
   others: Selection[];
@@ -52,6 +52,14 @@ export function ExpensePeople({ selectionRef, deferRefresh,pendingRef,onExpired,
     owner.current = userId;
     return () => { owner.current = null; };
   }, [userId]);
+  const handledExpiry = useRef(false);
+  React.useEffect(() => {
+    if (!known.isError || !onExpired || handledExpiry.current || owner.current !== userId) return;
+    const failure = known.error as {status?:number;message?:string} | null;
+    if (failure?.status !== 401 && !/^(Unauthorized|Not authenticated|JWT expired|JWT has expired)$/i.test(failure?.message ?? "")) return;
+    handledExpiry.current = true;
+    onExpired(people === others ? undefined : people);
+  }, [known.isError, known.error, onExpired, userId, people, others]);
   const [search, setSearch] = useState("");
   const [contact, setContact] = useState(false);
   const [email, setEmail] = useState("");
