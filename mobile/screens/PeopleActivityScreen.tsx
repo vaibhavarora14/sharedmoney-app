@@ -422,6 +422,8 @@ export function PeopleActivityView({
   const restoredRef = useRef(false);
 
   const retired = useRef(false);
+  const pendingEnd = useRef<object | undefined>(undefined);
+  const canPage = hasRows && hasMore && !loadingMore && !loadMoreFailed;
   const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
   const measured = useRef({ viewport: 0, content: 0 });
   const saved = useRef(pages && target > 0 ? ranges.get(pages) : undefined).current;
@@ -482,6 +484,15 @@ export function PeopleActivityView({
   useEffect(() => {
     if (!covered && target > 0 && !restoredRef.current) restoreMeasured();
   });
+
+  // VirtualizedList signals the end only once per content length. Resume
+  // a missed request on Back only if the same page still needs it.
+  useEffect(() => {
+    if (covered || !pendingEnd.current) return;
+    const pending = pendingEnd.current;
+    pendingEnd.current = undefined;
+    if (!retired.current && pending === pages && canPage) onLoadMore();
+  }, [covered, pages, canPage, onLoadMore]);
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -661,9 +672,14 @@ export function PeopleActivityView({
           />
         }
         onEndReached={() => {
-          if (covered || retired.current) return;
+          if (retired.current) return;
+          if (covered) {
+            pendingEnd.current = canPage ? pages : undefined;
+            return;
+          }
+          pendingEnd.current = undefined;
           restoreMeasured(true);
-          if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
+          if (canPage) onLoadMore();
         }}
         onEndReachedThreshold={0.5}
         onScroll={saveOffset}

@@ -814,3 +814,22 @@ test('back from a bill or group opened on Activity returns to the Activity tab',
   // A bill opened from outside closes straight back to where it came from.
   assert.match(screen, /if \(detailFromEntry\) \{\s+setDetailFromEntry\(false\);\s+onBack\(\);/);
 });
+
+test('iOS resumes a covered end event once for the same page, without bypassing retry', () => {
+  for (const change of [{}, { pages: [{}] }, { loadMoreFailed: true }, { loadingMore: true }, { hasMore: false }]) {
+    const app = harness({ platform: 'ios', rerender: true });
+    const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+    const render = overrides => byTestId(app.render('PeopleActivityView', { ...props, ...overrides }), 'activity-list').props;
+    const hidden = render({ covered: true });
+    app.flushEffects();
+    hidden.onEndReached();
+    hidden.onEndReached();
+    assert.deepEqual(calls, []);
+    // VirtualizedList has already recorded this length and need not signal again.
+    render(change);
+    app.flushEffects();
+    render(change);
+    app.flushEffects();
+    assert.deepEqual(calls, Object.keys(change).length ? [] : [['more']]);
+  }
+});
