@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { queryKeys } from "./queryKeys";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import type { MyActivityKind, MyActivityPage } from "../types";
@@ -29,11 +31,23 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const config = myActivityQueryOptions(userId, kind, fetchMyActivityPage);
   const query = useInfiniteQuery({
     ...config,
-    // Detach while covered, as unmounting did, so an in-flight failure
-    // cannot retry behind detail. Reattach to the cached pages on Back.
-    subscribed: options?.enabled !== false,
     enabled: !!userId && options?.enabled !== false,
   });
+
+  const covered = options?.enabled === false;
+  useEffect(() => {
+    if (!covered || !userId) return;
+    // Keep this observer attached to preserve rows on long detail visits.
+    // Stop retries on the inactive feed without affecting another observer.
+    const filter = { queryKey: queryKeys.myActivity(userId, kind), exact: true, type: "inactive" as const };
+    const state = client.getQueryState(filter.queryKey);
+    if (!state || state.fetchStatus === "idle") return;
+    void client.cancelQueries(filter);
+    // Cancellation reverts the query state. Preserve an interrupted refresh.
+    if (state.fetchMeta?.fetchMore?.direction !== "forward") {
+      void client.invalidateQueries({ ...filter, refetchType: "none" });
+    }
+  }, [client, covered, userId, kind]);
 
   const activities = (query.data?.pages ?? []).flatMap((page) => page?.activities ?? []);
 

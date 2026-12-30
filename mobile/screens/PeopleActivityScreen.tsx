@@ -505,11 +505,14 @@ export function PeopleActivityView({
   // VirtualizedList signals the end only once per content length. Resume
   // a missed request on Back only if the same page still needs it.
   useEffect(() => {
+    // Covering cancels an in-flight page. Preserve its intent even if
+    // VirtualizedList already reported the end before navigation.
+    if (covered && loadingMore && hasMore && hasRows) pendingEnd.current = endKey;
     if (covered || waitForFeed || !pendingEnd.current || isPageBusy?.()) return;
     const pending = pendingEnd.current;
     pendingEnd.current = undefined;
     if (!retired.current && pending === endKey && canPage) onLoadMore();
-  }, [covered, waitForFeed, endKey, canPage, onLoadMore, isPageBusy]);
+  }, [covered, loadingMore, hasMore, hasRows, waitForFeed, endKey, canPage, onLoadMore, isPageBusy]);
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {

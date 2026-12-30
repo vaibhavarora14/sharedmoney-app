@@ -954,7 +954,10 @@ test('covering iOS Activity stops retries of a page already in flight', async ()
     // Mirror useBaseQuery's subscription cleanup and options update.
     if (options.subscribed === false) unsubscribe();
     observer.setOptions(options);
+    app.flushEffects();
     await request;
+    assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).getObserversCount(), 1,
+      'covered rows stay observed beyond the cache eviction timeout');
     assert.equal(requests, 1);
     render(false);
     assert.notEqual(options.subscribed, false);
@@ -963,4 +966,19 @@ test('covering iOS Activity stops retries of a page already in flight', async ()
     unsubscribe();
     client.clear();
   }
+});
+
+test('iOS resumes an interrupted next page once on uncover without a second end signal', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+  function render(covered, loadingMore) {
+    app.render('PeopleActivityView', { ...props, covered, loadingMore });
+    app.flushEffects();
+  }
+  render(true, true);
+  render(true, false);
+  assert.deepEqual(calls, []);
+  render(false, false);
+  render(false, false);
+  assert.deepEqual(calls, [['more']]);
 });
