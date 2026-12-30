@@ -1441,8 +1441,8 @@ function AppContent() {
   // Transaction mutations
   // The editor keeps the draft and offers local sign-out after a 401.
   const createTx = useCreateTransaction(undefined, true);
-  const updateTx = useUpdateTransaction();
-  const deleteTx = useDeleteTransaction();
+  const updateTx = useUpdateTransaction(undefined,true);
+  const deleteTx = useDeleteTransaction(undefined,true);
 
   // Reset navigation on logout, and on a login that did not open Profile.
   // A signed-in reload of /app/profile restores the session from null and must

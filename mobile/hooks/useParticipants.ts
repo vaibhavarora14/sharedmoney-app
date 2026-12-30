@@ -217,7 +217,7 @@ export interface UpdateParticipantContactInput {
   countryCode?: string | null;
 }
 
-export function useUpdateParticipantContact(onSuccess?: () => void) {
+export function useUpdateParticipantContact(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
 
   const mutation = useMutation<Participant, Error, UpdateParticipantContactInput>({
@@ -233,6 +233,7 @@ export function useUpdateParticipantContact(onSuccess?: () => void) {
       const response = await fetchWithAuth(
         `/participants/${variables.participantId}`,
         { method: "PATCH", body: JSON.stringify(body) },
+        preserveEditor?"throw":"sign-out-local",
       );
 
       if (!response.ok) {

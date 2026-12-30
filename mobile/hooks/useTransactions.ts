@@ -533,7 +533,7 @@ export function useCreateTransaction(onSuccess?: () => void, recoverDraft = fals
   };
 }
 
-export function useUpdateTransaction(onSuccess?: () => void) {
+export function useUpdateTransaction(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -548,7 +548,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
       const response = await fetchWithAuth("/transactions", {
         method: "PUT",
         body: JSON.stringify(payload),
-      });
+      },preserveEditor?"throw":"sign-out-local");
 
       if (!response.ok) {
         throw await createTransactionResponseError(
@@ -614,7 +614,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
   };
 }
 
-export function useDeleteTransaction(onSuccess?: () => void) {
+export function useDeleteTransaction(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -627,7 +627,7 @@ export function useDeleteTransaction(onSuccess?: () => void) {
     mutationFn: async (variables) => {
       const response = await fetchWithAuth(`/transactions?id=${variables.id}`, {
         method: "DELETE",
-      });
+      },preserveEditor?"throw":"sign-out-local");
 
       if (!response.ok) {
         throw new Error("Failed to delete transaction");

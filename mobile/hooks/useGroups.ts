@@ -19,23 +19,23 @@ import { queryKeys } from "./queryKeys";
  */
 export const GROUPS_LIST_PATH = "/groups?include_direct=1&include_oneoff=1";
 
-export async function fetchGroups(): Promise<Group[]> {
-  const response = await fetchWithAuth(GROUPS_LIST_PATH);
+export async function fetchGroups(preserveEditor=false): Promise<Group[]> {
+  const response = await fetchWithAuth(GROUPS_LIST_PATH,{},preserveEditor?"throw":"sign-out-local");
   if (!response.ok) {
     throw new Error(`Failed to fetch groups: ${response.status}`);
   }
   return response.json();
 }
 
-export async function fetchGroupDetails(groupId: string): Promise<GroupWithMembers> {
-  const response = await fetchWithAuth(`/groups/${groupId}`);
+export async function fetchGroupDetails(groupId: string,preserveEditor=false): Promise<GroupWithMembers> {
+  const response = await fetchWithAuth(`/groups/${groupId}`,{},preserveEditor?"throw":"sign-out-local");
   if (!response.ok) {
     throw new Error(`Failed to fetch group details: ${response.status}`);
   }
   return response.json();
 }
 
-export function useGroups(options?: { enabled?: boolean }) {
+export function useGroups(options?: { enabled?: boolean;preserveEditor?:boolean }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const enabled = options?.enabled !== false && !!user?.id;
@@ -56,7 +56,7 @@ export function useGroups(options?: { enabled?: boolean }) {
   const query = useQuery<Group[], Error>({
     queryKey: queryKeys.groups,
     queryFn: async () => {
-      const groups = await fetchGroups();
+      const groups = await fetchGroups(options?.preserveEditor);
       if (user?.id) writeGroupsListCache(user.id, groups, AsyncStorage);
       return groups;
     },
@@ -76,12 +76,12 @@ export function useGroups(options?: { enabled?: boolean }) {
   };
 }
 
-export function useGroupDetails(groupId: string | null) {
+export function useGroupDetails(groupId: string | null,preserveEditor=false) {
   const { user } = useAuth();
 
   const query = useQuery<GroupWithMembers | null, Error>({
     queryKey: groupId ? queryKeys.group(groupId) : queryKeys.group(""),
-    queryFn: () => fetchGroupDetails(groupId as string),
+    queryFn: () => fetchGroupDetails(groupId as string,preserveEditor),
     enabled: !!user?.id && !!groupId,
     staleTime: 60_000,
   });

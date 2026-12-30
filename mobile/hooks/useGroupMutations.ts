@@ -25,7 +25,7 @@ function invalidateGroupAdjacents(queryClient: QueryClient, groupId?: string) {
   queryClient.invalidateQueries({ queryKey: queryKeys.participants(groupId) });
 }
 
-export function useCreateGroup(onSuccess?: () => void) {
+export function useCreateGroup(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -40,7 +40,7 @@ export function useCreateGroup(onSuccess?: () => void) {
       const response = await fetchWithAuth("/groups", {
         method: "POST",
         body: JSON.stringify(payload),
-      });
+      },preserveEditor?"throw":"sign-out-local");
 
       if (!response.ok) {
         throw new Error("Failed to create group");
@@ -327,7 +327,7 @@ export function useUpdateGroupDefaultSplit(onSuccess?: () => void) {
   };
 }
 
-export function useAddMember(onSuccess?: () => void) {
+export function useAddMember(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
 
   const mutation = useMutation({
@@ -361,6 +361,7 @@ export function useAddMember(onSuccess?: () => void) {
               },
           ),
         },
+        preserveEditor?"throw":"sign-out-local",
       );
 
       if (!response.ok) {

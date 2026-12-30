@@ -316,6 +316,7 @@ test("save confirmation stays hidden until the save finishes, including empty su
   assert.equal(form.scope.savedSummary, null);
   await form.render().handleSave(); // Loading prevents a duplicate save.
   assert.equal(form.render().isSaveDisabled, true);
+  await new Promise(resolve=>setImmediate(resolve));
   resolveSave(null);
   await saving;
   assert.deepEqual(form.scope.savedSummary, { named: "Saved · Asha owes you ₹250", aggregate: "Saved · you’re owed ₹250" });
@@ -1532,4 +1533,22 @@ test("a failed weights request cannot silently turn into an equal saved split",a
   form.render().handleSplitModeChange("equal");
   await form.render().handleSave();
   assert.equal(form.saved.length,1);
+});
+
+test("a refetch without settings cannot authorize equal fallback weights",async()=>{
+  const form=createForm({splitAmong:[],groupDefaultQuery:{error:Error("offline"),isFetched:true}});
+  form.initialize(groupPeople);
+  form.scope.groupDefaultQuery={isFetched:true,isFetching:true,error:null};
+  form.initialize(groupPeople);
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.deepEqual(form.scope.keptDraft.splitAmong,[]);
+});
+test("a departure before first save requires allocation review",async()=>{
+  const form=createForm({queryClient:{setQueryData(){}},splitAmong:["a","b"],paidBy:"b",
+    fetchParticipants:async()=>[{id:"a",type:"member"},{id:"b",type:"former"}]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.paidBy,"");
+  assert.deepEqual(form.scope.splitAmong,["a"]);
 });

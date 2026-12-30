@@ -33,10 +33,10 @@ type Props = {
 export function ExpensePeople({ userId, groups, others, multiple, onPeople, onGroup, onClose }: Props) {
   const theme = useTheme();
   const { width, fontScale } = useWindowDimensions();
-  const known = useBillSplitPeople({ withAccounts: true });
-  const create = useCreateGroup();
-  const add = useAddMember();
-  const updateContact = useUpdateParticipantContact();
+  const known = useBillSplitPeople({ withAccounts: true,preserveEditor:true });
+  const create = useCreateGroup(undefined,true);
+  const add = useAddMember(undefined,true);
+  const updateContact = useUpdateParticipantContact(undefined,true);
   const [people, setPeople] = useState(others);
   const [search, setSearch] = useState("");
   const [contact, setContact] = useState(false);

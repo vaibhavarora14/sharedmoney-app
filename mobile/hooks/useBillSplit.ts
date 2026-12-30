@@ -21,7 +21,7 @@ export class BillSplitNetworkError extends Error {
  * also returns each person's account id, so a known person who has the app is
  * added as themselves rather than as a new name.
  */
-export function useBillSplitPeople(options: { withAccounts?: boolean } = {}) {
+export function useBillSplitPeople(options: { withAccounts?: boolean;preserveEditor?:boolean } = {}) {
   const { user } = useAuth();
   const withAccounts = options.withAccounts === true;
   return useQuery<ExistingPerson[]>({
@@ -30,7 +30,7 @@ export function useBillSplitPeople(options: { withAccounts?: boolean } = {}) {
       : ["bill-split-known-people", user?.id],
     enabled: !!user?.id,
     queryFn: async () => {
-      const response = await fetchWithAuth(billSplitPeoplePath(withAccounts));
+      const response = await fetchWithAuth(billSplitPeoplePath(withAccounts),{},options.preserveEditor?"throw":"sign-out-local");
       if (!response.ok) throw new Error("Could not load known people.");
       return response.json();
     },

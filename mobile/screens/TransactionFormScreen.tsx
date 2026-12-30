@@ -400,9 +400,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const confirmedBill = useRef(initialDraft?.confirmedBill);
   const currencyTouched = useRef(!!initialDraft);
   const effectiveGroupId = groupId || pickedGroupId;
-  const { data: allGroups } = useGroups();
+  const { data: allGroups } = useGroups({preserveEditor:true});
   const groupDefaultQuery = useGroupDetails(
-    transaction || !effectiveGroupId ? null : effectiveGroupId,
+    transaction || !effectiveGroupId ? null : effectiveGroupId,true,
   );
   const {
     groupSettings,
@@ -431,7 +431,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [soloPendingAddIds, setSoloPendingAddIds] = useState<string[]>([]);
   // iOS can't present a modal while another is closing; open the add sheet on the picker's onDismiss.
   const soloAddAfterPickerRef = useRef(false);
-  const addMember = useAddMember();
+  const addMember = useAddMember(undefined,true);
 
   // Error states
   const [descriptionError, setDescriptionError] = useState<string>("");
@@ -447,7 +447,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     data: groupParticipants,
     isLoading: isLoadingParticipants,
     error: participantsError, refetch: refreshParticipants,
-  } = useParticipants(effectiveGroupId || null,{recoverDraft:!transaction});
+  } = useParticipants(effectiveGroupId || null,{recoverDraft:true});
 
   const participants = useMemo<Participant[]|undefined>(()=>effectiveGroupId ? groupParticipants :
     others.length ? [{id:"me",group_id:"",type:"member",user_id:user?.id,full_name:"You"},
@@ -687,7 +687,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       // Prefill once with all active members, preserving saved group weights.
       // Subsequent deselections (including an empty selection) stay intentional.
       if (!didDefaultSplitRef.current && (!splitAmong.length || (groupDefaultQuery.data && !groupDefaultQuery.error)) && allParticipantIds.length > 0) {
-        const defaultReady = !effectiveGroupId || groupDefaultQuery.isFetched || !!groupDefaultQuery.error;
+        const defaultReady = !effectiveGroupId || !!groupDefaultQuery.data || !!groupDefaultQuery.error;
         if (allParticipantIds.length === 1 || defaultReady) {
           const groupDefault = allParticipantIds.length === 1
             ? normalizeGroupDefaultSplit(null)
@@ -701,7 +701,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           setSplitMode(prefill.mode);
           setSplitAmounts({});
           // Offline fallback is a preview, not consent to replace stored weights.
-          didDefaultSplitRef.current = allParticipantIds.length===1 || !effectiveGroupId || !groupDefaultQuery.error || !!groupDefaultQuery.data;
+          didDefaultSplitRef.current = allParticipantIds.length===1 || !effectiveGroupId || !!groupDefaultQuery.data;
         }
       }
 
@@ -965,7 +965,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   // Analytics keeps its historical description-first order. The UI follows screen order.
   const waitingForDefaults = !transaction && !!effectiveGroupId && isGroupExpense &&
     !didDefaultSplitRef.current && allParticipantIds.length>1 &&
-    ((!splitAmong.length && !groupDefaultQuery.isFetched) || (!!groupDefaultQuery.error && !groupDefaultQuery.data));
+    !groupDefaultQuery.data;
   const validateForm = () => {
     let target: Field | null = null;
     let firstInvalid: ExpenseValidationErrorCode | null = null;
@@ -1102,7 +1102,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       return;
     }
     const memberError=participantsError as {status?:number;code?:string;message?:string}|null;
-    const expired=!!effectiveGroupId && memberError?.status===401;
+    const expired=!!effectiveGroupId && (memberError?.status===401 || (groupDefaultQuery.error as {status?:number}|null)?.status===401);
     const denied=!!effectiveGroupId && (memberError?.status===403 || memberError?.code==="PERMISSION_DENIED" ||
       memberError?.message==="Failed to fetch participants: 403");
     const permissionMessage="You don't have permission to perform this action.";
@@ -1164,7 +1164,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         setKept(true); baseline.current=fingerprint;
         if (!stillCurrent.current) return;
         if (waitingForPeople) {
-          setProblem(waitingForDefaults ? "This bill is kept on this phone. Choose a split or reload group settings." : expired ? "Your session has expired. Please sign in again. This bill is kept on this phone." : denied ? permissionMessage : "This bill is kept on this phone. Load the group members before trying again.");
+          setProblem(expired ? "Your session has expired. Please sign in again. This bill is kept on this phone." : denied ? permissionMessage : waitingForDefaults ? "This bill is kept on this phone. Choose a split or reload group settings." : "This bill is kept on this phone. Load the group members before trying again.");
           return;
         }
         if (!onlineManager.isOnline()) throw new Error("offline");
@@ -1181,7 +1181,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       const body = ledger ? inLedger(payload,ledger) : payload;
       if (!stillCurrent.current) return;
       const destination=body.group_id ?? effectiveGroupId;
-      if (retrying && !confirmedBill.current && destination && type==="expense") {
+      if (!transaction && !confirmedBill.current && destination && type==="expense") {
         const latest=await fetchParticipants(destination,true);
         if (!stillCurrent.current) return;
         const current=new Set(latest.filter(p=>p.type!=="former").map(p=>p.id));
@@ -1404,6 +1404,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
     sourceParticipantId?: string;
   }) => {
     if (!effectiveGroupId) throw new Error("Invalid request");
+    if (!onlineManager.isOnline()) throw new Error("Unable to connect to the server. Check your internet connection and try again.");
     const result: unknown = await addMember.mutate({
       groupId: effectiveGroupId,
       fullName: person.fullName,
@@ -2513,7 +2514,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
               <Button disabled={loading} onPress={receiptRetry.done}>Done</Button>
             </> : <>
               <Text variant="titleLarge">{confirm==="delete"?"Delete this expense?":confirm==="signin"?"Discard your latest changes?":transaction?"Discard your changes?":"Discard this expense?"}</Text>
-              <Text>{confirm==="delete"?"Balances will be recalculated. This cannot be undone.":confirm==="signin"?"Your earlier draft stays on this phone. Changes since the last save attempt will be lost.":transaction?"The expense stays as it was.":"What you entered won't be saved."}</Text>
+              <Text>{confirm==="delete"?"Balances will be recalculated. This cannot be undone.":confirm==="signin" && !transaction?"Your earlier draft stays on this phone. Changes since the last save attempt will be lost.":transaction?"The expense stays as it was.":"What you entered won't be saved."}</Text>
               <Button onPress={()=>setConfirm(null)}>{confirm==="delete"?"Cancel":"Keep editing"}</Button>
               <Button textColor={theme.colors.error} onPress={()=>{
                 setConfirm(null);
