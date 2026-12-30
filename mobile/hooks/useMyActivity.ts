@@ -26,7 +26,7 @@ export type UseMyActivityOptions = {
 
 // Follow the cache entry across tab remounts, never across clients, users
 // or filters. Eviction releases the transport registry with the entry.
-type PageRequest = { data: unknown; result: Promise<MyActivityPage>; expires: number };
+type PageRequest = { run: Promise<unknown> | undefined; data: unknown; result: Promise<MyActivityPage>; expires: number };
 const requestsByFeed = new WeakMap<object, Map<string, PageRequest>>();
 
 /** Activity across every group the signed-in user is active in. */
@@ -45,15 +45,22 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     // A user edit invalidates every cursor. An ordinary background refresh
     // can keep a pending page only if the rows and cursor are unchanged.
     if (state.isInvalidated && !cursor) requests.clear();
+    // Expire an interrupted refresh as a unit. Its first page can be
+    // older than 30 seconds while its last response is still fresh.
+    const deadlines = new Map<PageRequest["run"], number>();
+    for (const item of requests.values()) {
+      deadlines.set(item.run, Math.max(deadlines.get(item.run) ?? 0, item.expires));
+    }
     for (const [id, item] of requests) {
-      if (item.data !== state.data || item.expires <= Date.now()) requests.delete(id);
+      if (item.data !== state.data || (deadlines.get(item.run) ?? 0) <= Date.now()) requests.delete(id);
     }
     const key = JSON.stringify([cursor, limit, state.fetchMeta?.fetchMore?.direction]);
     let request = requests.get(key);
     if (!request || state.isInvalidated) {
-      request = { data: state.data, result: fetchMyActivityPage(filter, cursor, limit), expires: Infinity };
+      request = { run, data: state.data, result: fetchMyActivityPage(filter, cursor, limit), expires: Infinity };
       requests.set(key, request);
     }
+    request.run = run;
     let page: MyActivityPage;
     try {
       page = await request.result;

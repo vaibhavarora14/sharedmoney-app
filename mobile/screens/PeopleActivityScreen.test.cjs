@@ -1336,7 +1336,9 @@ for (const remount of [false, true]) test('Activity shares an active fetch acros
   }
 });
 
-for (const scenario of ['forward retry', 'refresh', 'refresh retry']) test('covered Activity preserves ' + scenario, async () => {
+for (const scenario of ['forward retry', 'refresh', 'refresh retry', 'late Back']) test('covered Activity preserves ' + scenario, async (t) => {
+  const now = Date.now();
+  if (scenario === 'late Back') t.mock.method(Date, 'now', () => now);
   const retry = scenario === 'forward retry';
   const failedRefresh = scenario === 'refresh retry';
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
@@ -1375,11 +1377,14 @@ for (const scenario of ['forward retry', 'refresh', 'refresh retry']) test('cove
     const initial = retry ? observer.fetchNextPage() : observer.refetch();
     await new Promise(resolve => setImmediate(resolve));
     transition(true);
+    if (scenario === 'late Back') Date.now.mock.mockImplementation(() => now + 10_000);
     finish();
     await initial;
     await new Promise(resolve => setImmediate(resolve));
+    if (scenario === 'late Back') Date.now.mock.mockImplementation(() => now + 31_000);
     transition(false);
     await new Promise(resolve => setImmediate(resolve));
+    if (scenario === 'late Back') assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 10_000);
     if (retry && observer.getCurrentResult().hasNextPage) await observer.fetchNextPage();
     assert.equal(requests.length, failedRefresh ? 3 : 2);
     assert.equal(observer.getCurrentResult().data.pages.length, 2);
