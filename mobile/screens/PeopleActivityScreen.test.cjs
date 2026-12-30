@@ -1110,7 +1110,10 @@ test('iOS does not restart a slow page on Back after leaving the end threshold',
   assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more'], ['more']]);
 });
 
-for (const remount of [false, true, 'completed', 'stale']) test('fast Back reuses the same Activity page, remount=' + remount, async () => {
+for (const remount of [false, true, 'completed', 'stale', 'newer']) test('fast Back reuses the same Activity page, remount=' + remount, async (t) => {
+  const now = Date.now();
+  let seconds = 0;
+  if (remount === 'newer') t.mock.method(Date, 'now', () => now + seconds * 1000);
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1148,11 +1151,13 @@ for (const remount of [false, true, 'completed', 'stale']) test('fast Back reuse
     render(true);
     observer.setOptions(options);
     app.flushEffects();
-    if (remount === 'completed') {
+    if (remount === 'completed' || remount === 'newer') {
+      seconds = 29;
       finish();
       await new Promise(resolve => setImmediate(resolve));
     }
     if (remount === 'stale') client.getQueryCache().find({ queryKey: options.queryKey }).setState({ dataUpdatedAt: 0 });
+    seconds = 55;
     render(false);
     observer.setOptions(options);
     app.flushEffects();
@@ -1161,6 +1166,7 @@ for (const remount of [false, true, 'completed', 'stale']) test('fast Back reuse
     finish();
     await Promise.all([initial, resumed]);
     assert.equal(requests, 1);
+    if (remount === 'newer') assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 55000);
     assert.equal(observer.getCurrentResult().data.pages.length, 2);
   } finally {
     unsubscribe();
@@ -1442,9 +1448,9 @@ test('bottom Activity loading footer survives cover and first Back frame', () =>
   }
 });
 
-test('three-page refresh retains its prefix across two interrupted returns', async t => {
+for (const retry of [false, true]) test('three-page refresh retains its prefix, retry=' + retry, async t => {
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: retry ? 1 : false, retryDelay: 0 } } });
   const now = Date.now();
   let seconds = 0;
   t.mock.method(Date, 'now', () => now + seconds * 1000);
@@ -1456,6 +1462,10 @@ test('three-page refresh retains its prefix across two interrupted returns', asy
     '../utils/api': { fetchWithAuth: async path => {
       const index = path.includes('before=p2') ? 1 : path.includes('before=p3') ? 2 : 0;
       calls.push(index);
+      if (retry && index === 2 && calls.length === 3) {
+        seconds = 65;
+        return { ok: false, status: 503 };
+      }
       if (index) await new Promise(resolve => { resume = resolve; });
       return { ok: true, json: async () => pages[index] };
     } },
@@ -1478,7 +1488,8 @@ test('three-page refresh retains its prefix across two interrupted returns', asy
   try {
     const initial = observer.refetch();
     await tick();
-    for (const [complete, back] of [[10, 31], [35, 36]]) {
+    for (const [complete, back] of [[10, 31], retry ? [70, 71] : [35, 36]]) {
+      if (retry && complete === 70) await new Promise(resolve => setTimeout(resolve, 20));
       transition(true);
       seconds = complete;
       resume();
@@ -1488,8 +1499,8 @@ test('three-page refresh retains its prefix across two interrupted returns', asy
       await tick();
     }
     await initial;
-    assert.deepEqual(calls, [0, 1, 2]);
-    assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 35000);
+    assert.deepEqual(calls, retry ? [0, 1, 2, 2] : [0, 1, 2]);
+    assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + (retry ? 70000 : 35000));
   } finally {
     unsubscribe();
     client.clear();

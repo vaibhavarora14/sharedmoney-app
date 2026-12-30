@@ -52,7 +52,7 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
       deadlines.set(item.run, Math.max(deadlines.get(item.run) ?? 0, item.expires));
     }
     for (const [id, item] of requests) {
-      if (item.data !== state.data || (deadlines.get(item.run) ?? 0) <= Date.now()) requests.delete(id);
+      if (item.data !== state.data || (item.run !== run && (deadlines.get(item.run) ?? 0) <= Date.now())) requests.delete(id);
     }
     const key = JSON.stringify([cursor, limit, state.fetchMeta?.fetchMore?.direction]);
     let request = requests.get(key);
@@ -75,7 +75,7 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
       if (requests.get(key) === request) requests.delete(key);
       throw error;
     }
-    const completedAt = request.expires - 30_000;
+    const completedAt = Math.max(state.dataUpdatedAt, request.expires - 30_000);
     if (entry.promise !== run || entry.state.fetchStatus === "idle") {
       // The covered observer cancelled this run. Keep an already delivered
       // page for one return inside Activity's normal 30-second freshness window.
