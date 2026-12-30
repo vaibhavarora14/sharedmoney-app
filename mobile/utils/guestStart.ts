@@ -159,6 +159,49 @@ export type GuestStartFlowResult =
   | { ok: true }
   | { ok: false; stage: "unavailable" | "server" | "session"; error: Error };
 
+/** A saved, resumable session as read back from persisted storage. */
+export type SavedGuest = GuestStartTokens & { user: { id: string; is_anonymous?: boolean } };
+/** Tokens recovered for one attempt, plus the guest user they belong to. */
+export type GuestReceipt = { tokens: GuestStartTokens; guestId: string };
+export type GuestStartLookupResult =
+  | ({ status: "created" } & GuestReceipt)
+  | { status: "unknown" | "not-created" };
+
+/**
+ * Guest start recovery (#817), implemented by utils/guestStartRecovery.ts.
+ * Not wired into startGuestSession yet: integration is gated on #818.
+ *
+ * Local journal: the Turnstile proof and bearer session tokens are never
+ * journaled. The per-attempt recovery proof, the server-signed claim window
+ * and the ephemeral ECDH private key (JWK) stay in local storage only until
+ * finish, so a lost reply or failed save can be looked up instead of
+ * creating a second guest.
+ *
+ * claim durably reserves a fresh attempt before creation. lookup
+ * distinguishes an authoritative non-creation ("not-created") from an
+ * ambiguous one ("unknown"); neither authorizes another creation on the
+ * same tap. install never overwrites a saved session. readSession returns a
+ * validated, resumable session or null for absence, and throws on
+ * unreadable storage. Writes honor abort before commit.
+ */
+export interface GuestStartRecovery {
+  scope: object; // stable across renders for this install
+  timeoutMs?: number;
+  isCurrent(): boolean;
+  readSession(): Promise<SavedGuest | null>;
+  pending(): Promise<string | null>;
+  claim(signal: AbortSignal): Promise<string | null>;
+  create(id: string, proof: string, signal: AbortSignal): Promise<GuestReceipt>;
+  lookup(id: string, signal: AbortSignal): Promise<GuestStartLookupResult>;
+  install(
+    id: string,
+    tokens: GuestStartTokens,
+    guestId: string,
+    signal: AbortSignal,
+  ): Promise<{ error: Error | null }>;
+  finish(id: string, signal: AbortSignal): Promise<void>;
+}
+
 /**
  * The guest start sequence used by AuthContext.signInAnonymously:
  * platform gate → Turnstile token → guest-start → setSession.

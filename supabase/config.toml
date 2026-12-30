@@ -297,6 +297,11 @@ verify_jwt = false
 [functions.guest-start]
 verify_jwt = false
 
+# Guest start recovery (#817): claim, lookup and ack before any session
+# exists. Inert until public.guest_runtime_config.recovery_enabled is true.
+[functions.guest-start-lookup]
+verify_jwt = false
+
 [functions.whatsapp-monthly-reminders]
 verify_jwt = false
 
