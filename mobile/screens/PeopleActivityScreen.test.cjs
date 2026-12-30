@@ -449,6 +449,26 @@ test('iOS remount behind group stats uses already measured bounds once when unco
   assert.equal(commands.length, 1);
 });
 
+test('iOS recovery with structurally shared pages drops transient banner and footer height', () => {
+  for (const transient of [{ refreshFailed: true }, { loadMoreFailed: true }, { loadingMore: true }]) {
+    const app = harness({ platform: 'ios' });
+    const pages = [{ activities: ROWS }];
+    const render = overrides => {
+      const { props } = viewProps({ pages, ...overrides });
+      return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+    };
+    render(transient).onScrollEndDrag({ nativeEvent: { contentOffset: { y: 200 },
+      layoutMeasurement: { height: 748 }, contentSize: { height: 948 } } });
+    const recovered = render({ initialScrollOffset: 200 });
+    assert.ok(flatten(recovered.contentContainerStyle).minHeight <= ROWS.length * 76);
+    const commands = [];
+    recovered.ref.current = { scrollToOffset: command => commands.push(command) };
+    recovered.onLayout({ nativeEvent: { layout: { height: 748 } } });
+    recovered.onContentSizeChange(390, 848);
+    assert.deepEqual(commands, [{ offset: 100, animated: false }]);
+  }
+});
+
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
   const app = harness({ width: 320, fontScale: 2 });
   const { props } = viewProps();

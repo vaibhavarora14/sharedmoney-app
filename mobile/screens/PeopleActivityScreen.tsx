@@ -441,8 +441,10 @@ export function PeopleActivityView({
     }
     return total;
   }, [entries, height, target]);
+  // React Query may reuse pages after a retry removes an error banner
+  // or footer. Never reserve that transient space below the actual rows.
   const minHeight = pages === source && saved?.width === width && saved.fontScale === fontScale
-    ? saved.height : rowFloor;
+    ? Math.min(saved.height, rowFloor) : rowFloor;
 
   function restoreMeasured(atEnd = false) {
     const { viewport, content } = measured.current;
