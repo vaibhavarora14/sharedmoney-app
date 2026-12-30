@@ -48,7 +48,7 @@ export const GroupDenseCard: React.FC<GroupDenseCardProps> = ({
       {(display) => {
         const noBills = Boolean(onAddFirstBill);
         const count = group.people_count;
-        const people = count ? count === 1 ? "1 person" : count + " people" : groupListDenseSubline(display);
+        const people = count && display.kind !== "even" ? count === 1 ? "1 person" : count + " people" : groupListDenseSubline(display);
         const detail = (isNew ? "New · " : "") + (noBills ? GROUP_NO_BILLS_SUBLINE : people);
         const balance = !noBills && display.kind === "amount" ? display : null;
         const amount = balance?.headline ?? "";

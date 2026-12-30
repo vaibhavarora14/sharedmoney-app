@@ -132,3 +132,14 @@ Deno.test("secondary amounts keep their sign and exclude other members and zero 
   const many = resolveGroupListBalanceDisplay({balances:[...balances,balance("me",20,"EUR")],currentUserId});
   assertEquals(many.kind === "amount" && many.addition,"2 more currencies");
 });
+
+Deno.test("unconvertible debt keeps its negative sign beside a positive unified balance", () => {
+  const display = resolveGroupListBalanceDisplay({
+    balances: [balance("me", 500), balance("me", -40, "USD")],
+    currentUserId: "me", unifyEnabled: true, settlementCurrency: "INR",
+    rateBook: { usdRates: { USD: 1 }, overrides: {} },
+  });
+  if (display.kind !== "amount") throw Error("expected two balances");
+  assertEquals(display.addition, "also −$40");
+  assertEquals(display.headline, "₹500");
+});

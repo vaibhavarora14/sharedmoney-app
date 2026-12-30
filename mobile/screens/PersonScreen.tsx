@@ -7,6 +7,7 @@ import { SharedRow, SharedRowSkeletons } from "../components/SharedRow";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
 import { useAuth } from "../contexts/AuthContext";
 import { useGroupInvitations } from "../hooks/useGroupInvitations";
+import { useBalances } from "../hooks/useBalances";
 import { useGroups } from "../hooks/useGroups";
 import { useParticipants } from "../hooks/useParticipants";
 import { usePeopleSettlements } from "../hooks/usePeopleSettlements";
@@ -74,6 +75,7 @@ export type PersonViewProps = {
   /** Balances failed to load (never shown as "even"). */
   failed: boolean;
   onRetryBalances: () => void;
+  refreshChoice?: (groupId?: string) => Promise<boolean>;
   tabs: PersonBalanceTab[];
   primaryCurrency?: string;
   history: PersonHistoryState;
@@ -156,6 +158,7 @@ export function PersonView({
   loading,
   failed,
   onRetryBalances,
+  refreshChoice,
   tabs,
   primaryCurrency,
   history,
@@ -180,10 +183,32 @@ export function PersonView({
   const tab = tabs[0];
   const status = person ? personStatus(person) : null;
   const [picker, setPicker] = useState<"record" | "remind" | null>(null);
+  const refresh = useRef(refreshChoice);
+  refresh.current = refreshChoice;
+  const checking = useRef(false);
+  const selection = useRef(0);
+  const dismissPicker = () => {
+    selection.current++;
+    checking.current = false;
+    setPicker(null);
+  };
+  useEffect(() => {
+    if (!picker || !refresh.current) return;
+    const sync = () => {
+      if (!checking.current) void refresh.current?.();
+    };
+    sync();
+    const timer = setInterval(sync, 5000);
+    return () => {
+      clearInterval(timer);
+      selection.current++;
+      checking.current = false;
+    };
+  }, [picker]);
   const receivable = tabs.filter((t) => t.direction === "receive");
   const choices = picker === "remind" ? receivable : tabs;
   useEffect(() => {
-    if (picker && !choices.length) setPicker(null);
+    if (picker && !choices.length) dismissPicker();
   }, [picker, choices.length]);
   useEffect(() => {
     if (!picker || Platform.OS !== "web" || typeof document === "undefined") return;
@@ -191,15 +216,27 @@ export function PersonView({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      setPicker(null);
+      dismissPicker();
     };
     document.addEventListener("keydown", escape, true);
     return () => document.removeEventListener("keydown", escape, true);
   }, [picker]);
   const choose = (intent: PersonSettleIntent, entry: PersonBalanceTab) => {
-    setPicker(null);
+    dismissPicker();
     if (intent === "remind") onRemind(entry.line);
     else setSettle({ intent, tab: entry });
+  };
+  const selectChoice = async (intent: PersonSettleIntent, entry: PersonBalanceTab) => {
+    if (checking.current) return;
+    if (refreshChoice) {
+      checking.current = true;
+      const version = ++selection.current;
+      const valid = await refreshChoice(entry.groupId);
+      if (selection.current !== version) return;
+      checking.current = false;
+      if (!valid) return;
+    }
+    choose(intent, entry);
   };
   const start = (intent: PersonSettleIntent) => {
     if (intent !== "pay" && tabs.length > 1) setPicker(intent);
@@ -284,7 +321,7 @@ export function PersonView({
                   ? first + " owes you"
                   : primary.amount < 0
                   ? "You owe " + first
-                  : "You and " + first + " are even in " + primary.currency}
+                  : "You and " + first + " are even " + (others.length ? "in " + primary.currency : "overall")}
               </Text>
               <Text
                 testID="person-hero-amount"
@@ -496,7 +533,7 @@ export function PersonView({
           <Portal>
             <Dialog
               visible
-              onDismiss={() => setPicker(null)}
+              onDismiss={dismissPicker}
               style={{ maxHeight: "85%" }}
             >
               <Dialog.Title>Which balance?</Dialog.Title>
@@ -506,15 +543,14 @@ export function PersonView({
                     <BalanceRow
                       key={entry.id}
                       tab={entry}
-                      onPress={() => choose(picker, entry)}
+                      onPress={() => selectChoice(picker, entry)}
                     />
                   ))}
                 </ScrollView>
               </Dialog.ScrollArea>
               <Dialog.Actions>
                 <Button
-                  onPress={() =>
-                    setPicker(null)}
+                  onPress={dismissPicker}
                 >
                   Cancel
                 </Button>
@@ -628,6 +664,17 @@ export function PersonScreen(
 ) {
   const { user, signOut } = useAuth();
   const settlements = usePeopleSettlements();
+  // Observe the same global cache without a second mount fetch. Refresh only
+  // while choosing, and require a new tap if the selected group's data changed.
+  const balances = useBalances(undefined, { enabled: false });
+  const refreshChoice = async (groupId?: string) => {
+    const before = balances.data.group_balances.find((g) => g.group_id === groupId);
+    const result = await balances.refetch({ cancelRefetch: !!groupId });
+    if (!result.isSuccess || result.isPaused) return false;
+    if (!groupId) return true;
+    const after = result.data.group_balances.find((g) => g.group_id === groupId);
+    return !!before && !!after && JSON.stringify(before) === JSON.stringify(after);
+  };
   const { data: groups } = useGroups();
   const recordSettlement = usePeopleRecordSettlement();
   const people = useMemo(
@@ -723,6 +770,7 @@ export function PersonScreen(
         onRetryBalances={() => {
           void settlements.refetch();
         }}
+        refreshChoice={refreshChoice}
         tabs={tabs}
         primaryCurrency={primaryCurrency}
         history={{

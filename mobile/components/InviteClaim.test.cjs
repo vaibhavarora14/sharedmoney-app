@@ -44,6 +44,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
   const calls = { rpc: [], share: [], clipboard: [], analytics: [], participants: [], invitations: [] };
   const overrides = {
     '../hooks/useGroups': { useGroups: () => ({ data: [] }) },
+    '../hooks/useBalances': { useBalances: () => ({ data: { group_balances: [] } }) },
     '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people: [], isLoading: false, refetch: async () => {} }) },
     '../hooks/useSettlements': { useSettlements: () => ({}), useCreateSettlement: () => ({}) },
     '../hooks/useTransactions': { useTransactions: () => ({}) },

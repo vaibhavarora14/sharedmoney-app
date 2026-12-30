@@ -1472,3 +1472,11 @@ test('#761 a second crash waits for a fresh Reload tap, even after a double tap'
     else globalThis.requestAnimationFrame = previous;
   }
 });
+
+test('settled status survives a populated participant count', () => {
+  const app = denseCardHarness({kind:'even'});
+  const tree = app.render('components/GroupDenseCard.tsx','GroupDenseCard',{
+    group:{...SHELL_GROUPS[0],people_count:4},onPress(){},
+  });
+  assert.match(text(tree), /Settled/);
+});

@@ -1,6 +1,5 @@
 import { Balance } from "../types";
 import {
-  formatUnifiedHeadline,
   unifyBalances,
   type RateBook,
 } from "./currencyMerge";
@@ -45,7 +44,7 @@ export function resolveGroupListBalanceDisplay(input: {
     acc[row.currency] = (acc[row.currency] || 0) + row.amount;
     return acc;
   }, {} as Record<string, number>);
-  const netBalances = Object.entries(netBalancesMap)
+  let netBalances = Object.entries(netBalancesMap)
     .map(([currency, amount]) => ({ currency, amount }))
     .filter((row) => Math.abs(row.amount) >= MATERIAL);
   if (netBalances.length === 0) return { kind: "even" };
@@ -60,20 +59,16 @@ export function resolveGroupListBalanceDisplay(input: {
     if (Math.abs(unified.amount) < MATERIAL && leftover.length === 0) {
       return { kind: "even" };
     }
-    const signedAmount = Math.abs(unified.amount) >= MATERIAL
-      ? unified.amount
-      : leftover.every((part) => part.original > 0)
-        ? 1
-        : -1;
-    return {
-      kind: "amount",
-      signedAmount,
-      headline: formatUnifiedHeadline(unified),
-      multiCurrency: leftover.length > 0,
-    };
+    // A missing rate leaves a separately signed balance, never an absolute
+    // amount appended under the sign of the converted total.
+    netBalances = leftover.map(({ currency, original }) => ({ currency, amount: original }));
+    netBalances.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+    if (Math.abs(unified.amount) >= MATERIAL) {
+      netBalances.unshift({ currency: unified.currency, amount: unified.amount });
+    }
+  } else {
+    netBalances.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
   }
-
-  netBalances.sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
   const mainBalance = netBalances[0];
   return {
     kind: "amount",

@@ -39,6 +39,7 @@ function harness({ width = 393, fontScale = 1, dark = false, hooks = {} } = {}) 
     }),
   });
   const overrides = {
+    '../hooks/useBalances': { useBalances: () => ({ data: { group_balances: [] } }) },
     '../hooks/useGroups': { useGroups: () => ({ data: [] }) },
     '../hooks/usePeopleSettlements': { usePeopleSettlements: () => ({ people: [], isLoading: false, refetch: async () => {} }) },
     '../hooks/useSettlements': { useSettlements: () => ({}), useCreateSettlement: () => ({}) },
@@ -550,5 +551,29 @@ test('names without spaces break only after . _ @, else one line with "…"; ful
     assert.equal(screen.props.accessibilityLabel, name);
     assert.equal(screen.props.numberOfLines, lines, name);
     assert.equal(text(screen).replace(/​/g, ''), name);
+  }
+});
+
+test('offsetting debts are even overall unless another currency remains', () => {
+  for (const extra of [[],[['b','Trip','USD',40]]]) {
+    const app = harness();
+    const person = personWith('user:a','Asha','a',[['a','Rent','INR',120],['b','Trip','INR',-120],...extra]);
+    const {props} = viewProps(app,person,{primaryCurrency:'INR'});
+    const tree = app.render('screens/PersonScreen.tsx','PersonView',props);
+    assert.match(text(byTestId(tree,'person-hero')),extra.length ? /even in INR/ : /even overall/);
+  }
+});
+
+test('a stale picker row cannot proceed to a settlement or reminder', async () => {
+  for (const action of ['record','remind']) {
+    const app = harness();
+    const {props,calls} = viewProps(app,ASHA,{refreshChoice:async () => false});
+    const draw = () => app.render('screens/PersonScreen.tsx','PersonView',props);
+    byTestId(draw(),'person-'+action).props.onPress();
+    const dialog = byType(draw(),'Dialog')[0];
+    await byTestId(dialog,'person-balance-goa:INR').props.onPress();
+    assert.equal(!!settleForm(draw()),false);
+    assert.deepEqual(calls,[]);
+    assert.equal(byType(draw(),'Dialog').length,1);
   }
 });
