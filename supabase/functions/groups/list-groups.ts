@@ -152,27 +152,48 @@ export async function loadGroupsListFromTables(
   includeDirect: boolean,
   includeOneoff = false,
 ): Promise<Array<Record<string, unknown>>> {
-  const { data: membershipRows, error: membershipError } = await supabase
+  const membershipsQuery = supabase
     .from('group_members')
     .select('group_id, status, archived_at, hidden_at')
     .eq('user_id', userId);
-  if (membershipError) throw membershipError;
+  // Let the participant aggregate run while we load the viewer's memberships.
+  // Empty embedding restricts the read without returning a second roster.
+  const groupsQuery = supabase
+    .from('groups')
+    .select(GROUPS_LIST_COLUMNS + ',viewer:group_members!inner(),people:participants(count)')
+    .eq('viewer.user_id', userId)
+    .is('viewer.hidden_at', null)
+    .neq('people.type', 'former')
+    .in('kind', listedGroupKinds(includeDirect, includeOneoff))
+    .order('created_at', { ascending: false });
+  const countedGroups = Promise.resolve(groupsQuery).catch((error) => ({ error, data: null }));
+  const { data: membershipRows, error: membershipError } = await membershipsQuery;
+  if (membershipError) {
+    await countedGroups;
+    throw membershipError;
+  }
 
   const memberships = visibleMemberships((membershipRows || []) as GroupMembershipRow[]);
   const groupIds = memberships
     .map((row) => row.group_id)
     .filter((id): id is string => typeof id === 'string' && isValidUUID(id));
-  if (groupIds.length === 0) return [];
+  if (groupIds.length === 0) {
+    await countedGroups;
+    return [];
+  }
 
   const membershipByGroupId = new Map(memberships.map((row) => [row.group_id, row]));
 
-  const groupsQuery = supabase
-    .from('groups')
-    .select(GROUPS_LIST_COLUMNS + ',people:participants(count)')
-    .neq('people.type', 'former')
-    .in('id', groupIds)
-    .in('kind', listedGroupKinds(includeDirect, includeOneoff))
-    .order('created_at', { ascending: false });
+  // At the API row cap independent pages can cover different groups.
+  // Preserve the membership page selected by the original list endpoint.
+  const page = (membershipRows || []).length >= 1000
+    ? countedGroups.then(() => supabase.from('groups')
+      .select(GROUPS_LIST_COLUMNS + ',people:participants(count)')
+      .neq('people.type', 'former')
+      .in('id', groupIds)
+      .in('kind', listedGroupKinds(includeDirect, includeOneoff))
+      .order('created_at', { ascending: false }))
+    : countedGroups;
 
   const mutesQuery = supabase
     .from('group_balance_nudge_mutes')
@@ -181,7 +202,7 @@ export async function loadGroupsListFromTables(
     .in('group_id', groupIds);
 
   const [groupsResult, mutesResult, activitySettled] = await Promise.all([
-    groupsQuery,
+    page,
     mutesQuery,
     fetchLatestHistoryRows(supabase, groupIds).then(
       (rows) => ({ ok: true as const, rows }),
@@ -198,7 +219,11 @@ export async function loadGroupsListFromTables(
   if (mutesResult.error) throw mutesResult.error;
 
   const flattened = flattenListedGroups(
-    (groupsResult.data || []) as Array<Record<string, unknown>>,
+    // The requests can see different snapshots. Require the original visible
+    // membership too, even when a group joined between the two reads.
+    ((groupsResult.data || []) as Array<Record<string, unknown>>).filter(
+      (row) => typeof row.id === 'string' && membershipByGroupId.has(row.id),
+    ),
     membershipByGroupId,
   );
   const withMutes = applyBalanceNudgeMutes(

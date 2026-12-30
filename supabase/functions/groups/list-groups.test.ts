@@ -80,6 +80,7 @@ Deno.test("loadGroupsListFromTables loads memberships then groups, mutes, and ac
     const self = () => builder;
     const result = Promise.resolve({ data, error: null });
     builder.select = () => self();
+    builder.is = () => builder;
     builder.eq = () => self();
     builder.in = () => self();
     builder.neq = () => self();
@@ -146,6 +147,7 @@ Deno.test("loadGroupsListFromTables hides one-off ledgers, and direct ones unles
     let filtered = data;
     const builder: Record<string, unknown> = {};
     builder.select = () => builder;
+    builder.is = () => builder;
     builder.eq = () => builder;
     builder.order = () => builder;
     builder.in = (column: string, values: unknown[]) => {
@@ -196,4 +198,45 @@ Deno.test("loadGroupsListFromTables hides one-off ledgers, and direct ones unles
   assertEquals(withOneoff.find((group) => group.id === ONEOFF)?.kind, "oneoff");
   const groupsTab = withOneoff.filter((group) => !isHiddenLedger(group.kind as string));
   assertEquals(groupsTab.map((group) => group.id), [STANDARD]);
+});
+
+Deno.test("count query starts alongside membership and cannot widen the visible group list", async () => {
+  const visible = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const hidden = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const extra = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+  let membershipRead = false;
+  let startedEarly = false;
+  const filters: unknown[] = [];
+  const client = {
+    from(table: string) {
+      const isGroups = table === "groups";
+      const chain = {
+        select(columns: string) {
+          if (isGroups) {
+            assertEquals(columns.endsWith("viewer:group_members!inner(),people:participants(count)"),true);
+          }
+          return chain;
+        },
+        eq(key: string, value: string) { if (isGroups) filters.push([key,value]); return chain; },
+        is(key: string, value: null) { if (isGroups) filters.push([key,value]); return chain; },
+        neq(key: string, value: string) { if (isGroups) filters.push([key,value]); return chain; },
+        in() { return chain; }, order() { return chain; },
+        then(resolve: (result: unknown) => void) {
+          if (isGroups) startedEarly = !membershipRead;
+          if (table === "group_members") {
+            queueMicrotask(() => {
+              membershipRead = true;
+              resolve({data:[{group_id:visible,status:"active"},{group_id:hidden,status:"active",hidden_at:"2026-12-01"}]});
+            });
+          } else resolve({data:isGroups ? [visible,hidden,extra].map(id=>({id,people:[{count:4}]})) : []});
+        },
+      };
+      return chain;
+    },
+    rpc() { return Promise.resolve({data:[],error:null}); },
+  };
+  const result = await loadGroupsListFromTables(client, VIEWER, false);
+  assertEquals(startedEarly,true);
+  assertEquals(filters,[["viewer.user_id",VIEWER],["viewer.hidden_at",null],["people.type","former"]]);
+  assertEquals(result.map(r=>[r.id,r.people_count]),[[visible,4]]);
 });
