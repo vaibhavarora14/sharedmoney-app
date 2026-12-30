@@ -8,10 +8,10 @@ function load(path, deps) {
   const js = ts.transpileModule(readFileSync(__dirname + "/" + path, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  new Function("exports", "require", js)(out, id => {
+  new Function("exports", "require", "fetch", "process", js)(out, id => {
     assert.ok(id in deps, id);
     return deps[id];
-  });
+  }, deps.fetch, { env: { EXPO_PUBLIC_API_URL: "https://fixture.invalid" } });
   return out;
 }
 const uuid = "00000000-0000-4000-8000-000000000001";
@@ -20,8 +20,8 @@ const response = data => ({ notification: { request: { identifier: "a", content:
 const alert = response({ event: "group_budget", hint: uuid });
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function native(last, online = true) {
-  let hidden, tap, change, auth, dispose;
+function native(last, online = true, dispatch = async () => {}, fail = false) {
+  let hidden, tap, change, auth, dispose, signal;
   const calls = [];
   const hook = load("useBudgetNotificationEntry.native.ts", {
     react: {
@@ -43,25 +43,29 @@ function native(last, online = true) {
       auth: { onAuthStateChange(fn) { auth = fn; return { data: { subscription: { unsubscribe() {} } } }; } },
       rpc(name, args) {
         calls.push([name, args, hidden]);
-        return { abortSignal: () => ({ retry: retry => ({ data: retry === false ? uuid : null }) }) };
+        return { abortSignal: () => ({ retry: retry => { if (fail) throw Error("offline"); return { data: retry === false ? uuid : null }; } }) };
       },
     } },
-    "../utils/api": { async fetchWithAuth(path, init, policy) {
-      calls.push([path, init.cache, policy, hidden]);
+    "../utils/api": { getAuthToken: async () => "fixture" },
+    "../constants/version": {},
+    "../utils/authenticatedRequestHeaders": { authenticatedRequestHeaders() { return {}; } },
+    async fetch(path, init) {
+      signal = init.signal;
+      calls.push([new URL(path).pathname, init.cache, hidden]);
       return { ok: true, json: async () => group };
-    } },
+    },
     "../utils/budgetAlert": load("../utils/budgetAlert.ts", {}),
   });
-  const initial = hook.useBudgetNotificationEntry({ user: { id: "one" } },
+  const initial = hook.useBudgetNotificationEntry({ user: { id: "one" } }, dispatch,
     detail => calls.push([detail?.id ?? "neutral", hidden]));
   assert.equal(initial, true);
-  return { change, auth, tap, calls, dispose, hidden: () => hidden, last: () => last };
+  return { signal: () => signal, change, auth, tap, calls, dispose, hidden: () => hidden, last: () => last };
 }
 
 test("N3 cold and warm: consume only the budget response and cover before fresh I/O", async () => {
   const h = native(alert);
   const rpc = ["open_budget_alert", { p_hint: uuid }, true];
-  const expected = [rpc, ["/groups/" + uuid, "no-store", "throw", true], rpc, [uuid, true]];
+  const expected = [rpc, ["/groups/" + uuid, "no-store", true], rpc, [uuid, true]];
   await tick();
   assert.equal(h.last(), null);
   assert.deepEqual(h.calls, expected);
@@ -79,6 +83,7 @@ test("N3 cold and warm: consume only the budget response and cover before fresh 
 test("N3 leave ordinary responses alone and abort warm access on sign-out", async () => {
   const ordinary = response({ route: "notifications", schema_version: 1 });
   const h = native(ordinary);
+  await tick();
   assert.equal(h.last(), ordinary);
   assert.equal(h.hidden(), false);
   h.tap(alert);
@@ -96,5 +101,40 @@ test("N3 offline opens neutral without request or replay", async () => {
   h.change("active");
   await tick();
   assert.deepEqual(h.calls, [["neutral", true]]);
+  h.dispose();
+});
+
+test("N3 Android late tap after active, stale dispatch cannot uncover", async () => {
+  const releases = [];
+  const h = native(null, true, () => new Promise(done => releases.push(done)));
+  h.change("background");
+  h.change("active");
+  releases[0]();
+  await tick();
+  assert.ok(h.hidden());
+  h.tap(alert);
+  assert.ok(h.hidden());
+  assert.deepEqual(h.calls, []);
+  releases[1]();
+  await tick();
+  assert.deepEqual(h.calls.at(-1), [uuid, true]);
+  h.dispose();
+});
+
+test("N3 transport failure remains neutral even when connectivity reports online", async () => {
+  const h = native(alert, true, async () => {}, true);
+  await tick();
+  assert.deepEqual(h.calls, [["open_budget_alert", { p_hint: uuid }, true], ["neutral", true]]);
+  h.dispose();
+});
+
+test("N3 sign-out aborts the in-flight group transport", async () => {
+  const h = native(alert);
+  for (let i = 0; i < 12 && !h.signal(); i++) await Promise.resolve();
+  assert.equal(h.signal()?.aborted, false);
+  h.auth("SIGNED_OUT");
+  assert.ok(h.signal().aborted);
+  await tick();
+  assert.deepEqual(h.calls.at(-1), ["neutral", true]);
   h.dispose();
 });

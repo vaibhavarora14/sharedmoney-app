@@ -4,7 +4,9 @@ import * as Notifications from "expo-notifications";
 import { onlineManager } from "@tanstack/react-query";
 import { supabase } from "../supabase";
 import type { GroupWithMembers } from "../types";
-import { fetchWithAuth } from "../utils/api";
+import { getAuthToken } from "../utils/api";
+import { APP_VERSION } from "../constants/version";
+import { authenticatedRequestHeaders } from "../utils/authenticatedRequestHeaders";
 import { budgetBoundary, type Access } from "../utils/budgetAlert";
 
 // Mount above the native preview tree, independent of inbox availability.
@@ -13,15 +15,18 @@ import { budgetBoundary, type Access } from "../utils/budgetAlert";
 // replacement means neutral entry, never a return to the previous group.
 export function useBudgetNotificationEntry(
   access: Access,
+  // Must resolve only AFTER native intent delivery (including forwarded
+  // actions) has settled for this activation. AppState alone is insufficient.
+  afterNativeDispatch: (signal: AbortSignal) => Promise<void>,
   replace: (group: GroupWithMembers | null) => void,
 ) {
   const [covered, setCovered] = useState(true);
-  const current = useRef({ access, replace });
+  const current = useRef({ access, replace, afterNativeDispatch });
   const boundary = useRef<ReturnType<typeof budgetBoundary<GroupWithMembers>> | null>(null);
   useLayoutEffect(() => {
-    current.current = { access, replace };
+    current.current = { access, replace, afterNativeDispatch };
     boundary.current?.access(access);
-  }, [access, replace]);
+  }, [access, replace, afterNativeDispatch]);
 
   useLayoutEffect(() => {
     const gate = budgetBoundary<GroupWithMembers>({
@@ -39,7 +44,12 @@ export function useBudgetNotificationEntry(
         if (signal.aborted || !onlineManager.isOnline()) throw new Error("Unavailable");
         // Bypass all query caches and keep an expired alert from signing out
         // an unrelated account. Late responses are discarded by the boundary.
-        const response = await fetchWithAuth("/groups/" + id, { cache: "no-store" }, "throw", 8000);
+        const api = process.env.EXPO_PUBLIC_API_URL;
+        const credential = await getAuthToken();
+        if (!api || !credential || signal.aborted) throw new Error("Unavailable");
+        const response = await fetch(api + "/groups/" + id, {
+          cache: "no-store", signal, headers: authenticatedRequestHeaders(credential, APP_VERSION),
+        });
         if (signal.aborted || !response.ok) throw new Error("Unavailable");
         return response.json();
       },
@@ -63,17 +73,42 @@ export function useBudgetNotificationEntry(
       }
     }
     const listener = Notifications.addNotificationResponseReceivedListener(inspect);
+    let activation: AbortController | undefined;
+    function activate() {
+      activation?.abort();
+      const controller = new AbortController();
+      activation = controller;
+      const { signal } = controller;
+      const timeout = setTimeout(() => {
+        controller.abort();
+        gate.tap({ event: "group_budget" });
+        gate.resume();
+      }, 12000);
+      signal.addEventListener("abort", () => clearTimeout(timeout));
+      void (async () => {
+        try {
+          await current.current.afterNativeDispatch(signal);
+          if (!signal.aborted) inspect();
+        } catch {
+          if (!signal.aborted) gate.tap({ event: "group_budget" });
+        }
+        clearTimeout(timeout);
+        if (!signal.aborted) gate.resume();
+      })();
+    }
     const lifecycle = AppState.addEventListener("change", state => {
-      if (state !== "active") return gate.pause();
-      inspect();
-      gate.resume();
+      if (state !== "active") {
+        activation?.abort();
+        gate.pause();
+      } else activate();
     });
     const auth = supabase.auth.onAuthStateChange(event => {
       if (event === "SIGNED_OUT") gate.access(null);
     });
     inspect();
-    if (AppState.currentState === "active") gate.resume();
+    if (AppState.currentState === "active") activate();
     return () => {
+      activation?.abort();
       gate.dispose();
       boundary.current = null;
       listener.remove();
