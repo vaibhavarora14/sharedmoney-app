@@ -425,7 +425,12 @@ export function PeopleActivityView({
   const restoredRef = useRef(false);
 
   const retired = useRef(false);
-  const pendingEnd = useRef<object | undefined>(undefined);
+  const pendingEnd = useRef<string | undefined>(undefined);
+  // A refresh can replace every page without changing list height. The
+  // request belongs to this viewer, filter and page depth, not the old cursor.
+  const pageDepth = Array.isArray(pages) ? pages.length : 0;
+  const endKey = JSON.stringify([currentUserId, kind, pageDepth]);
+  const waitForRefresh = Platform.OS === "ios" && (refetching || refreshFailed);
   const canPage = hasRows && hasMore && !loadingMore && !loadMoreFailed;
   const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
   const measured = useRef({ viewport: 0, content: 0 });
@@ -476,6 +481,9 @@ export function PeopleActivityView({
       return;
     }
     const offset = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
+    if (contentSize.height - layoutMeasurement.height - offset > layoutMeasurement.height * 0.5) {
+      pendingEnd.current = undefined;
+    }
     if (pages && hasRows) {
       ranges.set(pages, { layout, offset, height: offset + layoutMeasurement.height });
     }
@@ -491,11 +499,11 @@ export function PeopleActivityView({
   // VirtualizedList signals the end only once per content length. Resume
   // a missed request on Back only if the same page still needs it.
   useEffect(() => {
-    if (covered || refetching || !pendingEnd.current) return;
+    if (covered || waitForRefresh || !pendingEnd.current) return;
     const pending = pendingEnd.current;
     pendingEnd.current = undefined;
-    if (!retired.current && pending === pages && canPage && !refreshFailed) onLoadMore();
-  }, [covered, refetching, pages, canPage, refreshFailed, onLoadMore]);
+    if (!retired.current && pending === endKey && canPage) onLoadMore();
+  }, [covered, waitForRefresh, endKey, canPage, onLoadMore]);
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -677,8 +685,8 @@ export function PeopleActivityView({
         onEndReached={() => {
           if (retired.current) return;
           if (!covered) restoreMeasured(true);
-          if (covered || refetching) {
-            pendingEnd.current = canPage ? pages : undefined;
+          if (covered || waitForRefresh) {
+            pendingEnd.current = canPage ? endKey : undefined;
             return;
           }
           pendingEnd.current = undefined;

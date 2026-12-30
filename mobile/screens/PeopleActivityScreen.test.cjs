@@ -816,7 +816,7 @@ test('back from a bill or group opened on Activity returns to the Activity tab',
 });
 
 test('iOS resumes a covered end event once for the same page, without bypassing retry', () => {
-  for (const change of [{}, { pages: [{}] }, { loadMoreFailed: true }, { loadingMore: true }, { hasMore: false }]) {
+  for (const change of [{}, { currentUserId: 'other' }, { pages: [{}, {}] }, { loadMoreFailed: true }, { loadingMore: true }, { hasMore: false }]) {
     const app = harness({ platform: 'ios', rerender: true });
     const { props, calls } = viewProps({ pages: [{}], hasMore: true });
     const render = overrides => byTestId(app.render('PeopleActivityView', { ...props, ...overrides }), 'activity-list').props;
@@ -835,7 +835,7 @@ test('iOS resumes a covered end event once for the same page, without bypassing 
 });
 
 test('iOS waits for invalidated Activity to refresh before resuming the same page', () => {
-  for (const outcome of ['same', 'replaced', 'error']) {
+  for (const outcome of ['same', 'replaced', 'error', 'appended']) {
     const calls = [];
     const data = feed({ activities: ROWS, pages: [{}], hasNextPage: true, hasData: true,
       fetchNextPage: options => calls.push(options) });
@@ -854,10 +854,21 @@ test('iOS waits for invalidated Activity to refresh before resuming the same pag
     show(false).onEndReached();
     assert.deepEqual(calls, []);
     if (outcome === 'replaced') data.pages = [{}];
+    if (outcome === 'appended') data.pages = [{}, {}];
     if (outcome === 'error') data.error = new Error('offline');
     data.isRefetching = false;
     show(false);
     show(false);
-    assert.deepEqual(calls, outcome === 'same' ? [{ cancelRefetch: false }] : []);
+    if (outcome === 'error') {
+      show(false).onEndReached(); // retry banner changes content height
+      assert.deepEqual(calls, []);
+      data.isRefetching = true;
+      show(false);
+      data.isRefetching = false;
+      data.error = null;
+      show(false);
+    }
+    // A same-length refresh need not emit another end signal.
+    assert.deepEqual(calls, outcome === 'appended' ? [] : [{ cancelRefetch: false }]);
   }
 });
