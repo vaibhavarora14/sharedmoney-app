@@ -3,7 +3,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Modal, ScrollView, View } from "react-native";
 import { Button, Card, Text, useTheme } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { listExpenses, type ExpenseDraft } from "../utils/expenseDraft";
+import { trackExpenseWrite, listExpenses, type ExpenseDraft } from "../utils/expenseDraft";
 import { queryKeys } from "../hooks/queryKeys";
 import { useQueryClient } from "@tanstack/react-query";
 import { currentExpenseReceipts, syncExpenseReceipts } from "../utils/expenseReceiptActions";
@@ -29,7 +29,7 @@ export function KeptExpenses({
   const [uploading,setUploading] = useState(false);
   const activeUpload = React.useRef(false);
   const owner = React.useRef(userId);
-  useEffect(()=>{
+  React.useLayoutEffect(()=>{
     owner.current=userId;
     return ()=>{owner.current="";};
   },[userId]);
@@ -66,7 +66,7 @@ export function KeptExpenses({
           photos[index]={kind:"saved",receipt};
           if (owner.current!==row.userId) throw new Error("Receipt upload interrupted.");
 
-          const updated=await persistExpense({...row,receipts:[...photos]});
+          const updated=await trackExpenseWrite(row.userId,persistExpense({...row,receipts:[...photos]}));
           setRows(items=>items.map(item=>item.clientRequestId===row.clientRequestId ? updated : item));
           await refresh();
         },
@@ -75,7 +75,7 @@ export function KeptExpenses({
       await refresh();
       if (owner.current!==row.userId) return;
       if (row.unreadPhotos?.length) return;
-      await removeExpenseDraft(row);
+      await trackExpenseWrite(row.userId,removeExpenseDraft(row));
       setRows(items=>items.filter(item=>item.clientRequestId!==row.clientRequestId));
     } catch {
       setError(true);
@@ -132,7 +132,7 @@ export function KeptExpenses({
                 <Button
                   onPress={async () => {
                     try {
-                      await removeExpenseDraft(discard);
+                      await trackExpenseWrite(discard.userId,removeExpenseDraft(discard));
                       setRows((items) => items.filter((row) => row !== discard));
                     } catch {
                       setError(true);

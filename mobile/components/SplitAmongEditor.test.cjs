@@ -1657,3 +1657,14 @@ test("S29: Save cannot move a previous account's draft across a direct switch",a
   assert.equal(form.scope.keptDraft,undefined);
   assert.equal(form.saved.length,0);
 });
+
+test("S29: a late save cannot rewrite a draft after the next session discarded it",async()=>{
+  const writes=[];
+  const form=createForm({
+    persistExpense:async d=>{writes.push(d);return d;},
+    onSave:async()=>{form.scope.stillCurrent.current=false;return {id:123,group_id:"group"};},
+  });
+  await form.render().handleSave();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].confirmedBill,undefined);
+});

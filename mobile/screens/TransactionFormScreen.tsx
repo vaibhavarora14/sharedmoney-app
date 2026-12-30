@@ -1207,8 +1207,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             viewerUserId:user.id,openDirect:createOrGetDirectGroup,
             openOneoff:people=>createOneoffGroup(supabase,people),fetchParticipants:id=>fetchParticipants(id,true),
           });
+          if (!stillCurrent.current) return;
           ledgerRef.current=ledger;
-          draft = await persistExpense({...draft,ledger});
+          draft = await trackExpenseWrite(draft.userId,persistExpense({...draft,ledger}));
         }
       }
       const ledger = draft?.ledger;
@@ -1239,14 +1240,16 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       }
       if (!onlineManager.isOnline()) throw new Error("offline");
       const saved: Partial<Transaction> | void | null = confirmedBill.current ?? await onSave(retrying ? {...body,recoveringDraft:true} : body);
+      if (!stillCurrent.current) return;
       const savedId = saved?.id ?? transaction?.id;
       const savedGroupId = saved?.group_id ?? transaction?.group_id ?? body.group_id ?? effectiveGroupId;
       if (!savedGroupId || (!savedId && (receiptDrafts.length || removedReceiptIds.length))) throw new Error("Save could not be confirmed.");
       if (draft && savedId && savedGroupId) {
         confirmed=true;
         confirmedBill.current={id:savedId,group_id:savedGroupId};
-        draft=await persistExpense({...draft,confirmedBill:confirmedBill.current});
+        draft=await trackExpenseWrite(draft.userId,persistExpense({...draft,confirmedBill:confirmedBill.current}));
       }
+      if (!stillCurrent.current) return;
       if (retrying && savedId) {
         const {data:stored,error,status} = await supabase.from("transactions")
           .select("id,group_id,amount,description,date,type,category,currency,paid_by_participant_id,splits:transaction_splits(participant_id,amount),payers:transaction_payers(participant_id,amount)")
@@ -1276,10 +1279,10 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         if (!stillCurrent.current) return;
         if (draft?.unreadPhotos?.length) {
           skipped=true;
-          await persistExpense({...draft,photosOnly:true,receipts:photos});
+          await trackExpenseWrite(draft.userId,persistExpense({...draft,photosOnly:true,receipts:photos}));
         } else if (draft) {
           const completed=draft;
-          await releaseExpensePhotos(completed).then(()=>forgetExpense(AsyncStorage,completed)).catch(()=>{});
+          await trackExpenseWrite(completed.userId,releaseExpensePhotos(completed).then(()=>forgetExpense(AsyncStorage,completed))).catch(()=>{});
         }
         if (!stillCurrent.current) return;
         discarded.current=true;
@@ -1297,7 +1300,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
       if (!stillCurrent.current || !matching) return;
       if (photos.every(photo=>photo.kind==="saved") && !removedReceiptIds.length) {await finish();return;}
       if (draft && draft.confirmedBill) {
-        draft=await persistExpense({...draft,photosOnly:true});
+        draft=await trackExpenseWrite(draft.userId,persistExpense({...draft,photosOnly:true}));
       }
       let busy=false;
       async function refreshReceipts() {
@@ -1308,7 +1311,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         if (stillCurrent.current) await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,current);
       }
       async function upload() {
-        if (busy) return;
+        if (busy || !stillCurrent.current) return;
         busy=true;
         setLoading(true);
         try {
@@ -1316,8 +1319,9 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
             ownerId:user!.id,isCurrent:()=>stillCurrent.current,
             groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removals,
             onUploaded:async(index,receipt)=>{
+              if (!stillCurrent.current) return;
               photos[index]={kind:"saved",receipt};
-              if (draft) draft=await persistExpense({...draft,receipts:[...photos]});
+              if (draft) draft=await trackExpenseWrite(draft.userId,persistExpense({...draft,receipts:[...photos]}));
             },
           });
           await refreshReceipts().catch(()=>{

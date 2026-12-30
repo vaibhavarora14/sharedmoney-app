@@ -88,6 +88,7 @@ import {
   redeemGroupInviteLinkRPC,
 } from "./hooks/useGroupInvitations";
 import { supabase } from "./supabase";
+import { handleUnauthorizedResponse } from "./utils/authenticatedFetchPolicy";
 import {
   useAddMember,
   useCreateGroup,
@@ -417,13 +418,6 @@ function AppContent() {
     enabled: profileQueriesEnabled,
   });
   const currentUserId = session?.user?.id ?? null;
-  useEffect(()=>{
-    editorGeneration.current++;
-    globalExpenseResultRef.current=null;
-    setGlobalExpenseOpen(false);
-    setResumeExpense(undefined);
-    setFastPathSaved(null);
-  },[currentUserId]);
   const [initialUrlProcessed, setInitialUrlProcessed] = useState(false);
   // First-run onboarding (SP-22). Stored with its user so switching accounts
   // drops the previous user's step in the same render.
@@ -512,6 +506,15 @@ function AppContent() {
   const [transactionFormDefaultCurrency, setTransactionFormDefaultCurrency] =
     useState(() => getDefaultCurrency());
   const [banner, setBanner] = useState<BannerNotice | null>(null);
+  React.useLayoutEffect(() => {
+    editorGeneration.current++;
+    globalExpenseResultRef.current=null;
+    setGlobalExpenseOpen(false);
+    setResumeExpense(undefined);
+    setBanner(null);
+    setExpenseSavedFeedback(null);
+    setFastPathSaved(null);
+  },[currentUserId]);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
   const [statsContext, setStatsContext] = useState<{
     groupId: string;
@@ -705,7 +708,7 @@ function AppContent() {
 
     try {
       // An account-independent cache hit cannot authorize a queued link.
-      const group = await fetchGroupDetails(groupId);
+      const group = await fetchGroupDetails(groupId,true);
       if (!stillOwned()) return false;
       if (deferGroup()) return true;
       queryClientInstance.setQueryData(queryKeys.group(groupId), group);
@@ -722,6 +725,15 @@ function AppContent() {
       return true;
     } catch (err) {
       if (!stillOwned()) return false;
+      if ((err as {status?:number})?.status === 401) {
+        // Keep the existing local expiry policy only for the request owner.
+        await handleUnauthorizedResponse("sign-out-local", async options => {
+          const {data} = await supabase.auth.getSession();
+          if (!stillOwned() || data.session?.user.id !== currentUserId) return {error:null};
+          return supabase.auth.signOut(options);
+        }).catch(() => {});
+        return false;
+      }
       if (deferGroup()) return true;
       logError(err, { context: "openGroupDeepLink", groupId });
       setSelectedGroup(null);

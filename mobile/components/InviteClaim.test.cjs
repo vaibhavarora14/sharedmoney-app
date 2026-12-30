@@ -1757,3 +1757,24 @@ test("late saves cannot publish feedback to another editor or account",async()=>
     assert.equal(globalExpenseResultRef.current?.groupId,change==="none"?"g":undefined);
   }
 });
+
+test("a delayed group 401 signs out only its original account",async()=>{
+  const full=appSource().getFullText();
+  const start=full.indexOf("  const openGroupDeepLink = React.useCallback");
+  const code=ts.transpileModule(full.slice(start,full.indexOf("  const openNotificationGroup =",start)),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  for(const id of ["first","second"]){
+    const calls=[];
+    const open=new Function("scope","with(scope){"+code+"; return openGroupDeepLink;}")({
+      React:{useCallback:fn=>fn}, currentUserId:"first",inviteAuthRef:{current:{id:"first"}},
+      openingGroupDeepLinkRef:{current:null},editorOpenRef:{current:false},closeFirstRun(){},
+      queryClientInstance:{},fetchGroupDetails:async(_,preserve)=>{
+        calls.push(preserve);throw Object.assign(Error("Unauthorized"),{status:401});
+      },
+      handleUnauthorizedResponse:async(policy,signOut)=>{calls.push(policy);await signOut({scope:"local"});},
+      supabase:{auth:{getSession:async()=>({data:{session:{user:{id}}}}),signOut:async opt=>calls.push(opt.scope)}},
+    });
+    assert.equal(await open("first-group"),false);
+    assert.deepEqual(calls,id==="first"?[true,"sign-out-local","local"]:[true,"sign-out-local"]);
+  }
+});
