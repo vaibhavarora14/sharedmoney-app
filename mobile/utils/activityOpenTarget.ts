@@ -18,19 +18,18 @@ export function activityOpenTarget(activity: ActivityLike): ActivityOpenTarget {
   const groupId = activity.group_id;
   const type = String(activity.type ?? "");
   if (type.endsWith("_deleted")) return { kind: "group", groupId };
+  // Deletion clears the live link, but the history snapshot still has its old id.
   if (type.startsWith("transaction")) {
-    const snapshot = activity.details?.transaction ?? null;
-    const id = activity.transaction_id ?? snapshot?.id;
+    const id = activity.transaction_id;
     if (typeof id === "number" && Number.isFinite(id)) {
-      return { kind: "expense", groupId, id, snapshot };
+      return { kind: "expense", groupId, id, snapshot: activity.details?.transaction ?? null };
     }
     return { kind: "group", groupId };
   }
   if (type.startsWith("settlement")) {
-    const snapshot = activity.details?.settlement ?? null;
-    const id = activity.settlement_id || snapshot?.id;
+    const id = activity.settlement_id;
     if (typeof id === "string" && id.length > 0) {
-      return { kind: "payment", groupId, id, snapshot };
+      return { kind: "payment", groupId, id, snapshot: activity.details?.settlement ?? null };
     }
   }
   return { kind: "group", groupId };

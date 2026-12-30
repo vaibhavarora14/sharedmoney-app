@@ -124,7 +124,7 @@ const ROWS = [
     description: 'Bob paid Me ₹25,000 - Paid via UPI', details: { action: 'created' },
     payment: { from: { user_id: 'u-bob', name: 'Bob' }, to: { user_id: 'me', name: 'Me' }, amount: 25000, currency: 'INR', method: 'UPI' },
   }),
-  activity('a3', { type: 'transaction_updated', group_name: 'Flat 4B', changed_at: at(16, 20) }),
+  activity('a3', { type: 'transaction_updated', transaction_id: 3, group_name: 'Flat 4B', changed_at: at(16, 20) }),
   activity('a4', { type: 'transaction_deleted', changed_at: at(15, 10), changed_by: { id: 'me', email: 'me@example.com', full_name: 'Me' } }),
 ];
 
@@ -721,6 +721,46 @@ test('screen: fetches for the chosen kind while shown and hands the tapped row t
   assert.deepEqual(opened, ['a3']);
   assert.match(byTestId(all, 'activity-row-a3').props.accessibilityHint ?? '', /Opens the bill or payment/);
   assert.equal(view.flat.props.data.length, 7);
+});
+
+for (const platform of ['ios', 'android', 'web']) {
+  test(`Activity destinations: ${platform} rows keep their label and hint only on native`, () => {
+    const bill = { ...ROWS[0], details: { ...ROWS[0].details, transaction: { ...ROWS[0].details.transaction, id: 9 } } };
+    const payment = { ...ROWS[1], details: { action: 'created', settlement: { id: 'old' } } };
+    const app = harness({ platform });
+    for (const [item, live] of [
+      [{ ...bill, transaction_id: 9 }, true],
+      [{ ...payment, settlement_id: 'old' }, true],
+      [ROWS[3], false],
+      [{ ...payment, type: 'settlement_deleted' }, false],
+      [bill, false],
+      [{ ...bill, type: 'transaction_updated', group_kind: 'oneoff' }, false],
+      [payment, false],
+      [{ ...payment, type: 'settlement_updated' }, false],
+    ]) {
+      const { props, calls } = viewProps({ activities: [item] });
+      const { all } = list(app, app.render('PeopleActivityView', props));
+      const row = byTestId(all, 'activity-row-' + item.id);
+      const hint = live ? 'Opens the bill or payment' : 'Opens the group';
+      assert.equal(row.props.accessibilityHint, platform === 'web' ? undefined : hint, item.type);
+      assert.doesNotMatch(row.props.accessibilityLabel, /Opens the/);
+      assert.doesNotMatch(text(all), /Opens the/);
+      row.props.onPress();
+      assert.deepEqual(calls, [['open', item]]);
+    }
+  });
+}
+
+test('the native hint follows the same target resolver as the App tap handler', () => {
+  const app = harness({ overrides: {
+    '../utils/activityOpenTarget': { activityOpenTarget: item => {
+      assert.equal(item, ROWS[2]);
+      return { kind: 'group', groupId: item.group_id };
+    } },
+  } });
+  const { props } = viewProps({ activities: [ROWS[2]] });
+  const { all } = list(app, app.render('PeopleActivityView', props));
+  assert.equal(byTestId(all, 'activity-row-a3').props.accessibilityHint, 'Opens the group');
 });
 
 test('Activity moderates the event actor, even when someone else owns the bill or the payment is gone', async () => {

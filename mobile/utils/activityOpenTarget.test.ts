@@ -1,4 +1,5 @@
 import { assertEquals } from "jsr:@std/assert@1";
+import type { Settlement, Transaction } from "../types.ts";
 import { activityOpenTarget } from "./activityOpenTarget.ts";
 
 Deno.test("activity row: a bill opens the bill", () => {
@@ -38,12 +39,22 @@ Deno.test("activity row: deleted items and rows without an id open the group pag
   );
 });
 
-Deno.test("activity row: the id falls back to the snapshot", () => {
-  const target = activityOpenTarget({
-    type: "transaction_created",
-    group_id: "g1",
-    // deno-lint-ignore no-explicit-any
-    details: { transaction: { id: 9 } as any },
-  });
-  assertEquals(target.kind === "expense" ? target.id : null, 9);
+Deno.test("activity row: a saved bill or payment cannot restore a cleared link", () => {
+  const transaction = { id: 9 } as Transaction;
+  const settlement = { id: "old" } as Settlement;
+  const group = { kind: "group", groupId: "g1" };
+  for (const type of ["transaction_created", "transaction_updated"] as const) {
+    const row = { type, group_id: "g1", details: { transaction } };
+    assertEquals(activityOpenTarget(row), group);
+    assertEquals(activityOpenTarget({ ...row, transaction_id: 7 }), {
+      kind: "expense", groupId: "g1", id: 7, snapshot: transaction,
+    });
+  }
+  for (const type of ["settlement_created", "settlement_updated"] as const) {
+    const row = { type, group_id: "g1", details: { settlement } };
+    assertEquals(activityOpenTarget(row), group);
+    assertEquals(activityOpenTarget({ ...row, settlement_id: "live" }), {
+      kind: "payment", groupId: "g1", id: "live", snapshot: settlement,
+    });
+  }
 });
