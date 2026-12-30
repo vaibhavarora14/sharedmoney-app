@@ -653,15 +653,23 @@ function AppContent() {
   // remains mounted until Save or the normal discard decision.
   const editorOpenRef=React.useRef(editorOpen);
   editorOpenRef.current=editorOpen;
-  const deferredLink=React.useRef<string|null>(null);
+  const deferredLink=React.useRef<{owner:string;url:string}|null>(null);
+  const delayedInviteOwner=React.useRef<string|null>(null);
   const linkHandler=React.useRef<(url:string)=>Promise<void>>(async()=>{});
   useEffect(()=>{
-    if (!editorOpen && deferredLink.current) {
-      const url=deferredLink.current;
-      deferredLink.current=null;
-      void linkHandler.current(url).catch(()=>setBanner({type:"error",message:"Open the link again to retry."}));
+    const pending = deferredLink.current;
+    if (pending && pending.owner !== currentUserId) deferredLink.current = null;
+    if (delayedInviteOwner.current !== currentUserId) delayedInviteOwner.current = null;
+    if (editorOpen) return;
+    if (pending && pending.owner === currentUserId) {
+      deferredLink.current = null;
+      void linkHandler.current(pending.url).catch(()=>setBanner({type:"error",message:"Open the link again to retry."}));
     }
-  },[editorOpen]);
+    if (delayedInviteOwner.current) {
+      delayedInviteOwner.current = null;
+      setInviteRevision(revision => revision + 1);
+    }
+  },[editorOpen,currentUserId]);
 
   const deferredNavigation=React.useRef<{user:string|null;open:()=>void}|null>(null);
   useEffect(()=>{
@@ -938,7 +946,8 @@ function AppContent() {
   useEffect(() => {
     const handleUrl = async (url: string | null) => {
       if (url && editorOpenRef.current) {
-        deferredLink.current=url;
+        const owner = inviteAuthRef.current?.id;
+        if (owner) deferredLink.current = {owner,url};
         return;
       }
       if (__DEV__ && url) {
@@ -1066,7 +1075,13 @@ function AppContent() {
   // resume this intent. Wait for initial URL/referrer persistence before reading.
   useEffect(() => {
     const userId = session?.user?.id;
-    if (editorOpen || !userId || !hasAcceptedCurrentTerms || !initialUrlProcessed) return;
+    if (!userId || !hasAcceptedCurrentTerms || !initialUrlProcessed) return;
+    // Resume only an actual invite trigger delayed by editing. Closing an
+    // unrelated bill must not consume an invite previously left for Later.
+    if (editorOpenRef.current) {
+      delayedInviteOwner.current = userId;
+      return;
+    }
     // URL updates can replace this effect while an RPC is in flight. Only an
     // identity change/unmount invalidates the result, not a duplicate URL event.
     const isCurrent = () => inviteMountedRef.current && inviteAuthRef.current?.id === userId
@@ -1179,7 +1194,7 @@ function AppContent() {
       inviteClaimPrompt.settle();
     });
   }, [session?.user?.id, user?.is_anonymous, hasAcceptedCurrentTerms,
-    editorOpen, initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
+    initialUrlProcessed, inviteRevision, openGroupDeepLink, closeFirstRun]);
 
   // A new account or signing out never inherits an open "Is that you?" step.
   useEffect(() => () => {

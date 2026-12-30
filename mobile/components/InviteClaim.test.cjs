@@ -1687,3 +1687,34 @@ test('#749 SeparatedPieces is its own screen-reader stop by default (pending row
   assert.equal(subtitle.props.accessibilityRole, 'text');
   assert.match(subtitle.props.accessibilityLabel, /^Single use · expires /);
 });
+
+test("expense editor releases queued links only to their owner and respects Later", () => {
+  const full = appSource().getFullText();
+  const effect = full.slice(full.indexOf("    const pending = deferredLink.current;"),full.indexOf("  },[editorOpen,currentUserId]);"));
+  const release = new Function("state", "with(state){" + effect + "}");
+  const opened=[];
+  let revisions=0;
+  const state={
+    deferredLink:{current:{owner:"a",url:"invite-a"}}, delayedInviteOwner:{current:"a"},
+    linkHandler:{current:async url=>opened.push(url)}, editorOpen:true, currentUserId:"a",
+    setInviteRevision:fn=>{revisions=fn(revisions);},
+  };
+  release(state);
+  assert.deepEqual(opened,[]);
+  state.currentUserId=null;
+  release(state);
+  state.currentUserId="b";
+  state.editorOpen=false;
+  release(state);
+  assert.deepEqual(opened,[]);
+  assert.equal(revisions,0);
+  state.deferredLink.current={owner:"b",url:"invite-b"};
+  release(state);
+  release(state);
+  assert.deepEqual(opened,["invite-b"]);
+  assert.equal(revisions,0);
+  state.delayedInviteOwner.current="b";
+  release(state);
+  release(state);
+  assert.equal(revisions,1);
+});

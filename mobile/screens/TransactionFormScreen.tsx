@@ -1247,9 +1247,14 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         draft=await persistExpense({...draft,confirmedBill:confirmedBill.current});
       }
       if (retrying && savedId) {
-        const {data:stored,error} = await supabase.from("transactions")
+        const {data:stored,error,status} = await supabase.from("transactions")
           .select("id,group_id,amount,description,date,type,category,currency,paid_by_participant_id,splits:transaction_splits(participant_id,amount),payers:transaction_payers(participant_id,amount)")
           .eq("user_id",user.id).eq("id",savedId).single();
+        if (status===401 || (error as {status?:number}|null)?.status===401 ||
+            error?.code==="PGRST301" || /^(Unauthorized|Not authenticated|JWT expired|JWT has expired)$/i.test(error?.message ?? "")) {
+          setProblem("Your session has expired. Please sign in again. This bill is kept on this phone.");
+          return;
+        }
         if (error || !stored) {
           setProblem("The bill is saved. Couldn't check its details. Your changes are kept on this phone.");
           return;

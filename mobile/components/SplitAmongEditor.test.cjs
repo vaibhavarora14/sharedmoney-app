@@ -1638,3 +1638,15 @@ test("S29: cancelling a partial picker keeps the original group on session expir
   assert.equal(form.scope.keptDraft.pendingCreation,undefined);
   assert.deepEqual(form.scope.keptDraft.others,[]);
 });
+
+test("S29: a retry lookup 401 offers Sign in and retains the confirmed bill and photos",async()=>{
+  for (const result of [{status:401,error:{message:"denied"}},{error:{message:"JWT expired"}}]) {
+    const lookup={select(){return this;},eq(){return this;},single:async()=>result};
+    const form=createForm({attempted:{current:true},receiptDrafts:[{id:"photo"}],
+      onSave:async()=>({group_id:"group",id:123}),supabase:{from:()=>lookup}});
+    await form.render().handleSave();
+    assert.match(form.scope.problem,/session has expired.*sign in again/i);
+    assert.equal(form.scope.keptDraft.confirmedBill.id,123);
+    assert.equal(form.scope.keptDraft.receipts[0].id,"photo");
+  }
+});
