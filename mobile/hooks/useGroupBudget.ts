@@ -28,6 +28,7 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
   const [uncertain, setUncertain] = useState(false);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
+  const lastVerified = useRef<Snapshot | undefined>(undefined);
   const locked = useRef(false);
   const current = scope && view?.scope === scope ? view : undefined;
 
@@ -70,6 +71,12 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
         dismiss();
         return;
       }
+      const previous = lastVerified.current;
+      if (previous?.epoch !== snapshot.epoch || previous?.revision !== snapshot.revision) {
+        setError("");
+        if (previous?.epoch !== snapshot.epoch) setNotice("");
+      }
+      lastVerified.current = snapshot;
       setEditor(old => old && old.scope === scope && old.epoch === snapshot.epoch &&
         old.revision === snapshot.revision ? old : undefined);
       const op = unresolved.get(scope);
@@ -112,6 +119,8 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
       if (event === "SIGNED_IN" && session?.user.id === account) {
         // Same account may have a new session. A new server handle discards
         // the old editor and unresolved receipt even when the user ID matches.
+        setError("");
+        setNotice("");
         hide();
         queueMicrotask(reconnect);
       } else if (event === "SIGNED_OUT" || session?.user.id !== account) {

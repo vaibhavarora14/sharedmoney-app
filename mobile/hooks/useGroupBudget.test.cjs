@@ -111,3 +111,19 @@ test("R5 replacing a session for the same account covers and rejects the earlier
   await drain();
   assert.equal(h.render().editing, false);
 });
+
+test("R5 stale failure cannot classify the first save of a replacement session as a retry", async () => {
+  const h = harness();
+  await h.render().refresh();
+  h.render().open();
+  h.render().sheet.onSave({ amount: 100, currency: "INR", period: "total" });
+  await drain();
+  assert.equal(h.render().sheet.uncertain, true);
+  h.snapshot.epoch = "replacement";
+  h.replaceSession();
+  await drain();
+  h.render().open();
+  assert.equal(h.render().sheet.uncertain, false);
+  assert.equal(h.render().sheet.error, "");
+  assert.equal(h.render().notice, "");
+});

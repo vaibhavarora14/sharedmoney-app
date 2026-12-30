@@ -65,14 +65,14 @@ grant execute on function public.bind_budget_phone(uuid) to authenticated;
 -- supersedes an incomplete attempt. Only the successful expense handler can claim.
 create table budget_private.candidates (
   group_id uuid primary key references public.groups on delete cascade,
-  revision uuid not null, tx bigint not null, actor uuid not null,
+  cycle uuid not null, revision uuid not null, tx bigint not null, actor uuid not null,
   stamp timestamp not null, captured timestamptz not null,
   previous numeric, previous_currency text, previous_date date
 );
 create table budget_private.routes (
   hint uuid primary key default gen_random_uuid(),
   group_id uuid not null references public.groups on delete cascade,
-  revision uuid not null, period_key text not null,
+  cycle uuid not null, revision uuid not null, period_key text not null,
   epoch uuid not null references budget_private.membership(epoch) on delete cascade, token_id uuid not null references public.push_tokens on delete cascade,
   session_id uuid not null references auth.sessions on delete cascade,
   cutoff timestamptz not null, created timestamptz not null default clock_timestamp(), claimed boolean not null default false
@@ -81,10 +81,12 @@ revoke all on all tables in schema budget_private from public,anon,authenticated
 
 create function budget_private.capture_change() returns trigger
 language plpgsql security definer set search_path='' as $$
-declare b budget_private.limits; gid uuid;
+declare b budget_private.limits; gid uuid; original_cycle uuid;
 begin
   gid:=case when tg_op='DELETE' then old.group_id else new.group_id end;
-  if gid is null or not public.is_app_feature_enabled('group_budgets') then return null; end if;
+  if gid is null then return null; end if;
+  select cycle into original_cycle from budget_private.activation where started_at<=statement_timestamp();
+  if not found then return null; end if;
   select * into b from budget_private.limits where group_id=gid and incarnation is not null for update;
   if not found then return null; end if;
   delete from budget_private.candidates where group_id=gid;
@@ -96,7 +98,7 @@ begin
     select gm.id from public.group_members gm join budget_private.access a on a.account=gm.user_id
       where gm.group_id=gid and gm.status='active' and gm.user_id<>auth.uid()
     on conflict do nothing;
-  insert into budget_private.candidates values(gid,b.revision,new.id,auth.uid(),new.updated_at,clock_timestamp(),
+  insert into budget_private.candidates values(gid,original_cycle,b.revision,new.id,auth.uid(),new.updated_at,clock_timestamp(),
     case when tg_op='UPDATE' and old.type='expense' then old.amount end,
     case when tg_op='UPDATE' then old.currency end,
     case when tg_op='UPDATE' then old.date end);
@@ -138,7 +140,7 @@ begin
   if not found then return; end if;
   delete from budget_private.candidates where group_id=p_group and revision=b.revision
     and tx=p_tx and stamp=p_stamp and actor=p_actor returning * into c;
-  if not found or not exists (select 1 from budget_private.activation where started_at<=c.captured)
+  if not found or not exists (select 1 from budget_private.activation where cycle=c.cycle for share)
     or c.captured<clock_timestamp()-interval '30 seconds' or
     not exists(select 1 from public.transactions where id=p_tx and group_id=p_group and updated_at=p_stamp)
     then return; end if;
@@ -162,8 +164,8 @@ begin
 
   delete from budget_private.routes where group_id=p_group and created<now()-interval '1 day';
   return query
-    insert into budget_private.routes(group_id,revision,period_key,epoch,token_id,session_id,cutoff)
-    select p_group,b.revision,period_id,m.epoch,d.phone,d.sid,c.captured
+    insert into budget_private.routes(group_id,cycle,revision,period_key,epoch,token_id,session_id,cutoff)
+    select p_group,c.cycle,b.revision,period_id,m.epoch,d.phone,d.sid,c.captured
       from budget_private.destinations(p_group,c.captured) d
       join budget_private.membership m on m.member=d.member
       where d.member=any(audience) and d.account<>p_actor
@@ -176,7 +178,7 @@ declare r budget_private.routes; destination text;
 begin
   update budget_private.routes set claimed=true where hint=p_hint and not claimed
     and created>clock_timestamp()-interval '30 seconds' returning * into r;
-  if not found or not exists (select 1 from budget_private.activation where started_at<=r.cutoff) then return null; end if;
+  if not found or not exists (select 1 from budget_private.activation where cycle=r.cycle for share) then return null; end if;
   select d.address into destination from budget_private.destinations(r.group_id,r.cutoff) d
     join budget_private.membership m on m.member=d.member and m.epoch=r.epoch
     join budget_private.limits b on b.group_id=r.group_id and b.revision=r.revision
@@ -202,7 +204,7 @@ language sql stable security definer set search_path='' as $$
     join public.push_tokens t on t.id=ph.token_id and t.active and t.user_id=gm.user_id
     join budget_private.devices dv on dv.device_id=t.device_id and dv.account=gm.user_id and not dv.shared
     where r.hint=p_hint and r.claimed and r.created>now()-interval '1 day'
-      and exists(select 1 from budget_private.activation where started_at<=r.cutoff)
+      and exists(select 1 from budget_private.activation where cycle=r.cycle)
       and (s.not_after is null or s.not_after>now())
       and s.id=(auth.jwt()->>'session_id')::uuid and not coalesce((auth.jwt()->>'is_anonymous')::boolean,false)
 $$;
