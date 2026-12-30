@@ -113,6 +113,7 @@ function createForm(overrides = {}) {
     payerMode: "single", paidAmong: [], payerSplitMode: "unequal",
     payerAmounts: {}, payerShares: {}, areAllPayersSelected: false,
     availableParticipants: [], user: { id: "user-a" }, session: {},
+    guideToError() {},
     reportExpenseSaveValidationFailure() {},
     Alert: { alert() {} }, onDismiss() {},
     getUserFriendlyErrorMessage: (error) => String(error),
@@ -785,14 +786,14 @@ test("form converts selected Shares weights to Amounts without re-expanding the 
   assert.deepEqual(form.scope.splitAmounts, { a: "100.00" });
   form.render().handleToggleSplitMember("a");
   assert.deepEqual(form.scope.splitAmong, []);
-  assert.equal(form.render().isSaveDisabled, true);
+  assert.equal(form.render().isSaveDisabled, false);
 });
 
 test("empty selection after Equal None does not expand when switching to Shares", async () => {
   const form = createForm({ splitAmong: [], splitShares: { a: 3 } });
   form.render().handleSplitModeChange("shares");
   assert.deepEqual(form.scope.splitAmong, []);
-  assert.equal(form.render().isSaveDisabled, true);
+  assert.equal(form.render().isSaveDisabled, false);
   await form.render().handleSave();
   assert.equal(form.saved.length, 0);
 });
@@ -804,7 +805,7 @@ test("form rejects blank or zero amounts for selected people rather than silentl
       splitMode: "unequal",
       splitAmounts: { a: "100", b },
     });
-    assert.equal(form.render().isSaveDisabled, true);
+    assert.equal(form.render().isSaveDisabled, false);
     await form.render().handleSave();
     assert.equal(form.saved.length, 0);
   }
@@ -864,13 +865,13 @@ test("edit never silently omits blank, zero or invalid amounts for original part
   for (const b of ["", "0", "0.00", ".", "NaN", "-1"]) {
     const form = createForm({ transaction: subsetTransaction, allParticipantIds: ["a", "b", "c"] });
     form.scope.splitAmounts = { a: "100", b };
-    assert.equal(form.render().isSaveDisabled, true, `b=${b}`);
+    assert.equal(form.render().isSaveDisabled, false, `b=${b}`);
     await form.render().handleSave();
     assert.equal(form.saved.length, 0, `b=${b}`);
   }
   for (const amount of [0, NaN, -1]) {
     const form = createForm({ transaction: { ...subsetTransaction, splits: [{ participant_id: "a", amount: 100 }, { participant_id: "b", amount }] } });
-    assert.equal(form.render().isSaveDisabled, true);
+    assert.equal(form.render().isSaveDisabled, false);
     await form.render().handleSave();
     assert.equal(form.saved.length, 0);
   }
@@ -881,7 +882,7 @@ test("nonblank invalid amounts for previously excluded people also block edits o
     const form = createForm({ transaction: subsetTransaction, allParticipantIds: ["a", "b", "c"] });
     form.render().handleToggleSplitMember("c");
     form.scope.splitAmounts.c = c;
-    assert.equal(form.render().isSaveDisabled, true);
+    assert.equal(form.render().isSaveDisabled, false);
     await form.render().handleSave();
     assert.equal(form.saved.length, 0);
   }
@@ -902,11 +903,11 @@ test("deselected people stay out of Amounts rows while chips remain available", 
   assert.deepEqual(editor.calls, [["member", "b"]]);
 });
 
-test("invalid rounded Equal and Shares allocations explain disabled Save immediately in a live region", () => {
+test("invalid rounded Equal and Shares allocations explain invalid allocations immediately in a live region", () => {
   for (const mode of ["equal", "shares"]) {
     const form = createForm({ amount: "0.01", splitAmong: ["a", "b"], splitMode: mode, splitShares: { a: 3, b: 1 } });
     const editor = createEditor({ totalAmount: Number(form.scope.amount), selectedIds: form.scope.splitAmong, mode: form.scope.splitMode, shares: form.scope.splitShares });
-    assert.equal(form.render().isSaveDisabled, true);
+    assert.equal(form.render().isSaveDisabled, false);
     assert.equal(form.scope.splitAmongError, "", "no blocked handler was invoked");
     const live = nodes(editor.render()).find(node => node.props.accessibilityLiveRegion === "polite" && /greater than 0/.test(text(node)));
     assert.ok(live, `${mode} rounding explanation must be immediately reachable`);
@@ -918,9 +919,9 @@ test("invalid rounded Equal and Shares allocations explain disabled Save immedia
   }
 });
 
-test("Equal disables Save when one cent leaves a selected person with a rounded zero allocation", () => {
+test("Equal allows validation when one cent leaves a selected person with a rounded zero allocation", () => {
   const form = createForm({ amount: "0.01", splitAmong: ["a", "b"] });
-  assert.equal(form.render().isSaveDisabled, true);
+  assert.equal(form.render().isSaveDisabled, false);
 });
 
 test("Equal validation blocks a rounded zero allocation even when Save is invoked directly", async () => {
@@ -946,7 +947,7 @@ for (const [amount, splitAmong] of [["0.02", ["a", "b"]], ["0.01", ["a"]]]) {
 
 test("Shares blocks a rounded zero allocation instead of sending an invalid backend split", async () => {
   const form = createForm({ amount: "0.01", splitMode: "shares", splitAmong: ["a", "b"], splitShares: { a: 3, b: 1 } });
-  assert.equal(form.render().isSaveDisabled, true);
+  assert.equal(form.render().isSaveDisabled, false);
   await form.render().handleSave();
   assert.equal(form.saved.length, 0);
   assert.match(form.scope.splitAmongError, /greater than 0/);
@@ -1025,7 +1026,7 @@ test("Save stays disabled until multiple payer amounts add up, leftover split en
     paidAmong: ["a", "b"],
     payerAmounts: { a: "60", b: "" },
   });
-  assert.equal(form.render().isSaveDisabled, true);
+  assert.equal(form.render().isSaveDisabled, false);
   await form.render().handleSave();
   assert.equal(form.saved.length, 0);
   form.render().handlePayerRemaining();
@@ -1188,5 +1189,159 @@ test("save tags intentional_solo only when the solo-guard choice passes it", asy
     await form.render().handleSave(arg);
     assert.equal(form.saved.length, 1);
     assert.deepEqual(form.saved[0].analytics, expected);
+  }
+});
+
+test("Save guides to visual first error, retains analytics priority and never sends invalid drafts", async () => {
+  for (const [draft, target, analytics = target] of [
+    [{ amount: "", description: "" }, "AMOUNT_INVALID", "DESCRIPTION_INVALID"],
+    [{ amount: "10." }, "AMOUNT_INVALID"],
+    [{ amount: "0" }, "AMOUNT_INVALID"],
+    [{ description: "  ", receiptDrafts: [{ id: "draft" }] }, "DESCRIPTION_INVALID"],
+    [{ date: "", paidBy: "" }, "DATE_INVALID"],
+    [{ paidBy: "", splitAmong: [] }, "PAYERS_INVALID"],
+    [{ payerMode: "multiple", paidAmong: ["a"], payerAmounts: {a: "70"} }, "PAYERS_INVALID"],
+    [{ splitAmong: [] }, "SPLITS_INVALID"],
+    [{ splitMode: "unequal", splitAmounts: { a: "20" } }, "SPLITS_INVALID"],
+  ]) {
+    const guided = [], events = [];
+    const form = createForm({ ...draft, guideToError: code => guided.push(code),
+      reportExpenseSaveValidationFailure: e => events.push(e.errorCode) });
+    assert.equal(form.render().isSaveDisabled, false, JSON.stringify(draft));
+    await form.render().handleSave(true);
+    await form.render().handleSave();
+    assert.deepEqual(guided, [target, target]);
+    assert.deepEqual(events, [analytics, analytics]);
+    assert.equal(form.saved.length, 0);
+    for (const key of Object.keys(draft)) assert.deepEqual(form.scope[key], draft[key]);
+  }
+});
+
+test("invalid total defers both allocation checks until corrected", async () => {
+  for (const amount of ["", "0", "10."]) {
+    const form = createForm({ amount, payerMode: "multiple", paidAmong: ["a"],
+      payerAmounts: { a: "5" }, splitMode: "unequal", splitAmounts: { a: "6" } });
+    await form.render().handleSave();
+    assert.equal(form.scope.paidByError, "");
+    assert.equal(form.scope.splitAmongError, "");
+    form.scope.amount = "12";
+    await form.render().handleSave();
+    assert.match(form.scope.paidByError, /add up/);
+    assert.match(form.scope.splitAmongError, /add up/);
+    assert.equal(form.saved.length, 0);
+  }
+});
+
+test("expense editor owns a single message without changing standalone Split", () => {
+  const form = createEditor({ selectedIds: [], validationMessage: null });
+  assert.doesNotMatch(text(form.render()), /Select at least one person/);
+  form.props.validationMessage = "Please select at least one person who paid";
+  assert.equal(text(form.render()).match(/Please select at least one person who paid/g)?.length, 1);
+  delete form.props.validationMessage;
+  assert.match(text(form.render()), /Select at least one person/);
+});
+
+// Run the real guidance hook against measured blocks. Platform focus and speech
+// still need device checks. Effects are flushed after refs have been installed.
+function guidanceHarness(android = false) {
+  const source = readFileSync(path.join(__dirname, "../screens/TransactionFormScreen.tsx"), "utf8");
+  const code = ts.transpileModule(source.slice(source.indexOf("function useSaveGuidance("),
+    source.indexOf("export const TransactionFormScreen:")), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const values = [], effects = [], calls = [];
+  let index = 0;
+  function effect(fn, deps) {
+    const slot = index++, previous = values[slot];
+    if (!previous || deps.some((x, i) => previous[i] !== x)) effects.push(fn);
+    values[slot] = deps;
+  }
+  const scope = {
+    ...loadUtility("formScrollReveal"),
+    React: { useLayoutEffect: effect }, useEffect: effect,
+    useCallback: fn => fn,
+    useRef: initial => values[index++] ??= { current: initial },
+    useState(initial) {
+      const slot = index++;
+      if (!(slot in values)) values[slot] = initial;
+      return [values[slot], value => { values[slot] = value; }];
+    },
+    Platform: { OS: android ? "android" : "ios" }, Keyboard: { isVisible: () => false, dismiss: () => calls.push("dismiss") },
+    RNTextInput: { State: { currentlyFocusedInput: () => null } },
+    AccessibilityInfo: { sendAccessibilityEvent: node => calls.push(node.name) },
+    requestAnimationFrame: fn => fn(),
+  };
+  const hook = new Function("scope", "with (scope) { " + code + "; return useSaveGuidance; }")(scope);
+  const input = name => ({ current: { isFocused: () => android, blur: () => calls.push("blur"), focus: () => calls.push(name) } });
+  const amount = input("amount"), description = input("description");
+  const scroll = { current: { scrollTo: ({ y }) => calls.push(y) } };
+  return { calls, render({ keyboard = true, large = false, solo = false, height = 100 } = {}) {
+    index = 0;
+    const g = hook(scroll, amount, description, 80, keyboard, large, solo);
+    g.content.current = {};
+    for (const field of ["DESCRIPTION_INVALID", "PAYERS_INVALID", "DATE_INVALID", "SPLITS_INVALID"]) {
+      g.block(field).ref({ measureLayout: (_, done) => done(0, 400, 280, height) });
+      g.errorRef(field)({ name: field });
+    }
+    for (const fn of effects.splice(0)) fn();
+    return g;
+  }};
+}
+
+test("focus once, reveal above footer, stop guidance on typing", () => {
+  const h = guidanceHarness();
+  const g = h.render();
+  g.setViewport(300);
+  g.guide("DESCRIPTION_INVALID");
+  const focused = h.render();
+  assert.deepEqual(h.calls, ["description", 296]);
+  focused.cancel();
+  focused.setViewport(220);
+  h.render();
+  assert.deepEqual(h.calls, ["description", 296]);
+});
+
+test("picker errors dismiss keyboard and top-align tall sections without opening a picker", () => {
+  for (const field of ["PAYERS_INVALID", "DATE_INVALID", "SPLITS_INVALID"]) {
+    const h = guidanceHarness();
+    const g = h.render();
+    g.setViewport(300);
+    g.guide(field);
+    h.render({ height: 480 });
+    assert.deepEqual(h.calls, ["dismiss", field, 384]);
+  }
+});
+
+test("keyboard hides a large-text, narrow solo or obstructing bar and restores its inset on close", () => {
+  const h = guidanceHarness();
+  assert.equal(h.render({ large: true }).inset, 0);
+  assert.equal(h.render({ solo: true }).inset, 0);
+  const g = h.render();
+  g.setViewport(160);
+  g.guide("DESCRIPTION_INVALID");
+  h.render();
+  assert.equal(h.render().inset, 0);
+  assert.equal(h.render({ keyboard: false, large: true }).inset, 80);
+});
+
+test("Android Back leaves focus but Save reopens the keyboard without replay on resize", () => {
+  const h = guidanceHarness(true);
+  h.render({ keyboard: false }).guide("AMOUNT_INVALID");
+  h.render({ keyboard: false });
+  h.render({ keyboard: true });
+  assert.deepEqual(h.calls, ["blur", "amount"]);
+});
+
+test("interacting with a tall section cancels its reveal before row keyboard resize", () => {
+  for (const field of ["PAYERS_INVALID", "SPLITS_INVALID"]) {
+    const h = guidanceHarness();
+    const g = h.render();
+    g.setViewport(400);
+    g.guide(field);
+    const editing = h.render({ height: 600 });
+    editing.block(field).onTouchStart?.();
+    editing.setViewport(190);
+    h.render({ height: 600 });
+    assert.deepEqual(h.calls, ["dismiss", field, 384]);
   }
 });
