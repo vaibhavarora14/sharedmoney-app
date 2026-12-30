@@ -75,6 +75,7 @@ export type PersonViewProps = {
   loading: boolean;
   /** Balances failed to load (never shown as "even"). */
   failed: boolean;
+  offline?: boolean;
   onRetryBalances: () => void;
   refreshChoice?: (groupId?: string) => Promise<boolean>;
   tabs: PersonBalanceTab[];
@@ -158,6 +159,7 @@ export function PersonView({
   fallbackName,
   loading,
   failed,
+  offline = false,
   onRetryBalances,
   refreshChoice,
   tabs,
@@ -406,7 +408,7 @@ export function PersonView({
           ))}
         </View>
         <Text variant="titleSmall" style={styles.sectionTitle}>Recent</Text>
-        {history.loading && history.lines.length === 0
+        {!offline && history.loading && history.lines.length === 0
           ? (
             <Text
               testID="person-history-loading"
@@ -417,7 +419,7 @@ export function PersonView({
             </Text>
           )
           : null}
-        {history.failed
+        {offline || history.failed
           ? (
             <View style={styles.inlineRow}>
               <Text
@@ -439,7 +441,7 @@ export function PersonView({
             </View>
           )
           : null}
-        {!history.loading && !history.failed && history.lines.length === 0
+        {!offline && !history.loading && !history.failed && history.lines.length === 0
           ? (
             <Text
               testID="person-history-empty"
@@ -785,6 +787,7 @@ export function PersonScreen(
         person={person}
         fallbackName={lastName.current || "Someone"}
         loading={!offline && settlements.isLoading}
+        offline={offline}
         failed={offline || Boolean(settlements.error)}
         onRetryBalances={() => {
           void settlements.refetch();
@@ -798,7 +801,7 @@ export function PersonScreen(
           failed: sources.some((f) => f.failed),
           hasMore: sources.some((f) => f.more),
           loadingMore: sources.some((f) => f.loadingMore),
-          onRetry: () => sources.filter((f) => f.failed).forEach((f) => f.retry()),
+          onRetry: () => sources.filter((f) => offline || f.failed).forEach((f) => f.retry()),
           onLoadMore: () => sources.filter((f) => f.more && !f.loadingMore).forEach((f) => f.next()),
         }}
         payeeUpiId={payeeUpiId}

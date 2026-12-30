@@ -578,3 +578,17 @@ test('a stale picker row cannot proceed to a settlement or reminder', async () =
     assert.match(text(byType(draw(),'Dialog')[0]), /try again/i);
   }
 });
+
+test('offline history with saved balances never claims there are no bills', () => {
+  const app = harness();
+  const {props,calls} = viewProps(app,ASHA);
+  for (const lines of [[],history(app)]) {
+    const tree = app.render('screens/PersonScreen.tsx','PersonView',{
+      ...props,offline:true,failed:true,history:{...props.history,lines},
+    });
+    assert.equal(byTestId(tree,'person-history-empty'),undefined);
+    if (lines.length) assert.ok(byTestId(tree,'person-history-bill:1'));
+    byTestId(tree,'person-history-retry').props.onPress();
+  }
+  assert.deepEqual(calls,[['retry'],['retry']]);
+});
