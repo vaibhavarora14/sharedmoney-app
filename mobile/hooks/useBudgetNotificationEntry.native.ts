@@ -1,7 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import * as Notifications from "expo-notifications";
-import { onlineManager } from "@tanstack/react-query";
+// A native source must provide current and transition evidence. Unknown
+// connectivity is not proof, even when the query library defaults online.
+export interface BudgetConnectivity {
+  online(): boolean | undefined;
+  subscribe(listener: (online: boolean | undefined) => void): () => void;
+}
 import { supabase } from "../supabase";
 import type { GroupWithMembers } from "../types";
 import { getAuthToken } from "../utils/api";
@@ -15,6 +20,7 @@ import { budgetBoundary, type Access } from "../utils/budgetAlert";
 // replacement means neutral entry, never a return to the previous group.
 export function useBudgetNotificationEntry(
   access: Access,
+  connectivity: BudgetConnectivity,
   // Must resolve only AFTER native intent delivery (including forwarded
   // actions) has settled for this activation. AppState alone is insufficient.
   afterNativeDispatch: (signal: AbortSignal) => Promise<void>,
@@ -29,11 +35,12 @@ export function useBudgetNotificationEntry(
   }, [access, replace, afterNativeDispatch]);
 
   useLayoutEffect(() => {
+    setCovered(true);
     const gate = budgetBoundary<GroupWithMembers>({
       cover: setCovered,
       replace: group => current.current.replace(group),
       async verify(hint, signal) {
-        if (!onlineManager.isOnline() || signal.aborted) return null;
+        if (connectivity.online() !== true || signal.aborted) return null;
         const result = await supabase.rpc("open_budget_alert", { p_hint: hint })
           .abortSignal(signal).retry(false);
         return !result.error && typeof result.data === "string" &&
@@ -41,7 +48,7 @@ export function useBudgetNotificationEntry(
           ? result.data : null;
       },
       async fresh(id, signal) {
-        if (signal.aborted || !onlineManager.isOnline()) throw new Error("Unavailable");
+        if (signal.aborted || connectivity.online() !== true) throw new Error("Unavailable");
         // Bypass all query caches and keep an expired alert from signing out
         // an unrelated account. Late responses are discarded by the boundary.
         const api = process.env.EXPO_PUBLIC_API_URL;
@@ -61,7 +68,8 @@ export function useBudgetNotificationEntry(
         const last = Notifications.getLastNotificationResponse();
         const data = (response ?? last)?.notification.request.content.data;
         if (data?.event !== "group_budget") return;
-        gate.tap(data as Record<string, unknown>);
+        gate.tap(connectivity.online() === true
+          ? data as Record<string, unknown> : { event: "group_budget" });
         if (last?.notification.request.content.data?.event === "group_budget" &&
             (!response || (last.notification.request.identifier === response.notification.request.identifier &&
               last.notification.request.content.data.hint === data.hint))) {
@@ -72,6 +80,9 @@ export function useBudgetNotificationEntry(
         gate.tap({ event: "group_budget" });
       }
     }
+    const disconnect = connectivity.subscribe(online => {
+      if (online !== true) gate.offline();
+    });
     const listener = Notifications.addNotificationResponseReceivedListener(inspect);
     let activation: AbortController | undefined;
     function activate() {
@@ -112,9 +123,10 @@ export function useBudgetNotificationEntry(
       gate.dispose();
       boundary.current = null;
       listener.remove();
+      disconnect();
       lifecycle.remove();
       auth.data.subscription.unsubscribe();
     };
-  }, []);
+  }, [connectivity]);
   return covered;
 }

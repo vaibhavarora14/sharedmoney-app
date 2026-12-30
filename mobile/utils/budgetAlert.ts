@@ -116,6 +116,9 @@ export function budgetBoundary<T extends Detail>(host: Boundary<T>) {
       if (pending && changed) return finish(null);
       advance();
     },
+    offline() {
+      if (pending && !disposed) finish(null);
+    },
     pause() {
       if (disposed) return;
       active = false;

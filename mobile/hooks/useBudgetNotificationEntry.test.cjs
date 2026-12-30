@@ -38,7 +38,6 @@ function native(last, online = true, dispatch = async () => {}, fail = false) {
       getLastNotificationResponse: () => last,
       clearLastNotificationResponse() { last = null; },
     },
-    "@tanstack/react-query": { onlineManager: { isOnline: () => online } },
     "../supabase": { supabase: {
       auth: { onAuthStateChange(fn) { auth = fn; return { data: { subscription: { unsubscribe() {} } } }; } },
       rpc(name, args) {
@@ -56,10 +55,12 @@ function native(last, online = true, dispatch = async () => {}, fail = false) {
     },
     "../utils/budgetAlert": load("../utils/budgetAlert.ts", {}),
   });
-  const initial = hook.useBudgetNotificationEntry({ user: { id: "one" } }, dispatch,
+  let notify;
+  const connectivity = { online: () => online, subscribe(fn) { notify = fn; return () => {}; } };
+  const initial = hook.useBudgetNotificationEntry({ user: { id: "one" } }, connectivity, dispatch,
     detail => calls.push([detail?.id ?? "neutral", hidden]));
   assert.equal(initial, true);
-  return { signal: () => signal, change, auth, tap, calls, dispose, hidden: () => hidden, last: () => last };
+  return { setOnline(value) { online = value; notify(value); }, signal: () => signal, change, auth, tap, calls, dispose, hidden: () => hidden, last: () => last };
 }
 
 test("N3 cold and warm: consume only the budget response and cover before fresh I/O", async () => {
@@ -138,3 +139,16 @@ test("N3 sign-out aborts the in-flight group transport", async () => {
   assert.deepEqual(h.calls.at(-1), ["neutral", true]);
   h.dispose();
 });
+
+for (const initial of [true, false]) {
+  test("N3 reconnect during dispatch never replays a tap, initial online " + initial, async () => {
+    let release;
+    const h = native(alert, initial, () => new Promise(done => release = done));
+    if (initial) h.setOnline(false);
+    h.setOnline(true);
+    release();
+    await tick();
+    assert.deepEqual(h.calls, [["neutral", true]]);
+    h.dispose();
+  });
+}
