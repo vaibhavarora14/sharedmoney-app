@@ -74,6 +74,7 @@ export type PeopleActivityViewProps = {
   refreshing: boolean;
   /** Includes automatic refresh after returning from a detail. */
   refetching?: boolean;
+  isPageBusy?: () => boolean;
   loadingMore: boolean;
   loadMoreFailed: boolean;
   hasMore: boolean;
@@ -399,6 +400,7 @@ export function PeopleActivityView({
   refreshFailed,
   refreshing,
   refetching = false,
+  isPageBusy,
   loadingMore,
   loadMoreFailed,
   hasMore,
@@ -503,11 +505,11 @@ export function PeopleActivityView({
   // VirtualizedList signals the end only once per content length. Resume
   // a missed request on Back only if the same page still needs it.
   useEffect(() => {
-    if (covered || waitForFeed || !pendingEnd.current) return;
+    if (covered || waitForFeed || !pendingEnd.current || isPageBusy?.()) return;
     const pending = pendingEnd.current;
     pendingEnd.current = undefined;
     if (!retired.current && pending === endKey && canPage) onLoadMore();
-  }, [covered, waitForFeed, endKey, canPage, onLoadMore]);
+  }, [covered, waitForFeed, endKey, canPage, onLoadMore, isPageBusy]);
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -689,7 +691,7 @@ export function PeopleActivityView({
         onEndReached={() => {
           if (retired.current) return;
           if (!covered) restoreMeasured(true);
-          if (covered || waitForFeed) {
+          if (covered || waitForFeed || isPageBusy?.()) {
             if (hasRows && hasMore && !loadMoreFailed) pendingEnd.current = endKey;
             return;
           }
@@ -761,6 +763,7 @@ export function PeopleActivityScreen({
         loadFailed={firstLoadFailed}
         refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
         refreshing={pulled && feed.isRefetching}
+        isPageBusy={Platform.OS === "ios" ? feed.isPageBusy : undefined}
         refetching={Platform.OS === "ios" && feed.isRefetching}
         loadingMore={feed.isFetchingNextPage}
         loadMoreFailed={feed.isFetchNextPageError}

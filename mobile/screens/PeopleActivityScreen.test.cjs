@@ -899,3 +899,31 @@ test('only a scroll sample rearms the native end threshold during refresh', () =
     assert.deepEqual(calls.filter(([name]) => name === 'more'), event === 'onScroll' ? [] : [['more']]);
   }
 });
+
+test('iOS queues an end signal when invalidation precedes the React loading render', () => {
+  let busy = false;
+  const calls = [];
+  const data = feed({ activities: ROWS, pages: [{}], hasNextPage: true, hasData: true,
+    isPageBusy: () => busy, fetchNextPage: () => calls.push('page') });
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': { useMyActivity: () => data },
+  } });
+  function render() {
+    const tree = app.render('PeopleActivityScreen', {
+      kind: 'bills', onKindChange: () => {}, onOpenActivity: () => {},
+    });
+    app.flushEffects();
+    return byTestId(tree, 'activity-list').props;
+  }
+  const flat = render();
+  busy = true;
+  flat.onEndReached();
+  assert.deepEqual(calls, []);
+  data.isRefetching = true;
+  render();
+  assert.deepEqual(calls, []);
+  busy = data.isRefetching = false;
+  render();
+  render();
+  assert.deepEqual(calls, ['page']);
+});

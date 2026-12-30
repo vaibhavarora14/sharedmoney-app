@@ -1,4 +1,4 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../contexts/AuthContext";
 import type { MyActivityKind, MyActivityPage } from "../types";
 import { fetchWithAuth } from "../utils/api";
@@ -25,8 +25,10 @@ export type UseMyActivityOptions = {
 export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptions) {
   const { user } = useAuth();
   const userId = user?.id ?? null;
+  const client = useQueryClient();
+  const config = myActivityQueryOptions(userId, kind, fetchMyActivityPage);
   const query = useInfiniteQuery({
-    ...myActivityQueryOptions(userId, kind, fetchMyActivityPage),
+    ...config,
     enabled: !!userId && options?.enabled !== false,
   });
 
@@ -35,6 +37,10 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   return {
     activities,
     pages: query.data?.pages,
+    // Cache invalidation can beat the observer render. Read the live status
+    // before paging and observe even structurally identical refreshes.
+    updatedAt: query.dataUpdatedAt,
+    isPageBusy: () => client.getQueryState(config.queryKey)?.fetchStatus === "fetching",
     hasData: query.data !== undefined,
     isLoading: query.isLoading,
     isRefetching: query.isRefetching && !query.isFetchingNextPage,
