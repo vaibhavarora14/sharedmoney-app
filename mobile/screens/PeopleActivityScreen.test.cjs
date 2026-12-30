@@ -19,7 +19,7 @@ function text(tree) {
 }
 const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
 
-function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
+function harness({ platform = 'android', width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
   let stateIndex = 0;
   const state = [];
   const paper = Object.fromEntries(['Button', 'Icon', 'Text'].map(key => [key, key]));
@@ -56,7 +56,7 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
       if (id === 'react-native') return {
         Alert: { alert() {} },
         View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
-        Platform: { OS: 'android', select: o => o.default },
+        Platform: { OS: platform, select: o => o.default },
         useWindowDimensions: () => ({ width, height: 800, fontScale }),
         StyleSheet: { create: x => x, flatten, hairlineWidth: 1 },
       };
@@ -329,6 +329,29 @@ test('pull to refresh and scroll position are reported', () => {
   assert.deepEqual(model.calls, [['refresh']]);
   view.flat.props.onScroll({ nativeEvent: { contentOffset: { y: 240 } } });
   assert.deepEqual(offsets, [240]);
+});
+
+test('iOS saves final drag and momentum positions and ignores retired filter events', () => {
+  const app = harness({ platform: 'ios' });
+  const offsets = [];
+  const model = viewProps({ kind: 'bills', onScrollOffsetChange: y => offsets.push(y) });
+  const { flat, header } = list(app, app.render('PeopleActivityView', model.props));
+  const event = y => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 748 }, contentSize: { height: 1000 } } });
+  flat.props.onScroll(event(25));
+  flat.props.onScrollEndDrag(event(64 / 3));
+  assert.equal(offsets.at(-1), 64 / 3);
+  flat.props.onMomentumScrollEnd(event(179 / 3));
+  assert.equal(offsets.at(-1), 179 / 3);
+  flat.props.onScrollEndDrag(event(-12));
+  flat.props.onMomentumScrollEnd(event(300));
+  assert.deepEqual(offsets.slice(-2), [0, 252]);
+  byTestId(header, 'activity-chip-payments').props.onPress();
+  assert.deepEqual(model.calls, [['kind', 'payments']]);
+  offsets.length = 0;
+  flat.props.onScroll(event(20));
+  flat.props.onScrollEndDrag(event(21));
+  flat.props.onMomentumScrollEnd(event(22));
+  assert.deepEqual(offsets, []);
 });
 
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {

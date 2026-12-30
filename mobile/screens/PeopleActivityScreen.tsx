@@ -3,6 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -410,6 +413,20 @@ export function PeopleActivityView({
   const listRef = useRef<FlatList<MyActivityEntry> | null>(null);
   const restoredRef = useRef(false);
 
+  // iOS can finish between throttled samples. Keep fractional points and
+  // discard bounce overshoot without issuing another scroll command.
+  const retired = useRef(false);
+  const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (retired.current) return;
+    const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+    if (Platform.OS === "ios") {
+      const maxY = contentSize.height - layoutMeasurement.height;
+      onScrollOffsetChange?.(Math.max(0, Math.min(contentOffset.y, maxY)));
+    } else {
+      onScrollOffsetChange?.(contentOffset.y);
+    }
+  };
+
   // Coming back from a group: put the list where it was, once rows are there.
   useEffect(() => {
     if (restoredRef.current || !hasRows) return;
@@ -547,7 +564,16 @@ export function PeopleActivityView({
         renderItem={renderItem}
         ListHeaderComponent={
           <View>
-            {fullyEmpty ? null : <KindChips kind={kind} onKindChange={onKindChange} />}
+            {fullyEmpty ? null : (
+              <KindChips
+                kind={kind}
+                onKindChange={(next) => {
+                  // Ignore late callbacks even before the keyed list unmounts.
+                  if (Platform.OS === "ios") retired.current = true;
+                  onKindChange(next);
+                }}
+              />
+            )}
             {refreshFailed && hasRows ? <RefreshFailedBanner onRetry={onRetry} /> : null}
           </View>
         }
@@ -567,7 +593,9 @@ export function PeopleActivityView({
           if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
         }}
         onEndReachedThreshold={0.5}
-        onScroll={(event) => onScrollOffsetChange?.(event.nativeEvent.contentOffset.y)}
+        onScroll={saveOffset}
+        onScrollEndDrag={Platform.OS === "ios" ? saveOffset : undefined}
+        onMomentumScrollEnd={Platform.OS === "ios" ? saveOffset : undefined}
         scrollEventThrottle={100}
         refreshControl={
           <RefreshControl
@@ -616,6 +644,7 @@ export function PeopleActivityScreen({
   return (
     <>
       <PeopleActivityView
+        key={Platform.OS === "ios" ? kind : undefined}
         {...props}
         kind={kind}
         onKindChange={onKindChange}
