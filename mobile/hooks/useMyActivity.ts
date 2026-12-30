@@ -29,6 +29,9 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const config = myActivityQueryOptions(userId, kind, fetchMyActivityPage);
   const query = useInfiniteQuery({
     ...config,
+    // Detach while covered, as unmounting did, so an in-flight failure
+    // cannot retry behind detail. Reattach to the cached pages on Back.
+    subscribed: options?.enabled !== false,
     enabled: !!userId && options?.enabled !== false,
   });
 

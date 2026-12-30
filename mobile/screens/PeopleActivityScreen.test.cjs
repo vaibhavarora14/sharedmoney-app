@@ -64,7 +64,7 @@ function harness({ rerender = false, platform = 'android', width = 393, fontScal
         StyleSheet: { create: x => x, flatten, hairlineWidth: 1 },
       };
       if (id === 'react-native-paper') return paper;
-      if (id in overrides) return overrides[id];
+      if (id in overrides && overrides[id] !== undefined) return overrides[id];
       if (id.startsWith('.')) {
         const resolved = path.resolve(path.dirname(filename), id);
         const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find(c => existsSync(c) && statSync(c).isFile());
@@ -569,7 +569,7 @@ function feed(overrides = {}) {
   };
 }
 
-test('iOS Activity behind its detail stays mounted, inert and subscribed without fetching', () => {
+test('iOS Activity behind its detail stays mounted, inert without fetching', () => {
   const seen = [];
   const calls = [];
   const activities = Array.from({ length: 500 }, (_, i) => activity(String(i), { changed_at: at(17 - Math.floor(i / 17), 9) }));
@@ -926,4 +926,41 @@ test('iOS queues an end signal when invalidation precedes the React loading rend
   render();
   render();
   assert.deepEqual(calls, ['page']);
+});
+
+test('covering iOS Activity stops retries of a page already in flight', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
+  let options;
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async () => { requests++; return { ok: false, status: 503 }; } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, {
+    pages: [{ activities: ROWS, has_more: true, next_cursor: 'next' }], pageParams: [null],
+  });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const request = observer.fetchNextPage();
+    render(true);
+    // Mirror useBaseQuery's subscription cleanup and options update.
+    if (options.subscribed === false) unsubscribe();
+    observer.setOptions(options);
+    await request;
+    assert.equal(requests, 1);
+    render(false);
+    assert.notEqual(options.subscribed, false);
+    assert.equal(options.enabled, true);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
 });
