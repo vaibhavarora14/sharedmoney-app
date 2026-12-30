@@ -718,8 +718,10 @@ test('App keeps Activity in the same React slot only for its own iOS detail', ()
     handleGroupPress: item => { scope.selectedGroup = item; scope.currentRoute = 'group-details'; },
     setSelectedGroup: item => { scope.selectedGroup = item; },
     setCurrentRoute: route => { scope.currentRoute = route; },
-    setGroupInitialDetail() {}, setGroupBackRoute() {}, setGroupRefreshTrigger() {}, setStatsContext() {},
+    setGroupInitialDetail() {}, setGroupBackRoute() {}, setGroupRefreshTrigger() {},
     InAppBanner: 'InAppBanner', StatusBar: 'StatusBar',
+    GroupStatsScreen: 'GroupStatsScreen', SplitwiseImportScreen: 'SplitwiseImportScreen',
+    setStatsContext: value => { scope.statsContext = value; },
   };
   // Only evaluate the route returns. Unrelated shell props are opaque.
   const render = new Function('scope', 'with (scope) { ' + outputText + '; return render(); }')
@@ -733,7 +735,18 @@ test('App keeps Activity in the same React slot only for its own iOS detail', ()
   assert.equal(slot(covered).type, slot(before).type);
   assert.equal(slot(covered).key, slot(before).key);
   assert.equal(slot(covered).props.covered, true);
-  nodes(covered).find(n => n.type === 'GroupDetailsScreen').props.onBack();
+  const groupScreen = () => nodes(render()).find(n => n.type === 'GroupDetailsScreen');
+  for (const [open, child] of [['onStatsPress', 'GroupStatsScreen'], ['onImportSplitwise', 'SplitwiseImportScreen']]) {
+    groupScreen().props[open]('spending');
+    const nested = render();
+    assert.equal(nested.type, before.type);
+    assert.equal(slot(nested).type, slot(before).type);
+    assert.equal(slot(nested).key, slot(before).key);
+    assert.equal(slot(nested).props.covered, true);
+    nodes(nested).find(n => n.type === child).props.onBack();
+    assert.equal(slot(render()).props.covered, true);
+  }
+  groupScreen().props.onBack();
   const after = render();
   assert.equal(after.type, before.type);
   assert.equal(slot(after).type, slot(before).type);

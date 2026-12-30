@@ -2193,9 +2193,12 @@ function AppContent() {
     );
   }
 
+  // Keep Activity in its existing React slot throughout its own iOS
+  // detail stack, including statistics and import, so measured cells survive.
+  let activityDetail: React.ReactElement | null = null;
   // Show Splitwise import screen
   if (currentRoute === "splitwise-import" && selectedGroup) {
-    return (
+    activityDetail = (
       <>
         <SplitwiseImportScreen
           groupId={selectedGroup.id}
@@ -2206,10 +2209,8 @@ function AppContent() {
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
-  }
-
-  if (currentRoute === "group-stats" && statsContext) {
-    return (
+  } else if (currentRoute === "group-stats" && statsContext) {
+    activityDetail = (
       <>
         <GroupStatsScreen
           groupId={statsContext.groupId}
@@ -2227,19 +2228,15 @@ function AppContent() {
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
-  }
-
-  let activityDetail: React.ReactElement | null = null;
-  // Show group details. Keep the screen mounted while a transaction is open so
-  // going back lands on the same row instead of the top of the group.
-  if (selectedGroup && shouldKeepGroupDetailsMounted(currentRoute)) {
+  } else if (selectedGroup && shouldKeepGroupDetailsMounted(currentRoute)) {
+    // Keep group details mounted beneath its transaction form.
     // Use fetched group details if available, otherwise use selectedGroup as initial data
     // GroupDetailsScreen will handle loading state while fetching full details
     // Missing members means unknown; a real empty array means known zero.
     const groupToDisplay: GroupWithMembers = selectedGroupDetails || selectedGroup;
     const transactionFormVisible = isTransactionFormCoveringGroupDetails(currentRoute);
 
-    const detail = (
+    activityDetail = (
       <>
         <View style={styles.container} collapsable={false}>
           <View
@@ -2358,12 +2355,11 @@ function AppContent() {
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
-    // Preserve the same native list and measured cells beneath an iOS
-    // Activity detail. Other entry points keep their existing screen tree.
-    if (Platform.OS !== "ios" || peopleTab !== "activity" || activityGroupId !== selectedGroup.id) {
-      return detail;
-    }
-    activityDetail = detail;
+  }
+
+  if (activityDetail && (Platform.OS !== "ios" || peopleTab !== "activity" ||
+      !selectedGroup || activityGroupId !== selectedGroup.id)) {
+    return activityDetail;
   }
 
   // firstRunStartsNow covers the commit before the phase is stored, so the empty
