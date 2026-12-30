@@ -30,12 +30,14 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const userId = user?.id ?? null;
   const client = useQueryClient();
   const inFlight = useRef(new Map<string, Promise<MyActivityPage>>());
-  const config = myActivityQueryOptions(userId, kind, (filter, cursor, limit) => {
+  const config = myActivityQueryOptions(userId, kind, async (filter, cursor, limit) => {
     if (Platform.OS !== "ios") return fetchMyActivityPage(filter, cursor, limit);
     // Cancellation stops further pages, but the current HTTP call can still
     // finish. Share only within one cache revision. Even identical successful
     // refreshes increment dataUpdateCount, retiring any older pending page.
-    const state = client.getQueryState(queryKeys.myActivity(userId, filter));
+    const entry = client.getQueryCache().find({ queryKey: queryKeys.myActivity(userId, filter), exact: true });
+    const run = entry?.promise;
+    const state = entry?.state;
     const prefix = JSON.stringify([userId, filter]) + ":";
     // A mutation can leave both a refresh and a later page from its old
     // snapshot in flight. Neither may populate the replacement feed.
@@ -46,14 +48,21 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     }
     const key = prefix + JSON.stringify([cursor, limit, state?.dataUpdateCount,
       state?.fetchMeta?.fetchMore?.direction]);
-    const current = inFlight.current.get(key);
-    if (current && !state?.isInvalidated) return current;
-    const request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
-      if (inFlight.current.get(key) === request) inFlight.current.delete(key);
-    });
-    inFlight.current.set(key, request);
-    return request;
-  }, Platform.OS === "ios");
+    let request = inFlight.current.get(key);
+    if (!request || state?.isInvalidated) {
+      request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
+        if (inFlight.current.get(key) === request) inFlight.current.delete(key);
+      });
+      inFlight.current.set(key, request);
+    }
+    const page = await request;
+    // Stop only an explicitly cancelled or superseded refresh before it
+    // requests another page. Tab and filter changes keep the original fetch.
+    if (entry && (entry.promise !== run || entry.state.fetchStatus === "idle")) {
+      throw new Error("Activity refresh superseded");
+    }
+    return page;
+  });
   const query = useInfiniteQuery({
     ...config,
     enabled: !!userId && options?.enabled !== false,
@@ -94,13 +103,6 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
     error: query.error ?? null,
     isRefetchError: query.isRefetchError,
     isFetchNextPageError: query.isFetchNextPageError,
-    refetch: () => {
-      // Switching filters can abort an iOS pull. Keep that filter stale
-      // until its refresh succeeds, even inside the normal freshness window.
-      if (Platform.OS === "ios") {
-        client.getQueryCache().find({ queryKey: config.queryKey, exact: true })?.setState({ dataUpdatedAt: 0 });
-      }
-      return query.refetch();
-    },
+    refetch: query.refetch,
   };
 }

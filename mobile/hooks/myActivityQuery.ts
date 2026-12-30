@@ -26,19 +26,11 @@ export function myActivityPath(
 export function myActivityQueryOptions(
   userId: string | null,
   kind: MyActivityKind,
-  fetchPage: FetchMyActivityPage,
-  cancelBetweenPages = false
+  fetchPage: FetchMyActivityPage
 ) {
   return infiniteQueryOptions({
     queryKey: queryKeys.myActivity(userId, kind),
-    queryFn: async (context) => {
-      // Reading the signal opts into TanStack’s cancellation between pages.
-      // The transport may still resolve the current request after navigation.
-      const signal = cancelBetweenPages ? context.signal : undefined;
-      const page = await fetchPage(kind, context.pageParam, MY_ACTIVITY_PAGE_SIZE);
-      if (signal?.aborted) throw signal.reason;
-      return page;
-    },
+    queryFn: ({ pageParam }) => fetchPage(kind, pageParam, MY_ACTIVITY_PAGE_SIZE),
     initialPageParam: null as string | null,
     // Keyset paging: the server hands back the cursor of the last row it returned.
     getNextPageParam: (lastPage) =>

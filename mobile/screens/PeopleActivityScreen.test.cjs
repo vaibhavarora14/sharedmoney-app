@@ -1066,7 +1066,8 @@ for (const quick of [false, true]) test('iOS returns to an interrupted pull, qui
     await new Promise(resolve => setImmediate(resolve));
     if (quick) finish();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(requests, quick ? 1 : 2);
+    assert.equal(requests, 1, 'the original pull completes even while the other filter is shown');
+    assert.equal(client.getQueryState(options.queryKey).dataUpdateCount, 2);
     assert.equal(client.getQueryState(options.queryKey).isInvalidated, false);
   } finally {
     unsubscribe();
@@ -1246,6 +1247,58 @@ test('new invalidation retires every unfinished refresh page across repeated Bac
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.length, 4);
     assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '4');
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+for (const remount of [false, true]) test('Activity shares an active fetch across ' + (remount ? 'tab remount' : 'post-edit filter switch'), async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = { activities: ROWS, has_more: false, next_cursor: null };
+  let options, finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let requests = 0;
+  function mount() {
+    const app = harness({ platform: 'ios', rerender: true, overrides: {
+      '../hooks/useMyActivity': undefined,
+      '../utils/api': { fetchWithAuth: async () => {
+        requests++;
+        await pending;
+        return { ok: true, json: async () => page };
+      } },
+      '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+        useInfiniteQuery: config => { options = config; return {}; } },
+    } });
+    return kind => app.render('PeopleActivityScreen', { kind, onKindChange: () => {}, onOpenActivity: () => {} });
+  }
+  const render = mount();
+  render('payments');
+  client.setQueryData(options.queryKey, { pages: [page], pageParams: [null] });
+  render('bills');
+  if (!remount) {
+    client.setQueryData(options.queryKey, { pages: [page], pageParams: [null] });
+    await client.invalidateQueries({ queryKey: options.queryKey });
+  }
+  let observer = new InfiniteQueryObserver(client, options);
+  let unsubscribe = observer.subscribe(() => {});
+  try {
+    if (remount) {
+      unsubscribe();
+      mount()('bills');
+      observer = new InfiniteQueryObserver(client, options);
+      unsubscribe = observer.subscribe(() => {});
+    } else {
+      render('payments');
+      observer.setOptions(options);
+      render('bills');
+      observer.setOptions(options);
+    }
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, 1);
+    assert.equal(client.getQueryState(options.queryKey).isInvalidated, false);
   } finally {
     unsubscribe();
     client.clear();
