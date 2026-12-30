@@ -12,7 +12,7 @@ function compile(file) {
 }
 const network = {};
 compile("../utils/networkErrors.ts")(require, network);
-const load = compile("./useBillSplit.ts");
+const load = compile("../hooks/useBillSplit.ts");
 
 // Expo fetch gives the same envelope for disconnection and a closed port.
 const failure = { status: 0, error: { message: "Error: fetch failed: java.net.ConnectException: Failed to connect", code: "" } };
