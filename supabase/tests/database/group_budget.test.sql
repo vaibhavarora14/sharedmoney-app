@@ -86,6 +86,8 @@ select pg_temp.budget('prepare',request) from pre_toggle;
 update public.app_feature_flags set enabled=false where key='group_budgets';
 select ok(pg_temp.budget('lookup') is null,'S35 disabled');
 insert into auth.users(id) values('55555555-5555-4555-8555-555555555555');
+-- Both accounts qualify independently. Only the disabled switch may suppress this write.
+insert into budget_private.access(account) values('55555555-5555-4555-8555-555555555555');
 insert into public.push_tokens(id,user_id,platform,expo_push_token,device_id)
   values('66666666-6666-4666-8666-666666666666',auth.uid(),'ios','synthetic-fixture-822','synthetic-device-822');
 update public.push_tokens set user_id='55555555-5555-4555-8555-555555555555'
