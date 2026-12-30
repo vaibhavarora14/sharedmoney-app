@@ -27,7 +27,10 @@ export function KeptExpenses({
   const [uploading,setUploading] = useState(false);
   const activeUpload = React.useRef(false);
   const owner = React.useRef(userId);
-  owner.current=userId;
+  useEffect(()=>{
+    owner.current=userId;
+    return ()=>{owner.current="";};
+  },[userId]);
   async function retry(row: ExpenseDraft) {
     if (activeUpload.current || row.userId !== owner.current) return;
     const bill=row.confirmedBill;
@@ -40,6 +43,7 @@ export function KeptExpenses({
       // or submit another expense even if the one-off switch has changed.
       const photos=[...row.receipts];
       const receipts=await syncExpenseReceipts({
+        ownerId:row.userId,isCurrent:()=>owner.current===row.userId,
         groupId:bill.group_id,transactionId:bill.id,drafts:photos,removedIds:[],
         onUploaded:async(index,receipt)=>{
           photos[index]={kind:"saved",receipt};
@@ -49,6 +53,7 @@ export function KeptExpenses({
       });
       if (owner.current!==row.userId) return;
       await commitExpenseReceiptsToCache(queryClient,bill.group_id,bill.id,receipts);
+      if (owner.current!==row.userId) return;
       await removeExpenseDraft(row);
       setRows(items=>items.filter(item=>item.clientRequestId!==row.clientRequestId));
     } catch {

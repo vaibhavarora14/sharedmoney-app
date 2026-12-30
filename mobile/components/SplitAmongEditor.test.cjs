@@ -1419,3 +1419,15 @@ test("S17: a replay with a changed split must not clear the draft or send photos
   assert.equal(form.scope.keptDraft.receipts[0].id,"one");
   assert.equal(form.scope.keptDraft.confirmedBill.id,123);
 });
+
+test("S24: Done after a failed receipt reports the missing photo instead of ordinary success",async()=>{
+  const events=[];
+  const form=createForm({receiptDrafts:[{id:"one"}],
+    onSave:async()=>({group_id:"group",id:123}),
+    syncExpenseReceipts:async()=>{throw Error("offline")},
+    onExpenseSaved:()=>events.push("success"),onReceiptSkipped:()=>events.push("skipped"),
+    onDismiss:()=>events.push("dismiss")});
+  await form.render().handleSave();
+  await form.scope.receiptRetry.done();
+  assert.deepEqual(events,["skipped","dismiss"]);
+});

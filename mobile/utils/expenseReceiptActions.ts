@@ -75,7 +75,16 @@ export async function createReceiptSignedUrl(storagePath: string): Promise<strin
   return data?.signedUrl ?? null;
 }
 
-export async function uploadLocalReceipt(params: {
+type ReceiptOwner = { ownerId: string; isCurrent: () => boolean };
+async function verifyOwner(owner: ReceiptOwner) {
+  if (!owner.isCurrent()) throw new Error("Receipt upload interrupted.");
+  const {data,error}=await supabase.auth.getUser();
+  if (error || !owner.ownerId || data.user?.id!==owner.ownerId || !owner.isCurrent()) {
+    throw new Error("Sign back in to finish adding your photos.");
+  }
+}
+
+export async function uploadLocalReceipt(params: ReceiptOwner & {
   groupId: string;
   transactionId: number;
   draft: LocalReceiptDraft;
@@ -87,12 +96,14 @@ export async function uploadLocalReceipt(params: {
     throw new Error("That photo is too large. Try another or take a closer crop.");
   }
 
+  await verifyOwner(params);
   const { error: uploadError } = await supabase.storage
     .from(EXPENSE_RECEIPT_BUCKET)
     .upload(path, body, { contentType: "image/jpeg", upsert: false });
   // Reconcile both lost responses. Never overwrite an existing object or
   // remove a photo whose metadata insert may already have committed.
   const existing = async () => {
+    await verifyOwner(params);
     const result = await supabase.from("transaction_receipts")
       .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
       .eq("id", params.draft.id).eq("group_id", params.groupId)
@@ -112,6 +123,7 @@ export async function uploadLocalReceipt(params: {
     if (uploaded.length !== bytes.length || !uploaded.every((byte,i)=>byte===bytes[i])) throw uploadError;
   }
 
+  await verifyOwner(params);
   const { data, error } = await supabase
     .from("transaction_receipts")
     .insert({
@@ -122,7 +134,7 @@ export async function uploadLocalReceipt(params: {
       content_type: "image/jpeg",
       byte_size: body.byteLength,
       sort_order: params.sortOrder,
-      created_by: (await supabase.auth.getUser()).data.user?.id ?? null,
+      created_by: params.ownerId,
     })
     .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
     .single();
@@ -132,7 +144,9 @@ export async function uploadLocalReceipt(params: {
     if (receipt) return receipt;
     // Only clean up our own newly created object on definitive database
     // rejection. A timeout or unconfirmed read must leave it recoverable.
-    if (!uploadError && error && /^(22|23|42501)/.test(error.code)) {
+    const atLimit = error?.code === "P0001" && error.message === "A transaction can have at most 8 receipts";
+    if (!uploadError && error && (atLimit || /^(22|23|42501)/.test(error.code))) {
+      await verifyOwner(params);
       await supabase.storage.from(EXPENSE_RECEIPT_BUCKET).remove([path]);
     }
     throw error || new Error("Failed to save receipt");
@@ -145,7 +159,7 @@ export async function deleteSavedReceipt(receiptId: string): Promise<void> {
   if (error) throw error;
 }
 
-export async function syncExpenseReceipts(params: {
+export async function syncExpenseReceipts(params: ReceiptOwner & {
   groupId: string;
   transactionId: number;
   drafts: ReceiptDraft[];
@@ -153,6 +167,7 @@ export async function syncExpenseReceipts(params: {
   onUploaded?: (index: number, receipt: TransactionReceipt) => void | Promise<void>;
 }): Promise<TransactionReceipt[]> {
   for (const receiptId of params.removedIds) {
+    await verifyOwner(params);
     await deleteSavedReceipt(receiptId);
   }
 
@@ -165,14 +180,17 @@ export async function syncExpenseReceipts(params: {
       continue;
     }
     saved.push(await uploadLocalReceipt({
+      ownerId:params.ownerId, isCurrent:params.isCurrent,
       groupId: params.groupId,
       transactionId: params.transactionId,
       draft,
       sortOrder,
     }));
+    await verifyOwner(params);
     await params.onUploaded?.(sortOrder, saved[sortOrder]);
     sortOrder += 1;
   }
+  await verifyOwner(params);
   return saved;
 }
 

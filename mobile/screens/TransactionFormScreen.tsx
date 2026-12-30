@@ -125,6 +125,7 @@ interface TransactionFormScreenProps {
     transaction: Omit<Transaction, "id" | "created_at" | "user_id">
   ) => Promise<Transaction | void | null>;
   onDismiss: () => void;
+  onReceiptSkipped?: () => void;
   onExpenseSaved?: (summary: ExpenseSaveSummary) => void;
   onDelete?: () => Promise<void>;
   defaultCurrency?: string;
@@ -313,6 +314,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   transaction,
   onSave,
   onDismiss,
+  onReceiptSkipped,
   onExpenseSaved,
   onDelete,
   defaultCurrency,
@@ -1179,17 +1181,19 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         splits:saved?.splits?.length ? saved.splits : payload.splits,
         payers:saved?.payers?.length ? saved.payers : payload.payers,
       },availableParticipants,user.id) : null;
-      const finish = async () => {
+      const finish = async (skipped=false) => {
+        if (!stillCurrent.current) return;
         if (draft) {
           const completed=draft;
           await releaseExpensePhotos(completed).then(()=>forgetExpense(AsyncStorage,completed)).catch(()=>{});
         }
         if (!stillCurrent.current) return;
         if (ledger && matching && onPeopleSaved) {
-          onPeopleSaved({ledger,autoName:oneoffAutoName(others),message:summary?.named ?? summary?.aggregate ?? "Saved"});
+          onPeopleSaved({ledger,autoName:oneoffAutoName(others),message:skipped ? "Saved without the receipt." : summary?.named ?? summary?.aggregate ?? "Saved"});
           return;
         }
-        if (summary) onExpenseSaved?.(summary);
+        if (skipped) onReceiptSkipped?.();
+        else if (summary) onExpenseSaved?.(summary);
         onDismiss();
       };
       // A confirmed expense is never submitted again to retry a photo.
@@ -1206,6 +1210,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         setLoading(true);
         try {
           const receipts = await syncExpenseReceipts({
+            ownerId:user!.id,isCurrent:()=>stillCurrent.current,
             groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removedReceiptIds,
             onUploaded:async(index,receipt)=>{
               photos[index]={kind:"saved",receipt};
@@ -1215,7 +1220,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,receipts);
           await finish();
         } catch {
-          setReceiptRetry({retry:upload,done:finish});
+          setReceiptRetry({retry:upload,done:()=>finish(true)});
         } finally {busy=false;setLoading(false);}
       }
       await upload();
