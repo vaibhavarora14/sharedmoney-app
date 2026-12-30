@@ -406,7 +406,7 @@ export function PeopleActivityView({
   now,
 }: PeopleActivityViewProps) {
   const theme = useTheme();
-  const { fontScale, height: screenHeight } = useWindowDimensions();
+  const { fontScale } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const entries = useMemo(() => buildMyActivityEntries(activities, now), [activities, now]);
   const hasRows = entries.length > 0;
@@ -427,37 +427,29 @@ export function PeopleActivityView({
     }
   };
 
-  // On iOS the first virtualized batch may not reach the saved position.
-  // Include just enough cached rows to cover it, without fetching more.
-  const [target, setTarget] = useState(Platform.OS === "ios" ? initialScrollOffset : 0);
-  const measured = useRef({ viewport: 0, content: 0 });
-  const initialCount = useMemo(() => {
-    if (!(target > 0)) return undefined;
-    let remaining = target + screenHeight;
-    let count = 0;
-    for (const entry of entries) {
-      count++;
-      if (entry.kind !== "header") remaining -= DENSE_ROW_MIN_HEIGHT;
-      if (remaining <= 0) break;
-    }
-    return Math.max(10, count);
-  }, [entries, screenHeight, target]);
+  // Keep FlatList's normal render window. A deep target may be beyond
+  // measured content until the window advances through cached pages.
+  const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
+  const measured = useRef({ viewport: 0, content: 0, requested: 0 });
 
-  function finishRestore() {
-    restoredRef.current = true;
-    // Release the extra initial cells so deep returns do not pin them.
-    setTarget(0);
-  }
-
-  function restoreMeasured() {
-    const { viewport, content } = measured.current;
-    if (!hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
+  function restoreMeasured(atEnd = false) {
+    const { viewport, content, requested } = measured.current;
+    if (!target || !hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
     const limit = Math.max(0, content - viewport);
-    if (limit < target && entries.length > (initialCount ?? 0)) return;
-    finishRestore();
     const offset = Math.min(target, limit);
-    if (offset > 0) listRef.current.scrollToOffset({ offset, animated: false });
-    onScrollOffsetChange?.(offset);
+    // onEndReached fires only after the last cell renders. A short feed
+    // fitting the initial ten entries can be clamped immediately.
+    const complete = target <= limit || atEnd || entries.length <= 10;
+    if (complete) {
+      restoredRef.current = true;
+      onScrollOffsetChange?.(offset);
+    } else if (limit <= viewport / 2) {
+      return;
+    }
+    if (offset !== requested) {
+      measured.current.requested = offset;
+      listRef.current.scrollToOffset({ offset, animated: false });
+    }
   }
 
   // Other platforms retain the existing one-shot restoration.
@@ -591,7 +583,6 @@ export function PeopleActivityView({
       </ShellHeader>
       <FlatList
         ref={listRef}
-        initialNumToRender={initialCount}
         onLayout={target > 0 ? (event) => {
           measured.current.viewport = event.nativeEvent.layout.height;
           restoreMeasured();
@@ -600,7 +591,7 @@ export function PeopleActivityView({
           measured.current.content = hasRows ? height : 0;
           restoreMeasured();
         } : undefined}
-        onScrollBeginDrag={target > 0 ? finishRestore : undefined}
+        onScrollBeginDrag={target > 0 ? () => { restoredRef.current = true; } : undefined}
         testID="activity-list"
         data={entries}
         keyExtractor={(entry) => entry.key}
@@ -633,6 +624,7 @@ export function PeopleActivityView({
           />
         }
         onEndReached={() => {
+          restoreMeasured(true);
           if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
         }}
         onEndReachedThreshold={0.5}

@@ -355,9 +355,9 @@ test('iOS saves final drag and momentum positions and ignores retired filter eve
 });
 
 test('iOS restores once after measurement, clamps short feeds and yields to a drag', () => {
-  function mount(activities) {
+  function mount(activities, initialScrollOffset = 1800) {
     const app = harness({ platform: 'ios' });
-    const { props } = viewProps({ activities, initialScrollOffset: 1800 });
+    const { props } = viewProps({ activities, initialScrollOffset });
     const { flat } = list(app, app.render('PeopleActivityView', props));
     const commands = [];
     flat.props.ref.current = { scrollToOffset: options => commands.push(options) };
@@ -367,11 +367,24 @@ test('iOS restores once after measurement, clamps short feeds and yields to a dr
   }
   const feed = Array.from({ length: 65 }, (_, i) => activity(String(i)));
   const deep = mount(feed);
+  assert.equal(deep.list.initialNumToRender, undefined);
   deep.list.onContentSizeChange(390, 900);
   assert.deepEqual(deep.commands, []);
   deep.list.onContentSizeChange(390, 3000);
   deep.list.onContentSizeChange(390, 4000);
   assert.deepEqual(deep.commands, [{ offset: 1800, animated: false }]);
+  const pages = mount(Array.from({ length: 500 }, (_, i) => activity(String(i))), 24000);
+  assert.equal(pages.list.initialNumToRender, undefined);
+  for (let height = 1500; height <= 27000; height += 1500) {
+    pages.list.onContentSizeChange(390, height);
+  }
+  assert.equal(pages.commands.at(-1).offset, 24000);
+  assert.equal(pages.commands.filter(c => c.offset === 24000).length, 1);
+  const shrunk = mount(feed, 24000);
+  shrunk.list.onContentSizeChange(390, 5100);
+  shrunk.list.onEndReached();
+  shrunk.list.onContentSizeChange(390, 10000);
+  assert.equal(shrunk.commands.at(-1).offset, 4352);
   const interrupted = mount(feed);
   interrupted.list.onScrollBeginDrag();
   interrupted.list.onContentSizeChange(390, 3000);
