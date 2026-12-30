@@ -97,6 +97,12 @@ export type RemoteFlagDeps = {
     json: () => Promise<unknown>;
   }>;
   distinctId: () => Promise<string>;
+  /**
+   * The app's platform (`Platform.OS`: "web", "ios" or "android"), sent as
+   * the `platform` person property so flags can target one platform (#804:
+   * `guest_mode` is limited to web). Omitted means no platform is sent.
+   */
+  platform?: string;
 };
 
 /** Every flag's answer from one `/flags` request. Missing flags are off. */
@@ -120,7 +126,7 @@ export async function fetchRemoteFlags(deps: RemoteFlagDeps): Promise<RemoteFlag
       body: JSON.stringify({
         api_key: token,
         distinct_id: await deps.distinctId(),
-        person_properties: {},
+        person_properties: deps.platform ? { platform: deps.platform } : {},
       }),
     });
     if (!response.ok) return null;

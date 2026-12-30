@@ -91,6 +91,22 @@ Deno.test("remote true turns a flag on; only that key", async () => {
   assertEquals(calls[0].body, { api_key: "phc_test", distinct_id: "device-1", person_properties: {} });
 });
 
+// #804: the guest_mode flag is limited to `platform = web`, so every request
+// must say which platform asks. Old phone builds send no platform and match
+// nothing, which hides the guest button they cannot use.
+Deno.test("the flag request sends this app's platform as a person property", async () => {
+  for (const platform of ["web", "ios", "android"]) {
+    const { deps, calls } = depsReturning(flagsOn("guest_mode"));
+    await fetchRemoteFlags({ ...deps, platform });
+    assertEquals(calls.length, 1);
+    assertEquals(calls[0].body, {
+      api_key: "phc_test",
+      distinct_id: "device-1",
+      person_properties: { platform },
+    });
+  }
+});
+
 Deno.test("missing flag key in the PostHog response means off", async () => {
   for (const payload of [{ flags: {} }, {}, { flags: { people_home: {} } }, null]) {
     const { deps } = depsReturning(payload);
