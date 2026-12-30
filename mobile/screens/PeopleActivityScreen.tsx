@@ -72,6 +72,8 @@ export type PeopleActivityViewProps = {
   refreshFailed: boolean;
   /** Pull to refresh in progress. */
   refreshing: boolean;
+  /** Includes automatic refresh after returning from a detail. */
+  refetching?: boolean;
   loadingMore: boolean;
   loadMoreFailed: boolean;
   hasMore: boolean;
@@ -396,6 +398,7 @@ export function PeopleActivityView({
   loadFailed,
   refreshFailed,
   refreshing,
+  refetching = false,
   loadingMore,
   loadMoreFailed,
   hasMore,
@@ -488,11 +491,11 @@ export function PeopleActivityView({
   // VirtualizedList signals the end only once per content length. Resume
   // a missed request on Back only if the same page still needs it.
   useEffect(() => {
-    if (covered || !pendingEnd.current) return;
+    if (covered || refetching || !pendingEnd.current) return;
     const pending = pendingEnd.current;
     pendingEnd.current = undefined;
-    if (!retired.current && pending === pages && canPage) onLoadMore();
-  }, [covered, pages, canPage, onLoadMore]);
+    if (!retired.current && pending === pages && canPage && !refreshFailed) onLoadMore();
+  }, [covered, refetching, pages, canPage, refreshFailed, onLoadMore]);
 
   // Other platforms retain the existing one-shot restoration.
   useEffect(() => {
@@ -673,12 +676,12 @@ export function PeopleActivityView({
         }
         onEndReached={() => {
           if (retired.current) return;
-          if (covered) {
+          if (!covered) restoreMeasured(true);
+          if (covered || refetching) {
             pendingEnd.current = canPage ? pages : undefined;
             return;
           }
           pendingEnd.current = undefined;
-          restoreMeasured(true);
           if (canPage) onLoadMore();
         }}
         onEndReachedThreshold={0.5}
@@ -746,6 +749,7 @@ export function PeopleActivityScreen({
         loadFailed={firstLoadFailed}
         refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
         refreshing={pulled && feed.isRefetching}
+        refetching={Platform.OS === "ios" && feed.isRefetching}
         loadingMore={feed.isFetchingNextPage}
         loadMoreFailed={feed.isFetchNextPageError}
         hasMore={!!feed.hasNextPage}
@@ -760,7 +764,7 @@ export function PeopleActivityScreen({
         }}
         onLoadMore={() => {
           if (props.covered) return;
-          void feed.fetchNextPage();
+          void feed.fetchNextPage(Platform.OS === "ios" ? { cancelRefetch: false } : undefined);
         }}
       />
       {selection ? (

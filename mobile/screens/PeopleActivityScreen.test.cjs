@@ -833,3 +833,31 @@ test('iOS resumes a covered end event once for the same page, without bypassing 
     assert.deepEqual(calls, Object.keys(change).length ? [] : [['more']]);
   }
 });
+
+test('iOS waits for invalidated Activity to refresh before resuming the same page', () => {
+  for (const outcome of ['same', 'replaced', 'error']) {
+    const calls = [];
+    const data = feed({ activities: ROWS, pages: [{}], hasNextPage: true, hasData: true,
+      fetchNextPage: options => calls.push(options) });
+    const app = harness({ platform: 'ios', rerender: true, overrides: {
+      '../hooks/useMyActivity': { useMyActivity: () => data },
+    } });
+    function show(covered) {
+      const tree = app.render('PeopleActivityScreen', {
+        kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+      });
+      app.flushEffects();
+      return byTestId(tree, 'activity-list').props;
+    }
+    show(true).onEndReached();
+    data.isRefetching = true;
+    show(false).onEndReached();
+    assert.deepEqual(calls, []);
+    if (outcome === 'replaced') data.pages = [{}];
+    if (outcome === 'error') data.error = new Error('offline');
+    data.isRefetching = false;
+    show(false);
+    show(false);
+    assert.deepEqual(calls, outcome === 'same' ? [{ cancelRefetch: false }] : []);
+  }
+});
