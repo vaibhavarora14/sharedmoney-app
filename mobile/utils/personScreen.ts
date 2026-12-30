@@ -1,17 +1,17 @@
 /**
  * Person screen view model (redesign slice 5, Decisions 2 and 6).
  *
- * Display-only shaping for one person: their open balances with you, one tab
+ * Display-only shaping for one person: their open balances with you, one row
  * per group and currency, and the bills and payments between the two of you
- * in the selected group and currency. Nothing here computes a debt:
- * - tab amounts are the settle-plan figures from `peopleBalancesByCurrency`;
- * - history lines show stored rows (bill totals, stored split shares and
+ * across active groups. Nothing here computes a settlement:
+ * - row amounts are the settle-plan figures from `peopleBalancesByCurrency`;
+ * - history lines use stored rows (bill totals, payer contributions, split shares and
  *   recorded payments) without any running total.
  * Two currencies are never added, converted or compared.
  */
 import type { Group, Settlement, Transaction, TransactionSplit } from "../types";
 import { getDefaultCurrency } from "./currency";
-import { type ExpensePayerShare, resolveExpensePayers } from "./expensePayers";
+import { type ExpensePayerShare, resolveExpensePayers, viewerPaidAmount } from "./expensePayers";
 import { type LocalDate, parseLedgerDate } from "./ledgerDateSections";
 import type { BalanceDirection, PersonBalances, PersonGroupBalance } from "./peopleBalances";
 import { formatPeopleAmount } from "./peopleHome";
@@ -51,14 +51,13 @@ export type PersonHistoryLine =
     /** "You paid ₹3,600 · 3 ways" */
     detail: string;
     /**
-     * "Their share" when you paid, "Your share" when they did. Short and the
-     * same width for every name, so the amount keeps its right-hand column.
+     * Their share or yours for one payer, viewer net for multiple payers.
      */
     shareLabel: string;
     /** Stored split amount, formatted; null when the bill has no stored split rows. */
     share: string | null;
     /** receive: the share is owed to you; pay: the share is yours to pay. */
-    tone: "receive" | "pay";
+    tone: "receive" | "pay" | "settled";
     accessibilityLabel: string;
   }
   | {
@@ -319,14 +318,34 @@ export function personHistoryLines(input: PersonHistoryInput): PersonHistoryLine
     if (!youFronted && !theyFronted) continue;
 
     const ways = splits.length || (transaction.split_among_participant_ids ?? []).length;
-    const tone = youFronted ? "receive" : "pay";
-    const shareValue = youFronted ? theirs.share : yours.share;
-    const share = shareValue !== null && Number.isFinite(shareValue)
-      ? formatPeopleAmount(shareValue, currency)
-      : null;
-    const shareLabel = youFronted ? "Their share" : "Your share";
-    // Screen readers get the name, since "their" has no visible referent there.
-    const spokenShareLabel = youFronted ? `${theirFirst}'s share` : "Your share";
+    // With multiple payers a gross split is not a signed amount. Use the
+    // same viewer impact as the group ledger. Missing legacy splits remain
+    // unknown, and the result is display-only (never a settlement input).
+    const multiple = payers.length > 1;
+    const paid = viewerPaidAmount(payers, input.you);
+    const net = multiple
+      ? !splits.length || (yours.included && !Number.isFinite(yours.share))
+        ? null
+        : roundCents(paid - (yours.share ?? 0))
+      : youFronted
+      ? theirs.share
+      : yours.share === null
+      ? null
+      : -yours.share;
+    const tone = net === null
+      ? (youFronted ? "receive" : "pay")
+      : net > 0
+      ? "receive"
+      : net < 0
+      ? "pay"
+      : "settled";
+    const share = net !== null && Number.isFinite(net) ? formatPeopleAmount(net, currency) : null;
+    const shareLabel = multiple ? "Your net" : youFronted ? "Their share" : "Your share";
+    const spokenShareLabel = multiple
+      ? (tone === "pay" ? "You owe" : tone === "receive" ? "You're owed" : "Even")
+      : youFronted
+      ? `${theirFirst}'s share`
+      : "Your share";
     const title = hasText(transaction.description) ? transaction.description.trim() : "Bill";
     const detail = billDetail(transaction, payers, ways, currency, input.you, input.them, theirFirst);
     const date = parseLedgerDate(transaction.date || transaction.created_at);

@@ -95,6 +95,7 @@ Deno.test("net-zero person keeps the home card when the group balances are open"
   offset.groups[0].currencies = [{currency:"INR",direction:"pay",amount:-500}];
   offset.groups[1].currencies = [{currency:"INR",direction:"receive",amount:500}];
   assertEquals(homeHero(peopleHomeSummary([offset],"INR"))?.amount,"₹0");
+  assertEquals(homeHero(peopleHomeSummary([offset],"INR"))?.detail,"You owe ₹500 and are owed ₹500");
 });
 
 Deno.test("People tab badge equals the Needs you count, and is 0 when nobody needs you", () => {

@@ -55,16 +55,17 @@ export function peopleHomeSummary(
   const totals = new Map<string, { owedToYou: number; youOwe: number; people: number }>();
   for (const person of people) {
     for (const entry of person.currencies) {
-      // Equal and opposite group lines still need a primary currency and
-      // Settle up, even when this person's net is zero.
-      if (
-        entry.direction === "settled" &&
-        !person.groups.some((group) =>
-          group.currencies.some((c) => c.currency === entry.currency && c.direction !== "settled")
-        )
-      ) continue;
+      // Preserve the open sides of an offset without counting the person
+      // twice. The headline still uses only the per-person currency net.
       const current = totals.get(entry.currency) ?? { owedToYou: 0, youOwe: 0, people: 0 };
-      if (entry.amount > 0) current.owedToYou += entry.amount;
+      if (entry.direction === "settled") {
+        const open = person.groups.flatMap((group) => group.currencies)
+          .filter((c) => c.currency === entry.currency && c.direction !== "settled");
+        if (!open.length) continue;
+        const offset = roundCents(open.reduce((sum, c) => sum + Math.max(c.amount, 0), 0));
+        current.owedToYou += offset;
+        current.youOwe += offset;
+      } else if (entry.amount > 0) current.owedToYou += entry.amount;
       else current.youOwe += Math.abs(entry.amount);
       current.people += 1;
       totals.set(entry.currency, current);

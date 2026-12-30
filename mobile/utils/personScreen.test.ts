@@ -440,3 +440,17 @@ Deno.test("Recent waits for a complete date across group pages and retains the s
   assertEquals(visible(),[["goa","bill:1"]]);
   assertEquals(recentDate({year:2025,month:7,day:15},new Date(2026,11,30)),"15 Jul 2025");
 });
+
+Deno.test("Recent shows the viewer net for multiple payers, including zero and reversed direction", () => {
+  for (const [mine, amount, direction] of [[20,"₹30","pay"],[50,"₹0","settled"],[80,"₹30","receive"]] as const) {
+    const [row] = personHistoryLines({
+      groupId:"goa",currency:"INR",you:ME,them:THEM,settlements:[],
+      transactions:[bill(44, {amount:100,
+        payers:[{participant_id:"p-you",amount:mine},{participant_id:"p-asha",amount:100-mine}],
+        splits:[{participant_id:"p-you",amount:50},{participant_id:"p-asha",amount:50}],
+      })],
+    });
+    if (row.kind !== "bill") throw Error("missing shared expense");
+    assertEquals([row.share,row.tone],[amount,direction]);
+  }
+});
