@@ -1020,8 +1020,9 @@ test('covering Activity stops a successful refresh before its second page', asyn
     render(false);
     observer.setOptions(options);
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(requests.length, 3);
-    assert.match(requests[2], /before=next/);
+    assert.equal(requests.length, 2, "reuse the completed first page and fetch only the missing second page");
+    assert.match(requests[1], /before=next/);
+    assert.equal(observer.getCurrentResult().data.pages.length, 2);
   } finally {
     unsubscribe();
     client.clear();
@@ -1105,7 +1106,7 @@ test('iOS does not restart a slow page on Back after leaving the end threshold',
   assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more'], ['more']]);
 });
 
-for (const remount of [false, true]) test('fast Back reuses the same Activity page, remount=' + remount, async () => {
+for (const remount of [false, true, 'completed', 'stale']) test('fast Back reuses the same Activity page, remount=' + remount, async () => {
   const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
@@ -1115,7 +1116,8 @@ for (const remount of [false, true]) test('fast Back reuses the same Activity pa
   let requests = 0;
   const app = harness({ platform: 'ios', rerender: !remount, overrides: {
     '../hooks/useMyActivity': undefined,
-    '../utils/api': { fetchWithAuth: async () => {
+    '../utils/api': { fetchWithAuth: async path => {
+      if (!path.includes("before=")) return { ok: true, json: async () => ({ ...first }) };
       requests++;
       await pending;
       return { ok: true, json: async () => last };
@@ -1128,11 +1130,12 @@ for (const remount of [false, true]) test('fast Back reuses the same Activity pa
   });
   render(false);
   client.setQueryData(options.queryKey, { pages: [first], pageParams: [null] });
+  if (remount === 'stale') client.getQueryCache().find({ queryKey: options.queryKey }).setState({ dataUpdatedAt: Date.now() - 29_000 });
   let observer = new InfiniteQueryObserver(client, options);
   let unsubscribe = observer.subscribe(() => {});
   try {
     const initial = observer.fetchNextPage();
-    if (remount) {
+    if (remount === true) {
       unsubscribe();
       render(false);
       observer = new InfiniteQueryObserver(client, options);
@@ -1141,9 +1144,15 @@ for (const remount of [false, true]) test('fast Back reuses the same Activity pa
     render(true);
     observer.setOptions(options);
     app.flushEffects();
+    if (remount === 'completed') {
+      finish();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (remount === 'stale') client.getQueryCache().find({ queryKey: options.queryKey }).setState({ dataUpdatedAt: 0 });
     render(false);
     observer.setOptions(options);
     app.flushEffects();
+    await new Promise(resolve => setImmediate(resolve));
     const resumed = observer.fetchNextPage({ cancelRefetch: false });
     finish();
     await Promise.all([initial, resumed]);

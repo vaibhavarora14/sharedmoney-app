@@ -26,7 +26,8 @@ export type UseMyActivityOptions = {
 
 // Follow the cache entry across tab remounts, never across clients, users
 // or filters. Eviction releases the transport registry with the entry.
-const requestsByFeed = new WeakMap<object, Map<string, Promise<MyActivityPage>>>();
+type PageRequest = { data: unknown; result: Promise<MyActivityPage>; expires: number };
+const requestsByFeed = new WeakMap<object, Map<string, PageRequest>>();
 
 /** Activity across every group the signed-in user is active in. */
 export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptions) {
@@ -35,30 +36,38 @@ export function useMyActivity(kind: MyActivityKind, options?: UseMyActivityOptio
   const client = useQueryClient();
   const config = myActivityQueryOptions(userId, kind, async (filter, cursor, limit) => {
     if (Platform.OS !== "ios") return fetchMyActivityPage(filter, cursor, limit);
-    // Cancellation stops further pages, but the current HTTP call can still
-    // finish. Share only within one cache revision. Even identical successful
-    // refreshes increment dataUpdateCount, retiring any older pending page.
     const entry = client.getQueryCache().find({ queryKey: queryKeys.myActivity(userId, filter), exact: true });
     if (!entry) return fetchMyActivityPage(filter, cursor, limit);
     const run = entry.promise;
     const state = entry.state;
-    const inFlight = requestsByFeed.get(entry) ?? new Map<string, Promise<MyActivityPage>>();
-    requestsByFeed.set(entry, inFlight);
-    if (state.isInvalidated && !cursor) inFlight.clear();
-    const key = JSON.stringify([cursor, limit, state.dataUpdateCount, state.fetchMeta?.fetchMore?.direction]);
-    let request = inFlight.get(key);
-    if (!request || state.isInvalidated) {
-      request = fetchMyActivityPage(filter, cursor, limit).finally(() => {
-        if (inFlight.get(key) === request) inFlight.delete(key);
-      });
-      inFlight.set(key, request);
+    const requests = requestsByFeed.get(entry) ?? new Map<string, PageRequest>();
+    requestsByFeed.set(entry, requests);
+    // A user edit invalidates every cursor. An ordinary background refresh
+    // can keep a pending page only if the rows and cursor are unchanged.
+    if (state.isInvalidated && !cursor) requests.clear();
+    for (const [id, item] of requests) {
+      if (item.data !== state.data || item.expires <= Date.now()) requests.delete(id);
     }
-    const page = await request;
-    // Stop only an explicitly cancelled or superseded refresh before it
-    // requests another page. Tab and filter changes keep the original fetch.
+    const key = JSON.stringify([cursor, limit, state.fetchMeta?.fetchMore?.direction]);
+    let request = requests.get(key);
+    if (!request || state.isInvalidated) {
+      request = { data: state.data, result: fetchMyActivityPage(filter, cursor, limit), expires: Infinity };
+      requests.set(key, request);
+    }
+    let page: MyActivityPage;
+    try {
+      page = await request.result;
+    } catch (error) {
+      if (requests.get(key) === request) requests.delete(key);
+      throw error;
+    }
     if (entry.promise !== run || entry.state.fetchStatus === "idle") {
+      // The covered observer cancelled this run. Keep an already delivered
+      // page for one return inside Activity's normal 30-second freshness window.
+      request.expires = Math.min(request.expires, Date.now() + 30_000);
       throw new Error("Activity refresh superseded");
     }
+    if (requests.get(key) === request) requests.delete(key);
     return page;
   });
   const query = useInfiniteQuery({
