@@ -54,9 +54,14 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
   const field = React.useRef<{focus(): void} | null>(null);
   const [confirm, setConfirm] = useState(false);
   const theme = useTheme();
-  const [period, setPeriod] = useState<GroupBudgetPeriod>(budget?.period ?? "total");
-  const [amountText, setAmountText] = useState(budgetAmountDraft(budget?.amount));
-  const [currency, setCurrency] = useState(budget?.currency ?? defaultCurrency);
+  // Only the user's changes survive an interruption. Read saved fields
+  // from the newly verified snapshot, never from a prior sheet instance.
+  const [draftPeriod, setPeriod] = useState<GroupBudgetPeriod>();
+  const [draftText, setAmountText] = useState<string>();
+  const [draftCurrency, setCurrency] = useState<string>();
+  const period = draftPeriod ?? budget?.period ?? "total";
+  const amountText = draftText ?? budgetAmountDraft(budget?.amount);
+  const currency = draftCurrency ?? budget?.currency ?? defaultCurrency;
   const [showAmountError, setShowAmountError] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -127,7 +132,7 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
               selected={period === "total"}
               disabled={saving}
               testID="group-budget-period-total"
-              onPress={() => setPeriod("total")}
+              onPress={() => setPeriod((budget?.period ?? "total") === "total" ? undefined : "total")}
             />
             <PeriodCard
               title="Every month"
@@ -135,7 +140,7 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
               selected={period === "monthly"}
               disabled={saving}
               testID="group-budget-period-monthly"
-              onPress={() => setPeriod("monthly")}
+              onPress={() => setPeriod((budget?.period ?? "total") === "monthly" ? undefined : "monthly")}
             />
 
             <TextInput
@@ -149,7 +154,7 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
               label={period === "monthly" ? "Monthly limit" : "Limit"}
               value={amountText}
               onChangeText={(text) => {
-                setAmountText(text);
+                setAmountText(text === budgetAmountDraft(budget?.amount) ? undefined : text);
                 if (showAmountError) setShowAmountError(false);
               }}
               onBlur={() => setShowAmountError(amountText.trim() !== "" && amountError !== null)}
@@ -265,7 +270,7 @@ export const GroupBudgetSheet: React.FC<GroupBudgetSheetProps> = ({
                     accessibilityRole="radio"
                     accessibilityState={{ selected }}
                     onPress={() => {
-                      setCurrency(item.code);
+                      setCurrency(item.code === (budget?.currency ?? defaultCurrency) ? undefined : item.code);
                       setPickerOpen(false);
                       setSearch("");
                     }}

@@ -109,7 +109,12 @@ export function useGroupBudget(group: string, account: string | undefined, eligi
     const reconnect = () => void refresh();
     const unsubscribe = onlineManager.subscribe(online => online ? reconnect() : hide());
     const auth = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === "SIGNED_OUT" || session?.user.id !== account) {
+      if (event === "SIGNED_IN" && session?.user.id === account) {
+        // Same account may have a new session. A new server handle discards
+        // the old editor and unresolved receipt even when the user ID matches.
+        hide();
+        queueMicrotask(reconnect);
+      } else if (event === "SIGNED_OUT" || session?.user.id !== account) {
         unresolved.delete(scope);
         hide();
         dismiss();

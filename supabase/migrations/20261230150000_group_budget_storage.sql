@@ -4,12 +4,46 @@ create schema budget_private;
 revoke all on schema budget_private from public, anon, authenticated;
 create table budget_private.access (
   account uuid primary key references auth.users on delete cascade,
-  granted_at timestamptz not null default clock_timestamp()
+  granted_at timestamptz not null default clock_timestamp(),
+  grant_id uuid not null unique default gen_random_uuid()
 );
 create table budget_private.membership (
   member uuid primary key references public.group_members on delete cascade,
   epoch uuid not null unique default gen_random_uuid(),
   started_at timestamptz not null default clock_timestamp()
+);
+-- The global switch's timestamp is not a generation counter. Give each
+-- activation its own identity without changing the flag or its audience.
+create table budget_private.activation (
+  singleton boolean primary key default true check(singleton),
+  cycle uuid not null unique default gen_random_uuid(),
+  started_at timestamptz not null default clock_timestamp()
+);
+create function budget_private.switch_changed() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if tg_op='UPDATE' and old.enabled=new.enabled and old.key=new.key then return null; end if;
+  if tg_op<>'INSERT' and old.key='group_budgets' then
+    delete from budget_private.activation;
+  end if;
+  if tg_op<>'DELETE' and new.key='group_budgets' and new.enabled then
+    insert into budget_private.activation(singleton) values(true);
+  end if;
+  return null;
+end $$;
+create trigger budget_switch_changed after insert or update of key,enabled or delete
+on public.app_feature_flags for each row execute function budget_private.switch_changed();
+insert into budget_private.activation(singleton)
+  select true where public.is_app_feature_enabled('group_budgets');
+
+-- Opaque client handles are distinct from membership and session identifiers.
+create table budget_private.contexts (
+  handle uuid primary key default gen_random_uuid(),
+  membership uuid not null references budget_private.membership(epoch) on delete cascade,
+  session_id uuid not null references auth.sessions on delete cascade,
+  grant_id uuid not null references budget_private.access(grant_id) on delete cascade,
+  cycle uuid not null,
+  unique(membership,session_id,grant_id,cycle)
 );
 -- A rejoin can reuse the same membership row.
 create function budget_private.reset_membership() returns trigger
@@ -38,7 +72,7 @@ create table budget_private.limits (
 -- check shares the budget lock with apply, so expiry is definitive.
 create table budget_private.intents (
   group_id uuid references public.groups on delete cascade,
-  epoch uuid references budget_private.membership(epoch) on delete cascade,
+  epoch uuid references budget_private.contexts(handle) on delete cascade,
   operation uuid not null,
   base_revision uuid not null,
   deadline timestamptz not null default clock_timestamp() + interval '30 seconds',
@@ -46,7 +80,7 @@ create table budget_private.intents (
 );
 create table budget_private.receipts (
   group_id uuid references public.groups on delete cascade,
-  epoch uuid references budget_private.membership(epoch) on delete cascade,
+  epoch uuid references budget_private.contexts(handle) on delete cascade,
   operation uuid not null,
   revision uuid not null,
   applied boolean not null,
@@ -105,6 +139,8 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   m uuid; e uuid; op uuid; b budget_private.limits; r budget_private.receipts;
   intent budget_private.intents;
+  current_member uuid; active_cycle uuid; access_id uuid;
+  sid uuid:=(auth.jwt()->>'session_id')::uuid;
   month_start date; total numeric; missing text[]; result jsonb; accepted boolean;
   now_utc date; new_amount numeric; new_period text; new_currency text;
 begin
@@ -123,15 +159,32 @@ begin
   if p_action='lookup' then
     insert into budget_private.membership(member) values(m) on conflict do nothing;
   end if;
-  select epoch into e from budget_private.membership where member=m;
-  if e is null or (p_action<>'lookup' and (p_input->>'epoch')::uuid is distinct from e)
-    then return null; end if;
+
 
   if p_action='lookup' then
     insert into budget_private.limits(group_id) values(p_group) on conflict do nothing;
   end if;
   select * into b from budget_private.limits where group_id=p_group for update;
   if not found then return null; end if;
+  -- Authorization is checked again after all potential budget row waits.
+  -- Share locks keep a concurrent logout, toggle or exit ordered with this call.
+  select live.epoch,ac.cycle,a.grant_id into current_member,active_cycle,access_id
+    from budget_private.membership live
+    join budget_private.access a on a.account=p_account
+    join auth.sessions ss on ss.id=sid and ss.user_id=p_account
+    join public.app_feature_flags f on f.key='group_budgets' and f.enabled
+    cross join budget_private.activation ac
+    where live.member=m and (ss.not_after is null or ss.not_after>clock_timestamp())
+    for share of live,a,ss,f,ac;
+  if not found then return null; end if;
+  if p_action='lookup' then
+    insert into budget_private.contexts(membership,session_id,grant_id,cycle)
+      values(current_member,sid,access_id,active_cycle) on conflict do nothing;
+  end if;
+  select handle into e from budget_private.contexts
+    where membership=current_member and session_id=sid and grant_id=access_id and cycle=active_cycle;
+  if e is null or (p_action<>'lookup' and (p_input->>'epoch')::uuid is distinct from e)
+    then return null; end if;
   now_utc := (clock_timestamp() at time zone 'UTC')::date;
   if p_action='prepare' then
     delete from budget_private.intents where group_id=p_group and epoch=e

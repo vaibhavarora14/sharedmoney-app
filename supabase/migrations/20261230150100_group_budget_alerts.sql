@@ -18,8 +18,14 @@ create table budget_private.phones (
 create function budget_private.invalidate_phone() returns trigger
 language plpgsql security definer set search_path='' as $$
 begin
-  if new.device_id is not null then
-    update budget_private.devices set shared=true where device_id=new.device_id and account<>new.user_id;
+  if nullif(trim(new.device_id),'') is not null and (
+    exists(select 1 from budget_private.devices where device_id=new.device_id and account<>new.user_id)
+    or exists(select 1 from public.push_tokens where device_id=new.device_id and user_id<>new.user_id)
+    or (tg_op='UPDATE' and old.user_id<>new.user_id)
+  ) then
+    -- Record only exclusions here. First use is never proof of ownership.
+    insert into budget_private.devices(device_id,account,shared) values(new.device_id,new.user_id,true)
+      on conflict(device_id) do update set shared=true;
   end if;
   if tg_op='INSERT' then return new; end if;
   if old.user_id is distinct from new.user_id or
@@ -132,8 +138,7 @@ begin
   if not found then return; end if;
   delete from budget_private.candidates where group_id=p_group and revision=b.revision
     and tx=p_tx and stamp=p_stamp and actor=p_actor returning * into c;
-  if not found or not exists (select 1 from public.app_feature_flags
-    where key='group_budgets' and enabled and updated_at<=c.captured)
+  if not found or not exists (select 1 from budget_private.activation where started_at<=c.captured)
     or c.captured<clock_timestamp()-interval '30 seconds' or
     not exists(select 1 from public.transactions where id=p_tx and group_id=p_group and updated_at=p_stamp)
     then return; end if;
@@ -171,8 +176,7 @@ declare r budget_private.routes; destination text;
 begin
   update budget_private.routes set claimed=true where hint=p_hint and not claimed
     and created>clock_timestamp()-interval '30 seconds' returning * into r;
-  if not found or not exists (select 1 from public.app_feature_flags
-    where key='group_budgets' and enabled and updated_at<=r.cutoff) then return null; end if;
+  if not found or not exists (select 1 from budget_private.activation where started_at<=r.cutoff) then return null; end if;
   select d.address into destination from budget_private.destinations(r.group_id,r.cutoff) d
     join budget_private.membership m on m.member=d.member and m.epoch=r.epoch
     join budget_private.limits b on b.group_id=r.group_id and b.revision=r.revision
@@ -198,8 +202,7 @@ language sql stable security definer set search_path='' as $$
     join public.push_tokens t on t.id=ph.token_id and t.active and t.user_id=gm.user_id
     join budget_private.devices dv on dv.device_id=t.device_id and dv.account=gm.user_id and not dv.shared
     where r.hint=p_hint and r.claimed and r.created>now()-interval '1 day'
-      and exists(select 1 from public.app_feature_flags
-        where key='group_budgets' and enabled and updated_at<=r.cutoff)
+      and exists(select 1 from budget_private.activation where started_at<=r.cutoff)
       and (s.not_after is null or s.not_after>now())
       and s.id=(auth.jwt()->>'session_id')::uuid and not coalesce((auth.jwt()->>'is_anonymous')::boolean,false)
 $$;

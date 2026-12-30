@@ -11,7 +11,7 @@ function harness() {
     target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS,
   }}).outputText;
   const state = [], refs = [], calls = [], effects = [];
-  let s, r, connectivity;
+  let s, r, connectivity, authChange;
   const snapshot = { epoch: "first", revision: "before", incarnation: null };
   const react = {
     useCallback: fn => fn,
@@ -24,7 +24,7 @@ function harness() {
     },
   };
   const client = {
-    auth: { onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) },
+    auth: { onAuthStateChange: fn => { authChange = fn; return { data: { subscription: { unsubscribe() {} } } }; } },
     rpc(_, {p_action, p_input}) {
       calls.push([p_action, p_input.operation]);
       return { abortSignal: async () => {
@@ -51,7 +51,7 @@ function harness() {
   }
   render();
   effects[0]();
-  return { render, calls, snapshot, online: value => connectivity(value) };
+  return { render, calls, snapshot, replaceSession: () => authChange("SIGNED_IN", { user: { id: "active" } }), online: value => connectivity(value) };
 }
 
 const drain = () => new Promise(resolve => setImmediate(resolve));
@@ -99,4 +99,15 @@ test("R5 late lookup after disconnect cannot restore setup", async () => {
   h.online(false);
   await response;
   assert.equal(h.render().current, undefined);
+});
+
+test("R5 replacing a session for the same account covers and rejects the earlier editor", async () => {
+  const h = harness();
+  await h.render().refresh();
+  h.render().open();
+  h.snapshot.epoch = "another-session";
+  h.replaceSession();
+  assert.equal(h.render().sheet.visible, false);
+  await drain();
+  assert.equal(h.render().editing, false);
 });

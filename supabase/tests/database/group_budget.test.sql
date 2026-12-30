@@ -80,7 +80,17 @@ select ok(pg_temp.budget('lookup') is null,'S22 departed creator denied');
 update public.group_members set status='active',left_at=null where group_id='33333333-3333-4333-8333-333333333333';
 select isnt(pg_temp.budget('lookup')->>'epoch',(select snapshot->>'epoch' from saved),'R4 new membership');
 select ok((select pg_temp.budget('save',request) is null from original),'R4 old write denied');
+create temp table pre_toggle as select pg_temp.budget('lookup') ||
+  jsonb_build_object('operation',gen_random_uuid(),'amount',80,'period','monthly','currency','INR') request;
+select pg_temp.budget('prepare',request) from pre_toggle;
 update public.app_feature_flags set enabled=false where key='group_budgets';
 select ok(pg_temp.budget('lookup') is null,'S35 disabled');
+update public.app_feature_flags set enabled=true where key='group_budgets';
+select isnt(pg_temp.budget('lookup')->>'epoch',(select request->>'epoch' from pre_toggle),'fresh feature activation');
+select ok((select pg_temp.budget('save',request) is null from pre_toggle),'S35 pending write not replayed');
+create temp table pre_revoke as select pg_temp.budget('lookup') snapshot;
+delete from budget_private.access where account=auth.uid();
+insert into budget_private.access(account) values(auth.uid());
+select isnt(pg_temp.budget('lookup')->>'epoch',(select snapshot->>'epoch' from pre_revoke),'account grant continuity');
 select * from finish();
 rollback;
