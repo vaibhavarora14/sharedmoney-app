@@ -3,6 +3,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
@@ -69,6 +72,9 @@ export type PeopleActivityViewProps = {
   refreshFailed: boolean;
   /** Pull to refresh in progress. */
   refreshing: boolean;
+  /** Includes automatic refresh after returning from a detail. */
+  refetching?: boolean;
+  isPageBusy?: () => boolean;
   loadingMore: boolean;
   loadMoreFailed: boolean;
   hasMore: boolean;
@@ -79,14 +85,20 @@ export type PeopleActivityViewProps = {
   onSafety?: (selection: ActivitySafety) => void;
   onSplitPress?: () => void;
   headerRight?: React.ReactNode;
+  covered?: boolean;
   /** Space under the list so it scrolls clear of the floating nav (nav height + 16). */
   listBottomPadding?: number;
   /** Restores the scroll position after coming back from a group. */
   initialScrollOffset?: number;
   onScrollOffsetChange?: (offset: number) => void;
+  /** The last measured range belongs only to the cached feed that produced it. */
+  pages?: object;
   /** For tests: the clock date headers are computed against. */
   now?: Date;
 };
+
+// A weak key lets React Query evict pages without retaining Activity data.
+const ranges = new WeakMap<object, { layout: string; offset: number; height: number }>();
 
 function KindChips({
   kind,
@@ -387,6 +399,8 @@ export function PeopleActivityView({
   loadFailed,
   refreshFailed,
   refreshing,
+  refetching = false,
+  isPageBusy,
   loadingMore,
   loadMoreFailed,
   hasMore,
@@ -397,22 +411,114 @@ export function PeopleActivityView({
   onSafety,
   onSplitPress,
   headerRight,
+  covered = false,
   listBottomPadding = floatingNavListClearance(),
   initialScrollOffset = 0,
   onScrollOffsetChange,
+  pages,
   now,
 }: PeopleActivityViewProps) {
   const theme = useTheme();
-  const { fontScale } = useWindowDimensions();
+  const { fontScale, width, height } = useWindowDimensions();
   const expandedText = fontScale > 1;
   const entries = useMemo(() => buildMyActivityEntries(activities, now), [activities, now]);
   const hasRows = entries.length > 0;
   const listRef = useRef<FlatList<MyActivityEntry> | null>(null);
   const restoredRef = useRef(false);
 
-  // Coming back from a group: put the list where it was, once rows are there.
+  const retired = useRef(false);
+  const leftEnd = useRef(false);
+  const pendingEnd = useRef<string | undefined>(undefined);
+  // A refresh can replace every page without changing list height. The
+  // request belongs to this viewer, filter and page depth, not the old cursor.
+  const pageDepth = Array.isArray(pages) ? pages.length : 0;
+  const endKey = JSON.stringify([currentUserId, kind, pageDepth]);
+  // During re-enable the optimistic result may still report the previous
+  // forward fetch. Wait for either kind of in-flight request to settle.
+  const waitForFeed = Platform.OS === "ios" && (refetching || refreshFailed || loadingMore);
+  const canPage = hasRows && hasMore && !loadingMore && !loadMoreFailed;
+  const target = useRef(Platform.OS === "ios" ? initialScrollOffset : 0).current;
+  const measured = useRef({ viewport: 0, content: 0 });
+  const saved = useRef(pages && target > 0 ? ranges.get(pages) : undefined).current;
+  const source = useRef(pages).current;
+
+  // FlatList only measures a window on mount. Reuse the known scrollable
+  // range on Back, without forcing a larger batch or scrolling through pages.
+  // New pages can arrive during detail. Each unique bill/payment occupies
+  // at least one row. Ignore headers in this lower bound so it cannot create
+  // a blank tail, and never pad beyond the requested screen.
+  const rowFloor = useMemo(() => {
+    if (!target) return 0;
+    let total = 0;
+    for (const entry of entries) {
+      if (entry.kind === "item") total += DENSE_ROW_MIN_HEIGHT;
+      if (total >= target + height) return target + height;
+    }
+    return total;
+  }, [entries, height, target]);
+  // React Query can preserve the same pages when a retry removes a
+  // banner or footer. Reuse measured date-header space only when the
+  // surrounding layout also matches the one that produced the offset.
+  const layout = [width, height, fontScale, listBottomPadding, refreshFailed,
+    refreshing, loadingMore, loadMoreFailed, hasMore].join("|");
+  const minHeight = pages === source && saved?.layout === layout && saved.offset === target
+    ? saved.height : rowFloor;
+
+  function restoreMeasured(atEnd = false) {
+    const { viewport, content } = measured.current;
+    if (covered || !target || !hasRows || retired.current || restoredRef.current || !viewport || !content || !listRef.current) return;
+    const limit = Math.max(0, content - viewport);
+    // Native layout rounds fractional points to the device pixel grid.
+    if (target > limit && !atEnd && content + 0.5 < minHeight) return;
+    restoredRef.current = true;
+    const offset = Math.min(target, limit);
+    onScrollOffsetChange?.(offset);
+    if (offset > 0) listRef.current.scrollToOffset({ offset, animated: false });
+  }
+
+  // iOS can finish between throttled samples. Preserve fractional points
+  // and ignore mount-time samples until the list can accept the target.
+  const saveOffset = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>, scrollSample = false) => {
+    if (covered || retired.current || (target > 0 && !restoredRef.current)) return;
+    const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+    if (Platform.OS !== "ios") {
+      onScrollOffsetChange?.(contentOffset.y);
+      return;
+    }
+    const offset = Math.max(0, Math.min(contentOffset.y, contentSize.height - layoutMeasurement.height));
+    // Only onScroll updates VirtualizedList’s end latch. Final drag and
+    // momentum events refine the position without rearming pagination.
+    if (scrollSample) {
+      leftEnd.current = contentSize.height - layoutMeasurement.height - contentOffset.y > layoutMeasurement.height * 0.5;
+      if (leftEnd.current) pendingEnd.current = undefined;
+    }
+    if (pages && hasRows) {
+      ranges.set(pages, { layout, offset, height: offset + layoutMeasurement.height });
+    }
+    onScrollOffsetChange?.(offset);
+  };
+
+  // A detour through group stats can mount the list underneath detail.
+  // Layout need not fire again when the overlay closes.
   useEffect(() => {
-    if (restoredRef.current || !hasRows) return;
+    if (!covered && target > 0 && !restoredRef.current) restoreMeasured();
+  });
+
+  // VirtualizedList signals the end only once per content length. Resume
+  // a missed request on Back only if the same page still needs it.
+  useEffect(() => {
+    // Covering cancels an in-flight page. Preserve its intent even if
+    // VirtualizedList already reported the end before navigation.
+    if (covered && loadingMore && hasMore && hasRows && !leftEnd.current) pendingEnd.current = endKey;
+    if (covered || waitForFeed || !pendingEnd.current || isPageBusy?.()) return;
+    const pending = pendingEnd.current;
+    pendingEnd.current = undefined;
+    if (!retired.current && pending === endKey && canPage) onLoadMore();
+  }, [covered, loadingMore, hasMore, hasRows, waitForFeed, endKey, canPage, onLoadMore, isPageBusy]);
+
+  // Other platforms retain the existing one-shot restoration.
+  useEffect(() => {
+    if (Platform.OS === "ios" || restoredRef.current || !hasRows) return;
     restoredRef.current = true;
     if (initialScrollOffset > 0) {
       listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false });
@@ -535,19 +641,43 @@ export function PeopleActivityView({
   const fullyEmpty = kind === "all" && !hasRows && !loading && !loadFailed;
 
   return (
-    <View testID="people-activity" style={[styles.container, { backgroundColor: theme.colors.background }]}>
+    <View
+      testID="people-activity"
+      style={[styles.container, { backgroundColor: theme.colors.background }, covered && styles.covered]}
+      pointerEvents={covered ? "none" : "auto"}
+      accessibilityElementsHidden={covered}
+      importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
+    >
       <ShellHeader title="Activity" backgroundColor={theme.colors.background} titleColor={theme.colors.onSurface}>
         {headerRight}
       </ShellHeader>
       <FlatList
         ref={listRef}
+        onLayout={target > 0 ? (event) => {
+          measured.current.viewport = event.nativeEvent.layout.height;
+          restoreMeasured();
+        } : undefined}
+        onContentSizeChange={target > 0 ? (_, height) => {
+          measured.current.content = hasRows ? height : 0;
+          restoreMeasured();
+        } : undefined}
+        onScrollBeginDrag={target > 0 ? () => { restoredRef.current = true; } : undefined}
         testID="activity-list"
         data={entries}
         keyExtractor={(entry) => entry.key}
         renderItem={renderItem}
         ListHeaderComponent={
           <View>
-            {fullyEmpty ? null : <KindChips kind={kind} onKindChange={onKindChange} />}
+            {fullyEmpty ? null : (
+              <KindChips
+                kind={kind}
+                onKindChange={(next) => {
+                  // Ignore late callbacks even before the keyed list unmounts.
+                  if (Platform.OS === "ios") retired.current = true;
+                  onKindChange(next);
+                }}
+              />
+            )}
             {refreshFailed && hasRows ? <RefreshFailedBanner onRetry={onRetry} /> : null}
           </View>
         }
@@ -556,7 +686,8 @@ export function PeopleActivityView({
         ListFooterComponent={
           <ListFooter
             hasRows={hasRows}
-            loadingMore={loadingMore}
+            // Preserve bottom clearance while the interrupted page resumes.
+            loadingMore={loadingMore || (pendingEnd.current === endKey && canPage && !refreshFailed)}
             loadMoreFailed={loadMoreFailed}
             hasMore={hasMore}
             onLoadMore={onLoadMore}
@@ -564,10 +695,20 @@ export function PeopleActivityView({
           />
         }
         onEndReached={() => {
-          if (hasRows && hasMore && !loadingMore && !loadMoreFailed) onLoadMore();
+          if (retired.current) return;
+          leftEnd.current = false;
+          if (!covered) restoreMeasured(true);
+          if (covered || waitForFeed || isPageBusy?.()) {
+            if (hasRows && hasMore && !loadMoreFailed) pendingEnd.current = endKey;
+            return;
+          }
+          pendingEnd.current = undefined;
+          if (canPage) onLoadMore();
         }}
         onEndReachedThreshold={0.5}
-        onScroll={(event) => onScrollOffsetChange?.(event.nativeEvent.contentOffset.y)}
+        onScroll={(event) => saveOffset(event, true)}
+        onScrollEndDrag={Platform.OS === "ios" ? saveOffset : undefined}
+        onMomentumScrollEnd={Platform.OS === "ios" ? saveOffset : undefined}
         scrollEventThrottle={100}
         refreshControl={
           <RefreshControl
@@ -577,7 +718,7 @@ export function PeopleActivityView({
             tintColor={theme.colors.primary}
           />
         }
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={minHeight ? [styles.listContent, { minHeight }] : styles.listContent}
       />
     </View>
   );
@@ -585,6 +726,7 @@ export function PeopleActivityView({
 
 type PeopleActivityScreenProps = Pick<
   PeopleActivityViewProps,
+  | "covered"
   | "headerRight"
   | "listBottomPadding"
   | "onSplitPress"
@@ -607,8 +749,8 @@ export function PeopleActivityScreen({
   const [selection, setSelection] = useState<ActivitySafety | null>(null);
   const moderation = useModeration(selection?.groupId ?? "");
   const submitting = moderation.isReporting || moderation.isBlocking;
-  // Mounted only while the Activity tab is shown, so this never fetches off-tab.
-  const feed = useMyActivity(kind, { enabled: true });
+  // A covered iOS list retains native scroll state but must not fetch off-tab.
+  const feed = useMyActivity(kind, { enabled: !props.covered });
   const hasRows = feed.activities.length > 0;
   // Guests too: an error shows the error state (one Try again, no retry loop);
   // only a real empty response shows the empty state.
@@ -616,28 +758,35 @@ export function PeopleActivityScreen({
   return (
     <>
       <PeopleActivityView
+        key={Platform.OS === "ios" ? kind : undefined}
         {...props}
         kind={kind}
         onKindChange={onKindChange}
         activities={feed.activities}
+        pages={feed.pages}
         currentUserId={user?.id}
         onSafety={isGuestUser(user) ? undefined : setSelection}
         loading={feed.isLoading}
         loadFailed={firstLoadFailed}
         refreshFailed={hasRows && !!feed.error && !feed.isFetchNextPageError}
         refreshing={pulled && feed.isRefetching}
+        isPageBusy={Platform.OS === "ios" ? feed.isPageBusy : undefined}
+        refetching={Platform.OS === "ios" && feed.isRefetching}
         loadingMore={feed.isFetchingNextPage}
         loadMoreFailed={feed.isFetchNextPageError}
         hasMore={!!feed.hasNextPage}
         onRefresh={() => {
+          if (props.covered) return;
           setPulled(true);
           void feed.refetch().finally(() => setPulled(false));
         }}
         onRetry={() => {
+          if (props.covered) return;
           void feed.refetch();
         }}
         onLoadMore={() => {
-          void feed.fetchNextPage();
+          if (props.covered) return;
+          void feed.fetchNextPage(Platform.OS === "ios" ? { cancelRefetch: false } : undefined);
         }}
       />
       {selection ? (
@@ -671,6 +820,7 @@ export function PeopleActivityScreen({
 }
 
 const styles = StyleSheet.create({
+  covered: { opacity: 0 },
   container: {
     flex: 1,
   },

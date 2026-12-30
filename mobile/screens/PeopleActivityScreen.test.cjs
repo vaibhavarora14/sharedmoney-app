@@ -19,9 +19,12 @@ function text(tree) {
 }
 const byTestId = (tree, id) => nodes(tree).find(n => n.props?.testID === id);
 
-function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
+function harness({ rerender = false, platform = 'android', width = 393, fontScale = 1, dark = false, overrides: extra = {} } = {}) {
   let stateIndex = 0;
   const state = [];
+  const refs = [];
+  let refIndex = 0;
+  let effects = [];
   const paper = Object.fromEntries(['Button', 'Icon', 'Text'].map(key => [key, key]));
   Object.assign(paper, {
     MD3LightTheme: { dark: false, colors: {} },
@@ -48,7 +51,7 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
       target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
     }}).outputText;
     new Function('require', 'module', 'exports', code)(id => {
-      if (id === 'react') return { ...React, useEffect: () => {}, useMemo: fn => fn(), useRef: v => ({ current: v }), useState: initial => {
+      if (id === 'react') return { ...React, useEffect: fn => effects.push(fn), useMemo: fn => fn(), useRef: v => rerender ? (refs[refIndex++] ??= { current: v }) : { current: v }, useState: initial => {
         const index = stateIndex++;
         if (!(index in state)) state[index] = typeof initial === 'function' ? initial() : initial;
         return [state[index], value => { state[index] = typeof value === 'function' ? value(state[index]) : value; }];
@@ -56,12 +59,12 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
       if (id === 'react-native') return {
         Alert: { alert() {} },
         View: 'View', Pressable: 'Pressable', RefreshControl: 'RefreshControl', FlatList: 'FlatList', ActivityIndicator: 'ActivityIndicator',
-        Platform: { OS: 'android', select: o => o.default },
+        Platform: { OS: platform, select: o => o.default },
         useWindowDimensions: () => ({ width, height: 800, fontScale }),
         StyleSheet: { create: x => x, flatten, hairlineWidth: 1 },
       };
       if (id === 'react-native-paper') return paper;
-      if (id in overrides) return overrides[id];
+      if (id in overrides && overrides[id] !== undefined) return overrides[id];
       if (id.startsWith('.')) {
         const resolved = path.resolve(path.dirname(filename), id);
         const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find(c => existsSync(c) && statSync(c).isFile());
@@ -87,8 +90,10 @@ function harness({ width = 393, fontScale = 1, dark = false, overrides: extra = 
   return {
     theme,
     expand,
+    flushEffects() { effects.forEach(fn => fn()); },
     render(name, props) {
-      stateIndex = 0;
+      stateIndex = refIndex = 0;
+      effects = [];
       return expand(React.createElement(load(path.join(__dirname, 'PeopleActivityScreen.tsx'))[name], props));
     },
   };
@@ -331,6 +336,159 @@ test('pull to refresh and scroll position are reported', () => {
   assert.deepEqual(offsets, [240]);
 });
 
+test('iOS saves final drag and momentum positions and ignores retired filter events', () => {
+  const app = harness({ platform: 'ios' });
+  const offsets = [];
+  const model = viewProps({ kind: 'bills', hasMore: true, onScrollOffsetChange: y => offsets.push(y) });
+  const { flat, header } = list(app, app.render('PeopleActivityView', model.props));
+  const event = y => ({ nativeEvent: { contentOffset: { y }, layoutMeasurement: { height: 748 }, contentSize: { height: 1000 } } });
+  flat.props.onScroll(event(25));
+  flat.props.onScrollEndDrag(event(64 / 3));
+  assert.equal(offsets.at(-1), 64 / 3);
+  flat.props.onMomentumScrollEnd(event(179 / 3));
+  assert.equal(offsets.at(-1), 179 / 3);
+  flat.props.onScrollEndDrag(event(-12));
+  flat.props.onMomentumScrollEnd(event(300));
+  assert.deepEqual(offsets.slice(-2), [0, 252]);
+  byTestId(header, 'activity-chip-payments').props.onPress();
+  assert.deepEqual(model.calls, [['kind', 'payments']]);
+  offsets.length = 0;
+  flat.props.onScroll(event(20));
+  flat.props.onScrollEndDrag(event(21));
+  flat.props.onMomentumScrollEnd(event(22));
+  flat.props.onEndReached();
+  assert.deepEqual(model.calls, [['kind', 'payments']]);
+  assert.deepEqual(offsets, []);
+});
+
+test('iOS restores once after measurement, clamps short feeds and yields to a drag', () => {
+  function mount(activities, initialScrollOffset = 1800) {
+    const app = harness({ platform: 'ios' });
+    const { props } = viewProps({ activities, initialScrollOffset });
+    const { flat } = list(app, app.render('PeopleActivityView', props));
+    const commands = [];
+    flat.props.ref.current = { scrollToOffset: options => commands.push(options) };
+    flat.props.onLayout({ nativeEvent: { layout: { height: 748 } } });
+    assert.deepEqual(commands, []);
+    return { list: flat.props, commands };
+  }
+  const feed = Array.from({ length: 65 }, (_, i) => activity(String(i)));
+  const deep = mount(feed);
+  assert.equal(deep.list.initialNumToRender, undefined);
+  deep.list.onContentSizeChange(390, 900);
+  assert.deepEqual(deep.commands, []);
+  deep.list.onContentSizeChange(390, 3000);
+  deep.list.onContentSizeChange(390, 4000);
+  assert.deepEqual(deep.commands, [{ offset: 1800, animated: false }]);
+  const pages = mount(Array.from({ length: 500 }, (_, i) => activity(String(i))), 24000);
+  assert.equal(pages.list.initialNumToRender, undefined);
+  for (let height = 1500; height <= 27000; height += 1500) {
+    pages.list.onContentSizeChange(390, height);
+  }
+  assert.deepEqual(pages.commands, [{ offset: 24000, animated: false }]);
+  const shrunk = mount(feed, 24000);
+  shrunk.list.onContentSizeChange(390, 5100);
+  shrunk.list.onEndReached();
+  shrunk.list.onContentSizeChange(390, 10000);
+  assert.equal(shrunk.commands.at(-1).offset, 4352);
+  const interrupted = mount(feed);
+  interrupted.list.onScrollBeginDrag();
+  interrupted.list.onContentSizeChange(390, 3000);
+  assert.deepEqual(interrupted.commands, []);
+  const short = mount(ROWS);
+  short.list.onContentSizeChange(390, 900);
+  assert.deepEqual(short.commands, [{ offset: 152, animated: false }]);
+});
+
+test('iOS remount uses the previously measured range only for the same cached pages', () => {
+  const app = harness({ platform: 'ios' });
+  const activities = Array.from({ length: 500 }, (_, i) => activity(String(i)));
+  const pages = [{ activities }];
+  const offsets = [];
+  function mount(data, initialScrollOffset) {
+    const { props } = viewProps({ activities, pages: data, initialScrollOffset,
+      onScrollOffsetChange: offset => offsets.push(offset) });
+    return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+  }
+  const original = mount(pages, 0);
+  original.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 24000 },
+    layoutMeasurement: { height: 748 }, contentSize: { height: 28000 } } });
+  const back = mount(pages, offsets.at(-1));
+  const commands = [];
+  back.ref.current = { scrollToOffset: command => commands.push(command) };
+  assert.equal(back.initialNumToRender, undefined);
+  const height = flatten(back.contentContainerStyle).minHeight;
+  assert.equal(height, 24748);
+  back.onScroll({ nativeEvent: { contentOffset: { y: 0 } } });
+  assert.deepEqual(offsets, [24000]);
+  back.onContentSizeChange(390, height);
+  back.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  back.onContentSizeChange(390, 30000);
+  assert.deepEqual(commands, [{ offset: 24000, animated: false }]);
+  // A replacement feed must use its own row bounds, never the old cached height.
+  assert.equal(flatten(mount([...pages], 24000).contentContainerStyle).minHeight, 24800);
+  assert.equal(flatten(mount(pages, 0).contentContainerStyle).minHeight, undefined);
+});
+
+test('iOS remount behind group stats uses already measured bounds once when uncovered', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const activities = Array.from({ length: 65 }, (_, i) => activity(String(i)));
+  const { props } = viewProps({ activities, pages: [{}], initialScrollOffset: 24000 });
+  const render = covered => byTestId(app.render('PeopleActivityView', { ...props, covered }), 'activity-list').props;
+  const hidden = render(true);
+  const commands = [];
+  hidden.ref.current = { scrollToOffset: command => commands.push(command) };
+  hidden.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  hidden.onContentSizeChange(390, 5100);
+  app.flushEffects();
+  assert.deepEqual(commands, []);
+  const visible = render(false);
+  app.flushEffects();
+  assert.deepEqual(commands, [{ offset: 4352, animated: false }]);
+  visible.onContentSizeChange(390, 5200);
+  assert.equal(commands.length, 1);
+});
+
+test('iOS recovery with structurally shared pages drops transient banner and footer height', () => {
+  for (const transient of [{ refreshFailed: true }, { loadMoreFailed: true }, { loadingMore: true }]) {
+    const app = harness({ platform: 'ios' });
+    const pages = [{ activities: ROWS }];
+    const render = overrides => {
+      const { props } = viewProps({ pages, ...overrides });
+      return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+    };
+    render(transient).onScrollEndDrag({ nativeEvent: { contentOffset: { y: 200 },
+      layoutMeasurement: { height: 748 }, contentSize: { height: 948 } } });
+    const recovered = render({ initialScrollOffset: 200 });
+    assert.ok(flatten(recovered.contentContainerStyle).minHeight <= ROWS.length * 76);
+    const commands = [];
+    recovered.ref.current = { scrollToOffset: command => commands.push(command) };
+    recovered.onLayout({ nativeEvent: { layout: { height: 748 } } });
+    recovered.onContentSizeChange(390, 848);
+    assert.deepEqual(commands, [{ offset: 100, animated: false }]);
+  }
+});
+
+test('iOS preserves measured date-header space near the bottom of an unchanged long feed', () => {
+  const app = harness({ platform: 'ios' });
+  const activities = Array.from({ length: 500 }, (_, i) =>
+    activity(String(i), { changed_at: at(17 - Math.floor(i / 15), 9) }));
+  const pages = [{ activities }];
+  const render = initialScrollOffset => {
+    const { props } = viewProps({ activities, pages, initialScrollOffset });
+    return byTestId(app.render('PeopleActivityView', props), 'activity-list').props;
+  };
+  render(0).onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 38000 },
+    layoutMeasurement: { height: 748 }, contentSize: { height: 40000 } } });
+  const back = render(38000);
+  const commands = [];
+  back.ref.current = { scrollToOffset: command => commands.push(command) };
+  back.onLayout({ nativeEvent: { layout: { height: 748 } } });
+  back.onContentSizeChange(390, flatten(back.contentContainerStyle).minHeight);
+  back.onContentSizeChange(390, 40000);
+  assert.deepEqual(commands, [{ offset: 38000, animated: false }]);
+});
+
 test('320 px and largest text: titles and subtitles wrap, chips wrap, nothing is cut', () => {
   const app = harness({ width: 320, fontScale: 2 });
   const { props } = viewProps();
@@ -410,6 +568,39 @@ function feed(overrides = {}) {
     isFetchNextPageError: false, refetch: async () => {}, ...overrides,
   };
 }
+
+test('iOS Activity behind its detail stays mounted, inert without fetching', () => {
+  const seen = [];
+  const calls = [];
+  const activities = Array.from({ length: 500 }, (_, i) => activity(String(i), { changed_at: at(17 - Math.floor(i / 17), 9) }));
+  const app = harness({ platform: 'ios', overrides: {
+    '../hooks/useMyActivity': { useMyActivity: (kind, options) => {
+      seen.push(options.enabled);
+      return feed({ activities, hasNextPage: true, hasData: true,
+        fetchNextPage: () => calls.push('page'), refetch: () => { calls.push('refresh'); return Promise.resolve(); } });
+    } },
+  }});
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  const before = render(false);
+  const hidden = render(true);
+  const feedNode = byTestId(hidden, 'people-activity');
+  assert.equal(feedNode.props.pointerEvents, 'none');
+  assert.equal(flatten(feedNode.props.style).opacity, 0);
+  assert.notEqual(flatten(feedNode.props.style).display, 'none');
+  const flat = byTestId(hidden, 'activity-list');
+  assert.ok(flat.props.data.length > 500);
+  assert.equal(flat.props.initialNumToRender, undefined);
+  flat.props.onEndReached();
+  flat.props.refreshControl.props.onRefresh();
+  assert.deepEqual(calls, []);
+  const after = render(false);
+  assert.deepEqual(seen, [true, false, true]);
+  assert.equal(byTestId(before, 'activity-list').key, flat.key);
+  assert.equal(byTestId(after, 'activity-list').key, flat.key);
+  assert.notEqual(byTestId(after, 'people-activity').props.pointerEvents, 'none');
+});
 
 test('screen: fetches for the chosen kind while shown and hands the tapped row to App', () => {
   const seen = [];
@@ -506,6 +697,71 @@ test('screen: a failed refresh with rows shows the banner; a failed next page sh
 
 const appText = () => readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
 
+test('App keeps Activity in the same React slot only for its own iOS detail', () => {
+  const source = appText();
+  const start = source.indexOf('  let activityDetail:');
+  const end = source.indexOf('\n}', start);
+  assert.ok(start > 0 && end > start);
+  const { outputText } = ts.transpileModule('function render() {' + source.slice(start, end) + '}', {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  });
+  const group = { id: 'g' };
+  const scope = {
+    React, View: 'View', GroupDetailsScreen: 'GroupDetailsScreen', PeopleActivityScreen: 'PeopleActivityScreen',
+    Platform: { OS: 'ios' }, StyleSheet: { absoluteFill: {} }, styles: {}, theme: {},
+    peopleTab: 'activity', activityKind: 'bills', activityScrollOffsetRef: { current: 24000 },
+    selectedGroup: null, activityGroupId: null, currentRoute: 'groups',
+    shouldKeepGroupDetailsMounted: route => route === 'group-details',
+    isTransactionFormCoveringGroupDetails: () => false, floatingNavListClearance: () => 100,
+    renderPeopleShellNav: () => null, homeGroups: [group], activityOpenTarget: () => ({ groupId: group.id }),
+    setActivityGroupId: id => { scope.activityGroupId = id; },
+    handleGroupPress: item => { scope.selectedGroup = item; scope.currentRoute = 'group-details'; },
+    setSelectedGroup: item => { scope.selectedGroup = item; },
+    setCurrentRoute: route => { scope.currentRoute = route; },
+    setGroupInitialDetail() {}, setGroupBackRoute() {}, setGroupRefreshTrigger() {},
+    InAppBanner: 'InAppBanner', StatusBar: 'StatusBar',
+    GroupStatsScreen: 'GroupStatsScreen', SplitwiseImportScreen: 'SplitwiseImportScreen',
+    setStatsContext: value => { scope.statsContext = value; },
+  };
+  // Only evaluate the route returns. Unrelated shell props are opaque.
+  const render = new Function('scope', 'with (scope) { ' + outputText + '; return render(); }')
+    .bind(null, new Proxy(scope, { has: (_, name) => name !== 'render' }));
+  const before = render();
+  const slot = tree => tree.props.children[0];
+  assert.equal(slot(before).type, 'PeopleActivityScreen');
+  slot(before).props.onOpenActivity({});
+  const covered = render();
+  assert.equal(covered.type, before.type);
+  assert.equal(slot(covered).type, slot(before).type);
+  assert.equal(slot(covered).key, slot(before).key);
+  assert.equal(slot(covered).props.covered, true);
+  const groupScreen = () => nodes(render()).find(n => n.type === 'GroupDetailsScreen');
+  for (const [open, child] of [['onStatsPress', 'GroupStatsScreen'], ['onImportSplitwise', 'SplitwiseImportScreen']]) {
+    groupScreen().props[open]('spending');
+    const nested = render();
+    assert.equal(nested.type, before.type);
+    assert.equal(slot(nested).type, slot(before).type);
+    assert.equal(slot(nested).key, slot(before).key);
+    assert.equal(slot(nested).props.covered, true);
+    nodes(nested).find(n => n.type === child).props.onBack();
+    assert.equal(slot(render()).props.covered, true);
+  }
+  groupScreen().props.onBack();
+  const after = render();
+  assert.equal(after.type, before.type);
+  assert.equal(slot(after).type, slot(before).type);
+  assert.equal(slot(after).key, slot(before).key);
+  assert.equal(slot(after).props.covered, false);
+  scope.handleGroupPress(group);
+  scope.activityGroupId = null;
+  assert.ok(!nodes(render()).some(n => n.type === 'PeopleActivityScreen'));
+  scope.activityGroupId = group.id;
+  for (const platform of ['android', 'web']) {
+    scope.Platform.OS = platform;
+    assert.ok(!nodes(render()).some(n => n.type === 'PeopleActivityScreen'));
+  }
+});
+
 test('App: an Activity row opens its bill or payment; nothing to open lands on the group page', () => {
   const source = appText();
   const start = source.indexOf('<PeopleActivityScreen');
@@ -559,6 +815,271 @@ test('back from a bill or group opened on Activity returns to the Activity tab',
   assert.match(screen, /if \(detailFromEntry\) \{\s+setDetailFromEntry\(false\);\s+onBack\(\);/);
 });
 
+test('iOS resumes a covered end event once for the same page, without bypassing retry', () => {
+  for (const change of [{}, { currentUserId: 'other' }, { pages: [{}, {}] }, { loadMoreFailed: true }, { loadingMore: true }, { hasMore: false }]) {
+    const app = harness({ platform: 'ios', rerender: true });
+    const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+    const render = overrides => byTestId(app.render('PeopleActivityView', { ...props, ...overrides }), 'activity-list').props;
+    const hidden = render({ covered: true });
+    app.flushEffects();
+    hidden.onEndReached();
+    hidden.onEndReached();
+    assert.deepEqual(calls, []);
+    // VirtualizedList has already recorded this length and need not signal again.
+    render(change);
+    app.flushEffects();
+    render(change);
+    app.flushEffects();
+    assert.deepEqual(calls, Object.keys(change).length ? [] : [['more']]);
+  }
+});
+
+test('iOS waits for invalidated Activity to refresh before resuming the same page', () => {
+  for (const outcome of ['same', 'replaced', 'error', 'appended', 'firstOptimistic']) {
+    const calls = [];
+    const data = feed({ activities: ROWS, pages: [{}], hasNextPage: true, hasData: true,
+      fetchNextPage: options => calls.push(options) });
+    const app = harness({ platform: 'ios', rerender: true, overrides: {
+      '../hooks/useMyActivity': { useMyActivity: () => data },
+    } });
+    function show(covered) {
+      const tree = app.render('PeopleActivityScreen', {
+        kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+      });
+      app.flushEffects();
+      return byTestId(tree, 'activity-list').props;
+    }
+    const hidden = show(true);
+    if (outcome !== 'firstOptimistic') hidden.onEndReached();
+    // Optimistic re-enable can still carry the previous forward direction.
+    data.isFetchingNextPage = true;
+    const optimistic = show(false);
+    if (outcome === 'replaced' || outcome === 'firstOptimistic') optimistic.onEndReached();
+    assert.deepEqual(calls, []);
+    data.isFetchingNextPage = false;
+    data.isRefetching = true;
+    const refreshing = show(false);
+    if (outcome === 'error') refreshing.onEndReached();
+    assert.deepEqual(calls, []);
+    if (outcome === 'replaced') data.pages = [{}];
+    if (outcome === 'appended') data.pages = [{}, {}];
+    if (outcome === 'error') data.error = new Error('offline');
+    data.isRefetching = false;
+    show(false);
+    show(false);
+    if (outcome === 'error') {
+      show(false).onEndReached(); // retry banner changes content height
+      assert.deepEqual(calls, []);
+      data.isRefetching = true;
+      show(false);
+      data.isRefetching = false;
+      data.error = null;
+      show(false);
+    }
+    // A same-length refresh need not emit another end signal.
+    assert.deepEqual(calls, outcome === 'appended' ? [] : [{ cancelRefetch: false }]);
+  }
+});
+
+test('only a scroll sample rearms the native end threshold during refresh', () => {
+  for (const event of ['onScroll', 'onScrollEndDrag', 'onMomentumScrollEnd']) {
+    const app = harness({ platform: 'ios', rerender: true });
+    const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+    const sample = y => ({ nativeEvent: {
+      contentOffset: { y }, contentSize: { height: 2000 }, layoutMeasurement: { height: 748 },
+    } });
+    const render = refetching => byTestId(app.render('PeopleActivityView', { ...props, refetching }), 'activity-list').props;
+    const flat = render(true);
+    app.flushEffects();
+    flat.onScroll(sample(880));
+    flat.onEndReached();
+    flat[event](sample(876));
+    render(false);
+    app.flushEffects();
+    assert.deepEqual(calls.filter(([name]) => name === 'more'), event === 'onScroll' ? [] : [['more']]);
+  }
+});
+
+test('iOS queues an end signal when invalidation precedes the React loading render', () => {
+  let busy = false;
+  const calls = [];
+  const data = feed({ activities: ROWS, pages: [{}], hasNextPage: true, hasData: true,
+    isPageBusy: () => busy, fetchNextPage: () => calls.push('page') });
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': { useMyActivity: () => data },
+  } });
+  function render() {
+    const tree = app.render('PeopleActivityScreen', {
+      kind: 'bills', onKindChange: () => {}, onOpenActivity: () => {},
+    });
+    app.flushEffects();
+    return byTestId(tree, 'activity-list').props;
+  }
+  const flat = render();
+  busy = true;
+  flat.onEndReached();
+  assert.deepEqual(calls, []);
+  data.isRefetching = true;
+  render();
+  assert.deepEqual(calls, []);
+  busy = data.isRefetching = false;
+  render();
+  render();
+  assert.deepEqual(calls, ['page']);
+});
+
+test('covering iOS Activity stops retries of a page already in flight', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
+  let options;
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async () => { requests++; return { ok: false, status: 503 }; } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, {
+    pages: [{ activities: ROWS, has_more: true, next_cursor: 'next' }], pageParams: [null],
+  });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const request = observer.fetchNextPage();
+    render(true);
+    // Mirror useBaseQuery's subscription cleanup and options update.
+    if (options.subscribed === false) unsubscribe();
+    observer.setOptions(options);
+    app.flushEffects();
+    await request;
+    assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).getObserversCount(), 1,
+      'covered rows stay observed beyond the cache eviction timeout');
+    assert.equal(requests, 1);
+    render(false);
+    assert.notEqual(options.subscribed, false);
+    assert.equal(options.enabled, true);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+test('iOS resumes an interrupted next page once on uncover without a second end signal', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+  function render(covered, loadingMore) {
+    app.render('PeopleActivityView', { ...props, covered, loadingMore });
+    app.flushEffects();
+  }
+  render(true, true);
+  render(true, false);
+  assert.deepEqual(calls, []);
+  render(false, false);
+  render(false, false);
+  assert.deepEqual(calls, [['more']]);
+});
+
+test('covering Activity stops a successful refresh before its second page', async (t) => {
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finish;
+  const requests = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      requests.push(path);
+      if (requests.length === 1) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ? last : first };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages: [first, last], pageParams: [null, 'next'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const request = observer.refetch();
+    render(true);
+    observer.setOptions(options);
+    app.flushEffects();
+    finish();
+    await request;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 1);
+    assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).isStaleByTime(30_000), true);
+    Date.now.mock.mockImplementation(() => now + 5000);
+    render(false);
+    observer.setOptions(options);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 2, "reuse the completed first page and fetch only the missing second page");
+    assert.match(requests[1], /before=next/);
+    assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 5000);
+    assert.equal(observer.getCurrentResult().data.pages.length, 2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+for (const quick of [false, true]) test('iOS returns to an interrupted pull, quick=' + quick, async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = { activities: ROWS, has_more: false, next_cursor: null };
+  let options, observer, finish;
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async () => {
+      if (++requests === 1) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => page };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return observer?.getCurrentResult() ?? {}; } },
+  } });
+  const render = kind => app.render('PeopleActivityScreen', {
+    kind, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render('bills');
+  for (const kind of ['bills', 'payments']) {
+    render(kind);
+    client.setQueryData(options.queryKey, { pages: [page], pageParams: [null] });
+  }
+  render('bills');
+  observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    byTestId(render('bills'), 'activity-list').props.refreshControl.props.onRefresh();
+    render('payments');
+    observer.setOptions(options);
+    if (!quick) finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, 1);
+    render('bills');
+    observer.setOptions(options);
+    await new Promise(resolve => setImmediate(resolve));
+    if (quick) finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, 1, 'the original pull completes even while the other filter is shown');
+    assert.equal(client.getQueryState(options.queryKey).dataUpdateCount, 2);
+    assert.equal(client.getQueryState(options.queryKey).isInvalidated, false);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
 test('#761 Activity keeps the measured nav clearance below the last event at 320 px', () => {
   for (const [width, fontScale, height] of [[320, 1, 84], [320, 2, 132], [393, 1, 84]]) {
     const app = harness({ width, fontScale });
@@ -566,5 +1087,422 @@ test('#761 Activity keeps the measured nav clearance below the last event at 320
     const view = list(app, app.render('PeopleActivityView', props));
     assert.ok(view.items.length);
     assert.equal(flatten(byTestId(view.footer, 'activity-list-clearance').props.style).height, height + 16);
+  }
+});
+
+test('iOS does not restart a slow page on Back after leaving the end threshold', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const { props, calls } = viewProps({ pages: [{}], hasMore: true });
+  function render(covered, loadingMore) {
+    const tree = app.render('PeopleActivityView', { ...props, covered, loadingMore });
+    app.flushEffects();
+    return byTestId(tree, 'activity-list').props;
+  }
+  render(false, false).onEndReached();
+  render(false, true).onScroll({ nativeEvent: {
+    contentOffset: { y: 50 }, contentSize: { height: 3000 }, layoutMeasurement: { height: 748 },
+  } });
+  render(true, true);
+  render(true, false);
+  render(false, false);
+  assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more']]);
+  render(false, false).onEndReached();
+  assert.deepEqual(calls.filter(([name]) => name === 'more'), [['more'], ['more']]);
+});
+
+for (const remount of [false, true, 'completed', 'stale', 'newer']) test('fast Back reuses the same Activity page, remount=' + remount, async (t) => {
+  const now = Date.now();
+  let seconds = 0;
+  if (remount === 'newer') t.mock.method(Date, 'now', () => now + seconds * 1000);
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: !remount, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      if (!path.includes("before=")) return { ok: true, json: async () => ({ ...first }) };
+      requests++;
+      await pending;
+      return { ok: true, json: async () => last };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages: [first], pageParams: [null] });
+  if (remount === 'stale') client.getQueryCache().find({ queryKey: options.queryKey }).setState({ dataUpdatedAt: Date.now() - 29_000 });
+  let observer = new InfiniteQueryObserver(client, options);
+  let unsubscribe = observer.subscribe(() => {});
+  try {
+    const initial = observer.fetchNextPage();
+    if (remount === true) {
+      unsubscribe();
+      render(false);
+      observer = new InfiniteQueryObserver(client, options);
+      unsubscribe = observer.subscribe(() => {});
+    }
+    render(true);
+    observer.setOptions(options);
+    app.flushEffects();
+    if (remount === 'completed' || remount === 'newer') {
+      seconds = 29;
+      finish();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    if (remount === 'stale') client.getQueryCache().find({ queryKey: options.queryKey }).setState({ dataUpdatedAt: 0 });
+    seconds = 55;
+    render(false);
+    observer.setOptions(options);
+    app.flushEffects();
+    await new Promise(resolve => setImmediate(resolve));
+    const resumed = observer.fetchNextPage({ cancelRefetch: false });
+    finish();
+    await Promise.all([initial, resumed]);
+    assert.equal(requests, 1);
+    if (remount === 'newer') assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 55000);
+    assert.equal(observer.getCurrentResult().data.pages.length, 2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+for (const scenario of ['quick', 'page', 'edit', 'delayed']) {
+  const invalidate = scenario === 'page';
+  const edit = scenario === 'edit';
+  test(edit ? 'an edit invalidates a refresh still running beneath detail' : invalidate ? 'identical refresh replaces pre-invalidation pagination' : 'Back shares an Activity refresh ' + scenario, async (t) => {
+    const now = Date.now();
+    if (scenario === 'delayed') t.mock.method(Date, 'now', () => now);
+    const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+    let options, finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    let requests = 0;
+    const app = harness({ platform: 'ios', rerender: true, overrides: {
+      '../hooks/useMyActivity': undefined,
+      '../utils/api': { fetchWithAuth: async path => {
+        const id = ++requests;
+        if (id === 1) await pending;
+        return { ok: true, json: async () => path.includes('before=') ?
+          { activities: [activity(String(id))], has_more: false, next_cursor: null } : { ...first, activities: edit ? [activity(String(id))] : ROWS } };
+      } },
+      '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+        useInfiniteQuery: config => { options = config; return {}; } },
+    } });
+    const render = covered => app.render('PeopleActivityScreen', {
+      kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+    });
+    render(false);
+    client.setQueryData(options.queryKey, { pages: [first], pageParams: [null] });
+    const observer = new InfiniteQueryObserver(client, options);
+    const unsubscribe = observer.subscribe(() => {});
+    try {
+      const request = invalidate ? observer.fetchNextPage() : observer.refetch();
+      render(true);
+      observer.setOptions(options);
+      app.flushEffects();
+      if (scenario === 'delayed') {
+        finish();
+        await new Promise(resolve => setImmediate(resolve));
+        Date.now.mock.mockImplementation(() => now + 25_000);
+      }
+      if (invalidate || edit) await client.invalidateQueries({ queryKey: options.queryKey });
+      render(false);
+      observer.setOptions(options);
+      app.flushEffects();
+      await new Promise(resolve => setImmediate(resolve));
+      const resumed = invalidate ? observer.fetchNextPage({ cancelRefetch: false }) : null;
+      finish();
+      await Promise.all([request, resumed]);
+      await new Promise(resolve => setImmediate(resolve));
+      if (scenario === 'delayed') {
+        assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now);
+        Date.now.mock.mockImplementation(() => now + 35_000);
+        assert.equal(client.getQueryCache().find({ queryKey: options.queryKey }).isStaleByTime(30_000), true);
+      }
+      assert.equal(requests, edit ? 2 : invalidate ? 3 : 1);
+      if (edit) assert.equal(observer.getCurrentResult().data.pages[0].activities[0].id, '2');
+      if (invalidate) assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '3');
+    } finally {
+      unsubscribe();
+      client.clear();
+    }
+  });
+}
+
+test('new invalidation retires every unfinished refresh page across repeated Back', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finishOld, finishNew;
+  const requests = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const id = requests.push(path);
+      if (id === 2) await new Promise(resolve => { finishOld = resolve; });
+      if (id === 3) await new Promise(resolve => { finishNew = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ?
+        { ...last, activities: [activity(String(id))] } : first };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages: [first, last], pageParams: [null, 'next'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const transition = covered => {
+    render(covered);
+    observer.setOptions(options);
+    app.flushEffects();
+  };
+  try {
+    const initial = observer.refetch();
+    await new Promise(resolve => setImmediate(resolve));
+    transition(true);
+    await client.invalidateQueries({ queryKey: options.queryKey });
+    transition(false);
+    transition(true);
+    transition(false);
+    finishNew();
+    await new Promise(resolve => setImmediate(resolve));
+    finishOld();
+    await initial;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 4);
+    assert.equal(observer.getCurrentResult().data.pages[1].activities[0].id, '4');
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+for (const remount of [false, true]) test('Activity shares an active fetch across ' + (remount ? 'tab remount' : 'post-edit filter switch'), async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = { activities: ROWS, has_more: false, next_cursor: null };
+  let options, finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  let requests = 0;
+  function mount() {
+    const app = harness({ platform: 'ios', rerender: true, overrides: {
+      '../hooks/useMyActivity': undefined,
+      '../utils/api': { fetchWithAuth: async () => {
+        requests++;
+        await pending;
+        return { ok: true, json: async () => page };
+      } },
+      '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+        useInfiniteQuery: config => { options = config; return {}; } },
+    } });
+    return kind => app.render('PeopleActivityScreen', { kind, onKindChange: () => {}, onOpenActivity: () => {} });
+  }
+  const render = mount();
+  render('payments');
+  client.setQueryData(options.queryKey, { pages: [page], pageParams: [null] });
+  render('bills');
+  if (!remount) {
+    client.setQueryData(options.queryKey, { pages: [page], pageParams: [null] });
+    await client.invalidateQueries({ queryKey: options.queryKey });
+  }
+  let observer = new InfiniteQueryObserver(client, options);
+  let unsubscribe = observer.subscribe(() => {});
+  try {
+    if (remount) {
+      unsubscribe();
+      mount()('bills');
+      observer = new InfiniteQueryObserver(client, options);
+      unsubscribe = observer.subscribe(() => {});
+    } else {
+      render('payments');
+      observer.setOptions(options);
+      render('bills');
+      observer.setOptions(options);
+    }
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, 1);
+    assert.equal(client.getQueryState(options.queryKey).isInvalidated, false);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+for (const scenario of ['forward retry', 'refresh', 'refresh retry', 'late Back']) test('covered Activity preserves ' + scenario, async (t) => {
+  const now = Date.now();
+  if (scenario === 'late Back') t.mock.method(Date, 'now', () => now);
+  const retry = scenario === 'forward retry';
+  const failedRefresh = scenario === 'refresh retry';
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, finish;
+  const requests = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const id = requests.push(path);
+      if ((retry || failedRefresh) && id === 1) return { ok: false, status: 503 };
+      if (id === (failedRefresh ? 3 : 2)) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ? last : first };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, retry ? { pages: [first], pageParams: [null] }
+    : { pages: [first, last], pageParams: [null, 'next'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const transition = covered => {
+    render(covered);
+    observer.setOptions(options);
+    app.flushEffects();
+  };
+  try {
+    if (retry) await observer.fetchNextPage();
+    if (failedRefresh) await observer.refetch();
+    const initial = retry ? observer.fetchNextPage() : observer.refetch();
+    await new Promise(resolve => setImmediate(resolve));
+    transition(true);
+    if (scenario === 'late Back') Date.now.mock.mockImplementation(() => now + 10_000);
+    finish();
+    await initial;
+    await new Promise(resolve => setImmediate(resolve));
+    if (scenario === 'late Back') Date.now.mock.mockImplementation(() => now + 31_000);
+    transition(false);
+    await new Promise(resolve => setImmediate(resolve));
+    if (scenario === 'late Back') assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + 10_000);
+    if (retry && observer.getCurrentResult().hasNextPage) await observer.fetchNextPage();
+    assert.equal(requests.length, failedRefresh ? 3 : 2);
+    assert.equal(observer.getCurrentResult().data.pages.length, 2);
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+test('a deliberate pull replaces an unfinished multi-page Activity refresh', async () => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const first = { activities: ROWS, has_more: true, next_cursor: 'next' };
+  const last = { activities: [], has_more: false, next_cursor: null };
+  let options, observer, finish;
+  let requests = 0;
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const id = ++requests;
+      if (id === 2) await new Promise(resolve => { finish = resolve; });
+      return { ok: true, json: async () => path.includes('before=') ? last : { ...first, activities: [activity(String(id))] } };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return observer?.getCurrentResult() ?? {}; } },
+  } });
+  const render = () => app.render('PeopleActivityScreen', {
+    kind: 'bills', onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render();
+  client.setQueryData(options.queryKey, { pages: [first, last], pageParams: [null, 'next'] });
+  observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const initial = observer.refetch();
+    await new Promise(resolve => setImmediate(resolve));
+    byTestId(render(), 'activity-list').props.refreshControl.props.onRefresh();
+    finish();
+    await initial;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(observer.getCurrentResult().data.pages[0].activities[0].id, '3');
+  } finally {
+    unsubscribe();
+    client.clear();
+  }
+});
+
+test('bottom Activity loading footer survives cover and first Back frame', () => {
+  const app = harness({ platform: 'ios', rerender: true });
+  const { props } = viewProps({ pages: [{}], hasMore: true });
+  for (const [covered, loadingMore] of [[false, true], [true, true], [true, false], [false, false], [false, true]]) {
+    const view = list(app, app.render('PeopleActivityView', { ...props, covered, loadingMore }));
+    assert.ok(byTestId(view.footer, 'activity-loading-more'));
+    app.flushEffects();
+  }
+});
+
+for (const retry of [false, true]) test('three-page refresh retains its prefix, retry=' + retry, async t => {
+  const { QueryClient, InfiniteQueryObserver } = require('@tanstack/react-query');
+  const client = new QueryClient({ defaultOptions: { queries: { retry: retry ? 1 : false, retryDelay: 0 } } });
+  const now = Date.now();
+  let seconds = 0;
+  t.mock.method(Date, 'now', () => now + seconds * 1000);
+  const pages = ['p2', 'p3', null].map(next_cursor => ({ activities: ROWS, has_more: !!next_cursor, next_cursor }));
+  let options, resume;
+  const calls = [];
+  const app = harness({ platform: 'ios', rerender: true, overrides: {
+    '../hooks/useMyActivity': undefined,
+    '../utils/api': { fetchWithAuth: async path => {
+      const index = path.includes('before=p2') ? 1 : path.includes('before=p3') ? 2 : 0;
+      calls.push(index);
+      if (retry && index === 2 && calls.length === 3) {
+        seconds = 65;
+        return { ok: false, status: 503 };
+      }
+      if (index) await new Promise(resolve => { resume = resolve; });
+      return { ok: true, json: async () => pages[index] };
+    } },
+    '@tanstack/react-query': { ...require('@tanstack/react-query'), useQueryClient: () => client,
+      useInfiniteQuery: config => { options = config; return {}; } },
+  } });
+  const render = covered => app.render('PeopleActivityScreen', {
+    kind: 'bills', covered, onKindChange: () => {}, onOpenActivity: () => {},
+  });
+  render(false);
+  client.setQueryData(options.queryKey, { pages, pageParams: [null, 'p2', 'p3'] });
+  const observer = new InfiniteQueryObserver(client, options);
+  const unsubscribe = observer.subscribe(() => {});
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const transition = covered => {
+    render(covered);
+    observer.setOptions(options);
+    app.flushEffects();
+  };
+  try {
+    const initial = observer.refetch();
+    await tick();
+    for (const [complete, back] of [[10, 31], retry ? [70, 71] : [35, 36]]) {
+      if (retry && complete === 70) await new Promise(resolve => setTimeout(resolve, 20));
+      transition(true);
+      seconds = complete;
+      resume();
+      await tick();
+      seconds = back;
+      transition(false);
+      await tick();
+    }
+    await initial;
+    assert.deepEqual(calls, retry ? [0, 1, 2, 2] : [0, 1, 2]);
+    assert.equal(client.getQueryState(options.queryKey).dataUpdatedAt, now + (retry ? 70000 : 35000));
+  } finally {
+    unsubscribe();
+    client.clear();
   }
 });
