@@ -154,11 +154,6 @@ export async function uploadLocalReceipt(params: ReceiptOwner & {
   return data as TransactionReceipt;
 }
 
-export async function deleteSavedReceipt(receiptId: string): Promise<void> {
-  const { error } = await supabase.from("transaction_receipts").delete().eq("id", receiptId);
-  if (error) throw error;
-}
-
 export async function syncExpenseReceipts(params: ReceiptOwner & {
   groupId: string;
   transactionId: number;
@@ -166,9 +161,24 @@ export async function syncExpenseReceipts(params: ReceiptOwner & {
   removedIds: string[];
   onUploaded?: (index: number, receipt: TransactionReceipt) => void | Promise<void>;
 }): Promise<TransactionReceipt[]> {
-  for (const receiptId of params.removedIds) {
+  if (params.removedIds.length) {
+    for (const receiptId of params.removedIds) {
+      await verifyOwner(params);
+      await supabase.from("transaction_receipts").delete().eq("id",receiptId)
+        .eq("transaction_id",params.transactionId).eq("group_id",params.groupId)
+        .then(()=>undefined,()=>undefined);
+    }
+    // Even a successful DELETE may have matched no rows. The read also
+    // reconciles an interrupted response or a partial batch before retry.
     await verifyOwner(params);
-    await deleteSavedReceipt(receiptId);
+    const {data,error}=await supabase.from("transaction_receipts")
+      .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
+      .eq("transaction_id",params.transactionId).eq("group_id",params.groupId).order("sort_order");
+    if (error || !data || data.some(row=>params.removedIds.includes(row.id))) {
+      const failure=Object.assign(new Error("Receipt removal not confirmed"),{removal:true,remaining:data});
+      throw failure;
+    }
+    params.removedIds.splice(0);
   }
 
   const saved: TransactionReceipt[] = [];

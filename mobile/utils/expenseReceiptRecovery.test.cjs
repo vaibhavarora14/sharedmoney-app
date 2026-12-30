@@ -15,6 +15,8 @@ function setup({existing,remote,insertError,fresh,switchAfterUpload}) {
     createSignedUrl:async()=>({data:{signedUrl:"remote"}}),
   };
   const query={
+    delete(){return this}, then(resolve){resolve({error:Error("lost response")})},
+    order:async()=>({data:existing?[receipt]:[]}),
     select(){return this}, eq(){return this},
     maybeSingle:async()=>({data:existing || !fresh && calls.length && insertError ? receipt : null}),
     insert(){calls.push("insert");return this},
@@ -25,7 +27,7 @@ function setup({existing,remote,insertError,fresh,switchAfterUpload}) {
   const fetch=async url=>({ok:true,arrayBuffer:async()=>Uint8Array.of(url==="remote"?remote:1).buffer});
   new Function("exports","require","fetch",code)(exports,()=>({supabase,receiptObjectPath:()=>"path",MAX_EXPENSE_RECEIPT_BYTES:10}),fetch);
   const run=()=>exports.uploadLocalReceipt({ownerId:"u",isCurrent:()=>true,groupId:"g",transactionId:1,draft:{id:"photo",uri:"local"},sortOrder:0});
-  return {calls,run,receipt};
+  return {calls,run,receipt,sync:exports.syncExpenseReceipts};
 }
 test("already linked photo is acknowledged once",async()=>{
   const {run,calls,receipt}=setup({existing:true});
@@ -55,4 +57,14 @@ test("account change after upload prevents metadata write under another user",as
   const {run,calls}=setup({fresh:true,switchAfterUpload:true});
   await assert.rejects(run,/Sign back in/);
   assert.deepEqual(calls,[]);
+});
+
+test("a lost removal reply succeeds only after the saved bill no longer has the photo",async()=>{
+  for(const existing of [true,false]){
+    const {sync,receipt}=setup({existing});
+    const args={ownerId:"u",isCurrent:()=>true,groupId:"g",transactionId:1,drafts:[],removedIds:["photo"]};
+    if(existing) await assert.rejects(sync(args),e=>e.removal && e.remaining[0]===receipt);
+    else assert.deepEqual(await sync(args),[]);
+    assert.deepEqual(args.removedIds,existing?["photo"]:[]);
+  }
 });

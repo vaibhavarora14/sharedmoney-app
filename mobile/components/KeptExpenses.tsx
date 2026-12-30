@@ -7,7 +7,7 @@ import { listExpenses, type ExpenseDraft } from "../utils/expenseDraft";
 import { useQueryClient } from "@tanstack/react-query";
 import { syncExpenseReceipts } from "../utils/expenseReceiptActions";
 import { commitExpenseReceiptsToCache } from "../utils/transactionOptimisticCache";
-import { persistExpense, removeExpenseDraft } from "../utils/keptExpense";
+import { persistExpense, restoreExpensePhotos, removeExpenseDraft } from "../utils/keptExpense";
 import { formatShareCurrency } from "../utils/settleShareMessage";
 
 export function KeptExpenses({
@@ -34,13 +34,16 @@ export function KeptExpenses({
   async function retry(row: ExpenseDraft) {
     if (activeUpload.current || row.userId !== owner.current) return;
     const bill=row.confirmedBill;
-    if (!bill || !row.photosOnly) return onResume(row);
+
     activeUpload.current=true;
     setUploading(true);
     setError(false);
     try {
       // The expense is confirmed. Do not reopen the editor, create a group,
       // or submit another expense even if the one-off switch has changed.
+      row=await restoreExpensePhotos(row);
+      if (owner.current!==row.userId) return;
+      if (!bill || !row.photosOnly) return onResume(row);
       const photos=[...row.receipts];
       const receipts=await syncExpenseReceipts({
         ownerId:row.userId,isCurrent:()=>owner.current===row.userId,

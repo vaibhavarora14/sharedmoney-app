@@ -125,7 +125,7 @@ interface TransactionFormScreenProps {
     transaction: Omit<Transaction, "id" | "created_at" | "user_id">
   ) => Promise<Transaction | void | null>;
   onDismiss: () => void;
-  onReceiptSkipped?: () => void;
+  onReceiptSkipped?: (removal:boolean) => void;
   onExpenseSaved?: (summary: ExpenseSaveSummary) => void;
   onDelete?: () => Promise<void>;
   defaultCurrency?: string;
@@ -383,7 +383,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
   const [amountFocused,setAmountFocused] = useState(false);
   const [problem,setProblem] = useState("");
   const [kept,setKept] = useState(!!initialDraft);
-  const [receiptRetry,setReceiptRetry] = useState<{retry:()=>Promise<void>; done:()=>void}|null>(null);
+  const [receiptRetry,setReceiptRetry] = useState<{removal:boolean; retry:()=>Promise<void>; done:()=>void}|null>(null);
   const [confirm,setConfirm] = useState<"back"|"skip"|"delete"|null>(null);
   const [requestId] = useState(()=>initialDraft?.clientRequestId ?? newClientRequestId());
   const ledgerRef = useRef(initialDraft?.ledger);
@@ -1181,7 +1181,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         splits:saved?.splits?.length ? saved.splits : payload.splits,
         payers:saved?.payers?.length ? saved.payers : payload.payers,
       },availableParticipants,user.id) : null;
-      const finish = async (skipped=false) => {
+      const finish = async (skipped=false,removal=false) => {
         if (!stillCurrent.current) return;
         if (draft) {
           const completed=draft;
@@ -1192,12 +1192,13 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           onPeopleSaved({ledger,autoName:oneoffAutoName(others),message:skipped ? "Saved without the receipt." : summary?.named ?? summary?.aggregate ?? "Saved"});
           return;
         }
-        if (skipped) onReceiptSkipped?.();
+        if (skipped) onReceiptSkipped?.(removal);
         else if (summary) onExpenseSaved?.(summary);
         onDismiss();
       };
       // A confirmed expense is never submitted again to retry a photo.
       const photos = [...(draft?.receipts ?? receiptDrafts)];
+      const removals = [...removedReceiptIds];
       if (!stillCurrent.current || !matching) return;
       if (!photos.length && !removedReceiptIds.length) {await finish();return;}
       if (draft && draft.confirmedBill) {
@@ -1211,7 +1212,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
         try {
           const receipts = await syncExpenseReceipts({
             ownerId:user!.id,isCurrent:()=>stillCurrent.current,
-            groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removedReceiptIds,
+            groupId:savedGroupId!,transactionId:savedId!,drafts:photos,removedIds:removals,
             onUploaded:async(index,receipt)=>{
               photos[index]={kind:"saved",receipt};
               if (draft) draft=await persistExpense({...draft,receipts:[...photos]});
@@ -1219,8 +1220,12 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           });
           await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,receipts);
           await finish();
-        } catch {
-          setReceiptRetry({retry:upload,done:()=>finish(true)});
+        } catch (failure) {
+          const removal=removals.length>0;
+          if (removal && stillCurrent.current && failure && typeof failure==="object" && "remaining" in failure && Array.isArray(failure.remaining)) {
+            await commitExpenseReceiptsToCache(queryClient,savedGroupId!,savedId!,failure.remaining).catch(()=>{});
+          }
+          setReceiptRetry({removal,retry:upload,done:()=>finish(true,removal)});
         } finally {busy=false;setLoading(false);}
       }
       await upload();
@@ -2431,7 +2436,7 @@ export const TransactionFormScreen: React.FC<TransactionFormScreenProps> = ({
           <Surface style={{padding:24,borderRadius:20,maxWidth:420,gap:12}}>
             {receiptRetry ? <>
               <Text variant="titleLarge">The bill is saved</Text>
-              <Text>The receipt didn't upload. Try again, or add it later.</Text>
+              <Text>{receiptRetry.removal ? "Couldn't confirm receipt removal. Try again or check the saved bill." : "The receipt didn't upload. Try again, or add it later."}</Text>
               <Button mode="contained" disabled={loading} onPress={receiptRetry.retry}>Try again</Button>
               <Button disabled={loading} onPress={receiptRetry.done}>Done</Button>
             </> : <>

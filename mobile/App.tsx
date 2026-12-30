@@ -1859,7 +1859,7 @@ function AppContent() {
     <ExpenseFormOverlay backgroundColor={theme.colors.background}>
       {currentUserId && (!resumeExpense || resumeExpense.userId===currentUserId) && <TransactionFormScreen
         key={currentUserId}
-        onReceiptSkipped={()=>setBanner({type:"success",message:"Saved without the receipt."})}
+        onReceiptSkipped={(removal)=>setBanner(removal ? {type:"error",message:"Bill saved. Check the remaining receipts."}:{type:"success",message:"Saved without the receipt."})}
         onSave={handleSaveGlobalTransaction}
         onExpenseSaved={summary=>{if (globalExpenseResultRef.current) globalExpenseResultRef.current.summary=summary;}}
         onPeopleSaved={result=>{
@@ -2198,6 +2198,7 @@ function AppContent() {
             setCurrentRoute("transaction-form");
           }}
         />
+        <InAppBanner notice={banner} onDismiss={dismissBanner} />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
@@ -2308,7 +2309,7 @@ function AppContent() {
             <ExpenseFormOverlay backgroundColor={theme.colors.background}>
               <TransactionFormScreen
                 transaction={editingTransaction}
-                onReceiptSkipped={()=>setBanner({type:"success",message:"Saved without the receipt."})}
+                onReceiptSkipped={(removal)=>setBanner(removal ? {type:"error",message:"Bill saved. Check the remaining receipts."}:{type:"success",message:"Saved without the receipt."})}
                 onSave={handleSaveTransaction}
                 onExpenseSaved={(summary) => {
                   if ((transactionReturnRoute || "group-details") === "group-details") {
@@ -2330,6 +2331,7 @@ function AppContent() {
             </ExpenseFormOverlay>
           )}
         </View>
+        <InAppBanner notice={banner} onDismiss={dismissBanner} />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
