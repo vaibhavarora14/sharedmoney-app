@@ -93,3 +93,67 @@ for (const scenario of [
     );
   });
 }
+
+Deno.test("logout wipes local budget alerts synchronously before any await", async () => {
+  const calls: string[] = [];
+  const pending = performLocalLogout({
+    wipeLocalAlerts: () => calls.push("wipe"),
+    cleanupPushToken: async () => {
+      calls.push("cleanup");
+      return { status: "no-token", failureStages: [] };
+    },
+    signOut: async () => {
+      calls.push("sign-out");
+      return { error: null };
+    },
+    clearAuthState: () => calls.push("clear-auth"),
+  });
+  // The wipe has already run before the first await yields.
+  assertEquals(calls[0], "wipe");
+  await pending;
+  assertEquals(calls, ["wipe", "cleanup", "sign-out", "clear-auth"]);
+});
+
+Deno.test("a failing budget alert wipe never blocks logout", async () => {
+  const calls: string[] = [];
+  const result = await performLocalLogout({
+    wipeLocalAlerts: () => {
+      throw new Error("storage");
+    },
+    cleanupPushToken: async () => {
+      calls.push("cleanup");
+      return { status: "no-token", failureStages: [] };
+    },
+    signOut: async () => {
+      calls.push("sign-out");
+      return { error: null };
+    },
+    clearAuthState: () => calls.push("clear-auth"),
+  });
+  assertEquals(calls, ["cleanup", "sign-out", "clear-auth"]);
+  assertEquals(result.failureStages, []);
+});
+
+Deno.test("offline sign-out: the budget alert wipe lands before cleanup and sign-out fail", async () => {
+  const { createFakeNative, SECRET_A } = await import("./budgetAlertFakes.test.ts");
+  const native = createFakeNative();
+  native.hintSecret = SECRET_A;
+  const calls: string[] = [];
+  const result = await performLocalLogout({
+    wipeLocalAlerts: () => {
+      native.wipe();
+      calls.push("wipe");
+    },
+    cleanupPushToken: async () => {
+      calls.push(`cleanup:secret=${native.hintSecret !== null}`);
+      throw new Error("offline");
+    },
+    signOut: async () => {
+      throw new Error("offline");
+    },
+    clearAuthState: () => calls.push("clear-auth"),
+  });
+  assertEquals(native.hintSecret, null);
+  assertEquals(calls, ["wipe", "cleanup:secret=false", "clear-auth"]);
+  assertEquals(result.failureStages, ["push-cleanup", "local-sign-out"]);
+});

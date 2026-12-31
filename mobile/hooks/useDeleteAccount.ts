@@ -1,6 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "../supabase";
+import { budgetAlertsWipeForSignOut } from "../services/budgetAlerts";
 import { fetchWithAuth } from "../utils/api";
+import { finishDeletedAccountSession } from "../utils/deleteAccountFlow";
 
 export function useDeleteAccount() {
   const queryClient = useQueryClient();
@@ -21,8 +23,11 @@ export function useDeleteAccount() {
       }
     },
     onSuccess: async () => {
-      queryClient.clear();
-      await supabase.auth.signOut().catch(() => undefined);
+      await finishDeletedAccountSession({
+        wipeLocalAlerts: budgetAlertsWipeForSignOut,
+        clearQueries: () => queryClient.clear(),
+        signOut: () => supabase.auth.signOut(),
+      });
     },
   });
 }

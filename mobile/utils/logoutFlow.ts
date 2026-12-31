@@ -9,6 +9,8 @@ export type LocalLogoutResult = {
 };
 
 export type LocalLogoutDependencies = {
+  /** Synchronous local alert wipe; runs before any await. */
+  wipeLocalAlerts?: () => void;
   cleanupPushToken: () => Promise<PushTokenCleanupResult>;
   signOut: (options: {
     scope: "local";
@@ -21,6 +23,12 @@ export async function performLocalLogout(
 ): Promise<LocalLogoutResult> {
   const failureStages: LogoutFailureStage[] = [];
   let cleanupResult: PushTokenCleanupResult | undefined;
+
+  try {
+    dependencies.wipeLocalAlerts?.();
+  } catch {
+    // The wipe never blocks sign-out.
+  }
 
   try {
     cleanupResult = await dependencies.cleanupPushToken();

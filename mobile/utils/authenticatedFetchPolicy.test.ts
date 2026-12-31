@@ -45,3 +45,51 @@ Deno.test("missing local session is idempotent for default unauthorized policy",
     "Unauthorized",
   );
 });
+
+Deno.test("default unauthorized policy wipes local budget alerts before signing out", async () => {
+  const calls: string[] = [];
+  await assertRejects(
+    () =>
+      handleUnauthorizedResponse(
+        "sign-out-local",
+        async () => {
+          calls.push("sign-out");
+          return { error: null };
+        },
+        () => calls.push("wipe"),
+      ),
+    Error,
+    "Unauthorized",
+  );
+  assertEquals(calls, ["wipe", "sign-out"]);
+});
+
+Deno.test("throw unauthorized policy never wipes local budget alerts", async () => {
+  let wipes = 0;
+  await assertRejects(
+    () => handleUnauthorizedResponse("throw", async () => ({ error: null }), () => wipes++),
+    Error,
+    "Unauthorized",
+  );
+  assertEquals(wipes, 0);
+});
+
+Deno.test("a failing wipe still signs out locally", async () => {
+  const calls: string[] = [];
+  await assertRejects(
+    () =>
+      handleUnauthorizedResponse(
+        "sign-out-local",
+        async () => {
+          calls.push("sign-out");
+          return { error: null };
+        },
+        () => {
+          throw new Error("storage");
+        },
+      ),
+    Error,
+    "Unauthorized",
+  );
+  assertEquals(calls, ["sign-out"]);
+});
