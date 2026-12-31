@@ -1,0 +1,1178 @@
+{
+  "schemaVersion": 1,
+  "description": "Which code, switches and live releases decide what users see. Checked by scripts/ci/feature-map-check.mjs; see .github/workflows/README.md (Feature map). Public repo: record only repo paths or public https:// pages.",
+  "surfaces": {
+    "web": {
+      "liveVersion": "unknown"
+    },
+    "server": {
+      "liveVersion": "unknown"
+    },
+    "ios": {
+      "liveVersion": "unknown",
+      "ota": "unknown"
+    },
+    "android": {
+      "liveVersion": "unknown",
+      "ota": "unknown"
+    }
+  },
+  "exclude": [
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.test.js",
+    "**/*.test.cjs",
+    "**/*.test.mjs",
+    "**/*.spec.ts",
+    "**/*.snapshot.ts",
+    "**/__snapshots__/**",
+    "**/*.snap",
+    "**/*.md",
+    "tests/**",
+    "supabase/tests/**",
+    "e2e/**",
+    "mobile/.maestro/**"
+  ],
+  "features": [
+    {
+      "id": "guest-start",
+      "name": "Try it without an account",
+      "paths": [
+        "mobile/utils/guestMode.ts",
+        "mobile/utils/guestStart.ts",
+        "mobile/utils/guestStartMessage.ts",
+        "mobile/utils/guestCaptcha.ts",
+        "mobile/utils/guestGate.ts",
+        "mobile/utils/guestPrivacyDraft.ts",
+        "mobile/hooks/useGuestFlags.ts",
+        "mobile/screens/GuestNameScreen.tsx",
+        "mobile/components/guest/**",
+        "supabase/functions/guest-start/**",
+        "supabase/functions/_shared/guest-start.ts",
+        "supabase/functions/_shared/guest.ts",
+        "supabase/functions/_shared/guest-rules.ts",
+        "supabase/migrations/20261118130000_guest_mode.sql",
+        "supabase/migrations/20261203120000_guest_start.sql",
+        "mobile/utils/remoteFlags.ts",
+        "mobile/utils/remoteFlagClient.ts",
+        "mobile/hooks/useRemoteFlag.ts",
+        "mobile/screens/AuthScreen.tsx",
+        "mobile/utils/remoteFlagStore.ts"
+      ],
+      "switches": [
+        {
+          "key": "guest_mode",
+          "type": "client-flag",
+          "ref": "mobile/utils/remoteFlags.ts"
+        },
+        {
+          "key": "start_enabled",
+          "type": "runtime-config",
+          "ref": "supabase/migrations/20261203120000_guest_start.sql"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "not-available",
+          "evidence": "docs/guest-start.md#native-ios--android",
+          "checked": "2026-12-31"
+        },
+        "android": {
+          "state": "not-available",
+          "evidence": "docs/guest-start.md#native-ios--android",
+          "checked": "2026-12-31"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "guest-cleanup",
+      "name": "Guest data cleanup",
+      "paths": [
+        "supabase/functions/guest-cleanup/**",
+        "supabase/migrations/20261130120000_guest_purge_schedule.sql",
+        "supabase/migrations/20261221140000_guard_guest_cleanup.sql",
+        "mobile/utils/remoteFlags.ts",
+        "mobile/utils/remoteFlagClient.ts",
+        "mobile/hooks/useRemoteFlag.ts",
+        "mobile/utils/remoteFlagStore.ts",
+        "mobile/hooks/useGuestFlags.ts",
+        "mobile/utils/guestMode.ts",
+        "mobile/screens/GroupsListScreen.tsx",
+        "supabase/functions/_shared/guest.ts",
+        "supabase/functions/_shared/guest-rules.ts",
+        "supabase/migrations/20261118130000_guest_mode.sql"
+      ],
+      "switches": [
+        {
+          "key": "guest_cleanup",
+          "type": "client-flag",
+          "ref": "mobile/utils/remoteFlags.ts"
+        },
+        {
+          "key": "GUEST_CLEANUP_ENABLED",
+          "type": "server-env",
+          "ref": "supabase/functions/guest-cleanup/index.ts"
+        },
+        {
+          "key": "cleanup_enabled",
+          "type": "runtime-config",
+          "ref": "supabase/migrations/20261130120000_guest_purge_schedule.sql"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "guest-account-linking",
+      "name": "Keep a guest's data after signing in",
+      "paths": [
+        "supabase/functions/guest-account/**",
+        "mobile/utils/guestUpgrade.ts",
+        "mobile/components/ConnectResultDialog.tsx",
+        "mobile/utils/connectErrorCopy.ts",
+        "supabase/functions/_shared/connect-identity.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "oneoff-bills",
+      "name": "One-off bills",
+      "paths": [
+        "mobile/screens/SplitFastPathScreen.tsx",
+        "mobile/components/SplitFastPath.tsx",
+        "mobile/utils/splitFastPath.ts",
+        "mobile/utils/splitFastPathDraft.ts",
+        "mobile/utils/oneoffGroup.ts",
+        "supabase/migrations/20261218140000_oneoff_groups.sql",
+        "mobile/utils/serverSwitch.ts",
+        "mobile/hooks/useServerSwitch.ts"
+      ],
+      "switches": [
+        {
+          "key": "oneoff_groups",
+          "type": "server-switch",
+          "ref": "mobile/utils/serverSwitch.ts"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "mobile/App.tsx also reads oneoff_groups (useServerSwitch) to pick the Split path. App.tsx is left unmapped as a shared shell; review this entry when that read changes."
+    },
+    {
+      "id": "participant-invite-links",
+      "name": "Send a person a link to claim their place",
+      "paths": [
+        "mobile/utils/inviteClaim.ts",
+        "mobile/utils/inviteClaimPrompt.ts",
+        "mobile/components/InviteClaimScreen.tsx",
+        "mobile/components/SendClaimLinkSheet.tsx",
+        "supabase/migrations/20261218090000_invite_claim_participant.sql",
+        "supabase/migrations/20261218170000_invite_claim_claimed_name.sql",
+        "mobile/utils/serverSwitch.ts",
+        "mobile/hooks/useServerSwitch.ts",
+        "mobile/utils/inviteHandoff.ts",
+        "mobile/hooks/useGroupInvitations.ts",
+        "mobile/components/InvitationsList.tsx",
+        "mobile/components/MembersList.tsx",
+        "mobile/screens/GroupDetailsScreen.tsx",
+        "mobile/screens/PersonScreen.tsx"
+      ],
+      "switches": [
+        {
+          "key": "invite_claim",
+          "type": "server-switch",
+          "ref": "mobile/utils/serverSwitch.ts"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "public-you-owe-links",
+      "name": "Public \"you owe\" links",
+      "paths": [
+        "mobile/utils/publicYouOwe.ts",
+        "mobile/components/BalanceShareLinkSheet.tsx",
+        "mobile/hooks/useBalanceShareLinks.ts",
+        "web/src/components/YouOwePage.tsx",
+        "web/src/youOweApi.ts",
+        "supabase/migrations/20261121120000_public_you_owe_links.sql",
+        "mobile/utils/groupMenu.ts",
+        "mobile/screens/GroupDetailsScreen.tsx",
+        "supabase/functions/balances/index.ts"
+      ],
+      "switches": [
+        {
+          "key": "public_you_owe",
+          "type": "server-switch",
+          "ref": "mobile/utils/publicYouOwe.ts"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "transaction-notifications",
+      "name": "Transaction push notifications",
+      "paths": [
+        "supabase/functions/notification-worker/**",
+        "supabase/functions/_shared/transaction-notifications.ts",
+        "supabase/functions/_shared/notification-push.ts",
+        "supabase/functions/_shared/notification-impact.ts",
+        "supabase/functions/_shared/notification-contract.ts",
+        "mobile/services/pushNotifications*.ts",
+        "supabase/migrations/20260818090000_add_transaction_notifications.sql",
+        "supabase/migrations/20260818100000_wake_transaction_notification_worker.sql",
+        "supabase/migrations/20260818130000_supersede_redundant_notifications.sql",
+        "supabase/functions/_shared/posthog-feature-flags.ts",
+        "mobile/utils/featureFlags.ts",
+        "mobile/screens/GroupsListScreen.tsx",
+        "mobile/screens/ProfileSetupScreen.tsx",
+        "supabase/functions/notifications/index.ts"
+      ],
+      "switches": [
+        {
+          "key": "transaction-notifications",
+          "type": "server-flag",
+          "ref": "supabase/functions/_shared/posthog-feature-flags.ts"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "mobile/App.tsx also reads the flag (isTransactionNotificationsEnabled) to gate notification UI in the shell. App.tsx is left unmapped as a shared shell; review this entry when that read changes."
+    },
+    {
+      "id": "whatsapp-otp-login",
+      "name": "WhatsApp OTP login",
+      "paths": [
+        "mobile/utils/whatsappOtp*.ts",
+        "supabase/functions/whatsapp-otp/**",
+        "supabase/functions/_shared/whatsapp-otp.ts",
+        "supabase/functions/_shared/whatsapp-otp-account.ts",
+        "supabase/functions/_shared/whatsapp.ts",
+        "supabase/migrations/20261020120000_whatsapp_otp_challenges.sql",
+        "supabase/migrations/20261028160000_whatsapp_otp_sends.sql",
+        "mobile/screens/AuthScreen.tsx",
+        "mobile/contexts/AuthContext.tsx",
+        "mobile/components/guest/GuestSessionHost.tsx"
+      ],
+      "switches": [
+        {
+          "key": "EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN",
+          "type": "build-env",
+          "ref": "mobile/utils/whatsappOtpLogin.ts"
+        },
+        {
+          "key": "ENABLE_WHATSAPP_OTP_LOGIN",
+          "type": "server-env",
+          "ref": "supabase/functions/_shared/whatsapp-otp.ts"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "mobile/index.js and mobile/WhatsAppOtpPreviewApp.tsx also read EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN, only for the design-preview entry point; they are not mapped."
+    },
+    {
+      "id": "whatsapp-monthly-reminders",
+      "name": "WhatsApp monthly reminders",
+      "paths": [
+        "supabase/functions/whatsapp-monthly-reminders/**",
+        "supabase/functions/_shared/whatsapp-reminders.ts",
+        "supabase/functions/_shared/whatsapp.ts",
+        "mobile/components/WhatsAppReminderToggle.tsx",
+        "mobile/utils/whatsappReminderToggle.ts",
+        "supabase/migrations/20261105090000_whatsapp_monthly_reminders.sql"
+      ],
+      "switches": [
+        {
+          "key": "ENABLE_WHATSAPP_MONTHLY_REMINDERS",
+          "type": "server-env",
+          "ref": "supabase/functions/_shared/whatsapp-reminders.ts"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "sign-in",
+      "name": "Sign in",
+      "paths": [
+        "mobile/screens/AuthScreen.tsx",
+        "mobile/contexts/AuthContext.tsx",
+        "mobile/utils/appleAuth.ts",
+        "mobile/utils/googleBrowserAuth.ts",
+        "mobile/utils/nativeGoogleAuth.ts",
+        "mobile/utils/socialAuth.ts",
+        "mobile/utils/socialAuthTelemetry.ts",
+        "mobile/utils/oauthCallback.ts",
+        "mobile/utils/authErrors.ts",
+        "mobile/utils/authSessionRecovery.ts",
+        "mobile/utils/expectedAuthErrors.ts",
+        "mobile/utils/signInBackoff.ts",
+        "mobile/hooks/useSignInBackoff.ts",
+        "mobile/utils/logoutFlow.ts",
+        "mobile/utils/webAuthShell.ts",
+        "mobile/utils/authFunnelEvents.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "groups",
+      "name": "Groups and members",
+      "paths": [
+        "mobile/screens/GroupsListScreen.tsx",
+        "mobile/screens/CreateGroupScreen.tsx",
+        "mobile/screens/GroupDetailsScreen.tsx",
+        "mobile/screens/AddMemberScreen.tsx",
+        "supabase/functions/groups/**",
+        "supabase/functions/group-members/**",
+        "supabase/functions/participants/**",
+        "supabase/functions/_shared/add-group-member.ts",
+        "supabase/functions/_shared/groupDefaultSplit.ts",
+        "supabase/functions/_shared/groupKind.ts",
+        "supabase/functions/_shared/groupLastActivity.ts",
+        "supabase/functions/_shared/member-role.ts",
+        "supabase/functions/_shared/remove-person.ts",
+        "supabase/functions/_shared/participant-*.ts",
+        "supabase/functions/_shared/active-membership.ts",
+        "supabase/functions/_shared/reusable-people.ts",
+        "mobile/hooks/useGroups.ts",
+        "mobile/hooks/useGroupMutations.ts",
+        "mobile/hooks/useParticipants.ts",
+        "mobile/hooks/useRealtimeGroupSync.ts",
+        "mobile/utils/groupsList*.ts",
+        "mobile/utils/groupList*.ts",
+        "mobile/utils/groupDetails*.ts",
+        "mobile/utils/groupMenu.ts",
+        "mobile/utils/groupOpenCache.ts",
+        "mobile/utils/groupRecency.ts",
+        "mobile/utils/groupCurrency.ts",
+        "mobile/utils/groupSplit.ts",
+        "mobile/components/MembersList.tsx",
+        "mobile/components/MembersList.styles.ts",
+        "mobile/components/GroupDenseCard.tsx",
+        "mobile/components/GroupDefaultSplitSheet.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "group-stats",
+      "name": "Group stats",
+      "paths": [
+        "mobile/screens/GroupStatsScreen.tsx",
+        "mobile/components/GroupDashboard.tsx",
+        "mobile/utils/groupDashboard*.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "group-export",
+      "name": "Group export (CSV and PDF)",
+      "paths": [
+        "mobile/components/GroupExportSheet.tsx",
+        "mobile/utils/groupExport*.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "invitations",
+      "name": "Invitations and join links",
+      "paths": [
+        "supabase/functions/invitations/**",
+        "supabase/functions/_shared/invitation-accept.ts",
+        "supabase/functions/_shared/invite-identity.ts",
+        "supabase/functions/_shared/phone-invite-link.ts",
+        "mobile/hooks/useGroupInvitations.ts",
+        "mobile/components/InvitationsList.tsx",
+        "mobile/components/InvitationsList.styles.ts",
+        "mobile/components/InvitePromptDialog.tsx",
+        "mobile/components/InvitePromptHost.tsx",
+        "mobile/utils/inviteHandoff.ts",
+        "mobile/utils/inviteLandingAnalytics.ts",
+        "mobile/utils/inviteLinks.ts",
+        "mobile/utils/invitePrompt*.ts",
+        "mobile/utils/inviteShare*.ts",
+        "mobile/utils/webJoinShell.ts",
+        "mobile/utils/resolveGroupEntry.ts",
+        "mobile/plugins/withStripAssociatedDomains.js"
+      ],
+      "switches": [
+        {
+          "key": "EXPO_PUBLIC_ENABLE_ASSOCIATED_DOMAINS",
+          "type": "build-env",
+          "ref": "mobile/plugins/withStripAssociatedDomains.js"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "iOS build setting decides whether invite links open the app. mobile/app.config.js also reads it and stays unmapped as shared app config."
+    },
+    {
+      "id": "expenses",
+      "name": "Expenses",
+      "paths": [
+        "mobile/screens/TransactionFormScreen.tsx",
+        "mobile/screens/TransactionDetailScreen.tsx",
+        "supabase/functions/transactions/**",
+        "supabase/functions/_shared/splits.ts",
+        "supabase/functions/_shared/payers.ts",
+        "mobile/hooks/useTransactions.ts",
+        "mobile/components/ExpenseFormOverlay.tsx",
+        "mobile/components/ExpenseReceipts.tsx",
+        "mobile/components/ExpenseSaveActions.tsx",
+        "mobile/components/ExpenseSavedSnackbar.tsx",
+        "mobile/components/SplitAmongEditor.tsx",
+        "mobile/components/TransactionsSection.tsx",
+        "mobile/components/TransactionsSection.styles.ts",
+        "mobile/components/TransactionSearchField.tsx",
+        "mobile/components/TransactionWebDateField*.tsx",
+        "mobile/utils/expense*.ts",
+        "mobile/utils/transaction*.ts",
+        "mobile/utils/splits.ts",
+        "mobile/utils/soloGuard.ts",
+        "mobile/components/SoloGuardNotice.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "recurring-expenses",
+      "name": "Recurring expenses",
+      "paths": [
+        "mobile/components/RecurringTemplatesSheet.tsx",
+        "mobile/hooks/useRecurringTemplates.ts",
+        "supabase/functions/_shared/recurring-template*.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "settlements",
+      "name": "Settlements",
+      "paths": [
+        "mobile/screens/SettlementFormScreen.tsx",
+        "mobile/screens/AllSettlementsScreen.tsx",
+        "mobile/screens/PeopleSettleForm.tsx",
+        "supabase/functions/settlements/**",
+        "mobile/hooks/useSettlements.ts",
+        "mobile/hooks/usePeopleSettlements.ts",
+        "mobile/utils/settle*.ts",
+        "mobile/utils/settlement*.ts",
+        "mobile/utils/quickSettle.ts",
+        "mobile/utils/simplestSettlementPlan.ts",
+        "mobile/utils/peopleSettlements.ts",
+        "mobile/utils/peopleCardPay.ts",
+        "mobile/components/Settle*.tsx",
+        "mobile/components/PeopleSettlementsList.tsx",
+        "mobile/utils/openSettleRemind.ts",
+        "mobile/utils/shareSettleDraft.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "upi-pay",
+      "name": "Pay by UPI",
+      "paths": [
+        "mobile/utils/upi*.ts",
+        "supabase/functions/_shared/upi.ts",
+        "mobile/components/UpiQrCode.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "balances",
+      "name": "Balances",
+      "paths": [
+        "mobile/screens/BalanceBreakdownScreen.tsx",
+        "supabase/functions/balances/**",
+        "mobile/hooks/useBalances.ts",
+        "mobile/hooks/balancesCacheStats.ts",
+        "mobile/utils/balance*.ts",
+        "mobile/utils/debt.ts",
+        "mobile/utils/groupLedgerNets.ts",
+        "mobile/components/BalancesSection.tsx",
+        "mobile/components/BalancesSection.styles.ts",
+        "mobile/components/GroupBalanceBadge.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "activity",
+      "name": "Activity",
+      "paths": [
+        "mobile/screens/PeopleActivityScreen.tsx",
+        "supabase/functions/activity/**",
+        "mobile/hooks/useActivity.ts",
+        "mobile/hooks/activityQuery.ts",
+        "mobile/hooks/useMyActivity.ts",
+        "mobile/hooks/myActivityQuery.ts",
+        "mobile/utils/activity*.ts",
+        "mobile/utils/myActivityRows.ts",
+        "supabase/functions/_shared/activityDescriptions.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "people-home",
+      "name": "People home",
+      "paths": [
+        "mobile/screens/PeopleHomeScreen.tsx",
+        "mobile/screens/PersonScreen.tsx",
+        "mobile/utils/peopleHome.ts",
+        "mobile/utils/peopleBalances.ts",
+        "mobile/utils/personScreen.ts",
+        "mobile/utils/personStatus.ts",
+        "mobile/utils/homePosition.ts",
+        "mobile/components/PersonStatusChip.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "notifications-inbox",
+      "name": "Notifications inbox",
+      "paths": [
+        "mobile/screens/NotificationsScreen.tsx",
+        "mobile/screens/NotificationDetailScreen.tsx",
+        "supabase/functions/notifications/**",
+        "mobile/hooks/useNotifications.ts",
+        "mobile/utils/notification*.ts",
+        "mobile/components/NotificationBell.tsx",
+        "mobile/components/NotificationsPanel.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "profile",
+      "name": "Profile",
+      "paths": [
+        "mobile/screens/ProfileSetupScreen.tsx",
+        "supabase/functions/profile/**",
+        "supabase/functions/_shared/profile.ts",
+        "mobile/hooks/useProfile.ts",
+        "mobile/utils/profileLink.ts",
+        "mobile/utils/webProfileShell.ts",
+        "mobile/components/ProfileAvatarButton.tsx",
+        "mobile/components/EditContactSheet.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "first-run-onboarding",
+      "name": "First-run onboarding",
+      "paths": [
+        "mobile/utils/firstRunOnboarding.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "EXPO_PUBLIC_FORCE_FIRST_RUN only works in development builds, so it is not a release switch."
+    },
+    {
+      "id": "terms",
+      "name": "Terms acceptance",
+      "paths": [
+        "mobile/screens/TermsAcceptanceScreen.tsx",
+        "mobile/screens/TermsAcceptanceScreen.styles.ts",
+        "mobile/utils/onboardingFlow.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "currency-rates",
+      "name": "Currencies and exchange rates",
+      "paths": [
+        "supabase/functions/rates/**",
+        "supabase/functions/_shared/rates.ts",
+        "supabase/functions/_shared/currency.ts",
+        "mobile/utils/rateBook.ts",
+        "mobile/utils/ratesCache.ts",
+        "mobile/utils/previewRates.ts",
+        "mobile/utils/currency.ts",
+        "mobile/utils/currencyMerge.ts",
+        "mobile/hooks/useCurrencyPreferences.ts",
+        "mobile/components/ExchangeRateEditor.tsx",
+        "mobile/components/ConvertedAmountHint.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "splitwise-import",
+      "name": "Splitwise import",
+      "paths": [
+        "supabase/functions/import-splitwise/**",
+        "mobile/screens/SplitwiseImportScreen.tsx",
+        "mobile/hooks/useSplitwiseImport.ts",
+        "mobile/utils/splitwise.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "email-reminders",
+      "name": "Email reminders",
+      "paths": [
+        "supabase/functions/monthly-reminders/**",
+        "supabase/functions/_shared/monthly-reminders.ts",
+        "supabase/functions/_shared/balance-nudges.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "reporting-moderation",
+      "name": "Reporting and moderation",
+      "paths": [
+        "supabase/functions/moderation/**",
+        "supabase/functions/_shared/moderation.ts",
+        "mobile/hooks/useModeration.ts",
+        "mobile/hooks/moderationCache.ts",
+        "mobile/utils/moderationRetry.ts",
+        "mobile/components/SafetyActionModal.tsx"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "account-deletion",
+      "name": "Account deletion",
+      "paths": [
+        "supabase/functions/delete-account/**",
+        "mobile/hooks/useDeleteAccount.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "forced-upgrade",
+      "name": "Forced upgrade gate",
+      "paths": [
+        "mobile/contexts/UpgradeContext.tsx",
+        "mobile/components/ForceUpdateModal.tsx",
+        "mobile/utils/upgradeRequired.ts",
+        "supabase/functions/_shared/version-check.ts",
+        "supabase/functions/_shared/version-config.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "store-prompts",
+      "name": "In-app review and update prompts",
+      "paths": [
+        "mobile/utils/inAppReview*.ts",
+        "mobile/utils/inAppUpdate*.ts",
+        "mobile/utils/loadStoreReview*.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "bill-split-links",
+      "name": "Bill-split links and web bill-split tool",
+      "paths": [
+        "web/src/components/BillSplitPage.tsx",
+        "web/src/components/BillSplitPage.css",
+        "web/src/components/BillSplitStartPage.tsx",
+        "web/src/components/BillLinkUnavailable.tsx",
+        "web/src/components/billLinkCopy.ts",
+        "web/src/billSplitApi.ts",
+        "mobile/screens/SplitBillScreen.tsx",
+        "mobile/hooks/useBillSplit.ts",
+        "mobile/utils/billSplit.ts",
+        "mobile/utils/recentBillSplits.ts",
+        "supabase/migrations/20261004100000_add_guest_bill_split_create.sql"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    },
+    {
+      "id": "website",
+      "name": "Website landing, FAQ and calculators",
+      "paths": [
+        "web/src/components/landing/**",
+        "web/src/components/seo/**",
+        "web/src/components/FAQ.tsx",
+        "web/src/landingContent.ts",
+        "web/src/seoPages.ts",
+        "web/src/seo-content.json",
+        "web/src/utils/calculators.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31"
+    }
+  ]
+}
