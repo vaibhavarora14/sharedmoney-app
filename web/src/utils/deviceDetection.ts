@@ -1,7 +1,3 @@
-/**
- * Device Detection Utility
- * Detects iOS, Android, or Desktop
- */
 export function detectDevice(): 'ios' | 'android' | 'desktop' {
   if (typeof window === 'undefined') return 'desktop';
   

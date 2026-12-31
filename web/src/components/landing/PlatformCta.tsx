@@ -20,15 +20,13 @@ export function PlatformCta({
   placement,
   appearance = "secondary",
   compactLabel,
-  showStatus = false,
   className,
   source,
 }: {
   destination: PlatformDestination;
   placement: string;
-  appearance?: "primary" | "secondary" | "text" | "inverse";
+  appearance?: "secondary" | "text";
   compactLabel?: string;
-  showStatus?: boolean;
   className?: string;
   source?: string;
 }) {
@@ -48,7 +46,6 @@ export function PlatformCta({
       <PlatformIcon platform={destination.platform} />
       <span className="cta-copy">
         <span className="cta-label">{compactLabel ?? destination.label}</span>
-        {showStatus ? <span className="cta-status">{destination.status}</span> : null}
       </span>
     </a>
   );
