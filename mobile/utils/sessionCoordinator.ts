@@ -1743,11 +1743,11 @@ export class SessionCoordinator {
       removeItem: async (key: string) => {
         if (!this.isPrimaryAuthKey(key)) {
           try {
-          await this.rawRemove(key);
-        } catch (error) {
-          if (error instanceof StorageWriteError) return;
-          throw error;
-        }
+            await this.rawRemove(key);
+          } catch (error) {
+            if (error instanceof StorageWriteError) return;
+            throw error;
+          }
           return;
         }
         const allowed = await this.transact(this.journalKeys, (tx) => {

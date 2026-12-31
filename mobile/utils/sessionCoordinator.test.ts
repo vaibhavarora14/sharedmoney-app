@@ -2150,8 +2150,8 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fai
   assertEquals(real.getItem(STORAGE_KEY), initialSession);
   assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), realJournal);
 
-  // Finding 2: failed storageAdapter().setItem(STORAGE_KEY) fails closed and must
-  // NOT retire the still-stored refresh token.
+  // A failed storageAdapter().setItem(STORAGE_KEY) fails closed and does not
+  // retire the still-stored refresh token.
   const rotated1 = { ...initialSessionObj, access_token: "acc-r1", refresh_token: "rt-r1" };
   let adapterWriteErr: unknown = null;
   try {
@@ -2169,7 +2169,7 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fai
   await adapter.setItem(STORAGE_KEY, JSON.stringify(initialSessionObj));
   assertEquals(JSON.parse(real.getItem(STORAGE_KEY)!).refresh_token, initialSessionObj.refresh_token);
 
-  // Finding 1B: journalWrite succeeds, paired STORAGE_KEY write throws ->
+  // Journal write succeeds, paired STORAGE_KEY write throws ->
   // journal rolls back to its pre-write value and commit returns reason: "storage".
   const preJournal = real.getItem(C.SESSION_JOURNAL_KEY)!;
   const preSession = real.getItem(STORAGE_KEY)!;
@@ -2186,13 +2186,13 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fai
   assertEquals(real.getItem(STORAGE_KEY), preSession);
   assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), preCommitJournal);
   assert(preJournal !== preCommitJournal);
-  // Confirm Finding 1B rollback did NOT retire the pre-existing stored refresh token.
+  // The journal rollback does not retire the pre-existing stored refresh token.
   const storedPre1b = JSON.parse(preSession) as { refresh_token: string };
   real.setItem(STORAGE_KEY, JSON.stringify({ ...initialSessionObj, access_token: "acc-r3", refresh_token: "rt-r3" }));
   await adapter.setItem(STORAGE_KEY, preSession);
   assertEquals(JSON.parse(real.getItem(STORAGE_KEY)!).refresh_token, storedPre1b.refresh_token);
 
-  // Finding 1A: no-locks post-write journal re-read throws during a paired
+  // Without locks, the post-write journal re-read throws during a paired
   // commit -> paired STORAGE_KEY write still lands so real storage stays consistent.
   const coord2 = new C.SessionCoordinator({
     storageKey: STORAGE_KEY,
