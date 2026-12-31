@@ -22,6 +22,7 @@ import {
   composeBalanceNudgePush,
   deliveryKey,
   isCadenceDue,
+  selectActivePushTokens,
   selectBalanceNudgeCandidates,
   utcDayKey,
   userGroupKey,
@@ -604,11 +605,7 @@ async function runBalanceNudges(
     : [];
   const tokens = userIds.length
     ? await fetchAllRows<BalanceNudgeTokenRow>((from, to) =>
-      supabase
-        .from('push_tokens')
-        .select('user_id, expo_push_token')
-        .in('user_id', userIds)
-        .range(from, to)
+      selectActivePushTokens(supabase, userIds).range(from, to)
     )
     : [];
 
