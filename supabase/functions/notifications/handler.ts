@@ -1,10 +1,8 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   mapBindOutcome,
   parseAlertInstallationRequest,
   revokeBindingForOldAppVersion,
 } from '../_shared/alert-installation.ts';
-import { verifyAuth } from '../_shared/auth.ts';
 import { guestSignInRequiredResponse } from '../_shared/guest.ts';
 import { APP_VERSION_HEADER, lastSeenForPushRegistration, persistLastSeenApp } from '../_shared/last-seen-app.ts';
 import {
@@ -16,10 +14,26 @@ import {
   resolveReadAt,
 } from '../_shared/notification-contract.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
-import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from '../_shared/env.ts';
-import { transactionNotificationsEnabled } from '../_shared/posthog-feature-flags.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 import { isValidUUID, validateBodySize } from '../_shared/validation.ts';
+
+/**
+ * This module must not import supabase-js, directly or through a shared module:
+ * root-level Deno tests type-check it with nothing installed. index.ts builds the
+ * real clients and passes them in through NotificationsDeps.
+ *
+ * The handler uses many PostgREST query-builder chains, which are impractical to
+ * describe structurally, so the injected client is a documented loose type (the
+ * same type verifyAuth already returns for the user client).
+ */
+// deno-lint-ignore no-explicit-any
+export type NotificationsDbClient = any;
+
+export interface NotificationsAuthResult {
+  user: { id: string; email: string | null };
+  supabase: NotificationsDbClient;
+  isAnonymous: boolean;
+}
 
 const DEFAULT_LIMIT = 40;
 const MAX_LIMIT = 100;
@@ -48,17 +62,8 @@ function parseJson(body: string | null): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-function createAdmin(): SupabaseClient {
-  if (!SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('Missing required environment variable: SUPABASE_SERVICE_ROLE_KEY');
-  }
-  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-  });
-}
-
 async function fetchUnreadSummary(
-  supabase: SupabaseClient,
+  supabase: NotificationsDbClient,
 ): Promise<UnreadSummary> {
   const { data, error } = await supabase.rpc('get_notification_unread_summary');
   if (error) throw error;
@@ -74,19 +79,13 @@ async function fetchUnreadSummary(
 }
 
 export interface NotificationsDeps {
-  verifyAuth: typeof verifyAuth;
+  verifyAuth: (req: Request) => Promise<NotificationsAuthResult>;
   featureEnabled: (userId: string, email: string | null | undefined) => Promise<boolean>;
-  createAdmin: () => SupabaseClient;
+  createAdmin: () => NotificationsDbClient;
 }
 
-export const defaultNotificationsDeps: NotificationsDeps = {
-  verifyAuth,
-  featureEnabled: transactionNotificationsEnabled,
-  createAdmin,
-};
-
 export function createNotificationsHandler(
-  deps: NotificationsDeps = defaultNotificationsDeps,
+  deps: NotificationsDeps,
 ): (req: Request) => Promise<Response> {
   return (req: Request) => handleNotificationsRequest(req, deps);
 }

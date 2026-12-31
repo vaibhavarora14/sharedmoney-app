@@ -845,7 +845,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "Request handling lives in supabase/functions/notifications/handler.ts; index.ts only serves it. The alert_installation action there belongs to budget-alert-installations."
+      "note": "Request handling lives in supabase/functions/notifications/handler.ts; index.ts wires the Supabase clients, auth and feature gate into it and serves it. The alert_installation action there belongs to budget-alert-installations."
     },
     {
       "id": "budget-alert-installations",

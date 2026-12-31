@@ -1,5 +1,4 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import type { SupabaseClient } from '@supabase/supabase-js';
 
 // env.ts reads these at import time.
 Deno.env.set('SUPABASE_URL', Deno.env.get('SUPABASE_URL') || 'http://127.0.0.1:54321');
@@ -77,7 +76,7 @@ function setup(options: Options = {}) {
     verifyAuth: () =>
       Promise.resolve({ user: USER, supabase: userClient, isAnonymous: options.isAnonymous ?? false }),
     featureEnabled: () => Promise.resolve(options.featureEnabled ?? true),
-    createAdmin: () => admin as unknown as SupabaseClient,
+    createAdmin: () => admin,
   });
   return { handler, calls };
 }
