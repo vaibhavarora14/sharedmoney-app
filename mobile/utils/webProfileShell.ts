@@ -4,7 +4,22 @@
  * The name uses the same headline as ProfileSetupScreen. The line under it
  * stays the muted body subtitle. Logged-out visits keep the login shell and
  * do not paint this header.
+ *
+ * #818: the paint decision and the saved name both come from the session
+ * journal's confirmed identity (`decideSessionView`), and the saved name is
+ * bound to the user it was written for.
  */
+
+import {
+  decideProfileLabel,
+  decideSessionView,
+  parseBoundLabel,
+  parseJournal,
+  PROFILE_LABEL_INLINE_JS,
+  SESSION_JOURNAL_KEY,
+  SESSION_VIEW_INLINE_JS,
+  boundLabelValue,
+} from "./sessionCoordinator";
 
 export const WEB_PROFILE_SHELL_ATTR = "data-sm-profile-shell";
 export const WEB_PROFILE_SHELL_ID = "sm-profile-shell";
@@ -51,30 +66,7 @@ export function normalizeProfileLabel(value: string | null | undefined): string 
 export function readProfileLabelFromStorage(
   entries: readonly WebProfileShellStorageEntry[],
 ): string {
-  const saved = entries.find((entry) => entry.key === WEB_PROFILE_LABEL_KEY);
-  if (saved) return normalizeProfileLabel(saved.value);
-
-  for (const entry of entries) {
-    if (!entry.key.includes("auth-token") || !entry.value) continue;
-    if (!entry.value.includes("access_token")) continue;
-    try {
-      const parsed = JSON.parse(entry.value) as {
-        user?: { user_metadata?: Record<string, unknown> };
-      };
-      const meta = parsed.user?.user_metadata;
-      if (!meta) continue;
-      for (const key of ["full_name", "name"] as const) {
-        const candidate = meta[key];
-        if (typeof candidate === "string" && candidate.trim()) {
-          return normalizeProfileLabel(candidate);
-        }
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  return WEB_PROFILE_SHELL_FALLBACK_NAME;
+  return decideProfileLabel(entries);
 }
 
 export function shouldPaintWebProfileShell(input: {
@@ -85,7 +77,7 @@ export function shouldPaintWebProfileShell(input: {
 }): boolean {
   if (!isProfilePath(input.pathname)) return false;
   if (hasOAuthCallback(input.search, input.hash)) return false;
-  return hasStoredAuthSession(input.storageEntries);
+  return decideSessionView(input.storageEntries).state === "active";
 }
 
 function isProfilePath(pathname: string): boolean {
@@ -99,15 +91,6 @@ function hasOAuthCallback(search: string, hash: string): boolean {
     hash.includes("access_token") ||
     hash.includes("refresh_token") ||
     hash.includes("error_description")
-  );
-}
-
-function hasStoredAuthSession(entries: readonly WebProfileShellStorageEntry[]): boolean {
-  return entries.some(
-    (entry) =>
-      entry.key.includes("auth-token") &&
-      typeof entry.value === "string" &&
-      entry.value.includes("access_token"),
   );
 }
 
@@ -145,19 +128,44 @@ export function isWebProfileShellActive(): boolean {
   return shellDocument()?.documentElement.getAttribute(WEB_PROFILE_SHELL_ATTR) === "1";
 }
 
-export function rememberWebProfileLabel(fullName: string | null | undefined): void {
+/**
+ * Save the Profile name for the pre-mount shell, bound to `userId`. Written
+ * only while that user is the confirmed identity, so a late profile fetch for
+ * a replaced account never labels the current one. A blank name keeps "".
+ */
+export function rememberWebProfileLabel(
+  fullName: string | null | undefined,
+  userId: string,
+): void {
   const storage = browserStorage();
-  if (!storage) return;
-  const normalized = normalizeProfileLabel(fullName);
-  if (normalized === WEB_PROFILE_SHELL_FALLBACK_NAME && !(fullName ?? "").trim()) {
-    storage.setItem(WEB_PROFILE_LABEL_KEY, "");
-    return;
+  if (!storage || !userId) return;
+  try {
+    const read = parseJournal(storage.getItem(SESSION_JOURNAL_KEY));
+    if (read.status === "ok") {
+      const confirmed = read.journal.confirmed;
+      if (confirmed.state === "signed-out" || confirmed.userId !== userId) return;
+    } else if (read.status === "corrupt") {
+      return;
+    }
+    storage.setItem(WEB_PROFILE_LABEL_KEY, boundLabelValue(userId, fullName));
+  } catch {
+    // Blocked storage: the shell falls back to the token metadata or default.
   }
-  storage.setItem(WEB_PROFILE_LABEL_KEY, normalized);
 }
 
-export function forgetWebProfileLabel(): void {
-  browserStorage()?.removeItem(WEB_PROFILE_LABEL_KEY);
+export function forgetWebProfileLabel(previousUserId?: string | null): void {
+  const storage = browserStorage();
+  if (!storage) return;
+  try {
+    if (previousUserId) {
+      // #818: never remove a label another tab already saved for the new user.
+      const bound = parseBoundLabel(storage.getItem(WEB_PROFILE_LABEL_KEY));
+      if (bound && bound.userId !== previousUserId) return;
+    }
+    storage.removeItem(WEB_PROFILE_LABEL_KEY);
+  } catch {
+    // Blocked storage: nothing to forget.
+  }
 }
 
 /**
@@ -188,11 +196,11 @@ export function dismissWebProfileShell(): void {
 }
 
 export function webProfileShellHeadScript(): string {
-  return `(function(){try{var path=location.pathname||"";var profile=/(?:^|\\/)(?:app\\/)?profile\\/?$/.test(path);var params=new URLSearchParams(location.search);var hash=location.hash||"";var oauth=params.has("code")||params.has("error")||hash.indexOf("access_token")!==-1||hash.indexOf("refresh_token")!==-1||hash.indexOf("error_description")!==-1;var hasSession=false;if(profile&&!oauth){for(var i=0;i<localStorage.length;i++){var key=localStorage.key(i);if(!key||key.indexOf("auth-token")===-1)continue;var raw=localStorage.getItem(key);if(raw&&raw.indexOf("access_token")!==-1){hasSession=true;break;}}}var paint=profile&&!oauth&&hasSession;document.documentElement.setAttribute("${WEB_PROFILE_SHELL_ATTR}",paint?"1":"0");if(!paint)return;var pref=localStorage.getItem("sharedmoney.themePreference")||localStorage.getItem("owewho.themePreference");var landing=null;try{landing=sessionStorage.getItem("theme");}catch(err){}var theme=landing==="light"||landing==="dark"?landing:(pref==="light"||pref==="dark"?pref:null);if(theme==="dark")document.documentElement.classList.add("sm-profile-dark");if(theme==="light")document.documentElement.classList.add("sm-profile-light");}catch(e){document.documentElement.setAttribute("${WEB_PROFILE_SHELL_ATTR}","0");}})();`;
+  return `(function(){${SESSION_VIEW_INLINE_JS}try{var path=location.pathname||"";var profile=/(?:^|\\/)(?:app\\/)?profile\\/?$/.test(path);var params=new URLSearchParams(location.search);var hash=location.hash||"";var oauth=params.has("code")||params.has("error")||hash.indexOf("access_token")!==-1||hash.indexOf("refresh_token")!==-1||hash.indexOf("error_description")!==-1;var hasSession=false;if(profile&&!oauth){hasSession=smSessionView().state==="active";}var paint=profile&&!oauth&&hasSession;document.documentElement.setAttribute("${WEB_PROFILE_SHELL_ATTR}",paint?"1":"0");if(!paint)return;var pref=localStorage.getItem("sharedmoney.themePreference")||localStorage.getItem("owewho.themePreference");var landing=null;try{landing=sessionStorage.getItem("theme");}catch(err){}var theme=landing==="light"||landing==="dark"?landing:(pref==="light"||pref==="dark"?pref:null);if(theme==="dark")document.documentElement.classList.add("sm-profile-dark");if(theme==="light")document.documentElement.classList.add("sm-profile-light");}catch(e){document.documentElement.setAttribute("${WEB_PROFILE_SHELL_ATTR}","0");}})();`;
 }
 
 export function webProfileShellNameScript(): string {
-  return `(function(){try{if(document.documentElement.getAttribute("${WEB_PROFILE_SHELL_ATTR}")!=="1")return;var nameEl=document.getElementById("${WEB_PROFILE_SHELL_NAME_ID}");if(!nameEl)return;var name=${JSON.stringify(WEB_PROFILE_SHELL_FALLBACK_NAME)};var saved=localStorage.getItem(${JSON.stringify(WEB_PROFILE_LABEL_KEY)});if(saved!=null){name=saved;}else{for(var i=0;i<localStorage.length;i++){var key=localStorage.key(i);if(!key||key.indexOf("auth-token")===-1)continue;var raw=localStorage.getItem(key);if(!raw||raw.indexOf("access_token")===-1)continue;try{var parsed=JSON.parse(raw);var meta=parsed&&parsed.user&&parsed.user.user_metadata;var candidate=meta&&(meta.full_name||meta.name);if(typeof candidate==="string"&&candidate.trim()){name=candidate;break;}}catch(err){}}}name=(name||"").replace(/\\s+/g," ").trim().slice(0,80)||${JSON.stringify(WEB_PROFILE_SHELL_FALLBACK_NAME)};nameEl.textContent=name;}catch(e){}})();`;
+  return `(function(){${SESSION_VIEW_INLINE_JS}${PROFILE_LABEL_INLINE_JS}try{if(document.documentElement.getAttribute("${WEB_PROFILE_SHELL_ATTR}")!=="1")return;var nameEl=document.getElementById("${WEB_PROFILE_SHELL_NAME_ID}");if(!nameEl)return;nameEl.textContent=smProfileLabel();}catch(e){}})();`;
 }
 
 function shellCss(): string {
