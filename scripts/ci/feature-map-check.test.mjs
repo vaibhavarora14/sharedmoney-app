@@ -171,7 +171,9 @@ scenario("S2 the same edit plus an update to that entry passes", (make) => {
   const repo = make();
   repo.write("app/alpha.ts", "export const alpha = 2;\n");
   repo.editMap((m) => { m.features[0].checked = "2026-12-30"; }).commit();
-  passes(repo.gate());
+  const res = repo.gate();
+  passes(res);
+  assert.match(res.summary, /Updated entries for the changed files:\n- alpha: app\/alpha\.ts/);
 });
 
 scenario("S3 updating a different entry does not count", (make) => {
@@ -191,7 +193,9 @@ scenario("S5 indentation-only or comment-only edits still need a map update", (m
   const repo = make();
   repo.write("app/alpha.ts", "  export const alpha = 1;\n").commit();
   fails(repo.gate(), /- alpha: /);
-  repo.write("app/alpha.ts", "  export const alpha = 1; // why\n").commit();
+  repo.checkout("-q", "-B", "feature", "main");
+  repo.write("app/alpha.ts", "export const alpha = 1; // why\n").commit();
+  assert.deepEqual(repo.git("diff", "--name-only", "main", "feature").split("\n"), ["app/alpha.ts"]);
   fails(repo.gate(), /- alpha: /);
 });
 
@@ -201,6 +205,12 @@ scenario("S6 PR Version Sync changes (version.json and LATEST_VERSION only) pass
     .write("supabase/functions/_shared/version-config.ts", VERSION_CONFIG("1.0.0", "2.1.0"))
     .commit("chore: auto-sync version with PR title [bot]");
   passes(repo.gate());
+});
+
+scenario("S6b a content line that looks like a diff header is not ignored in version-config.ts", (make) => {
+  const repo = make();
+  repo.write("supabase/functions/_shared/version-config.ts", `${VERSION_CONFIG("1.0.0", "2.1.0")}++ extra\n`).commit();
+  fails(repo.gate(), /- upgrade: supabase\/functions\/_shared\/version-config\.ts changed/);
 });
 
 scenario("S7 any other edit to version-config.ts while mapped fails", (make) => {
@@ -343,6 +353,19 @@ for (const [label, file] of [["S18b a path the base-tip map covers", "app/alpha.
   });
 }
 
+scenario("S18e a branch that started before the map but carries a copy is checked against the base-tip entries", (make) => {
+  const repo = make({ withMap: false });
+  repo.checkout("main");
+  repo.map(baseMap()).commit("map lands on main");
+  repo.checkout("feature");
+  repo.map(baseMap()).write("app/other.ts", "export const other = 2;\n").commit();
+  const res = repo.gate();
+  passes(res);
+  assert.match(res.out, /landed on the base branch after this branch started/);
+  repo.write("app/alpha.ts", "export const alpha = 2;\n").commit();
+  fails(repo.gate(), /Entry "alpha" was added or changed on the base branch.*Merge or rebase/);
+});
+
 scenario("S18d an entry added on main after the branch started asks to merge or rebase", (make) => {
   const repo = make();
   repo.checkout("main");
@@ -365,7 +388,7 @@ scenario("S19 a fix to rules 1–7 is judged by the head copy of the validator",
   const res = repo.gate();
   passes(res);
   assert.match(res.out, /changes the feature-map check: scripts\/ci\/feature-map-check\.mjs/);
-  assert.match(res.out, /apply to later pull requests once this one merges/);
+  assert.match(res.out, /take effect after merge/);
   // The merged (buggy) copy would have rejected the same map.
   const buggyFile = path.join(repo.dir, "..", `${path.basename(repo.dir)}-buggy.mjs`);
   writeFileSync(buggyFile, buggy);
@@ -393,6 +416,15 @@ scenario("S20b an unparseable reference map: a valid head map counts as the upda
   const res = repo.gate();
   passes(res);
   assert.match(res.out, /Using strict mode/);
+});
+
+scenario("S20c strict mode: a valid head map with unchanged features still needs the entry updated", (make) => {
+  const broken = baseMap();
+  broken.surfaces.web.liveVersion = 5;
+  const repo = make({ map: broken });
+  repo.editMap((m) => { m.surfaces.web.liveVersion = "unknown"; });
+  repo.write("app/alpha.ts", "export const alpha = 2;\n").commit();
+  fails(repo.gate(), /Using strict mode/, /- alpha: app\/alpha\.ts changed/);
 });
 
 scenario("S21 an entry already checked today can be confirmed by changing its note", (make) => {
@@ -488,7 +520,7 @@ scenario("broken map on main: a branch behind it is asked to merge or rebase", (
   repo.write("docs/feature-map.json", "{ broken").commit("main map broken");
   repo.checkout("feature");
   repo.write("app/other.ts", "export const other = 2;\n").commit();
-  fails(repo.gate(), /The feature map on the base branch couldn't be read .*Merge or rebase on the base branch/);
+  fails(repo.gate(), /The comparison with entries on the base branch couldn't decide .*Merge or rebase on the base branch/);
 });
 
 scenario("checked dates allow today in any time zone, not later", (make) => {
@@ -524,6 +556,33 @@ scenario("frozen drift-v1 and newer-v1 interfaces: JSON line and exit codes", (m
   assert.equal(JSON.parse(r.stdout).interface, "drift-v1");
   assert.ok(JSON.parse(r.stdout).error);
   assert.equal(run("drift-v1", "--repo", repo.dir).status, 2);
+});
+
+scenario("the drift decision comes from the merge-base copy, newer entries from the base-tip copy", (make) => {
+  const lenientDrift = VALIDATOR_SOURCE.replace("drift: affected.filter((a) => !a.updated)", "drift: affected.filter(() => false)");
+  assert.notEqual(lenientDrift, VALIDATOR_SOURCE, "fixture must change drift-v1");
+  const repo = make({ validator: lenientDrift });
+  repo.write("scripts/ci/feature-map-check.mjs", VALIDATOR_SOURCE);
+  repo.write("app/alpha.ts", "export const alpha = 2;\n").commit();
+  passes(repo.gate()); // the merged copy's drift-v1 decides, not the PR's
+
+  const lenientNewer = VALIDATOR_SOURCE.replace("if (files.length) newer.push({ id, files });", "void files;");
+  assert.notEqual(lenientNewer, VALIDATOR_SOURCE, "fixture must change newer-v1");
+  const other = make();
+  other.checkout("main");
+  other.write("app/gamma.ts", "x\n").write("scripts/ci/feature-map-check.mjs", lenientNewer);
+  other.editMap((m) => { m.features.push({ id: "gamma", name: "Gamma", paths: ["app/gamma.ts"], switches: "none", surfaces: unknown(), checked: DAY }); })
+    .commit("main maps gamma");
+  other.checkout("feature");
+  other.write("app/gamma.ts", "y\n").commit();
+  passes(other.gate()); // the base-tip copy's newer-v1 decides
+});
+
+scenario("histories without a merge-base fail closed", (make) => {
+  const repo = make();
+  repo.git("checkout", "-q", "--orphan", "unrelated");
+  repo.commit("unrelated");
+  fails(repo.gate({ head: "unrelated" }), /No merge-base between the base branch and this branch/);
 });
 
 // ---------------------------------------------------------------- helpers

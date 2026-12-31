@@ -52,7 +52,10 @@
         "supabase/functions/_shared/guest.ts",
         "supabase/functions/_shared/guest-rules.ts",
         "supabase/migrations/20261118130000_guest_mode.sql",
-        "supabase/migrations/20261203120000_guest_start.sql"
+        "supabase/migrations/20261203120000_guest_start.sql",
+        "mobile/utils/remoteFlags.ts",
+        "mobile/utils/remoteFlagClient.ts",
+        "mobile/hooks/useRemoteFlag.ts"
       ],
       "switches": [
         {
@@ -92,7 +95,10 @@
       "paths": [
         "supabase/functions/guest-cleanup/**",
         "supabase/migrations/20261130120000_guest_purge_schedule.sql",
-        "supabase/migrations/20261221140000_guard_guest_cleanup.sql"
+        "supabase/migrations/20261221140000_guard_guest_cleanup.sql",
+        "mobile/utils/remoteFlags.ts",
+        "mobile/utils/remoteFlagClient.ts",
+        "mobile/hooks/useRemoteFlag.ts"
       ],
       "switches": [
         {
@@ -163,7 +169,9 @@
         "mobile/utils/splitFastPath.ts",
         "mobile/utils/splitFastPathDraft.ts",
         "mobile/utils/oneoffGroup.ts",
-        "supabase/migrations/20261218140000_oneoff_groups.sql"
+        "supabase/migrations/20261218140000_oneoff_groups.sql",
+        "mobile/utils/serverSwitch.ts",
+        "mobile/hooks/useServerSwitch.ts"
       ],
       "switches": [
         {
@@ -197,7 +205,9 @@
         "mobile/components/InviteClaimScreen.tsx",
         "mobile/components/SendClaimLinkSheet.tsx",
         "supabase/migrations/20261218090000_invite_claim_participant.sql",
-        "supabase/migrations/20261218170000_invite_claim_claimed_name.sql"
+        "supabase/migrations/20261218170000_invite_claim_claimed_name.sql",
+        "mobile/utils/serverSwitch.ts",
+        "mobile/hooks/useServerSwitch.ts"
       ],
       "switches": [
         {
@@ -268,7 +278,9 @@
         "mobile/services/pushNotifications*.ts",
         "supabase/migrations/20260818090000_add_transaction_notifications.sql",
         "supabase/migrations/20260818100000_wake_transaction_notification_worker.sql",
-        "supabase/migrations/20260818130000_supersede_redundant_notifications.sql"
+        "supabase/migrations/20260818130000_supersede_redundant_notifications.sql",
+        "supabase/functions/_shared/posthog-feature-flags.ts",
+        "mobile/utils/featureFlags.ts"
       ],
       "switches": [
         {
@@ -567,7 +579,9 @@
         "mobile/components/TransactionWebDateField*.tsx",
         "mobile/utils/expense*.ts",
         "mobile/utils/transaction*.ts",
-        "mobile/utils/splits.ts"
+        "mobile/utils/splits.ts",
+        "mobile/utils/soloGuard.ts",
+        "mobile/components/SoloGuardNotice.tsx"
       ],
       "switches": "none",
       "surfaces": {
@@ -628,7 +642,9 @@
         "mobile/utils/peopleSettlements.ts",
         "mobile/utils/peopleCardPay.ts",
         "mobile/components/Settle*.tsx",
-        "mobile/components/PeopleSettlementsList.tsx"
+        "mobile/components/PeopleSettlementsList.tsx",
+        "mobile/utils/openSettleRemind.ts",
+        "mobile/utils/shareSettleDraft.ts"
       ],
       "switches": "none",
       "surfaces": {
@@ -825,11 +841,36 @@
       "checked": "2026-12-31"
     },
     {
+      "id": "first-run-onboarding",
+      "name": "First-run onboarding",
+      "paths": [
+        "mobile/utils/firstRunOnboarding.ts"
+      ],
+      "switches": "none",
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "EXPO_PUBLIC_FORCE_FIRST_RUN only works in development builds, so it is not a release switch."
+    },
+    {
       "id": "terms",
       "name": "Terms acceptance",
       "paths": [
         "mobile/screens/TermsAcceptanceScreen.tsx",
-        "mobile/screens/TermsAcceptanceScreen.styles.ts"
+        "mobile/screens/TermsAcceptanceScreen.styles.ts",
+        "mobile/utils/onboardingFlow.ts"
       ],
       "switches": "none",
       "surfaces": {

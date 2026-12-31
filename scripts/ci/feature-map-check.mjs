@@ -125,11 +125,17 @@ function taggedContains(repo, sha) {
 
 // PR Version Sync only rewrites `LATEST_VERSION:` in version-config.ts.
 function versionConfigOnlyLatest(repo, from, to) {
-  const diff = git(repo, ["diff", "--no-renames", "--no-ext-diff", "--no-color", "-U0", from, to, "--", VERSION_CONFIG]);
+  const diff = git(repo, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", from, to, "--", VERSION_CONFIG]);
   let changed = 0;
+  let inHunks = false;
   for (const line of diff.split("\n")) {
-    if (/^(new|deleted) file mode|^(old|new) mode|^Binary files|^similarity|^rename /.test(line)) return false;
-    if (/^(diff |index |--- |\+\+\+ |@@|\\ )/.test(line) || line === "") continue;
+    if (!inHunks) {
+      // File header: only the plain diff/index/---/+++ lines are expected.
+      if (line.startsWith("@@")) { inHunks = true; continue; }
+      if (/^(diff --git |index |--- |\+\+\+ )/.test(line)) continue;
+      return false;
+    }
+    if (line.startsWith("@@") || line.startsWith("\\ ") || line === "") continue;
     if (!/^[+-]\s*LATEST_VERSION:\s*["'][^"']*["'],?\s*$/.test(line)) return false;
     changed++;
   }
@@ -619,7 +625,7 @@ const MERGE_OR_REBASE = "Merge or rebase on the base branch, then push again.";
 
 export function gate(opts) {
   const repo = opts.repo;
-  const out = { errors: [], notices: [], drift: [], notes: [] };
+  const out = { errors: [], notices: [], drift: [], updated: [], notes: [] };
   const finish = () => report(out, opts);
 
   const baseTip = resolveCommit(repo, opts.base);
@@ -648,12 +654,18 @@ export function gate(opts) {
   out.errors.push(...headErrors);
 
   if (!inRef) {
-    if (inBase) out.errors.push(`This branch predates the feature map on the base branch. ${MERGE_OR_REBASE}`);
-    else out.notices.push("First feature map on this base: only the head map is validated.");
+    if (!inBase) {
+      out.notices.push("First feature map on this base: only the head map is validated.");
+      return finish();
+    }
+    // The branch started before the map landed but carries a copy of it:
+    // there is no reference for drift, so only entries on the base branch apply.
+    out.notices.push("The feature map landed on the base branch after this branch started: changed files are checked against the entries there.");
+    newerCheck(repo, baseTip, mb, head, out);
     return finish();
   }
 
-  // Changes to the check itself are listed; they apply to later PRs once merged.
+  // Changes to the check itself are listed for reviewers.
   const raw = rawChangedFiles(repo, mb, head);
   const meta = [VALIDATOR_PATH, VALIDATOR_TEST_PATH, WORKFLOW_PATH].filter((f) => raw.includes(f));
   const refText = showAt(repo, mb, MAP_PATH);
@@ -663,7 +675,7 @@ export function gate(opts) {
     if (canonical(before) !== canonical(after)) meta.push(`${MAP_PATH} "exclude"`);
   } catch { /* an unreadable map is reported elsewhere */ }
   if (meta.length) {
-    out.notes.push(`This pull request changes the feature-map check: ${meta.join(", ")}. The comparison with the base branch uses the version already merged there, so these changes apply to later pull requests once this one merges.`);
+    out.notes.push(`This pull request changes the feature-map check: ${meta.join(", ")}. The drift comparison uses the copy already merged on the base branch, so changes to it take effect after merge; reviewers should check changes to the check itself.`);
   }
 
   const refErrors = schemaErrors(refText);
@@ -671,22 +683,30 @@ export function gate(opts) {
     const r = runFrozen(repo, mb, "drift-v1", ["--ref", mb, "--head", head]);
     if (r.missing) out.errors.push(`The merge-base of this branch has the feature map but not its check. ${MERGE_OR_REBASE}`);
     else if (r.error) out.errors.push(`The drift check couldn't decide: ${r.error}`);
-    else out.drift.push(...r.result.drift);
+    else {
+      out.drift.push(...r.result.drift);
+      if (Array.isArray(r.result.affected)) {
+        out.updated.push(...r.result.affected.filter((a) => a.updated).map(({ id, files }) => ({ id, files })));
+      }
+    }
   } else {
     strictMode(repo, mb, head, headText, refText, headErrors, refErrors, out);
   }
 
-  if (baseTip !== mb && inBase) {
-    const r = runFrozen(repo, baseTip, "newer-v1", ["--base", baseTip, "--ref", mb, "--head", head]);
-    if (r.missing) out.errors.push(`The base branch has the feature map but not its check, so the check can't decide. ${MERGE_OR_REBASE}`);
-    else if (r.error) out.errors.push(`The feature map on the base branch couldn't be read (${r.error}). ${MERGE_OR_REBASE}`);
-    else {
-      for (const n of r.result.newer) {
-        out.errors.push(`Entry "${n.id}" was added or changed on the base branch after this branch started, and this PR changes ${listFiles(n.files)}. Merge or rebase on the base branch and update the map.`);
-      }
+  if (baseTip !== mb && inBase) newerCheck(repo, baseTip, mb, head, out);
+  return finish();
+}
+
+/** Entries added or widened on the base branch after this branch started (base-tip copy). */
+function newerCheck(repo, baseTip, mb, head, out) {
+  const r = runFrozen(repo, baseTip, "newer-v1", ["--base", baseTip, "--ref", mb, "--head", head]);
+  if (r.missing) out.errors.push(`The base branch has the feature map but not its check, so the check can't decide. ${MERGE_OR_REBASE}`);
+  else if (r.error) out.errors.push(`The comparison with entries on the base branch couldn't decide (${r.error}). ${MERGE_OR_REBASE}`);
+  else {
+    for (const n of r.result.newer) {
+      out.errors.push(`Entry "${n.id}" was added or changed on the base branch after this branch started, and this PR changes ${listFiles(n.files)}. Merge or rebase on the base branch and update the map.`);
     }
   }
-  return finish();
 }
 
 /** The reference map is broken: no exclusions, head map must be valid and an entry must change. */
@@ -710,9 +730,7 @@ function strictMode(repo, mb, head, headText, refText, headErrors, refErrors, ou
   const before = Array.isArray(refParsed?.features) ? refParsed.features.map(canonical) : null;
   const after = JSON.parse(headText).features.map(canonical);
   const differs = before === null || before.length !== after.length || after.some((c, k) => c !== before[k]);
-  if (!differs) {
-    for (const a of affected) out.drift.push(a);
-  }
+  for (const a of affected) (differs ? out.updated : out.drift).push(a);
 }
 
 function report(out, opts) {
@@ -728,6 +746,10 @@ function report(out, opts) {
   if (out.errors.length) {
     lines.push(`Feature map: ${out.errors.length} ${out.errors.length === 1 ? "problem" : "problems"}`);
     for (const e of out.errors) lines.push(`- ${e}`);
+  }
+  if (out.updated.length) {
+    lines.push("Updated entries for the changed files:");
+    for (const u of out.updated) lines.push(`- ${u.id}: ${listFiles(u.files)}`);
   }
   for (const n of out.notices) lines.push(`Note: ${n}`);
   for (const n of out.notes) lines.push(`Note: ${n}`);

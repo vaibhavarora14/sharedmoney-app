@@ -155,14 +155,14 @@ The repository is public. Record only repo paths or public `https://` pages as `
 4. No glob covers the map or `mobile/version.json`, `mobile/app.json`, `mobile/package.json`.
 5. Every key in `REMOTE_FLAG_KEYS` (`mobile/utils/remoteFlags.ts`) is mapped as a `client-flag` switch.
 6. Live versions are `unknown` or come with a source and date. Store versions are no higher than `mobile/version.json` on the base tip or head. Web and server commits are on `main`. `ota` is on `main` or a tag.
-7. Map presence: a branch that predates the map, or whose merge-base predates its check, is asked to merge or rebase on the base branch. Deleting the map fails. With no map on the base at all, the job passes with a notice.
-8. Drift: each entry whose files this pull request changed (diff from the merge-base) must itself differ in parsed form (key order ignored). Entries added or changed on the base branch after the branch started ask for a merge or rebase.
+7. Map presence: a branch without the map, or whose merge-base has the map but not its check, is asked to merge or rebase on the base branch. A branch that started before the map landed but carries a copy of it is checked against the base-branch entries (as in rule 8's newer-entry check). Deleting the map or its check fails. With no map on the base at all, the job passes with a notice.
+8. Drift: each entry whose files this pull request changed (diff from the merge-base) must itself differ in parsed form (key order ignored). Entries added or changed on the base branch after the branch started ask for a merge or rebase. The job summary lists entries that need an update and, for information, the updated entries and their changed files.
 
 When the check can't decide (missing base or head, no merge-base), it fails.
 
 ### Which copy of the check runs
 
-Rules 1–7 and the tests use this branch's copy. The drift comparison (rule 8) uses the copy at the merge-base, and the newer-entry check uses the base-branch copy, so changes to the check apply to later pull requests once merged. The job summary lists any changes to the check, its tests, this job or `exclude`.
+Rules 1–7 and the tests use this branch's copy. The drift comparison (rule 8) uses the copy at the merge-base, and the newer-entry check uses the base-branch copy, so changes to those parts take effect after merge. The job summary lists any changes to the check, its tests, this job or `exclude` so reviewers can check them.
 
 The base-side copies run through two frozen commands. Their arguments, output and exit codes never change; new behaviour gets a new name (`drift-v2`) while v1 stays:
 
@@ -177,7 +177,7 @@ On an error both print `{"interface":"<name>","error":"<message>"}` and exit 2, 
 
 - The merge-base map fails the schema: strict mode. No exclusions apply; when a file the head map covers changes, the head map must pass rules 1–7 and at least one entry must differ (if the old map can't be parsed at all, a valid head map is enough).
 - Stale globs and flag coverage are checked on the head map only, so a broken `main` never blocks the pull request that fixes it. Other pull requests inherit the broken map and fail rules 1–7 until it is fixed.
-- The base-branch map can't be read and the branch is behind it: the job asks for a merge or rebase.
+- The newer-entry check can't read the base-branch or merge-base map while the branch is behind: the job asks for a merge or rebase.
 
 ### Running locally
 
