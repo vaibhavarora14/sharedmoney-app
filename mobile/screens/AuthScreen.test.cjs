@@ -377,3 +377,20 @@ test("two taps in the same frame start Google, Apple and guest only once", async
   await Promise.all([guest.props.onPress(), guest.props.onPress()]);
   assert.equal(web.calls.guest, 1);
 });
+
+test("confirmed shutdown removes only guest entry and keeps the explanation", async () => {
+  const screen = loadScreen({ platform: "web", guestResult: {
+    error: Object.assign(new Error(), { code: "GUEST_START_UNAVAILABLE", status: 404, confirmedShutdown: true }),
+  } });
+  await byId(screen.render(), "guest-try-without-account").props.onPress();
+  const tree = screen.render();
+  assert.equal(nodes(tree).some(n => n.props.testID === "guest-try-without-account"), false);
+  assert.equal(textOf(byId(tree, "guest-start-error")), "Guest mode isn't available right now. Sign in to continue.");
+  assert.match(allText(tree), /Continue with email/);
+});
+
+test("signed-out upgrade response skips the guest countdown", async () => {
+  const screen = loadScreen({ platform: "web", guestResult: { error: Object.assign(new Error(), { status: 426 }) } });
+  await byId(screen.render(), "guest-try-without-account").props.onPress();
+  assert.doesNotMatch(allText(screen.render()), /Try again in/);
+});

@@ -29,3 +29,18 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
     detectSessionInUrl: Platform.OS === 'web',
   },
 });
+
+// A refresh writes to its client's session before resolving. Validate the
+// recovered identity in memory first, outside the active account's storage.
+let recovery: typeof supabase.auth | undefined;
+export const guestRecoveryAuth = () => {
+  recovery ??= createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      storageKey: 'guest-recovery',
+      persistSession: false,
+      detectSessionInUrl: false,
+      autoRefreshToken: false,
+    },
+  }).auth;
+  return recovery;
+};

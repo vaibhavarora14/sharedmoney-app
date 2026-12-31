@@ -110,7 +110,7 @@ Deno.test("requestGuestStart: network failure, timeout, and missing config", asy
         timeoutMs: 10,
         fetchImpl: (_input, init) =>
           new Promise((_resolve, reject) => {
-            init?.signal?.addEventListener("abort", () =>
+            (init as { signal?: AbortSignal } | undefined)?.signal?.addEventListener("abort", () =>
               reject(new DOMException("Aborted", "AbortError")));
           }),
       }),
@@ -261,4 +261,32 @@ Deno.test("requestGuestStart: other refusals never show the update screen", asyn
     await assertRejects(() => requestGuestStart(input as RequestGuestStartInput), GuestStartError);
     assertEquals(called, 0, String(status));
   }
+});
+
+Deno.test("guest rate limit carries the server delay to the button", async () => {
+  const error = await assertRejects(() => requestGuestStart({
+    apiUrl: API_URL, captchaToken: "proof",
+    fetchImpl: async () => new Response("{}", { status: 429, headers: { "Retry-After": "3600" } }),
+  }), GuestStartError);
+  assertEquals(Reflect.get(error, "retryAfterSeconds"), 3600);
+});
+
+Deno.test("a stalled response body is a timeout, not a malformed session", async () => {
+  const error = await assertRejects(() => requestGuestStart({
+    apiUrl: API_URL, captchaToken: "proof", timeoutMs: 5,
+    fetchImpl: async (_, init) => new Response(new ReadableStream({
+      start(controller) {
+        (init as { signal?: AbortSignal } | undefined)?.signal?.addEventListener("abort", () => controller.error(new Error("aborted")));
+      },
+    })),
+  }), GuestStartError);
+  assertEquals(error.code, "TIMEOUT_ERROR");
+});
+
+Deno.test("only a coded shutdown confirms guest starts are off", () => {
+  const confirmed = (status: number, body: unknown) =>
+    Reflect.get(guestStartErrorFromResponse(status, body), "confirmedShutdown") === true;
+  assertEquals(confirmed(404, { code: "GUEST_START_UNAVAILABLE" }), true);
+  assertEquals(confirmed(404, null), false);
+  assertEquals(confirmed(503, { code: "GUEST_START_UNAVAILABLE" }), false);
 });

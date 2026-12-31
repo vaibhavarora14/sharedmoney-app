@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session } from "@supabase/supabase-js";
-import { supabase } from "../supabase";
+import { guestRecoveryAuth, supabase } from "../supabase";
 import { fetchWithAuth } from "./api";
 import { guestUpgradePath, type GuestUpgradePath } from "./guestMode";
 
@@ -39,8 +39,30 @@ export async function readStashedGuestUpgrade(): Promise<StashedGuestUpgrade | n
   }
 }
 
-export async function clearStashedGuestUpgrade(): Promise<void> {
-  await AsyncStorage.removeItem(STASH_KEY);
+async function requireCurrentReturn(stash: StashedGuestUpgrade, userId: string, guest: boolean) {
+  const [saved, current] = await Promise.all([readStashedGuestUpgrade(), supabase.auth.getSession()]);
+  const user = current.data.session?.user;
+  if (current.error || !user || user.id !== userId || Boolean(user.is_anonymous) !== guest ||
+      saved?.guestUserId !== stash.guestUserId || saved.token !== stash.token ||
+      saved.refreshToken !== stash.refreshToken) {
+    throw new Error("Guest return is no longer current");
+  }
+}
+
+// Order writes to this one key in this runtime. Do not hold the queue
+// during a provider request or let one storage failure poison later writes.
+let stashTail = Promise.resolve();
+function writeStash(write: () => Promise<void>): Promise<void> {
+  const result = stashTail.then(write);
+  stashTail = result.catch(() => {});
+  return result;
+}
+
+export async function clearStashedGuestUpgrade(returned?: StashedGuestUpgrade): Promise<void> {
+  await writeStash(async () => {
+    if (returned) await requireCurrentReturn(returned, returned.guestUserId, true);
+    await AsyncStorage.removeItem(STASH_KEY);
+  });
 }
 
 async function postGuestAccount(body: Record<string, unknown>): Promise<unknown> {
@@ -61,7 +83,7 @@ export async function mintAndStashGuestUpgrade(session: Session): Promise<Stashe
     groupCount: minted.group_count ?? 0,
     expenseCount: minted.expense_count ?? 0,
   };
-  await AsyncStorage.setItem(STASH_KEY, JSON.stringify(stashed));
+  await writeStash(() => AsyncStorage.setItem(STASH_KEY, JSON.stringify(stashed)));
   return stashed;
 }
 
@@ -93,8 +115,31 @@ export async function deleteOwnGuestData(): Promise<void> {
   await postGuestAccount({ action: "delete" });
 }
 
-export async function restoreStashedGuestSession(stash: StashedGuestUpgrade): Promise<void> {
-  await supabase.auth.refreshSession({ refresh_token: stash.refreshToken });
+export async function restoreStashedGuestSession(stash: StashedGuestUpgrade, accountId: string): Promise<void> {
+  await requireCurrentReturn(stash, accountId, false);
+  const { data, error } = await guestRecoveryAuth().refreshSession({ refresh_token: stash.refreshToken });
+  const session = data?.session;
+  if (error || !session?.user.is_anonymous || session.user.id !== stash.guestUserId) {
+    throw new Error("Could not restore the original guest session");
+  }
+  await writeStash(async () => {
+    await requireCurrentReturn(stash, accountId, false);
+    // Refresh can rotate the token. Preserve it for retry if persistence fails.
+    const updated = { ...stash, refreshToken: session.refresh_token };
+    await AsyncStorage.setItem(STASH_KEY, JSON.stringify(updated));
+    stash.refreshToken = updated.refreshToken;
+  });
+  // Include replacements queued while the rotated token was being saved.
+  await stashTail;
+  await requireCurrentReturn(stash, accountId, false);
+  const restored = await supabase.auth.setSession({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+  });
+  const user = restored.data.session?.user;
+  if (restored.error || !user?.is_anonymous || user.id !== stash.guestUserId) {
+    throw new Error("Could not save the original guest session");
+  }
 }
 
 interface LinkError {

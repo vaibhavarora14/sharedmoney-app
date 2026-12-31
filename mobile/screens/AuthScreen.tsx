@@ -36,6 +36,7 @@ import { useSignInBackoff } from "../hooks/useSignInBackoff";
 import {
   canStartGuestSession,
   GUEST_START_FAILED_MESSAGE,
+  GUEST_START_UNAVAILABLE_MESSAGE,
 } from "../utils/guestStart";
 import { guestStartDisplayMessage } from "../utils/guestStartMessage";
 import {
@@ -235,6 +236,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [appleLoading, setAppleLoading] = useState(false);
   const [guestLoading, setGuestLoading] = useState(false);
+  const [guestStopped, setGuestStopped] = useState(false);
   const [guestError, setGuestError] = useState<string | null>(null);
   const [whatsappLoading, setWhatsappLoading] = useState<WhatsAppLoadingKind>(
     previewWhatsAppLoading,
@@ -683,6 +685,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       const { error } = await signInAnonymously();
       if (error) {
+        const { confirmedShutdown, status } = error as { confirmedShutdown?: boolean; status?: number };
+        if (status === 426) return;
+        if (confirmedShutdown) {
+          setGuestStopped(true);
+          setGuestError(GUEST_START_UNAVAILABLE_MESSAGE);
+          return;
+        }
         signInBackoff.recordResult("guest", { error });
         setGuestError(guestStartDisplayMessage(error));
       }
@@ -913,7 +922,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         ) : null}
       </View>
 
-      {guestEntryEnabled && guestError ? (
+      {(guestEntryEnabled || guestStopped) && guestError ? (
         <Text
           testID="guest-start-error"
           style={[styles.guestError, { color: theme.colors.error }]}
@@ -922,7 +931,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         </Text>
       ) : null}
 
-      {guestEntryEnabled ? (
+      {guestEntryEnabled && !guestStopped ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={signInBackoff.guest.label ?? "Try it without an account"}
