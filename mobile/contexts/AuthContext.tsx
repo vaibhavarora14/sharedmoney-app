@@ -102,8 +102,13 @@ import {
   createSessionRefreshController,
   isFatalRefreshFailure,
 } from "../utils/authSessionRecovery";
-// Complete the auth session when browser closes
-WebBrowser.maybeCompleteAuthSession();
+// Complete the auth session when browser closes. Guarded so blocked web
+// localStorage cannot abort module load before the app mounts.
+try {
+  WebBrowser.maybeCompleteAuthSession();
+} catch {
+  // Blocked storage on web: OAuth redirects are handled by AuthContext.
+}
 
 function appleNonceDependencies() {
   return {

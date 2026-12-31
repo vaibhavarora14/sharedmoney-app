@@ -2030,3 +2030,172 @@ Deno.test("deleteAccount: tombstone before the revoke; a newer sign-in during th
   assertEquals(seen, ["signed-out"]);
   assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-B", "user-B"]);
 });
+
+Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync never throw or delete", async () => {
+  const real = new MemoryStorage();
+  const initialSession = JSON.stringify(fakeSession(fakeUser("user-A")));
+  real.setItem(STORAGE_KEY, initialSession);
+  const realJournal = journalValue({ state: "signed-in", userId: "user-A", epoch: 3 });
+  real.setItem(C.SESSION_JOURNAL_KEY, realJournal);
+
+  let throwGet = true;
+  let throwSet = true;
+  let throwRemove = true;
+  let throwJournalReadAfterWrite = false;
+  let journalWrites = 0;
+  const throwingStorage = {
+    getItem(key: string): string | null {
+      if (throwJournalReadAfterWrite && key === C.SESSION_JOURNAL_KEY && journalWrites > 0) {
+        throw new Error("SecurityError: re-read");
+      }
+      if (throwGet) throw new Error("SecurityError: getItem");
+      return real.getItem(key);
+    },
+    setItem(key: string, value: string): void {
+      if (key === C.SESSION_JOURNAL_KEY) journalWrites += 1;
+      if (throwSet) throw new Error("SecurityError: setItem");
+      real.setItem(key, value);
+    },
+    removeItem(key: string): void {
+      if (throwRemove) throw new Error("SecurityError: removeItem");
+      real.removeItem(key);
+    },
+  };
+
+  // All ops throw (including with no navigator.locks).
+  const coord = new C.SessionCoordinator({
+    storageKey: STORAGE_KEY,
+    mode: "web",
+    syncStorage: throwingStorage,
+    locks: null,
+    sessionStore: throwingStorage,
+    runtimeOrigin: "tab-blocked",
+  });
+  const adapter = coord.storageAdapter();
+  assertEquals(await adapter.getItem(STORAGE_KEY), null);
+  await adapter.setItem(STORAGE_KEY, JSON.stringify(fakeSession(fakeUser("user-B"))));
+  await adapter.removeItem(STORAGE_KEY);
+  assertEquals(coord.blockedRemovals, 1);
+
+  // Primary verifier key falls back in memory; removal stays blocked when unreadable.
+  await adapter.setItem(`${STORAGE_KEY}-code-verifier`, "verifier-1");
+  assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), "verifier-1");
+  await adapter.removeItem(`${STORAGE_KEY}-code-verifier`);
+  assertEquals(coord.blockedRemovals, 2);
+  assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), "verifier-1");
+
+  // Non-primary keys support set/get/remove in single-tab in-memory storage.
+  await adapter.setItem("other-non-primary-key", "val-1");
+  assertEquals(await adapter.getItem("other-non-primary-key"), "val-1");
+  await adapter.removeItem("other-non-primary-key");
+  assertEquals(await adapter.getItem("other-non-primary-key"), null);
+
+  // sessionStore throwing on setItem/getItem/removeItem stays safe.
+  coord.rememberRedirectBase({ attemptId: "att-1", epoch: 4, confirmedEpoch: 3, intent: "signed-in", release: () => {} });
+  assertEquals(await coord.takeRedirectBase(), null);
+
+  // Confirmed storage untouched.
+  assertEquals(real.getItem(STORAGE_KEY), initialSession);
+  assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), realJournal);
+
+  // Reads work, writes/removes throw: runSync must not partially mutate real storage.
+  throwGet = false;
+  throwSet = true;
+  throwRemove = true;
+  const writesBefore = real.writes.length;
+  const ticket = await coord.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
+  assert(ticket.attemptId.length > 0);
+  await coord.commitSessionIfCurrent(ticket, fakeSession(fakeUser("user-B")) as unknown as C.StoredSession, "signed-in");
+  assertEquals(real.writes.length, writesBefore);
+  assertEquals(real.getItem(STORAGE_KEY), initialSession);
+  assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), realJournal);
+
+  // No-locks post-write journal re-read throwing must not reject or corrupt.
+  throwSet = false;
+  throwRemove = false;
+  throwJournalReadAfterWrite = true;
+  journalWrites = 0;
+  const coord2 = new C.SessionCoordinator({
+    storageKey: STORAGE_KEY,
+    mode: "web",
+    syncStorage: throwingStorage,
+    locks: null,
+    runtimeOrigin: "tab-reread",
+  });
+  await coord2.commitTombstone();
+  assertEquals(parseJournalHelper(real.getItem(C.SESSION_JOURNAL_KEY)).confirmed.state, "signed-out");
+});
+
+Deno.test("G throwing sessionStore removeItem still returns read redirect base", async () => {
+  const real = new MemoryStorage();
+  real.setItem(C.SESSION_JOURNAL_KEY, journalValue({ state: "signed-in", userId: "user-A", epoch: 3 }));
+  const ss = {
+    getItem: (key: string) =>
+      key === C.BASE_CONFIRMED_EPOCH_KEY ? JSON.stringify({ confirmedEpoch: 2, attemptId: "att-ss" }) : null,
+    setItem: () => {
+      throw new Error("SecurityError: setItem");
+    },
+    removeItem: () => {
+      throw new Error("SecurityError: removeItem");
+    },
+  };
+  const coord = new C.SessionCoordinator({
+    storageKey: STORAGE_KEY,
+    mode: "web",
+    syncStorage: real,
+    sessionStore: ss,
+    locks: null,
+    runtimeOrigin: "tab-ss",
+  });
+  coord.rememberRedirectBase({ attemptId: "att-x", epoch: 4, confirmedEpoch: 3, intent: "signed-in", release: () => {} });
+  assertEquals(await coord.takeRedirectBase(), { confirmedEpoch: 2, attemptId: "att-ss" });
+});
+
+Deno.test("G readActiveSession catches sync getItem throwing after readView", async () => {
+  let reads = 0;
+  const real = new MemoryStorage();
+  real.setItem(C.SESSION_JOURNAL_KEY, journalValue({ state: "signed-in", userId: "user-A", epoch: 1 }));
+  real.setItem(STORAGE_KEY, JSON.stringify(fakeSession(fakeUser("user-A"))));
+  const flaky = {
+    getItem(key: string): string | null {
+      reads += 1;
+      if (reads >= 3) throw new Error("SecurityError: late read");
+      return real.getItem(key);
+    },
+    setItem: (k: string, v: string) => real.setItem(k, v),
+    removeItem: (k: string) => real.removeItem(k),
+  };
+  const coord = new C.SessionCoordinator({ storageKey: STORAGE_KEY, mode: "web", syncStorage: flaky, locks: null });
+  assertEquals(await coord.readActiveSession(), null);
+});
+
+Deno.test("G navigator.locks unavailable: serializes single-tab intents and tie-breaks cleanly", async () => {
+  const real = new MemoryStorage();
+  const a = new C.SessionCoordinator({
+    storageKey: STORAGE_KEY,
+    mode: "web",
+    syncStorage: real,
+    locks: null,
+    runtimeOrigin: "tab-a",
+  });
+  const b = new C.SessionCoordinator({
+    storageKey: STORAGE_KEY,
+    mode: "web",
+    syncStorage: real,
+    locks: null,
+    runtimeOrigin: "tab-b",
+  });
+  assertEquals((await a.adoptIfMissing()).state, "signed-out");
+  const ta = await a.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
+  const tb = await b.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
+  const ra = await a.commitSessionIfCurrent(ta, fakeSession(fakeUser("user-A")) as unknown as C.StoredSession, "signed-in");
+  const rb = await b.commitSessionIfCurrent(tb, fakeSession(fakeUser("user-B")) as unknown as C.StoredSession, "signed-in");
+  assertEquals(ra.ok, false);
+  assertEquals(rb.ok, true);
+  assertEquals(parseJournalHelper(real.getItem(C.SESSION_JOURNAL_KEY)).confirmed.userId, "user-B");
+});
+
+function parseJournalHelper(raw: string | null) {
+  assert(raw !== null);
+  return JSON.parse(raw) as { confirmed: { state: string; userId: string | null } };
+}

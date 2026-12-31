@@ -682,6 +682,7 @@ export class SessionCoordinator {
   private readonly randomId: () => string;
   private tail: Promise<unknown> = Promise.resolve();
   private inMemoryEpoch = 0;
+  private readonly memoryFallback = new Map<string, string>();
   private readonly retiredRefreshTokens = new Set<string>();
   private readonly listeners = new Set<CoordinatorListener>();
   private refreshesInFlight = 0;
@@ -711,18 +712,40 @@ export class SessionCoordinator {
   // ---- raw storage ------------------------------------------------------
 
   private async rawGet(key: string): Promise<string | null> {
-    if (this.sync) return this.sync.getItem(key);
+    if (this.sync) {
+      try {
+        return this.sync.getItem(key);
+      } catch {
+        throw new StorageReadError("storage unreadable");
+      }
+    }
     if (this.async) return await this.async.getItem(key);
     return null;
   }
 
   private async rawSet(key: string, value: string): Promise<void> {
-    if (this.sync) return this.sync.setItem(key, value);
+    if (this.sync) {
+      try {
+        this.sync.setItem(key, value);
+        this.memoryFallback.delete(key);
+      } catch {
+        this.memoryFallback.set(key, value);
+      }
+      return;
+    }
     if (this.async) await this.async.setItem(key, value);
   }
 
   private async rawRemove(key: string): Promise<void> {
-    if (this.sync) return this.sync.removeItem(key);
+    if (this.sync) {
+      try {
+        this.sync.removeItem(key);
+        this.memoryFallback.delete(key);
+      } catch {
+        this.memoryFallback.delete(key);
+      }
+      return;
+    }
     if (this.async) await this.async.removeItem(key);
   }
 
@@ -807,14 +830,30 @@ export class SessionCoordinator {
     };
     const result = decide(tx);
     const journalWrite = writes.get(SESSION_JOURNAL_KEY);
+    let useMemoryFallback = false;
     if (journalWrite !== undefined && journalWrite !== null) {
-      storage.setItem(SESSION_JOURNAL_KEY, journalWrite);
-      if (!this.locks) {
+      try {
+        storage.setItem(SESSION_JOURNAL_KEY, journalWrite);
+        this.memoryFallback.delete(SESSION_JOURNAL_KEY);
+      } catch {
+        // Single-tab in-memory fallback: never partially write real storage
+        // when the journal write itself failed.
+        useMemoryFallback = true;
+        this.memoryFallback.set(SESSION_JOURNAL_KEY, journalWrite);
+      }
+      if (!useMemoryFallback && !this.locks) {
         // No cross-tab lock: if another tab's journal landed with a higher
         // (epoch, updatedAt, ownerOrigin), it wins and our other writes drop.
-        const after = parseJournal(storage.getItem(SESSION_JOURNAL_KEY));
+        let after: JournalRead = { status: "missing" };
+        try {
+          after = parseJournal(storage.getItem(SESSION_JOURNAL_KEY));
+        } catch {
+          useMemoryFallback = true;
+          this.memoryFallback.set(SESSION_JOURNAL_KEY, journalWrite);
+        }
         const mine = parseJournal(journalWrite);
         if (
+          !useMemoryFallback &&
           after.status === "ok" && mine.status === "ok" &&
           compareJournals(after.journal, mine.journal) > 0
         ) {
@@ -824,8 +863,26 @@ export class SessionCoordinator {
     }
     for (const [key, value] of writes) {
       if (key === SESSION_JOURNAL_KEY) continue;
-      if (value === null) storage.removeItem(key);
-      else storage.setItem(key, value);
+      if (useMemoryFallback) {
+        if (value === null) this.memoryFallback.delete(key);
+        else this.memoryFallback.set(key, value);
+        continue;
+      }
+      if (value === null) {
+        try {
+          storage.removeItem(key);
+          this.memoryFallback.delete(key);
+        } catch {
+          this.memoryFallback.delete(key);
+        }
+      } else {
+        try {
+          storage.setItem(key, value);
+          this.memoryFallback.delete(key);
+        } catch {
+          this.memoryFallback.set(key, value);
+        }
+      }
     }
     return result;
   }
@@ -881,7 +938,11 @@ export class SessionCoordinator {
   async readActiveSession(): Promise<StoredSession | null> {
     const view = await this.readView();
     if (view.state !== "active") return null;
-    return parseStoredSession(await this.rawGet(this.storageKey));
+    try {
+      return parseStoredSession(await this.rawGet(this.storageKey));
+    } catch {
+      return null;
+    }
   }
 
   /** The stored session for `userId` if it is still the confirmed identity. */
@@ -1284,9 +1345,13 @@ export class SessionCoordinator {
     let raw: string | null = null;
     try {
       raw = this.sessionStore?.getItem(BASE_CONFIRMED_EPOCH_KEY) ?? null;
-      this.sessionStore?.removeItem(BASE_CONFIRMED_EPOCH_KEY);
     } catch {
       raw = null;
+    }
+    try {
+      this.sessionStore?.removeItem(BASE_CONFIRMED_EPOCH_KEY);
+    } catch {
+      // Blocked sessionStorage remove: keep going with the read value or journal fallback.
     }
     if (raw) {
       try {
@@ -1576,7 +1641,12 @@ export class SessionCoordinator {
   storageAdapter(): AsyncStorageLike & { isServer?: boolean } {
     return {
       getItem: async (key: string) => {
-        const raw = await this.rawGet(key);
+        let raw: string | null;
+        try {
+          raw = await this.rawGet(key);
+        } catch {
+          return key === this.storageKey ? null : (this.memoryFallback.get(key) ?? null);
+        }
         if (key !== this.storageKey) return raw;
         if (raw === null) return null;
         const view = await this.readView();
@@ -1587,37 +1657,43 @@ export class SessionCoordinator {
           await this.rawSet(key, value);
           return;
         }
-        const outcome = await this.transact(this.journalKeys, (tx) => {
-          const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
-          const incoming = parseStoredSession(value);
-          const stored = parseStoredSession(tx.read(this.storageKey));
-          if (!incoming) return "stale" as const;
-          if (read.status === "ok") {
-            const c = read.journal.confirmed;
-            if (c.state === "signed-out" || c.userId !== incoming.user.id) return "stale" as const;
-            if (stored && stored.user.id !== incoming.user.id) return "stale" as const;
-          } else if (read.status === "missing") {
-            if (!stored || stored.user.id !== incoming.user.id) return "stale" as const;
-          } else {
-            return "stale" as const;
-          }
-          // Token-pair regression guard: never write back a rotated-away pair.
-          if (
-            stored && incoming.refresh_token && incoming.refresh_token !== stored.refresh_token &&
-            this.retiredRefreshTokens.has(incoming.refresh_token)
-          ) {
-            tx.write(this.storageKey, JSON.stringify({ ...stored, user: mergeStoredUser(stored.user, incoming.user) }));
-            return "kept" as const;
-          }
-          if (stored?.refresh_token && stored.refresh_token !== incoming.refresh_token) {
-            this.retiredRefreshTokens.add(stored.refresh_token);
-          }
-          tx.write(
-            this.storageKey,
-            JSON.stringify({ ...incoming, user: mergeStoredUser(stored?.user, incoming.user) }),
-          );
-          return "written" as const;
-        });
+        let outcome: "stale" | "kept" | "written";
+        try {
+          outcome = await this.transact(this.journalKeys, (tx) => {
+            const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
+            const incoming = parseStoredSession(value);
+            const stored = parseStoredSession(tx.read(this.storageKey));
+            if (!incoming) return "stale" as const;
+            if (read.status === "ok") {
+              const c = read.journal.confirmed;
+              if (c.state === "signed-out" || c.userId !== incoming.user.id) return "stale" as const;
+              if (stored && stored.user.id !== incoming.user.id) return "stale" as const;
+            } else if (read.status === "missing") {
+              if (!stored || stored.user.id !== incoming.user.id) return "stale" as const;
+            } else {
+              return "stale" as const;
+            }
+            // Token-pair regression guard: never write back a rotated-away pair.
+            if (
+              stored && incoming.refresh_token && incoming.refresh_token !== stored.refresh_token &&
+              this.retiredRefreshTokens.has(incoming.refresh_token)
+            ) {
+              tx.write(this.storageKey, JSON.stringify({ ...stored, user: mergeStoredUser(stored.user, incoming.user) }));
+              return "kept" as const;
+            }
+            if (stored?.refresh_token && stored.refresh_token !== incoming.refresh_token) {
+              this.retiredRefreshTokens.add(stored.refresh_token);
+            }
+            tx.write(
+              this.storageKey,
+              JSON.stringify({ ...incoming, user: mergeStoredUser(stored?.user, incoming.user) }),
+            );
+            return "written" as const;
+          });
+        } catch (error) {
+          if (error instanceof StorageReadError) return;
+          throw error;
+        }
         if (outcome === "stale") throw new StaleSessionWriteError();
       },
       removeItem: async (key: string) => {
