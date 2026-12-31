@@ -309,9 +309,24 @@ real migration and rollback), `supabase/functions/_shared/guest-start-recovery.t
 `supabase/functions/guest-start/recovery.test.ts`,
 `mobile/utils/guestStartRecovery.test.ts`,
 `tests/guestStartRecoveryInterop.test.ts` (real adapter ↔ real handlers).
-Still needed on a real Postgres and hosted functions before enabling:
-concurrency, locking, pruning and watermark under load; Edge integration;
-cross-installation isolation end to end.
+
+Real-stack tests (opt-in, throwaway local stack only; each file's header
+lists its variables and they skip when unset):
+
+- `supabase/tests/guest_start_recovery_race.test.ts`: many Postgres
+  connections at once (every migration applied, GoTrue schema). Duplicate
+  create, lookup racing create, prune racing lookup and create (LIMIT,
+  watermark), and the `auth.users` ticket trigger racing cancellation, each
+  with lock-wait checks and randomized stress; optional real GoTrue sign-up.
+- `supabase/tests/guest_start_recovery_edge.test.ts` with
+  `supabase/tests/guest_start_edge_gateway.ts`: the real mobile adapter
+  against the real `guest-start` and `guest-start-lookup` entrypoints,
+  PostgREST and GoTrue over HTTP (siteverify answered locally). Lost reply,
+  replay, Turnstile rejection, flag gates, legacy body and
+  cross-installation isolation.
+
+Still needed before enabling: a check on the hosted project itself (hosted
+gateway, secrets and IP header).
 
 ### Recovery rollback
 
