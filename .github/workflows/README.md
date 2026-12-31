@@ -126,3 +126,62 @@ Rollback is a local CLI, not this workflow:
 ```bash
 cd mobile && eas update --channel production --rollback --non-interactive
 ```
+
+---
+
+## Feature map
+
+**Files**: `docs/feature-map.json`, `scripts/ci/feature-map-check.mjs` (+ `.test.mjs`), job **Feature Map** in `.github/workflows/pr-check.yml`
+
+### Purpose
+
+One checked record of which code paths, switches (client flags, server switches, server flags, env and runtime config) and live releases decide what users see on web, server, iOS and Android. A pull request that changes a mapped file also updates that feature's entry.
+
+The repository is public. Record only repo paths or public `https://` pages as `source` or `evidence`: no console links, account IDs, personal data or secrets. A value without a public record stays `unknown`.
+
+### Updating an entry
+
+- Changed a file an entry maps: review the entry against the change and update it. The smallest update is bumping its `checked` date; if it was already checked today, change its `note`. Comment-only, formatting and refactor edits count too.
+- Files on the `exclude` list (tests, snapshots, Markdown docs) never need an update. Changes to `exclude` in a pull request apply from the next pull request.
+- `mobile/version.json`, and a `version-config.ts` diff that touches only the `LATEST_VERSION:` line (PR Version Sync), are ignored.
+- After verifying a release or deploy, record it in `surfaces.*` with its public source and date. iOS and Android use the store version (`ota`, `otaSource` and `otaChecked` for a live production update); web and server use a full commit from `main`.
+- `checked` dates are calendar dates without a time zone. A date counts as in the future only when it is later than today's date in UTC+14, so anyone can record their local today.
+
+### What the job checks
+
+1. The map parses, matches schema v1 (allowed fields and values only, no duplicate JSON keys), and every `source`, `evidence` and switch `ref` is a tracked repo path or an `https://` URL.
+2. Feature ids and names are unique.
+3. Every `paths` glob (`*` within a folder, `**` across folders) matches a tracked file.
+4. No glob covers the map or `mobile/version.json`, `mobile/app.json`, `mobile/package.json`.
+5. Every key in `REMOTE_FLAG_KEYS` (`mobile/utils/remoteFlags.ts`) is mapped as a `client-flag` switch.
+6. Live versions are `unknown` or come with a source and date. Store versions are no higher than `mobile/version.json` on the base tip or head. Web and server commits are on `main`. `ota` is on `main` or a tag.
+7. Map presence: a branch that predates the map, or whose merge-base predates its check, is asked to merge or rebase on the base branch. Deleting the map fails. With no map on the base at all, the job passes with a notice.
+8. Drift: each entry whose files this pull request changed (diff from the merge-base) must itself differ in parsed form (key order ignored). Entries added or changed on the base branch after the branch started ask for a merge or rebase.
+
+When the check can't decide (missing base or head, no merge-base), it fails.
+
+### Which copy of the check runs
+
+Rules 1–7 and the tests use this branch's copy. The drift comparison (rule 8) uses the copy at the merge-base, and the newer-entry check uses the base-branch copy, so changes to the check apply to later pull requests once merged. The job summary lists any changes to the check, its tests, this job or `exclude`.
+
+The base-side copies run through two frozen commands. Their arguments, output and exit codes never change; new behaviour gets a new name (`drift-v2`) while v1 stays:
+
+| Command | Output (one JSON line on stdout) | Exit |
+|---|---|---|
+| `drift-v1 --repo <dir> --ref <merge-base> --head <head>` | `{"interface":"drift-v1","affected":[{"id","files","updated"}],"drift":[{"id","files"}]}` | 0 none, 1 drift |
+| `newer-v1 --repo <dir> --base <base tip> --ref <merge-base> --head <head>` | `{"interface":"newer-v1","newer":[{"id","files"}]}` | 0 none, 1 hit |
+
+On an error both print `{"interface":"<name>","error":"<message>"}` and exit 2, which fails the job. They read only `features[].id`, `features[].paths` and `exclude` and never validate other fields, so a schema change that restructures those three fields lands in two steps.
+
+### When the map on the base branch is broken
+
+- The merge-base map fails the schema: strict mode. No exclusions apply; when a file the head map covers changes, the head map must pass rules 1–7 and at least one entry must differ (if the old map can't be parsed at all, a valid head map is enough).
+- Stale globs and flag coverage are checked on the head map only, so a broken `main` never blocks the pull request that fixes it. Other pull requests inherit the broken map and fail rules 1–7 until it is fixed.
+- The base-branch map can't be read and the branch is behind it: the job asks for a merge or rebase.
+
+### Running locally
+
+```bash
+node --test scripts/ci/feature-map-check.test.mjs
+node scripts/ci/feature-map-check.mjs gate --base origin/main --head HEAD
+```

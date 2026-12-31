@@ -93,3 +93,59 @@ jobs:
       - name: Run Deno Tests (mobile/utils)
         working-directory: mobile
         run: deno test --allow-env utils/
+
+  feature-map:
+    name: Feature Map
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft == false
+    permissions:
+      contents: read
+    steps:
+      # The PR head commit (not the default merge commit), with full history
+      # and no file contents until needed, so the base branch and merge-base
+      # are available. See .github/workflows/README.md, "Feature map".
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Find the feature-map check
+        id: check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -f scripts/ci/feature-map-check.mjs ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base_map="$(git ls-tree --name-only "origin/${BASE_REF}" -- docs/feature-map.json)"
+          if [ -n "$base_map" ]; then
+            echo "::error title=Feature map::This branch predates the feature-map check. Merge or rebase on the base branch, then push again."
+            exit 1
+          else
+            echo "::notice title=Feature map::No feature map on this base; nothing to check."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run feature-map check tests
+        if: steps.check.outputs.present == 'true'
+        run: node --test scripts/ci/feature-map-check.test.mjs
+
+      - name: Check feature map
+        if: steps.check.outputs.present == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          node scripts/ci/feature-map-check.mjs gate
+          --base "origin/${BASE_REF}"
+          --head "$HEAD_SHA"
+          --main-ref origin/main
+          --summary "$GITHUB_STEP_SUMMARY"
