@@ -327,8 +327,8 @@ lists its variables and they skip when unset):
 
 Running them: start a throwaway stack on this machine (Supabase Postgres
 image with every migration applied, GoTrue and PostgREST sharing one JWT
-secret). The files refuse any URL whose host is not `127.0.0.1`, `localhost`
-or `::1` (`supabase/tests/guest_start_local_guard.ts`). Run from the repo root
+secret). The files refuse any URL whose host is not `127.0.0.1` or
+`localhost` (`supabase/tests/guest_start_local_guard.ts`). Run from the repo root
 with `DENO_NO_PACKAGE_JSON=1` (so Deno ignores the root `package.json`) and
 `--no-lock`:
 
@@ -337,9 +337,12 @@ with `DENO_NO_PACKAGE_JSON=1` (so Deno ignores the root `package.json`) and
 DENO_NO_PACKAGE_JSON=1 deno test --no-lock --allow-env --allow-net=127.0.0.1,localhost \
   --allow-read --allow-sys supabase/tests/guest_start_recovery_race.test.ts
 
-# Edge suite: start the gateway (variables in its header), then the tests
+# Edge suite: start the gateway (variables in its header) and wait until it
+# answers, then run the tests with GUEST_START_EDGE_URL and GUEST_START_RACE_DB_URL
+# both set (either missing skips every Edge test)
 DENO_NO_PACKAGE_JSON=1 deno run --no-lock --allow-env --allow-net=127.0.0.1 \
   --allow-read supabase/tests/guest_start_edge_gateway.ts &
+until curl -s -o /dev/null http://127.0.0.1:55400/__gateway/siteverify-calls; do sleep 1; done
 GUEST_START_EDGE_URL=http://127.0.0.1:55400 DENO_NO_PACKAGE_JSON=1 deno test --no-lock \
   --allow-env --allow-net=127.0.0.1,localhost --allow-read --allow-sys \
   supabase/tests/guest_start_recovery_edge.test.ts
