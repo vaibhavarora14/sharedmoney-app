@@ -302,7 +302,8 @@
         "mobile/utils/featureFlags.ts",
         "mobile/screens/GroupsListScreen.tsx",
         "mobile/screens/ProfileSetupScreen.tsx",
-        "supabase/functions/notifications/index.ts"
+        "supabase/functions/notifications/index.ts",
+        "supabase/functions/notifications/handler.ts"
       ],
       "switches": [
         {
@@ -843,7 +844,48 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Request handling lives in supabase/functions/notifications/handler.ts; index.ts wires the Supabase clients, auth and feature gate into it and serves it. The alert_installation action there belongs to budget-alert-installations."
+    },
+    {
+      "id": "budget-alert-installations",
+      "name": "Budget alert installation binding and delivery",
+      "paths": [
+        "supabase/migrations/20261231160000_budget_alert_installations.sql",
+        "supabase/functions/alert-installation-revoke/**",
+        "supabase/functions/_shared/alert-installation.ts",
+        "supabase/functions/_shared/alert-installation-revoke.ts",
+        "supabase/functions/_shared/budget-alert-delivery.ts",
+        "shared/budgetAlertHint.ts"
+      ],
+      "switches": [
+        {
+          "key": "delivery_enabled",
+          "type": "runtime-config",
+          "ref": "supabase/migrations/20261231160000_budget_alert_installations.sql"
+        },
+        {
+          "key": "ios_delivery_mode",
+          "type": "runtime-config",
+          "ref": "supabase/migrations/20261231160000_budget_alert_installations.sql"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2026-12-31",
+      "note": "Server foundation only: no client binds yet and nothing calls the delivery code. The bind action is in supabase/functions/notifications/handler.ts behind the transaction-notifications gate."
     },
     {
       "id": "profile",

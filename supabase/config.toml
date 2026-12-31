@@ -297,6 +297,11 @@ verify_jwt = false
 [functions.guest-start]
 verify_jwt = false
 
+# Budget alert installation revoke (#828): callers may already be signed
+# out; the installation key is the proof.
+[functions.alert-installation-revoke]
+verify_jwt = false
+
 [functions.whatsapp-monthly-reminders]
 verify_jwt = false
 
