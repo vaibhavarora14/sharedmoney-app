@@ -683,7 +683,7 @@ export class SessionCoordinator {
   private readonly randomId: () => string;
   private tail: Promise<unknown> = Promise.resolve();
   private inMemoryEpoch = 0;
-  private readonly memoryFallback = new Map<string, string>();
+  private readonly memoryFallback = new Map<string, string | null>();
   private readonly retiredRefreshTokens = new Set<string>();
   private readonly listeners = new Set<CoordinatorListener>();
   private refreshesInFlight = 0;
@@ -714,10 +714,11 @@ export class SessionCoordinator {
 
   private async rawGet(key: string): Promise<string | null> {
     if (this.sync) {
+      if (!this.isPrimaryAuthKey(key) && this.memoryFallback.has(key)) {
+        return this.memoryFallback.get(key)!;
+      }
       try {
-        const value = this.sync.getItem(key);
-        this.memoryFallback.delete(key);
-        return value;
+        return this.sync.getItem(key);
       } catch {
         throw new StorageReadError("storage unreadable");
       }
@@ -732,6 +733,7 @@ export class SessionCoordinator {
         this.sync.setItem(key, value);
         this.memoryFallback.delete(key);
       } catch {
+        if (this.isPrimaryAuthKey(key)) throw new StorageWriteError("storage unwritable");
         this.memoryFallback.set(key, value);
       }
       return;
@@ -745,7 +747,8 @@ export class SessionCoordinator {
         this.sync.removeItem(key);
         this.memoryFallback.delete(key);
       } catch {
-        this.memoryFallback.delete(key);
+        if (this.isPrimaryAuthKey(key)) throw new StorageWriteError("storage unwritable");
+        this.memoryFallback.set(key, null);
       }
       return;
     }
@@ -1223,6 +1226,7 @@ export class SessionCoordinator {
     state: CommittedState,
   ): Promise<CommitResult> {
     try {
+      let tokenToRetire: string | null = null;
       const result = await this.transact(this.journalKeys, (tx): CommitResult => {
         const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
         if (!this.isTicketCurrent(read, ticket)) return { ok: false, reason: "stale" };
@@ -1234,7 +1238,7 @@ export class SessionCoordinator {
         if (ref && !stashMatches(tx.read(GUEST_STASH_KEY), ref)) return { ok: false, reason: "stale" };
         const stored = parseStoredSession(tx.read(this.storageKey));
         if (stored?.refresh_token && stored.refresh_token !== session.refresh_token) {
-          this.retiredRefreshTokens.add(stored.refresh_token);
+          tokenToRetire = stored.refresh_token;
         }
         tx.write(this.storageKey, JSON.stringify(session));
         this.writeJournal(tx, {
@@ -1245,7 +1249,10 @@ export class SessionCoordinator {
         });
         return { ok: true, session };
       });
-      if (result.ok) void this.notifyExternalChange();
+      if (result.ok) {
+        if (tokenToRetire) this.retiredRefreshTokens.add(tokenToRetire);
+        void this.notifyExternalChange();
+      }
       return result;
     } catch (error) {
       if (error instanceof StaleSessionWriteError) return { ok: false, reason: "stale" };
@@ -1266,6 +1273,7 @@ export class SessionCoordinator {
     state: CommittedState = "link",
   ): Promise<CommitResult> {
     try {
+      let tokenToRetire: string | null = null;
       const result = await this.transact(this.journalKeys, (tx): CommitResult => {
         const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
         if (!this.isTicketCurrent(read, ticket)) return { ok: false, reason: "stale" };
@@ -1286,7 +1294,7 @@ export class SessionCoordinator {
           ? { ...stored, user: session.user.is_anonymous === false ? session.user : user }
           : { ...session, user: session.user.is_anonymous === false ? session.user : user };
         if (!keepStoredPair && stored.refresh_token && stored.refresh_token !== next.refresh_token) {
-          this.retiredRefreshTokens.add(stored.refresh_token);
+          tokenToRetire = stored.refresh_token;
         }
         tx.write(this.storageKey, JSON.stringify(next));
         this.writeJournal(tx, {
@@ -1297,7 +1305,10 @@ export class SessionCoordinator {
         });
         return { ok: true, session: next };
       });
-      if (result.ok) void this.notifyExternalChange();
+      if (result.ok) {
+        if (tokenToRetire) this.retiredRefreshTokens.add(tokenToRetire);
+        void this.notifyExternalChange();
+      }
       return result;
     } catch (error) {
       if (error instanceof StaleSessionWriteError) return { ok: false, reason: "stale" };
@@ -1411,6 +1422,7 @@ export class SessionCoordinator {
       : null;
     const foreignInactive = foreign ? !(await this.isPendingActive(foreign)) : false;
     try {
+      let tokenToRetire: string | null = null;
       const result = await this.transact(this.journalKeys, (tx): CommitResult => {
         const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
         if (read.status !== "ok" || read.journal.confirmed.epoch !== base.confirmedEpoch) {
@@ -1431,7 +1443,7 @@ export class SessionCoordinator {
           : "signed-in";
         const stored = parseStoredSession(tx.read(this.storageKey));
         if (stored?.refresh_token && stored.refresh_token !== session.refresh_token) {
-          this.retiredRefreshTokens.add(stored.refresh_token);
+          tokenToRetire = stored.refresh_token;
         }
         tx.write(this.storageKey, JSON.stringify(session));
         this.writeJournal(tx, {
@@ -1442,7 +1454,10 @@ export class SessionCoordinator {
         });
         return { ok: true, session };
       });
-      if (result.ok) void this.notifyExternalChange();
+      if (result.ok) {
+        if (tokenToRetire) this.retiredRefreshTokens.add(tokenToRetire);
+        void this.notifyExternalChange();
+      }
       return result;
     } catch (error) {
       if (error instanceof StaleSessionWriteError) return { ok: false, reason: "stale" };
@@ -1674,7 +1689,12 @@ export class SessionCoordinator {
       },
       setItem: async (key: string, value: string) => {
         if (key !== this.storageKey) {
-          await this.rawSet(key, value);
+          try {
+            await this.rawSet(key, value);
+          } catch (error) {
+            if (error instanceof StorageWriteError) throw new StaleSessionWriteError();
+            throw error;
+          }
           return;
         }
         let outcome: "stale" | "kept" | "written";
@@ -1722,7 +1742,12 @@ export class SessionCoordinator {
       },
       removeItem: async (key: string) => {
         if (!this.isPrimaryAuthKey(key)) {
+          try {
           await this.rawRemove(key);
+        } catch (error) {
+          if (error instanceof StorageWriteError) return;
+          throw error;
+        }
           return;
         }
         const allowed = await this.transact(this.journalKeys, (tx) => {
@@ -1736,7 +1761,12 @@ export class SessionCoordinator {
           this.blockedRemovals += 1;
           return;
         }
-        await this.rawRemove(key);
+        try {
+          await this.rawRemove(key);
+        } catch (error) {
+          if (error instanceof StorageWriteError) return;
+          throw error;
+        }
       },
     };
   }

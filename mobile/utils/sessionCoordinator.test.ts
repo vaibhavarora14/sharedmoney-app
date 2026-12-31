@@ -2089,8 +2089,14 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fai
   await adapter.removeItem(STORAGE_KEY);
   assertEquals(coord.blockedRemovals, 1);
 
-  // Primary verifier key is withheld on read throw and removal stays blocked.
-  await adapter.setItem(`${STORAGE_KEY}-code-verifier`, "verifier-1");
+  // Primary verifier key fails closed on write/read/remove throws (never silently cached in memoryFallback).
+  let verifierErr: unknown = null;
+  try {
+    await adapter.setItem(`${STORAGE_KEY}-code-verifier`, "verifier-1");
+  } catch (error) {
+    verifierErr = error;
+  }
+  assert(verifierErr instanceof C.StaleSessionWriteError);
   assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), null);
   await adapter.removeItem(`${STORAGE_KEY}-code-verifier`);
   assertEquals(coord.blockedRemovals, 2);
@@ -2101,12 +2107,23 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fai
   await adapter.removeItem("other-non-primary-key");
   assertEquals(await adapter.getItem("other-non-primary-key"), null);
 
-  // Recovery clears stale non-primary memoryFallback so it cannot resurface.
-  await adapter.setItem("recover-key", "mem-stale");
+  // QuotaExceededError (reads succeed, writes/removes throw): non-primary dirty
+  // overrides remain visible instead of being silently dropped by rawGet.
+  real.setItem("quota-key", "old-disk");
   throwGet = false;
-  assertEquals(await adapter.getItem("recover-key"), null);
+  await adapter.setItem("quota-key", "new-mem");
+  assertEquals(await adapter.getItem("quota-key"), "new-mem");
+  await adapter.removeItem("quota-key");
+  assertEquals(await adapter.getItem("quota-key"), null);
+  // Once real storage writes recover, the override clears and real storage wins.
+  throwSet = false;
+  throwRemove = false;
+  await adapter.setItem("quota-key", "persisted");
+  assertEquals(real.getItem("quota-key"), "persisted");
+  assertEquals(await adapter.getItem("quota-key"), "persisted");
   throwGet = true;
-  assertEquals(await adapter.getItem("recover-key"), null);
+  throwSet = true;
+  throwRemove = true;
 
   // sessionStore throwing on setItem/getItem/removeItem stays safe.
   coord.rememberRedirectBase({ attemptId: "att-1", epoch: 4, confirmedEpoch: 3, intent: "signed-in", release: () => {} });
@@ -2169,6 +2186,11 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fai
   assertEquals(real.getItem(STORAGE_KEY), preSession);
   assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), preCommitJournal);
   assert(preJournal !== preCommitJournal);
+  // Confirm Finding 1B rollback did NOT retire the pre-existing stored refresh token.
+  const storedPre1b = JSON.parse(preSession) as { refresh_token: string };
+  real.setItem(STORAGE_KEY, JSON.stringify({ ...initialSessionObj, access_token: "acc-r3", refresh_token: "rt-r3" }));
+  await adapter.setItem(STORAGE_KEY, preSession);
+  assertEquals(JSON.parse(real.getItem(STORAGE_KEY)!).refresh_token, storedPre1b.refresh_token);
 
   // Finding 1A: no-locks post-write journal re-read throws during a paired
   // commit -> paired STORAGE_KEY write still lands so real storage stays consistent.
