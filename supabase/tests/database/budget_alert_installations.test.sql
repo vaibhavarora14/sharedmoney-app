@@ -216,9 +216,14 @@ RESET ROLE;
 INSERT INTO auth.users (id, email, is_anonymous, deleted_at) VALUES
   ('a8280000-0000-4000-8000-000000000001', 'budget-alert-a@example.com', false, NULL),
   ('a8280000-0000-4000-8000-000000000002', 'budget-alert-b@example.com', false, NULL),
-  ('a8280000-0000-4000-8000-000000000003', NULL, true, NULL),
+  ('a8280000-0000-4000-8000-000000000003', NULL, false, NULL),
   ('a8280000-0000-4000-8000-000000000004', 'budget-alert-d@example.com', false, now()),
   ('a8280000-0000-4000-8000-000000000005', 'budget-alert-c@example.com', false, NULL);
+
+-- Guest account: inserted as a regular row (the insert trigger needs a
+-- guest-start ticket), then marked anonymous.
+UPDATE auth.users SET is_anonymous = true
+WHERE id = 'a8280000-0000-4000-8000-000000000003';
 
 INSERT INTO public.push_tokens (id, user_id, expo_push_token, platform) VALUES
   ('b8280000-0000-4000-8000-000000000011', 'a8280000-0000-4000-8000-000000000001', 'ExponentPushToken[budget-a-android]', 'android'),
