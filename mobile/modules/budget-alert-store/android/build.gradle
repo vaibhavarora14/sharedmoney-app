@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.budgetalertstore'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.budgetalertstore"
+}
+
+dependencies {
+  // BudgetAlertMessagingService extends expo-notifications' messaging service
+  // and posts through its notification service, so both share one contract.
+  implementation project(':expo-notifications')
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+
+  testImplementation 'junit:junit:4.13.2'
+  // org.json is stubbed in plain JVM unit tests; use the real implementation.
+  testImplementation 'org.json:json:20240303'
+}
