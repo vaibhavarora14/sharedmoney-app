@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { fetchWithAuth } from "../utils/api";
 import { logError } from "../utils/logger";
-import { StaleSessionWriteError } from "../utils/sessionCoordinator";
+import { logUnlessSuperseded, StaleSessionWriteError } from "../utils/sessionCoordinator";
 import { rememberWebProfileLabel } from "../utils/webProfileShell";
 import { queryKeys } from "./queryKeys";
 
@@ -102,7 +102,8 @@ export function useProfile() {
           err instanceof Error
             ? err
             : new Error("Failed to update profile");
-        logError(error, { context: "Profile update", updates });
+        // A save replaced by a newer sign-in choice is expected, not an error.
+        logUnlessSuperseded(error, logError, { context: "Profile update", updates });
         throw error;
       }
     },

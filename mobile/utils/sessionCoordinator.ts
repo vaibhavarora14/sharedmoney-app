@@ -19,6 +19,10 @@ export const GUEST_STASH_KEY = "sharedmoney.guestUpgrade";
 export const BASE_CONFIRMED_EPOCH_KEY = "sharedmoney.sessionCoordinator.base";
 export const OAUTH_LEASE_MS = 120_000;
 export const RPC_LEASE_MS = 30_000;
+/** Guest start is an in-process RPC (captcha + server start), not a redirect. */
+export const GUEST_START_LEASE_MS = RPC_LEASE_MS;
+/** Longest a scoped sign-out waits for in-flight refreshes before re-checking. */
+export const REFRESH_SETTLE_WAIT_MS = 10_000;
 export const COMMIT_LOCK_NAME = "sharedmoney:session-commit";
 
 export function pendingLockName(attemptId: string): string {
@@ -596,6 +600,32 @@ export interface CapturedIdentity {
 export interface RedirectBase {
   confirmedEpoch: number;
   attemptId: string | null;
+}
+
+/** Who a scoped sign-out may sign out (see `commitSignOutIfCurrent`). */
+export interface SignOutTarget {
+  identity: CapturedIdentity;
+  /** 401: the access token the request sent must still be stored. */
+  sentAccessToken?: string | null;
+  /** Fatal refresh: the refresh token the refresh started from must still be stored. */
+  startingRefreshToken?: string | null;
+}
+
+function signOutTargetsCurrent(read: JournalRead, stored: StoredSession | null, input: SignOutTarget): boolean {
+  if (read.status === "missing") {
+    if (!stored || stored.user.id !== input.identity.userId || input.identity.epoch !== 0) return false;
+  } else if (read.status !== "ok") {
+    return false;
+  } else {
+    const c = read.journal.confirmed;
+    if (c.state === "signed-out" || c.userId !== input.identity.userId || c.epoch !== input.identity.epoch) {
+      return false;
+    }
+  }
+  if (!stored || stored.user.id !== input.identity.userId) return false;
+  if (input.sentAccessToken !== undefined && stored.access_token !== input.sentAccessToken) return false;
+  if (input.startingRefreshToken !== undefined && stored.refresh_token !== input.startingRefreshToken) return false;
+  return true;
 }
 
 export type CommitResult =
@@ -1375,31 +1405,17 @@ export class SessionCoordinator {
    * the captured identity is still confirmed, no same-identity refresh is in
    * flight, and (for a 401) the sent token is the one stored now.
    */
-  async commitSignOutIfCurrent(input: {
-    identity: CapturedIdentity;
-    sentAccessToken?: string | null;
-    startingRefreshToken?: string | null;
+  async commitSignOutIfCurrent(input: SignOutTarget & {
+    /** Bound on the wait for in-flight refreshes (never a deadlock). */
+    settleTimeoutMs?: number;
   }): Promise<{ ok: true; epoch: number } | { ok: false }> {
-    await this.whenRefreshesSettled();
+    await this.whenRefreshesSettled(input.settleTimeoutMs ?? REFRESH_SETTLE_WAIT_MS);
     try {
       const result = await this.transact(this.journalKeys, (tx) => {
         const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
         const stored = parseStoredSession(tx.read(this.storageKey));
-        if (read.status === "missing") {
-          if (!stored || stored.user.id !== input.identity.userId || input.identity.epoch !== 0) return null;
-        } else if (read.status !== "ok") {
-          return null;
-        } else {
-          const c = read.journal.confirmed;
-          if (c.state === "signed-out" || c.userId !== input.identity.userId || c.epoch !== input.identity.epoch) {
-            return null;
-          }
-        }
-        if (!stored || stored.user.id !== input.identity.userId) return null;
-        if (input.sentAccessToken !== undefined && stored.access_token !== input.sentAccessToken) return null;
-        if (input.startingRefreshToken !== undefined && stored.refresh_token !== input.startingRefreshToken) {
-          return null;
-        }
+        if (!signOutTargetsCurrent(read, stored, input)) return null;
+        // A refresh still running may yet succeed: never sign out under it.
         if (this.refreshesInFlight > 0) return null;
         const epoch = this.nextEpoch(read);
         this.writeJournal(tx, {
@@ -1415,6 +1431,24 @@ export class SessionCoordinator {
       return { ok: true, epoch: result };
     } catch {
       return { ok: false };
+    }
+  }
+
+  /**
+   * Whether a scoped sign-out would still target the current identity and
+   * pair (the checks of `commitSignOutIfCurrent` without the in-flight one).
+   */
+  async isSignOutTargetCurrent(input: SignOutTarget): Promise<boolean> {
+    try {
+      return await this.transact(this.journalKeys, (tx) =>
+        signOutTargetsCurrent(
+          parseJournal(tx.read(SESSION_JOURNAL_KEY)),
+          parseStoredSession(tx.read(this.storageKey)),
+          input,
+        )
+      );
+    } catch {
+      return false;
     }
   }
 
@@ -1435,9 +1469,28 @@ export class SessionCoordinator {
     }
   }
 
-  whenRefreshesSettled(): Promise<void> {
+  /**
+   * Resolves once no counted refresh is running, or after `timeoutMs` if
+   * given (the caller then re-checks and never signs out under a refresh).
+   */
+  whenRefreshesSettled(timeoutMs?: number): Promise<void> {
     if (this.refreshesInFlight === 0) return Promise.resolve();
-    return new Promise((resolve) => this.refreshWaiters.push(resolve));
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const done = () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        resolve();
+      };
+      this.refreshWaiters.push(done);
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          timer = null;
+          this.refreshWaiters = this.refreshWaiters.filter((waiter) => waiter !== done);
+          resolve();
+        }, timeoutMs);
+      }
+    });
   }
 
   get refreshInFlightCount(): number {
@@ -1707,6 +1760,47 @@ export async function runFencedSignIn<C>(input: {
   return { status: "stale" };
 }
 
+/**
+ * Start (or adopt) a guest (AuthContext.signInAnonymously). A preserved
+ * guest is adopted first; otherwise the guest start runs as a fenced choice
+ * with the in-process RPC lease (captcha + server start, not a redirect).
+ */
+export async function startGuestChoice<Cl>(input: {
+  coordinator: SessionCoordinator;
+  createClient: (attemptId: string) => Cl;
+  run: (client: Cl) => Promise<{ session: StoredSession | null; error: unknown | null }>;
+}): Promise<
+  | { status: "adopted"; session: StoredSession }
+  | { status: "registered" }
+  | { status: "committed"; session: StoredSession }
+  | { status: "no-session" }
+  | { status: "stale" }
+  | { status: "error"; error: unknown }
+> {
+  const preserved = await input.coordinator.adoptPreservedGuest();
+  if (preserved.status === "adopted") return { status: "adopted", session: preserved.session };
+  if (preserved.status === "registered") return { status: "registered" };
+  return runFencedSignIn({
+    coordinator: input.coordinator,
+    intent: "guest-start",
+    state: "guest-start",
+    leaseMs: GUEST_START_LEASE_MS,
+    createClient: input.createClient,
+    run: input.run,
+  });
+}
+
+/** Log an error unless it only means a newer sign-in choice replaced this one. */
+export function logUnlessSuperseded<Ctx>(
+  error: unknown,
+  log: (error: unknown, context: Ctx) => void,
+  context: Ctx,
+): boolean {
+  if (isSupersededSessionError(error)) return false;
+  log(error, context);
+  return true;
+}
+
 // ---------------------------------------------------------------------------
 // Shared flows. The app modules (supabase.ts, guestUpgrade.ts,
 // useDeleteAccount.ts) import react-native and cannot load under Deno, so
@@ -1910,7 +2004,9 @@ export async function finishAccountDeletion(input: {
     await input.revokeGlobal(outgoing.access_token).catch(() => undefined);
   }
   if (!tombstone) {
-    await input.signOut().catch(() => undefined);
+    // Local only: the server already deleted the account, and a global
+    // sign-out would be a second, coordination-blind remote call.
+    await input.signOut({ scope: "local" }).catch(() => undefined);
     return;
   }
   const current = await coordinator.isTombstoneCurrent(tombstone.epoch).catch(() => false);
@@ -1929,6 +2025,47 @@ export interface RefreshDeps {
   signOutLocal: () => Promise<unknown>;
   nowSeconds?: () => number;
   refreshBufferSeconds?: number;
+  /** Bound on each wait for other refreshes before a fatal sign-out (tests shorten it). */
+  settleTimeoutMs?: number;
+}
+
+/**
+ * After a server-confirmed fatal refresh for `identity` (AC8: keeps today's
+ * prompt sign-out): commit the scoped sign-out while the identity and the
+ * refresh token the refresh started from are still current, then run the
+ * SDK's local clear. The commit notifies the coordinator's subscribers, so
+ * the AuthContext gate re-runs and drops the signed-in UI.
+ *
+ * If the commit is declined only because another refresh is in flight, wait
+ * (bounded) for it and retry once: that refresh may still rotate the pair,
+ * in which case the target is no longer current and nobody is signed out.
+ * - "signed-out": committed and cleared.
+ * - "moved-on": a newer choice or a rotated pair replaced the dead one.
+ * - "declined": still the dead pair but a refresh is still running; the
+ *   caller yields no token, and the next call completes the sign-out.
+ */
+async function signOutAfterFatalRefresh(
+  deps: Pick<RefreshDeps, "coordinator" | "signOutLocal" | "settleTimeoutMs">,
+  identity: CapturedIdentity,
+  startingRefreshToken: string | null,
+): Promise<"signed-out" | "moved-on" | "declined"> {
+  const { coordinator } = deps;
+  const settleTimeoutMs = deps.settleTimeoutMs ?? REFRESH_SETTLE_WAIT_MS;
+  const target = { identity, startingRefreshToken };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const committed = await coordinator.commitSignOutIfCurrent({ ...target, settleTimeoutMs });
+    if (committed.ok) {
+      try {
+        await deps.signOutLocal();
+      } catch {
+        // The tombstone is already persisted.
+      }
+      return "signed-out";
+    }
+    if (!(await coordinator.isSignOutTargetCurrent(target))) return "moved-on";
+    if (attempt === 0) await coordinator.whenRefreshesSettled(settleTimeoutMs);
+  }
+  return "declined";
 }
 
 /**
@@ -1958,15 +2095,10 @@ export async function refreshCurrentIdentity(
     return { session: await coordinator.readStoredSessionFor(identity.userId), error: null, signedOut: false };
   }
   if (deps.isFatalRefreshFailure(result.error)) {
-    const committed = await coordinator.commitSignOutIfCurrent({ identity, startingRefreshToken });
-    if (committed.ok) {
-      try {
-        await deps.signOutLocal();
-      } catch {
-        // The tombstone is already persisted.
-      }
-      return { session: null, error: result.error, signedOut: true };
-    }
+    const outcome = await signOutAfterFatalRefresh(deps, identity, startingRefreshToken);
+    if (outcome === "signed-out") return { session: null, error: result.error, signedOut: true };
+    // Never hand back the dead pair as a success.
+    if (outcome === "declined") return { session: null, error: result.error, signedOut: false };
     return { session: await coordinator.readStoredSessionFor(identity.userId), error: null, signedOut: false };
   }
   return { session: null, error: result.error, signedOut: false };
@@ -2104,6 +2236,8 @@ export interface SessionGate {
 export function createSessionGate(deps: {
   coordinator: SessionCoordinator;
   apply: (session: StoredSession | null, view: SessionView) => void;
+  /** Runs after each apply (AuthContext re-ticks the refresh ticker on a new session). */
+  afterApply?: (session: StoredSession | null) => void;
   isActive?: () => boolean;
 }): SessionGate {
   let tail: Promise<void> = Promise.resolve();
@@ -2116,6 +2250,7 @@ export function createSessionGate(deps: {
         if (again.state !== view.state || again.userId !== view.userId) continue;
         if (deps.isActive && !deps.isActive()) return;
         deps.apply(null, again);
+        deps.afterApply?.(null);
         return;
       }
       const session = await deps.coordinator.readStoredSessionFor(view.userId);
@@ -2123,6 +2258,7 @@ export function createSessionGate(deps: {
       if (after.state !== "active" || after.userId !== view.userId || !session) continue;
       if (deps.isActive && !deps.isActive()) return;
       deps.apply(session, after);
+      deps.afterApply?.(session);
       return;
     }
   };
@@ -2188,14 +2324,32 @@ export function createRefreshTicker(deps: {
 export async function getCoordinatedAccessToken(deps: RefreshDeps): Promise<string | null> {
   const { coordinator } = deps;
   const identity = await coordinator.captureIdentity();
+  const startingRefreshToken = identity
+    ? (await coordinator.readStoredSessionFor(identity.userId))?.refresh_token ?? null
+    : null;
   let session: StoredSession | null;
+  let sessionError: unknown = null;
   try {
-    session = (await coordinator.trackRefresh(() => deps.getSession())).data.session;
+    const result = await coordinator.trackRefresh(() => deps.getSession());
+    session = result.data.session;
+    sessionError = result.error ?? null;
   } catch (error) {
     if (!isSupersededSessionError(error)) throw error;
     session = identity ? await coordinator.readStoredSessionFor(identity.userId) : null;
   }
-  if (!session) return null;
+  if (!session) {
+    // The SDK's margin refresh inside getSession hit a server-confirmed dead
+    // refresh token; its own local removal is skipped by the fenced adapter,
+    // so sign the still-current identity out here (AC8). Transient,
+    // superseded and coordination errors never sign out.
+    if (
+      identity && sessionError && !isSupersededSessionError(sessionError) &&
+      deps.isFatalRefreshFailure(sessionError)
+    ) {
+      await signOutAfterFatalRefresh(deps, identity, startingRefreshToken);
+    }
+    return null;
+  }
   const now = deps.nowSeconds?.() ?? Math.floor(Date.now() / 1000);
   const buffer = deps.refreshBufferSeconds ?? 60;
   const expiresAt = session.expires_at || 0;

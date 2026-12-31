@@ -8,10 +8,11 @@
  * AuthContext, api.ts, useDeleteAccount) cannot load under Deno. Their
  * decision logic lives in sessionCoordinator.ts (`primaryAuthOptions`,
  * `returnToStashedGuest`, `replaceRecoveryStash`, `runSameIdentityChange`,
- * `finishAccountDeletion`, `settleAuthenticatedResponse`) and logoutFlow.ts,
- * and both the modules and these tests call those same functions. The few
- * remaining sequences (guest-start dispatch, GuestSessionHost's trailing
- * stash clears) are listed with reasons in the evidence scenario map.
+ * `finishAccountDeletion`, `settleAuthenticatedResponse`, `startGuestChoice`,
+ * `logUnlessSuperseded`) and logoutFlow.ts, and both the modules and these
+ * tests call those same functions. The few remaining sequences
+ * (GuestSessionHost's trailing stash clears, React effect wiring) are listed
+ * with reasons in the evidence scenario map.
  */
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { AuthClient } from "@supabase/supabase-js";
@@ -19,6 +20,7 @@ import { QueryClient } from "@tanstack/query-core";
 import * as C from "./sessionCoordinator.ts";
 import { performLocalLogout } from "./logoutFlow.ts";
 import { handleUnauthorizedResponse } from "./authenticatedFetchPolicy.ts";
+import { isFatalRefreshFailure } from "./authSessionRecovery.ts";
 import {
   injectWebAuthShell,
   shouldPaintWebAuthShell,
@@ -179,25 +181,25 @@ function signInAs(tab: Tab, userId: string) {
   });
 }
 
-/** Guest start (AuthContext): local pre-check first, then the new guest. */
-async function startGuest(tab: Tab, newGuestId: string) {
-  const pre = await tab.coord.adoptPreservedGuest();
-  if (pre.status === "adopted") return { status: "adopted" as const, userId: pre.session.user.id };
-  if (pre.status === "registered") return { status: "failed-closed" as const, userId: null };
-  // Existing captcha + guest-start path: the server creates a new guest.
-  const user = tab.world.server.users.get(newGuestId) ??
-    tab.world.server.addUser(fakeUser(newGuestId, { anonymous: true }));
-  const tokens = tab.world.server.issue(user.id);
-  const outcome = await C.runFencedSignIn({
+/**
+ * Guest start (AuthContext.signInAnonymously): the shared `startGuestChoice`
+ * (local pre-check first, then the new guest). `run` stands in for the
+ * existing captcha + server start: the server creates a new guest.
+ */
+async function startGuest(tab: Tab, newGuestId: string, onRun?: () => void) {
+  const outcome = await C.startGuestChoice({
     coordinator: tab.coord,
-    intent: "guest-start",
-    state: "guest-start",
     createClient: isolated(tab.world),
     run: async (client: Client) => {
-      const { data, error } = await client.setSession(tokens);
+      onRun?.();
+      const user = tab.world.server.users.get(newGuestId) ??
+        tab.world.server.addUser(fakeUser(newGuestId, { anonymous: true }));
+      const { data, error } = await client.setSession(tab.world.server.issue(user.id));
       return { session: data.session as Any, error };
     },
   });
+  if (outcome.status === "adopted") return { status: "adopted" as const, userId: outcome.session.user.id };
+  if (outcome.status === "registered") return { status: "failed-closed" as const, userId: null };
   return { status: outcome.status, userId: outcome.status === "committed" ? outcome.session.user.id : null };
 }
 
@@ -1073,6 +1075,295 @@ Deno.test("D5 a fatal refresh signs out only when the server confirms it for the
   assertEquals(fatal.signedOut, true);
   assertEquals([journalOf(w).confirmed.state, storedUser(w)], ["signed-out", null]);
 });
+
+// ---------------------------------------------------------------------------
+// AC8 through getAuthToken (review r2): a server-confirmed dead refresh token
+// signs the current identity out promptly; a transient failure never does.
+
+/** Store the current pair with an access token that has already expired. */
+function expireStoredAccessToken(w: World): C.StoredSession {
+  const stored = C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!;
+  const expired = { ...stored, expires_at: nowSeconds() - 10 };
+  w.storage.setItem(STORAGE_KEY, JSON.stringify(expired));
+  return expired;
+}
+
+/** getAuthToken's deps (api.ts): the real fatal classifier. */
+function tokenDeps(tab: Tab, overrides: Partial<C.RefreshDeps> = {}): C.RefreshDeps {
+  return refreshDeps(tab, { isFatalRefreshFailure, ...overrides });
+}
+
+/** Rejects instead of hanging, and clears its timer either way. */
+async function within<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`deadlock: ${label}`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * auth-js retries a network failure with 200 ms, 400 ms, ... back-off for up
+ * to 30 s. Run those sleeps at once on a virtual clock so the transient case
+ * stays fast; nothing else about the retry changes.
+ */
+async function withFastBackoff<T>(run: () => Promise<T>): Promise<T> {
+  const realSetTimeout = globalThis.setTimeout;
+  const realNow = Date.now;
+  let offset = 0;
+  const isBackoff = (ms: number) => ms >= 200 && Number.isInteger(Math.log2(ms / 200));
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    if (typeof ms === "number" && isBackoff(ms)) {
+      offset += ms;
+      ms = 0;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  }) as typeof setTimeout;
+  Date.now = () => realNow() + offset;
+  try {
+    return await run();
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    Date.now = realNow;
+  }
+}
+
+for (const mode of MODES) {
+  Deno.test(`AC8 [${mode}] getAuthToken: an expired token and a dead refresh token sign out at once, with no further refresh`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    const tab = await openTab(w, "tab-1");
+    await signInAs(tab, "user-A");
+    await tab.gate.run();
+    const dead = expireStoredAccessToken(w);
+    w.server.fatalRefresh.add(dead.refresh_token!);
+    const token = await C.getCoordinatedAccessToken(tokenDeps(tab));
+    assertEquals(token, null);
+    // Today's behavior: the confirmed identity is signed out and its pair cleared...
+    assertEquals([journalOf(w).confirmed.state, storedUser(w)], ["signed-out", null]);
+    // ...and the gate (AuthContext) is woken without waiting for a ticker.
+    await until(() => tab.applied.at(-1) === null, "gate applied the sign-out");
+    const refreshCalls = w.server.calls.filter((c) => c.includes("grant_type=refresh_token")).length;
+    assertEquals(refreshCalls, 1);
+    // No further refresh: the next call has nothing to refresh.
+    assertEquals(await C.getCoordinatedAccessToken(tokenDeps(tab)), null);
+    assertEquals(w.server.calls.filter((c) => c.includes("grant_type=refresh_token")).length, refreshCalls);
+  });
+
+  Deno.test(`AC8 [${mode}] getAuthToken: a transient refresh failure never signs out`, async () => {
+    for (const failure of ["network", 429] as const) {
+      const w = makeWorld(mode);
+      w.server.addUser(fakeUser("user-A"));
+      const tab = await openTab(w, "tab-1");
+      await signInAs(tab, "user-A");
+      await tab.gate.run();
+      const appliedBefore = tab.applied.length;
+      assertEquals(tab.applied.at(-1), "user-A");
+      const expired = expireStoredAccessToken(w);
+      const epoch = journalOf(w).epoch;
+      w.server.refreshFailure = failure;
+      const token = await withFastBackoff(() => C.getCoordinatedAccessToken(tokenDeps(tab)));
+      assertEquals(token, null, `${failure}: no token while the server is unreachable`);
+      assert(w.server.calls.some((c) => c.includes("grant_type=refresh_token")), `${failure}: refresh tried`);
+      assertEquals(
+        [journalOf(w).confirmed.state, journalOf(w).confirmed.userId, journalOf(w).epoch, storedUser(w)],
+        ["signed-in", "user-A", epoch, "user-A"],
+        `${failure}: still signed in`,
+      );
+      assertEquals(C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!.refresh_token, expired.refresh_token);
+      await tick(5);
+      assertEquals(tab.applied.slice(appliedBefore).includes(null), false, `${failure}: the gate never applied a sign-out`);
+    }
+  });
+
+  Deno.test(`AC8 [${mode}] the refresh ticker checks as soon as the gate applies the first session`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    const tab = await openTab(w, "tab-1");
+    let current: C.StoredSession | null = null;
+    let refreshes = 0;
+    const ticker = C.createRefreshTicker({
+      getExpiresAt: () => current?.expires_at ?? null,
+      refresh: async () => {
+        refreshes += 1;
+        return await C.refreshCurrentIdentity(tokenDeps(tab));
+      },
+      // No interval: only the start tick and the gate's re-tick can refresh.
+      setIntervalFn: () => 1,
+      clearIntervalFn: () => undefined,
+    });
+    // AuthContext order: the ticker effect starts before any session is applied.
+    ticker.start();
+    await tick(2);
+    assertEquals(refreshes, 0);
+    const gate = C.createSessionGate({
+      coordinator: tab.coord,
+      apply: (session) => {
+        current = session;
+      },
+      afterApply: (session) => {
+        if (session) void ticker.tick();
+      },
+    });
+    await signInAs(tab, "user-A");
+    const stored = C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!;
+    w.storage.setItem(STORAGE_KEY, JSON.stringify({ ...stored, expires_at: nowSeconds() + 20 }));
+    await gate.run();
+    await until(() => refreshes === 1, "refresh on the first applied session");
+    await until(
+      () => C.parseStoredSession(w.storage.getItem(STORAGE_KEY))?.refresh_token !== stored.refresh_token,
+      "rotated pair",
+    );
+    assertEquals([journalOf(w).confirmed.state, storedUser(w)], ["signed-in", "user-A"]);
+    // A fresh session applied later does not refresh early.
+    await gate.run();
+    await tick(5);
+    assertEquals(refreshes, 1);
+    ticker.stop();
+  });
+
+  Deno.test(`AC8 [${mode}] a fatal sign-out declined by a refresh that started meanwhile waits for it and retries once`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    const tab = await openTab(w, "tab-1");
+    await signInAs(tab, "user-A");
+    const dead = expireStoredAccessToken(w);
+    w.server.fatalRefresh.add(dead.refresh_token!);
+    // A same-identity refresh (for example another getAuthToken) starts
+    // between the settle wait and the commit, so the first commit declines.
+    const held = deferred();
+    const original = tab.coord.whenRefreshesSettled.bind(tab.coord);
+    let injected = 0;
+    let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+    tab.coord.whenRefreshesSettled = async (timeoutMs?: number) => {
+      await original(timeoutMs);
+      if (injected === 0) {
+        injected += 1;
+        void tab.coord.trackRefresh(() => held.promise);
+        releaseTimer = setTimeout(() => held.resolve(), 30);
+      }
+    };
+    try {
+      const result = await within(C.refreshCurrentIdentity(tokenDeps(tab)), 3000, "declined retry");
+      assertEquals(injected, 1);
+      // Never the dead pair as a success: the retry after the refresh settled signs out.
+      assertEquals([result.signedOut, result.session], [true, null]);
+      assert(result.error, "fatal error reported");
+      assertEquals([journalOf(w).confirmed.state, storedUser(w)], ["signed-out", null]);
+      assertEquals(tab.coord.refreshInFlightCount, 0);
+    } finally {
+      held.resolve();
+      clearTimeout(releaseTimer);
+    }
+  });
+
+  Deno.test(`AC8 [${mode}] a refresh still running past the bounded wait: no token, no sign-out under it, then the sign-out completes`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    const tab = await openTab(w, "tab-1");
+    await signInAs(tab, "user-A");
+    const dead = expireStoredAccessToken(w);
+    w.server.fatalRefresh.add(dead.refresh_token!);
+    const held = deferred();
+    const holding = tab.coord.trackRefresh(() => held.promise);
+    try {
+      const result = await within(
+        C.refreshCurrentIdentity(tokenDeps(tab, { settleTimeoutMs: 50 })),
+        3000,
+        "bounded settle wait",
+      );
+      // Resolved while the other refresh is still held: no dead pair handed
+      // back, and no sign-out caused by (or under) the held refresh.
+      assertEquals(tab.coord.refreshInFlightCount, 1);
+      assertEquals([result.signedOut, result.session], [false, null]);
+      assert(result.error, "fatal error reported");
+      assertEquals([journalOf(w).confirmed.state, journalOf(w).confirmed.userId, storedUser(w)], ["signed-in", "user-A", "user-A"]);
+    } finally {
+      held.resolve();
+      await holding;
+    }
+    // Once it settles, the next getAuthToken completes the fatal path.
+    assertEquals(await within(C.getCoordinatedAccessToken(tokenDeps(tab, { settleTimeoutMs: 50 })), 3000, "after release"), null);
+    assertEquals([journalOf(w).confirmed.state, storedUser(w)], ["signed-out", null]);
+  });
+
+  Deno.test(`AC8 nit [${mode}] guest start holds the 30 s in-process lease; OAuth keeps 120 s`, async () => {
+    const w = makeWorld(mode);
+    const tab = await openTab(w, "tab-1");
+    let lease = -1;
+    const started = await startGuest(tab, "guest-new", () => {
+      const pending = journalOf(w).pending!;
+      assertEquals(pending.intent, "guest-start");
+      lease = pending.expiresAt - pending.startedAt;
+    });
+    assertEquals([started.status, started.userId], ["committed", "guest-new"]);
+    assertEquals(lease, 30_000);
+    assertEquals([C.GUEST_START_LEASE_MS, C.RPC_LEASE_MS, C.OAUTH_LEASE_MS], [30_000, 30_000, 120_000]);
+  });
+
+  Deno.test(`AC8 nit [${mode}] a failed tombstone after account deletion falls back to a local-only sign-out`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    const tab = await openTab(w, "tab-1");
+    await signInAs(tab, "user-A");
+    tab.coord.commitTombstone = () => Promise.reject(new Error("storage unavailable"));
+    const scopes: Array<string | undefined> = [];
+    const revoked: string[] = [];
+    const callsBefore = w.server.calls.length;
+    await C.finishAccountDeletion({
+      coordinator: tab.coord,
+      revokeGlobal: async (accessToken) => {
+        revoked.push(accessToken);
+      },
+      signOut: (options) => {
+        scopes.push(options?.scope);
+        return tab.primary.signOut(options);
+      },
+    });
+    assertEquals(revoked.length, 1);
+    assertEquals(scopes, ["local"]);
+    // Local only: no second, global sign-out request after the server deleted the account.
+    assertEquals(w.server.calls.slice(callsBefore).filter((c) => c.includes("/logout") && !c.includes("scope=local")), []);
+  });
+
+  Deno.test(`AC8 nit [${mode}] a superseded profile save is not logged as an error; a real failure still is`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    w.server.addUser(fakeUser("user-B"));
+    const tab = await openTab(w, "tab-1");
+    await signInAs(tab, "user-A");
+    const identityA = (await tab.coord.captureIdentity())!;
+    const sentA = C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!.access_token;
+    await signInAs(tab, "user-B");
+    // A's profile save answered 401 after the switch: superseded.
+    const superseded = await C.settleAuthenticatedResponse({
+      status: 401,
+      method: "PUT",
+      identity: identityA,
+      sentAccessToken: sentA,
+      coordinator: tab.coord,
+      handleUnauthorized: (shouldSignOut) =>
+        handleUnauthorizedResponse("sign-out-local", () => Promise.resolve({ error: null }), shouldSignOut),
+    }).then(() => null, (e: unknown) => e);
+    assert(superseded instanceof Error);
+    const logged: Array<{ error: unknown; context: { context: string } }> = [];
+    const log = (error: unknown, context: { context: string }) => logged.push({ error, context });
+    const ctx = { context: "Profile update" };
+    assertEquals(C.logUnlessSuperseded(superseded, log, ctx), false);
+    assertEquals(C.logUnlessSuperseded(new C.StaleSessionWriteError("replaced"), log, ctx), false);
+    assertEquals(logged.length, 0);
+    const real = new Error("Failed to update profile: 500");
+    assertEquals(C.logUnlessSuperseded(real, log, ctx), true);
+    assertEquals(logged, [{ error: real, context: ctx }]);
+    assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-B", "user-B"]);
+  });
+}
 
 for (const mode of MODES) {
   Deno.test(`E1 [${mode}] offline return: transient with a verified stash, zero writes`, async () => {

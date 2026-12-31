@@ -32,6 +32,7 @@ import {
   refreshCurrentIdentity,
   runFencedSignIn,
   SESSION_JOURNAL_KEY,
+  startGuestChoice,
   type StoredSession,
 } from "../utils/sessionCoordinator";
 import { getConfiguredWebAppPath } from "../utils/inviteLinks";
@@ -478,6 +479,10 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
   // #818: every auth signal funnels through one serialized gate that applies
   // only the journal's confirmed session.
   const gateRef = useRef<SessionGate | null>(null);
+  // The ticker effect runs before the gate applies the first session, so the
+  // gate re-ticks it on every applied session (an expiring token refreshes
+  // at once instead of waiting a full interval).
+  const tickerRef = useRef<{ tick(): Promise<void> } | null>(null);
   const runGate = useCallback(
     () => gateRef.current?.run() ?? Promise.resolve(),
     [],
@@ -505,6 +510,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       getExpiresAt: () => sessionRef.current?.expires_at ?? null,
       refresh: refreshNow,
     });
+    tickerRef.current = ticker;
     const controller = createSessionRefreshController({
       refreshSession: async () => {
         if (!sessionRef.current?.refresh_token) {
@@ -534,6 +540,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       subscription.remove();
       controller.stop();
       ticker.stop();
+      if (tickerRef.current === ticker) tickerRef.current = null;
       if (refreshControllerRef.current === controller) {
         refreshControllerRef.current = null;
       }
@@ -548,6 +555,9 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
     const gate = createSessionGate({
       coordinator: sessionCoordinator,
       isActive: () => mounted,
+      afterApply: (stored) => {
+        if (stored) void tickerRef.current?.tick();
+      },
       apply: (stored, view) => {
         if (timeoutId) {
           clearTimeout(timeoutId);
@@ -740,29 +750,19 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
    */
   const signInAnonymously = useCallback(async () => {
     try {
-      // #818 local pre-check, only while the session is withheld or no
-      // journal exists (never under a signed-out choice): reuse a complete
-      // guest session already on this device instead of minting another.
-      const preserved = await sessionCoordinator.adoptPreservedGuest();
-      if (preserved.status === "adopted") {
-        updateAuthState(preserved.session as unknown as Session);
-        return { error: null };
-      }
-      if (preserved.status === "registered") {
-        // A withheld registered account is left untouched; fail closed.
-        return {
-          error: new GuestStartError(GUEST_START_FAILED_MESSAGE, "GUEST_START_FAILED"),
-        };
-      }
-
-      // Server-side start behind Turnstile (#524). Web only; see guestStart.ts.
+      // #818 local pre-check (inside startGuestChoice), only while the
+      // session is withheld or no journal exists (never under a signed-out
+      // choice): reuse a complete guest session already on this device
+      // instead of minting another. Otherwise the server-side start behind
+      // Turnstile (#524, web only; see guestStart.ts) runs as a fenced choice.
       const flow: { result: GuestStartFlowResult | null; thrown: unknown } = {
         result: null,
         thrown: null,
       };
-      const outcome = await fencedSignIn(
-        "guest-start",
-        async (client) => {
+      const outcome = await startGuestChoice<IsolatedAuthClient>({
+        coordinator: sessionCoordinator,
+        createClient: (attemptId) => createIsolatedAuthClient(attemptId),
+        run: async (client) => {
           const started: { session: StoredSession | null } = { session: null };
           try {
             flow.result = await startGuestSession({
@@ -797,8 +797,17 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
             ? { session: started.session, error: null }
             : { session: null, error: result.error };
         },
-        { leaseMs: OAUTH_LEASE_MS },
-      );
+      });
+      if (outcome.status === "adopted") {
+        updateAuthState(outcome.session as unknown as Session);
+        return { error: null };
+      }
+      if (outcome.status === "registered") {
+        // A withheld registered account is left untouched; fail closed.
+        return {
+          error: new GuestStartError(GUEST_START_FAILED_MESSAGE, "GUEST_START_FAILED"),
+        };
+      }
       // A newer choice won meanwhile: no error on the winner's screen.
       if (outcome.status === "stale") return { error: null };
       if (outcome.status === "committed") {

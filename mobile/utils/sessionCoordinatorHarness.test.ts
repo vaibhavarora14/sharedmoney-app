@@ -77,6 +77,8 @@ export class FakeAuthServer {
   calls: string[] = [];
   private gates: Gate[] = [];
   fatalRefresh = new Set<string>();
+  /** Transient refresh trouble: "network" throws like an offline fetch; a number answers with that status. */
+  refreshFailure: "network" | number | null = null;
 
   addUser(user: FakeUser): FakeUser {
     this.users.set(user.id, user);
@@ -145,6 +147,10 @@ export class FakeAuthServer {
       return json(200, this.issue(user.id));
     }
     if (label.includes("/token?grant_type=refresh_token")) {
+      if (this.refreshFailure === "network") throw new TypeError("Failed to fetch");
+      if (typeof this.refreshFailure === "number") {
+        return json(this.refreshFailure, { code: "over_request_rate_limit", msg: "Request rate limit reached" });
+      }
       const rt = String(body.refresh_token ?? "");
       if (this.fatalRefresh.has(rt)) {
         return json(400, { code: "refresh_token_not_found", error_code: "refresh_token_not_found", msg: "Invalid Refresh Token: Refresh Token Not Found" });
