@@ -325,6 +325,29 @@ lists its variables and they skip when unset):
   replay, Turnstile rejection, flag gates, legacy body and
   cross-installation isolation.
 
+Running them: start a throwaway stack on this machine (Supabase Postgres
+image with every migration applied, GoTrue and PostgREST sharing one JWT
+secret). The files refuse any URL whose host is not `127.0.0.1`, `localhost`
+or `::1` (`supabase/tests/guest_start_local_guard.ts`). Run from the repo root
+with `DENO_NO_PACKAGE_JSON=1` (so Deno ignores the root `package.json`) and
+`--no-lock`:
+
+```sh
+# Race suite: GUEST_START_RACE_DB_URL (and optionally _AUTH_DB_URL, _GOTRUE_URL)
+DENO_NO_PACKAGE_JSON=1 deno test --no-lock --allow-env --allow-net=127.0.0.1,localhost \
+  --allow-read --allow-sys supabase/tests/guest_start_recovery_race.test.ts
+
+# Edge suite: start the gateway (variables in its header), then the tests
+DENO_NO_PACKAGE_JSON=1 deno run --no-lock --allow-env --allow-net=127.0.0.1 \
+  --allow-read supabase/tests/guest_start_edge_gateway.ts &
+GUEST_START_EDGE_URL=http://127.0.0.1:55400 DENO_NO_PACKAGE_JSON=1 deno test --no-lock \
+  --allow-env --allow-net=127.0.0.1,localhost --allow-read --allow-sys \
+  supabase/tests/guest_start_recovery_edge.test.ts
+```
+
+Use a fresh database: the suites leave rows behind and the Edge setup ages
+rate-limit rows instead of raising caps. Neither runs in CI.
+
 Still needed before enabling: a check on the hosted project itself (hosted
 gateway, secrets and IP header).
 

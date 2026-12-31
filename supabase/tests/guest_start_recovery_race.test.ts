@@ -16,11 +16,19 @@
 // plus randomized stress with deadlock / error detection.
 import { assert, assertEquals } from "jsr:@std/assert@1";
 import postgres from "npm:postgres@3.4.5";
+import { assertLoopbackUrls } from "./guest_start_local_guard.ts";
 
 const DB_URL = Deno.env.get("GUEST_START_RACE_DB_URL") ?? "";
 const AUTH_DB_URL = Deno.env.get("GUEST_START_RACE_AUTH_DB_URL") ?? DB_URL;
 const GOTRUE_URL = Deno.env.get("GUEST_START_RACE_GOTRUE_URL") ?? "";
 const enabled = DB_URL.length > 0;
+if (enabled) {
+  assertLoopbackUrls({
+    GUEST_START_RACE_DB_URL: DB_URL,
+    GUEST_START_RACE_AUTH_DB_URL: AUTH_DB_URL,
+    GUEST_START_RACE_GOTRUE_URL: GOTRUE_URL,
+  });
+}
 const opts = { sanitizeOps: false, sanitizeResources: false, ignore: !enabled };
 
 type Sql = ReturnType<typeof postgres>;

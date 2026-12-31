@@ -57,7 +57,12 @@
         "mobile/utils/remoteFlagClient.ts",
         "mobile/hooks/useRemoteFlag.ts",
         "mobile/screens/AuthScreen.tsx",
-        "mobile/utils/remoteFlagStore.ts"
+        "mobile/utils/remoteFlagStore.ts",
+        "mobile/utils/guestStartRecovery.ts",
+        "supabase/functions/guest-start-lookup/**",
+        "supabase/functions/_shared/guest-start-lookup.ts",
+        "supabase/functions/_shared/guest-start-recovery.ts",
+        "supabase/migrations/20261231120000_guest_start_recovery.sql"
       ],
       "switches": [
         {
@@ -69,6 +74,11 @@
           "key": "start_enabled",
           "type": "runtime-config",
           "ref": "supabase/migrations/20261203120000_guest_start.sql"
+        },
+        {
+          "key": "recovery_enabled",
+          "type": "runtime-config",
+          "ref": "supabase/migrations/20261231120000_guest_start_recovery.sql"
         }
       ],
       "surfaces": {
@@ -89,7 +99,8 @@
           "checked": "2026-12-31"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Lost-reply recovery (#817) adds guest-start-lookup behind recovery_enabled, off by default; its mobile adapter is not wired into the app yet. See docs/guest-start.md#recovery-817."
     },
     {
       "id": "guest-cleanup",

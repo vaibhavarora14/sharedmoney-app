@@ -24,10 +24,14 @@ import {
   PENDING_STORAGE_KEY,
   type RecoveryStorage,
 } from "../../mobile/utils/guestStartRecovery.ts";
+import { assertLoopbackUrls } from "./guest_start_local_guard.ts";
 
 const EDGE_URL = (Deno.env.get("GUEST_START_EDGE_URL") ?? "").replace(/\/$/, "");
 const DB_URL = Deno.env.get("GUEST_START_RACE_DB_URL") ?? "";
 const enabled = EDGE_URL.length > 0 && DB_URL.length > 0;
+if (enabled) {
+  assertLoopbackUrls({ GUEST_START_EDGE_URL: EDGE_URL, GUEST_START_RACE_DB_URL: DB_URL });
+}
 const opts = { sanitizeOps: false, sanitizeResources: false, ignore: !enabled };
 const API_URL = `${EDGE_URL}/functions/v1`;
 const PASS = "turnstile-pass";

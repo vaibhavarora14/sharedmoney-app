@@ -18,6 +18,7 @@
 // deno run --no-lock --allow-env --allow-net=127.0.0.1 --allow-read \
 //   supabase/tests/guest_start_edge_gateway.ts
 import { TURNSTILE_SITEVERIFY_URL } from "../functions/_shared/guest-start.ts";
+import { assertLoopbackUrls } from "./guest_start_local_guard.ts";
 
 export const TURNSTILE_PASS_TOKEN = "turnstile-pass";
 
@@ -30,6 +31,7 @@ function required(name: string): string {
 const PORT = Number(Deno.env.get("GUEST_START_EDGE_PORT") ?? "55400");
 const REST_URL = required("GUEST_START_EDGE_REST_URL").replace(/\/$/, "");
 const AUTH_URL = required("GUEST_START_EDGE_AUTH_URL").replace(/\/$/, "");
+assertLoopbackUrls({ GUEST_START_EDGE_REST_URL: REST_URL, GUEST_START_EDGE_AUTH_URL: AUTH_URL });
 
 function b64url(bytes: Uint8Array): string {
   let s = "";
