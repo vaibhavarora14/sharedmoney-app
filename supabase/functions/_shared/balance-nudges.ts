@@ -97,6 +97,16 @@ export function selectBalanceNudgeCandidates(
   return selected;
 }
 
+/** Same device rule as notification-worker: only a person's active devices. */
+// deno-lint-ignore no-explicit-any
+export function selectActivePushTokens(supabase: any, userIds: string[]) {
+  return supabase
+    .from('push_tokens')
+    .select('user_id, expo_push_token')
+    .in('user_id', userIds)
+    .eq('active', true);
+}
+
 export function composeBalanceNudgePush(candidate: BalanceNudgeCandidate): {
   title: string;
   body: string;
