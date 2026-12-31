@@ -16,7 +16,7 @@
     "test": "npm run test:all",
     "test:all": "npm run test:web && npm run test:mobile && npm run test:deno",
     "test:web": "npm run test --workspace=web",
-    "test:mobile": "npm run test:android-push-config --workspace=mobile && npm run test:sentry-build-config --workspace=mobile && npm run test:expo-public-config --workspace=mobile && npm run test:web-join-rewrite --workspace=mobile && npm run test:icon-imports --workspace=mobile && npm run test:guest",
+    "test:mobile": "npm run test:android-push-config --workspace=mobile && npm run test:sentry-build-config --workspace=mobile && npm run test:expo-public-config --workspace=mobile && npm run test:budget-alerts-plugin --workspace=mobile && npm run test:web-join-rewrite --workspace=mobile && npm run test:icon-imports --workspace=mobile && npm run test:guest",
     "test:guest": "node --test supabase/tests/guest_mode.test.cjs",
     "test:deno": "deno test --allow-env tests/ supabase/functions/",
     "typecheck": "npm run typecheck:mobile && npm run typecheck:web",

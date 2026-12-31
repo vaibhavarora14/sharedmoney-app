@@ -20,6 +20,7 @@
     "test:android-push-config": "node --test config/androidPushConfig.test.cjs",
     "test:sentry-build-config": "node --test config/sentryBuildConfig.test.cjs",
     "test:expo-public-config": "node --test config/expoPublicConfig.test.cjs",
+    "test:budget-alerts-plugin": "node --test config/budgetAlertsPlugin.test.cjs",
     "test:web-join-rewrite": "node --test config/webJoinRewrite.test.cjs",
     "test:icon-imports": "node scripts/verify-icon-imports.mjs",
     "verify:android-push-config": "node scripts/verify-android-push-config.cjs",

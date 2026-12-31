@@ -229,6 +229,8 @@ module.exports = ({ config }) => {
         "expo-font",
         "expo-localization",
         "expo-notifications",
+        // Budget alerts (#828): one Android messaging service, iOS silent-push wake.
+        "./plugins/withBudgetAlerts",
         [
           "expo-image-picker",
           {
