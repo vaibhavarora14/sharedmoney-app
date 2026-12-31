@@ -1017,7 +1017,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Also covers per-group balance reminder pushes, which use the same active-device rule as notification-worker."
     },
     {
       "id": "reporting-moderation",

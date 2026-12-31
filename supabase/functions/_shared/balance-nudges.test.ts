@@ -6,6 +6,7 @@ import {
   isCadenceDue,
   isMonthlyNudgeDay,
   isWeeklyNudgeDay,
+  selectActivePushTokens,
   selectBalanceNudgeCandidates,
   utcDayKey,
   userGroupKey,
@@ -121,4 +122,36 @@ Deno.test('composeBalanceNudgePush names the group and amount and deep-links to 
     group_id: 'group-1',
   });
   assertEquals(push.body.toLowerCase().includes('whatsapp'), false);
+});
+
+Deno.test('reminders load only the active devices of the people asked for', () => {
+  let rows: Array<Record<string, unknown>> = [
+    { user_id: 'bob', expo_push_token: 'bob-phone', active: true },
+    { user_id: 'bob', expo_push_token: 'bob-tablet', active: true },
+    { user_id: 'bob', expo_push_token: 'bob-old-phone', active: false },
+    { user_id: 'cara', expo_push_token: 'cara-old-phone', active: false },
+    { user_id: 'dev', expo_push_token: 'dev-phone', active: true },
+  ];
+  // Applies the filters it is given, so a missing one leaves extra rows.
+  const query = {
+    select: () => query,
+    in: (column: string, values: unknown[]) => {
+      rows = rows.filter((row) => values.includes(row[column]));
+      return query;
+    },
+    eq: (column: string, value: unknown) => {
+      rows = rows.filter((row) => row[column] === value);
+      return query;
+    },
+  };
+  const tables: string[] = [];
+  selectActivePushTokens({
+    from: (table: string) => {
+      tables.push(table);
+      return query;
+    },
+  }, ['bob', 'cara']);
+
+  assertEquals(tables, ['push_tokens']);
+  assertEquals(rows.map((row) => row.expo_push_token), ['bob-phone', 'bob-tablet']);
 });
