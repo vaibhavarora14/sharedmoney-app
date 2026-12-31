@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useAuth } from "../contexts/AuthContext";
 import { fetchWithAuth } from "../utils/api";
 import { logError } from "../utils/logger";
+import { StaleSessionWriteError } from "../utils/sessionCoordinator";
 import { rememberWebProfileLabel } from "../utils/webProfileShell";
 import { queryKeys } from "./queryKeys";
 
@@ -40,12 +41,18 @@ export function useProfile() {
     queryKey: queryKeys.profile(user?.id ?? null),
     enabled: !!user?.id,
     queryFn: async () => {
+      // The profile must belong to the user this query was made for; a reply
+      // for a newer choice is superseded, never cached under this key.
+      const queriedUserId = user?.id ?? null;
       try {
         const response = await fetchWithAuth("/profile");
         if (!response.ok) {
           throw new Error(`Failed to fetch profile: ${response.status}`);
         }
         const profile: Profile = await response.json();
+        if (!queriedUserId || profile?.id !== queriedUserId) {
+          throw new StaleSessionWriteError();
+        }
 
         return profile;
       } catch (err) {
@@ -58,10 +65,12 @@ export function useProfile() {
     staleTime: 60_000,
   });
 
+  const currentUserId = user?.id ?? null;
   useEffect(() => {
-    if (!profileQuery.data) return;
-    rememberWebProfileLabel(profileQuery.data.full_name);
-  }, [profileQuery.data]);
+    const profile = profileQuery.data;
+    if (!profile || !currentUserId || profile.id !== currentUserId) return;
+    rememberWebProfileLabel(profile.full_name, currentUserId);
+  }, [profileQuery.data, currentUserId]);
 
   const updateProfileMutation = useMutation<Profile, Error, ProfileUpdate>({
     mutationFn: async (updates: ProfileUpdate) => {

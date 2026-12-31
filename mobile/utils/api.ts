@@ -1,5 +1,12 @@
 import { APP_VERSION } from "../constants/version";
-import { supabase } from "../supabase";
+import { sessionCoordinator, supabase } from "../supabase";
+import { isFatalRefreshFailure } from "./authSessionRecovery";
+import {
+  getCoordinatedAccessToken,
+  StaleSessionWriteError,
+  type CapturedIdentity,
+  type StoredSession,
+} from "./sessionCoordinator";
 import { ApiError } from "../types/api";
 import {
   handleUnauthorizedResponse,
@@ -54,28 +61,23 @@ function sanitizeErrorMessage(message: string): string {
   return sanitized;
 }
 
+type SessionResult = { data: { session: StoredSession | null }; error: unknown | null };
+
+/**
+ * #818 §2.9: the access token for the confirmed identity. A near-expiry
+ * token is refreshed through the coordinator; a refresh is never held by a
+ * pending sign-in choice, and a superseded refresh result is dropped without
+ * signing anyone out.
+ */
 export async function getAuthToken(): Promise<string | null> {
-  let {
-    data: { session: currentSession },
-  } = await supabase.auth.getSession();
-
-  if (!currentSession) return null;
-
-  const now = Math.floor(Date.now() / 1000);
-  const expiresAt = currentSession.expires_at || 0;
-
-  if (expiresAt && expiresAt < now + TOKEN_REFRESH_BUFFER_SECONDS) {
-    const { data: refreshData, error: refreshError } =
-      await supabase.auth.refreshSession();
-
-    if (refreshError || !refreshData.session) {
-      return null;
-    }
-
-    currentSession = refreshData.session;
-  }
-
-  return currentSession.access_token;
+  return getCoordinatedAccessToken({
+    coordinator: sessionCoordinator,
+    getSession: () => supabase.auth.getSession() as unknown as Promise<SessionResult>,
+    refreshSession: () => supabase.auth.refreshSession() as unknown as Promise<SessionResult>,
+    isFatalRefreshFailure,
+    signOutLocal: () => supabase.auth.signOut({ scope: "local" }),
+    refreshBufferSeconds: TOKEN_REFRESH_BUFFER_SECONDS,
+  });
 }
 
 /**
@@ -116,6 +118,11 @@ export async function fetchWithAuth(
   options: RequestInit = {},
   unauthorizedPolicy: UnauthorizedPolicy = "sign-out-local",
   timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+  /**
+   * #818: a token captured before sign-out (push cleanup). Requests sent with
+   * it never sign anyone out on a 401.
+   */
+  explicitToken?: string,
 ): Promise<Response> {
   if (!API_URL) {
     throw new Error(
@@ -123,7 +130,11 @@ export async function fetchWithAuth(
     );
   }
 
-  const token = await getAuthToken();
+  // Captured before the token so a late 401 can only sign out this identity.
+  const identity: CapturedIdentity | null = explicitToken
+    ? null
+    : await sessionCoordinator.captureIdentity();
+  const token = explicitToken ?? await getAuthToken();
   if (!token) {
     throw new Error("Not authenticated");
   }
@@ -159,11 +170,33 @@ export async function fetchWithAuth(
     );
   }
 
+  // #818 D3/H: a read (or any 401) answered after a newer sign-in choice
+  // replaced this identity is superseded. It rejects once with a typed error
+  // that query retry and error UI treat as "not for this screen".
+  const method = (options.method ?? "GET").toUpperCase();
+  if (
+    identity &&
+    (response.status === 401 || method === "GET" || method === "HEAD") &&
+    !(await sessionCoordinator.isIdentityCurrent(identity).catch(() => true))
+  ) {
+    throw new StaleSessionWriteError("A newer sign-in choice replaced this request.");
+  }
+
   if (response.status === 401) {
     try {
       return await handleUnauthorizedResponse(
-        unauthorizedPolicy,
+        explicitToken ? "throw" : unauthorizedPolicy,
         (options) => supabase.auth.signOut(options),
+        // §2.9: only if this identity is still confirmed, the app-owned refresh
+        // settled, and the token sent is still the stored one.
+        async () => {
+          if (!identity) return false;
+          const result = await sessionCoordinator.commitSignOutIfCurrent({
+            identity,
+            sentAccessToken: token,
+          });
+          return result.ok;
+        },
       );
     } catch (error) {
       if (error instanceof Error) {

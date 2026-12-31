@@ -17,7 +17,7 @@ async function setUnavailablePreference(): Promise<NotificationPreference> {
 
 export const enablePushNotifications = setUnavailablePreference;
 export const disablePushNotifications = setUnavailablePreference;
-export async function unregisterCurrentPushToken(): Promise<PushTokenCleanupResult> {
+export async function unregisterCurrentPushToken(_authToken?: string): Promise<PushTokenCleanupResult> {
   return { status: "no-token", failureStages: [] };
 }
 export async function syncEnabledPushRegistration(): Promise<void> {}

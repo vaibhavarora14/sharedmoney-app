@@ -15,6 +15,8 @@ import {
   previewGuestMerge,
   readStashedGuestUpgrade,
   restoreStashedGuestSession,
+  signInExistingAccountWithIdToken,
+  stashRefOf,
   type GuestMergePreview,
   type StashedGuestUpgrade,
 } from "../../utils/guestUpgrade";
@@ -76,7 +78,8 @@ export function GuestSessionHost() {
       const saved = await readStashedGuestUpgrade();
       if (cancelled || !saved || !user || user.is_anonymous) return;
       if (user.id === saved.guestUserId) {
-        await clearStashedGuestUpgrade();
+        await clearStashedGuestUpgrade(stashRefOf(saved));
+        if (cancelled) return;
         captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_CONVERTED, { method: "link", path: "link" });
         captureAnalyticsEvent(ANALYTICS_EVENTS.AUTH_SUCCEEDED, {
           auth_provider: "link",
@@ -118,8 +121,8 @@ export function GuestSessionHost() {
     return mintAndStashGuestUpgrade(session);
   };
 
-  const finishLinked = async () => {
-    await clearStashedGuestUpgrade();
+  const finishLinked = async (prepared: StashedGuestUpgrade | null) => {
+    if (prepared) await clearStashedGuestUpgrade(stashRefOf(prepared));
     closeSheet();
     setKept(true);
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_CONVERTED, { method: "link", path: "link" });
@@ -129,7 +132,7 @@ export function GuestSessionHost() {
     setBusy(true);
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_SIGNIN_STARTED, { method: "google" });
     try {
-      if (isGuestUser(user)) await prepare();
+      const prepared = isGuestUser(user) ? await prepare() : null;
       if (isGuestUser(user) && canUseNativeGoogleSignIn()) {
         const native = await signInWithNativeGoogle();
         if (native.status !== "success") return;
@@ -139,11 +142,11 @@ export function GuestSessionHost() {
           nonce: native.rawNonce,
         });
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path === "merge") {
-          await supabase.auth.signInWithIdToken({
+          await signInExistingAccountWithIdToken({
             provider: "google",
             token: native.idToken,
             nonce: native.rawNonce,
@@ -159,7 +162,7 @@ export function GuestSessionHost() {
           : undefined;
         const path = await linkGuestProvider({ provider: "google", redirectTo });
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path !== "merge") return;
@@ -175,7 +178,7 @@ export function GuestSessionHost() {
     setBusy(true);
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_SIGNIN_STARTED, { method: "apple" });
     try {
-      if (isGuestUser(user)) await prepare();
+      const prepared = isGuestUser(user) ? await prepare() : null;
       if (isGuestUser(user) && Platform.OS === "ios") {
         const credential = await AppleAuthentication.signInAsync({
           requestedScopes: [
@@ -189,11 +192,11 @@ export function GuestSessionHost() {
           token: credential.identityToken,
         });
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path === "merge") {
-          await supabase.auth.signInWithIdToken({
+          await signInExistingAccountWithIdToken({
             provider: "apple",
             token: credential.identityToken,
           });
@@ -220,10 +223,10 @@ export function GuestSessionHost() {
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_SIGNIN_STARTED, { method: "email" });
     try {
       if (isGuestUser(user)) {
-        await prepare();
+        const prepared = await prepare();
         const path = await linkGuestEmail(email.trim(), password);
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path === "merge") {
@@ -269,12 +272,14 @@ export function GuestSessionHost() {
 
   const onBringIn = async () => {
     if (!stash) return;
+    // Captured before any await so a late completion clears only this stash.
+    const stashRef = stashRefOf(stash);
     setBusy(true);
     try {
       await mergeStashedGuest(stash);
       aliasAnalyticsUser(stash.guestUserId);
       captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_CONVERTED, { method: "merge", path: "merge" });
-      await clearStashedGuestUpgrade();
+      await clearStashedGuestUpgrade(stashRef);
       setMerge(null);
       setStash(null);
       setKept(true);
@@ -284,7 +289,8 @@ export function GuestSessionHost() {
       try {
         await restoreStashedGuestSession(stash);
       } catch {
-        // The guest refresh token is still in storage for another try.
+        // Typed coordination errors: a newer choice won (stale_choice) or the
+        // stash is unusable. The current choice stands; no extra UI.
       }
     } finally {
       setBusy(false);
@@ -293,10 +299,11 @@ export function GuestSessionHost() {
 
   const onDiscard = async () => {
     if (!stash) return;
+    const stashRef = stashRefOf(stash);
     setBusy(true);
     try {
       await discardStashedGuest(stash);
-      await clearStashedGuestUpgrade();
+      await clearStashedGuestUpgrade(stashRef);
       setMerge(null);
       setStash(null);
     } finally {
