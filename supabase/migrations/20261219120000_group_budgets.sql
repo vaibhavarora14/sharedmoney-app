@@ -30,7 +30,9 @@ BEGIN
           budget_amount IS NOT NULL
           AND budget_amount > 0
           AND budget_amount <= 1000000000
+          AND budget_currency IS NOT NULL
           AND budget_currency ~ '^[A-Z]{3}$'
+          AND budget_period IS NOT NULL
           AND budget_period IN ('total', 'monthly')
           AND budget_updated_at IS NOT NULL
         )

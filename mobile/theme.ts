@@ -1,6 +1,6 @@
 import { MD3LightTheme, MD3DarkTheme, configureFonts } from "react-native-paper";
 import { Platform } from "react-native";
-import { darkThemeTokens } from "./themeTokens";
+import { budgetWarningTokens, darkThemeTokens } from "./themeTokens";
 
 const BRAND_CANVAS = "#F7F9FC";
 const BRAND_INK = "#17202A";
@@ -27,6 +27,8 @@ const lightColors = {
   onError: "#ffffff",
   errorContainer: "#FDE2DD",
   onErrorContainer: "#7A271A",
+  /** Group budget at 80 to 99% (#796). */
+  budgetWarning: budgetWarningTokens.light,
   background: BRAND_CANVAS,
   onBackground: BRAND_INK,
   surface: "#ffffff",
@@ -64,6 +66,8 @@ const darkColors = {
   onError: "#2A0704",
   errorContainer: "#8C1D18",
   onErrorContainer: "#FFEDEA",
+  /** Group budget at 80 to 99% (#796). */
+  budgetWarning: budgetWarningTokens.dark,
   background: darkThemeTokens.background,
   onBackground: "#E6ECF3",
   surface: darkThemeTokens.surface,

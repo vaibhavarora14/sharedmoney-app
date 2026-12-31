@@ -2,7 +2,8 @@ export type NotificationRoute =
   | { screen: "notifications" }
   | { screen: "notification-detail"; notificationId: string }
   | { screen: "settle"; groupId: string }
-  | { screen: "group"; groupId: string };
+  /** `fromBudgetAlert` marks a group budget push (data.kind "group_budget"). */
+  | { screen: "group"; groupId: string; fromBudgetAlert?: true };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -36,7 +37,9 @@ export function resolveNotificationRoute(data: Record<string, unknown>): Notific
     typeof data.group_id === "string" &&
     UUID.test(data.group_id)
   ) {
-    return { screen: "group", groupId: data.group_id };
+    return data.kind === "group_budget"
+      ? { screen: "group", groupId: data.group_id, fromBudgetAlert: true }
+      : { screen: "group", groupId: data.group_id };
   }
   return null;
 }

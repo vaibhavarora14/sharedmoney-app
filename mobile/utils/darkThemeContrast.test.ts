@@ -61,3 +61,11 @@ Deno.test("dark primary button label on primary fill meets WCAG AA", () => {
     `Not now primary on elevated surface is ${notNowOnElevated.toFixed(2)}, need >= 4.5`,
   );
 });
+
+Deno.test("budget amber reads as text on the budget card in light and dark", async () => {
+  const { budgetWarningTokens } = await import("../themeTokens.ts");
+  const light = contrastRatio(budgetWarningTokens.light, "#FFFFFF");
+  const dark = contrastRatio(budgetWarningTokens.dark, darkThemeTokens.surfaceElevated);
+  assert(light >= 4.5, `light amber on card is ${light.toFixed(2)}, need >= 4.5`);
+  assert(dark >= 4.5, `dark amber on card is ${dark.toFixed(2)}, need >= 4.5`);
+});

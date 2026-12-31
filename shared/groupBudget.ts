@@ -124,7 +124,7 @@ export function parseGroupBudgetUpdate(input: unknown): GroupBudgetUpdateResult 
   if (amount > MAX_GROUP_BUDGET_AMOUNT) {
     return { ok: false, error: "Budget amount is too large" };
   }
-  if (Math.abs(roundCents(amount) - amount) > 1e-9) {
+  if (roundCents(amount) !== amount) {
     return { ok: false, error: "Budget amount can have at most 2 decimal places" };
   }
 
@@ -192,7 +192,7 @@ export function budgetLevel(spent: number, amount: number): GroupBudgetLevel {
   if (amountCents <= 0) return "under";
   if (spentCents > amountCents) return "over";
   if (spentCents === amountCents) return "full";
-  if (spentCents * 100 >= amountCents * GROUP_BUDGET_NEAR_RATIO * 100) return "near";
+  if (spentCents * 100 >= amountCents * GROUP_BUDGET_ALERT_THRESHOLDS[0]) return "near";
   return "under";
 }
 

@@ -10,6 +10,7 @@ const owner: GroupMenuAccess = {
   isDirect: false,
   publicYouOweEnabled: false,
   canImportSplitwise: true,
+  groupBudgetsEnabled: false,
 };
 
 Deno.test("menu: an owner gets exactly the five items, in order", () => {
@@ -73,4 +74,45 @@ Deno.test("settings: archived groups offer Unarchive and Remove from my lists", 
   const rows = groupSettingsRows({ ...owner, isArchivedForMe: true });
   assertEquals(rows.includes("archive"), false);
   assertEquals(rows.slice(-2), ["unarchive", "remove-from-lists"]);
+});
+
+Deno.test("settings: Budget sits right after Default split when the flag is on", () => {
+  const rows = groupSettingsRows({ ...owner, groupBudgetsEnabled: true });
+  assertEquals(rows.slice(rows.indexOf("default-split"), rows.indexOf("default-split") + 3), [
+    "default-split",
+    "budget",
+    "balance-nudges",
+  ]);
+});
+
+Deno.test("settings: any active member sees Budget, not only the owner", () => {
+  assertEquals(groupSettingsRows({ ...owner, isOwner: false, groupBudgetsEnabled: true }).includes("budget"), true);
+});
+
+Deno.test("settings: no Budget row with the flag off or unknown", () => {
+  assertEquals(groupSettingsRows(owner).includes("budget"), false);
+});
+
+Deno.test("settings: no Budget row in one-to-one and one-off ledgers", () => {
+  const ledger = { ...owner, hiddenLedger: true, groupBudgetsEnabled: true };
+  assertEquals(groupSettingsRows(ledger).includes("budget"), false);
+  assertEquals(groupSettingsRows({ ...ledger, isDirect: true }).includes("budget"), false);
+});
+
+Deno.test("settings: a former member never sees Budget", () => {
+  const former = { ...owner, isActiveMember: false, isFormerMember: true, isOwner: false, groupBudgetsEnabled: true };
+  assertEquals(groupSettingsRows(former), ["remove-from-lists"]);
+});
+
+Deno.test("menu: the budget flag never changes the five-item menu", () => {
+  for (const groupBudgetsEnabled of [false, true]) {
+    assertEquals(groupMenuItems({ ...owner, groupBudgetsEnabled }), ["people", "share-summary", "export", "settings", "leave"]);
+    assertEquals(groupMenuItems({ ...owner, isOwner: false, groupBudgetsEnabled }), [
+      "people",
+      "share-summary",
+      "export",
+      "settings",
+      "leave",
+    ]);
+  }
 });

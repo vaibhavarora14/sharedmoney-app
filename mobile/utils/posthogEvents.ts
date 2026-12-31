@@ -136,6 +136,12 @@ export const ANALYTICS_EVENTS = {
   GROUP_UNARCHIVED: "group_unarchived",
   GROUP_HIDDEN_FROM_LISTS: "group_hidden_from_lists",
   GROUP_UPDATED: "group_updated",
+  /** Group budget saved (#796). Props: period, has_currency_conversion. No amounts. */
+  GROUP_BUDGET_SET: "group_budget_set",
+  /** Group budget removed (#796). No props. */
+  GROUP_BUDGET_REMOVED: "group_budget_removed",
+  /** A group budget push was opened (#796). No props. */
+  GROUP_BUDGET_PUSH_OPENED: "group_budget_push_opened",
   /** Sampled GroupDetails FlatList scroll perf (PII-safe counts only). */
   GROUP_LIST_SCROLL: "group_list_scroll",
   /** GroupDetails infinite-query page append timing. */

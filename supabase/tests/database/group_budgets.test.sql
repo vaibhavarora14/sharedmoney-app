@@ -16,7 +16,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(30);
+SELECT plan(31);
 
 -- ---------------------------------------------------------------------------
 -- Migration is additive
@@ -162,6 +162,9 @@ RESET ROLE;
 SELECT throws_ok(
   $$UPDATE public.groups SET budget_currency = NULL WHERE id = '79610000-0000-4000-8000-000000000001'$$,
   '23514', NULL, 'a budget without a currency is refused');
+SELECT throws_ok(
+  $$UPDATE public.groups SET budget_period = NULL WHERE id = '79610000-0000-4000-8000-000000000001'$$,
+  '23514', NULL, 'a budget without a period is refused');
 -- 20
 SELECT throws_ok(
   $$UPDATE public.groups SET budget_updated_at = NULL WHERE id = '79610000-0000-4000-8000-000000000001'$$,
@@ -177,7 +180,7 @@ SELECT throws_ok(
 
 -- Alerts sent this month and last month under the current budget.
 INSERT INTO public.group_budget_alerts (group_id, period_key, threshold) VALUES
-  ('79610000-0000-4000-8000-000000000001', '2026-11', 80),
+  ('79610000-0000-4000-8000-000000000001', to_char(timezone('UTC', CURRENT_TIMESTAMP) - interval '1 month', 'YYYY-MM'), 80),
   ('79610000-0000-4000-8000-000000000001', to_char(timezone('UTC', CURRENT_TIMESTAMP), 'YYYY-MM'), 80);
 UPDATE public.groups SET budget_updated_at = '2026-12-01T00:00:00Z'
 WHERE id = '79610000-0000-4000-8000-000000000001';

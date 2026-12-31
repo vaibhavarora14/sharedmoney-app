@@ -61,3 +61,22 @@ Deno.test("budget alert payloads open the group", () => {
   });
   assertEquals(resolveNotificationRoute({ schema_version: 1, route: "group", group_id: "nope" }), null);
 });
+
+Deno.test("budget pushes are marked so opening them can be counted", () => {
+  assertEquals(resolveNotificationRoute({
+    schema_version: 1,
+    route: "group",
+    group_id: "12345678-1234-4123-8123-123456789abc",
+    kind: "group_budget",
+  }), {
+    screen: "group",
+    groupId: "12345678-1234-4123-8123-123456789abc",
+    fromBudgetAlert: true,
+  });
+});
+
+Deno.test("unknown routes resolve to nothing, so old and new apps stay safe", () => {
+  assertEquals(resolveNotificationRoute({ schema_version: 1, route: "group-budget-v2", group_id: "x" }), null);
+  assertEquals(resolveNotificationRoute({ schema_version: 2, route: "group", group_id: "12345678-1234-4123-8123-123456789abc" }), null);
+  assertEquals(resolveNotificationRoute({}), null);
+});

@@ -1,127 +1,209 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import { Surface, Text, TouchableRipple, useTheme } from "react-native-paper";
+import type { lightTheme } from "../theme";
+import { DENSE_CARD_RADIUS, denseCardSurface } from "../utils/denseListTokens";
 import {
+  budgetAccessibilityLabel,
   budgetBarFill,
-  budgetPeriodLabel,
+  budgetHeading,
+  budgetMissingRateLine,
   budgetRemainingLine,
   budgetSpentLine,
+  budgetStatusText,
+  budgetTone,
   type GroupBudgetStatus,
 } from "../utils/groupBudget";
 
-interface GroupBudgetCardProps {
-  status: GroupBudgetStatus;
-  /** Opens the budget sheet. Omitted for people who can't edit the group. */
-  onPress?: () => void;
-}
+type AppTheme = typeof lightTheme;
 
-/** Budget progress for the group: spent of limit, what's left, and a bar. */
-export const GroupBudgetCard: React.FC<GroupBudgetCardProps> = ({ status, onPress }) => {
-  const theme = useTheme();
-  const percent = Math.floor(status.ratio * 100);
-  const accent = status.level === "over"
-    ? theme.colors.error
-    : status.level === "near"
-      ? theme.colors.secondary
-      : theme.colors.primary;
-  const stateLabel = status.level === "over"
-    ? "Over budget"
-    : `${percent}% used`;
-  const period = budgetPeriodLabel(status.period, status.period_key);
-  const fillWidth = `${budgetBarFill(status) * 100}%` as `${number}%`;
-  const spentLine = budgetSpentLine(status);
-  const remainingLine = budgetRemainingLine(status);
-  const missingNote = status.unconverted_currencies.length > 0
-    ? `${status.unconverted_currencies.join(", ")} expenses aren't counted: no exchange rate to ${status.currency}.`
-    : null;
+export type GroupBudgetCardProps =
+  | { state: "ready"; status: GroupBudgetStatus; onPress: () => void }
+  /** The group is known to have a budget and its totals are on the way. */
+  | { state: "loading" }
+  /** The budget was known to exist but could not be loaded. */
+  | { state: "error"; onRetry: () => void };
 
-  const content = (
-    <View style={styles.content}>
-      <View style={styles.headerRow}>
-        <Text variant="titleSmall" style={[styles.heading, { color: theme.colors.onSurface }]}>
-          {status.period === "monthly" ? `Budget · ${period}` : "Budget"}
-        </Text>
-        <Text variant="labelMedium" style={{ color: accent, fontWeight: "700" }}>
-          {stateLabel}
-        </Text>
-      </View>
-      <View
-        style={[styles.track, { backgroundColor: theme.colors.surfaceVariant }]}
-        accessibilityRole="progressbar"
-        accessibilityValue={{ min: 0, max: 100, now: Math.min(100, Math.max(0, percent)) }}
-      >
-        <View
-          style={[
-            styles.fill,
-            { backgroundColor: accent, width: fillWidth },
-          ]}
-        />
-      </View>
-      <View style={styles.headerRow}>
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          {spentLine}
-        </Text>
-        <Text
-          variant="bodySmall"
-          style={{ color: status.level === "over" ? theme.colors.error : theme.colors.onSurfaceVariant }}
-        >
-          {remainingLine}
-        </Text>
-      </View>
-      {missingNote ? (
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          {missingNote}
-        </Text>
-      ) : null}
-    </View>
-  );
+/**
+ * Budget progress on the group screen, between the balance block and the
+ * expense list. Rows wrap at large text sizes; nothing is cut short.
+ */
+export const GroupBudgetCard: React.FC<GroupBudgetCardProps> = (props) => {
+  const theme = useTheme<AppTheme>();
+  const surface = denseCardSurface(theme);
 
   return (
     <Surface
-      style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}
-      elevation={0}
+      style={[styles.card, { backgroundColor: surface.backgroundColor }]}
+      elevation={surface.elevation}
       testID="group-budget-card"
     >
-      {onPress ? (
-        <TouchableRipple
-          onPress={onPress}
-          accessibilityRole="button"
-          accessibilityLabel={`Budget. ${stateLabel}. ${spentLine}. ${remainingLine}. Edit budget`}
-          testID="group-budget-card-edit"
-        >
-          {content}
-        </TouchableRipple>
+      {props.state === "ready" ? (
+        <ReadyContent status={props.status} onPress={props.onPress} />
+      ) : props.state === "loading" ? (
+        <LoadingContent />
       ) : (
-        <View accessible accessibilityLabel={`Budget. ${stateLabel}. ${spentLine}. ${remainingLine}`}>
-          {content}
-        </View>
+        <ErrorContent onRetry={props.onRetry} />
       )}
     </Surface>
   );
 };
 
+function ReadyContent({ status, onPress }: { status: GroupBudgetStatus; onPress: () => void }) {
+  const theme = useTheme<AppTheme>();
+  const tone = budgetTone(status);
+  const accent = tone === "error"
+    ? theme.colors.error
+    : tone === "warning"
+      ? theme.colors.budgetWarning
+      : theme.colors.primary;
+  const fillWidth = `${budgetBarFill(status) * 100}%` as `${number}%`;
+  const missingLine = budgetMissingRateLine(status);
+
+  return (
+    <TouchableRipple
+      onPress={onPress}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={budgetAccessibilityLabel(status)}
+      accessibilityHint="Double tap to edit"
+      testID="group-budget-card-edit"
+    >
+      <View style={styles.content}>
+        <View style={styles.row}>
+          <Text style={[styles.heading, { color: theme.colors.onSurface }]}>
+            {budgetHeading(status)}
+          </Text>
+          <Text style={[styles.status, { color: accent }]} testID="group-budget-status">
+            {budgetStatusText(status)}
+          </Text>
+        </View>
+        <View style={[styles.track, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <View style={[styles.fill, { backgroundColor: accent, width: fillWidth }]} />
+        </View>
+        <View style={styles.row}>
+          <Text style={[styles.amount, { color: theme.colors.onSurface }]}>
+            {budgetSpentLine(status)}
+          </Text>
+          <Text
+            style={[
+              styles.amount,
+              status.level === "over"
+                ? { color: theme.colors.error, fontWeight: "700" }
+                : status.level === "full"
+                  ? { color: theme.colors.onSurface, fontWeight: "700" }
+                  : { color: theme.colors.onSurface },
+            ]}
+            testID="group-budget-remaining"
+          >
+            {budgetRemainingLine(status)}
+          </Text>
+        </View>
+        {missingLine ? (
+          <Text style={[styles.note, { color: theme.colors.onSurfaceVariant }]} testID="group-budget-missing-rate">
+            {missingLine}
+          </Text>
+        ) : null}
+      </View>
+    </TouchableRipple>
+  );
+}
+
+/** Same rows as the loaded card, so the list does not move when it arrives. */
+function LoadingContent() {
+  const theme = useTheme<AppTheme>();
+  const block = { backgroundColor: theme.colors.surfaceVariant };
+  return (
+    <View
+      style={styles.content}
+      accessible
+      accessibilityLabel="Budget, loading"
+      testID="group-budget-card-loading"
+    >
+      <View style={styles.row}>
+        <View style={[styles.placeholderLine, styles.placeholderShort, block]} />
+        <View style={[styles.placeholderLine, styles.placeholderMedium, block]} />
+      </View>
+      <View style={[styles.track, block]} />
+      <View style={styles.row}>
+        <View style={[styles.placeholderLine, styles.placeholderLong, block]} />
+        <View style={[styles.placeholderLine, styles.placeholderMedium, block]} />
+      </View>
+    </View>
+  );
+}
+
+function ErrorContent({ onRetry }: { onRetry: () => void }) {
+  const theme = useTheme<AppTheme>();
+  return (
+    <View style={styles.content} testID="group-budget-card-error">
+      <View style={styles.row}>
+        <Text style={[styles.heading, { color: theme.colors.onSurface }]}>Budget</Text>
+      </View>
+      <View style={[styles.track, { backgroundColor: theme.colors.surfaceVariant }]} />
+      <View style={styles.row}>
+        <Text
+          style={[styles.amount, { color: theme.colors.onSurface }]}
+          accessibilityLiveRegion="polite"
+        >
+          Couldn’t load budget
+        </Text>
+        <Text
+          onPress={onRetry}
+          accessibilityRole="button"
+          accessibilityLabel="Retry loading budget"
+          style={[styles.amount, styles.retry, { color: theme.colors.primary }]}
+          testID="group-budget-retry"
+        >
+          Retry
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: DENSE_CARD_RADIUS,
     overflow: "hidden",
+    marginTop: 20,
+    marginBottom: 16,
     marginHorizontal: 16,
-    marginBottom: 12,
   },
   content: {
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    gap: 8,
+    paddingVertical: 14,
+    gap: 10,
   },
-  headerRow: {
+  // At large text the second item drops under the first instead of being cut.
+  row: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 12,
+    columnGap: 12,
+    rowGap: 4,
   },
   heading: {
-    flexShrink: 1,
+    fontSize: 14,
+    lineHeight: 20,
     fontWeight: "700",
+  },
+  status: {
+    fontSize: 14,
+    lineHeight: 20,
+    fontWeight: "700",
+  },
+  amount: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  note: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  retry: {
+    fontWeight: "600",
   },
   track: {
     height: 8,
@@ -131,5 +213,19 @@ const styles = StyleSheet.create({
   fill: {
     height: "100%",
     borderRadius: 4,
+  },
+  placeholderLine: {
+    height: 16,
+    marginVertical: 2,
+    borderRadius: 4,
+  },
+  placeholderShort: {
+    width: 72,
+  },
+  placeholderMedium: {
+    width: 96,
+  },
+  placeholderLong: {
+    width: 160,
   },
 });

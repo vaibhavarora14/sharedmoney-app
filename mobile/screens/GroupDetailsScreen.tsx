@@ -38,10 +38,11 @@ import { GroupDashboard } from "../components/GroupDashboard";
 import { SettlePayStep } from "../components/SettlePayStep";
 import { SettleUpPlan } from "../components/SettleUpPlan";
 import { GroupDefaultSplitSheet } from "../components/GroupDefaultSplitSheet";
+import { isGroupBudgetsEnabled } from "../utils/featureFlags";
 import { GroupBudgetCard } from "../components/GroupBudgetCard";
 import { GroupBudgetSheet } from "../components/GroupBudgetSheet";
 import { useGroupBudget, useUpdateGroupBudget } from "../hooks/useGroupBudget";
-import { readGroupBudget, type GroupBudget } from "../utils/groupBudget";
+import { defaultBudgetCurrency, type GroupBudget } from "../utils/groupBudget";
 import { RecurringDueBanners, RecurringTemplatesSheet } from "../components/RecurringTemplatesSheet";
 import { BalanceShareLinkSheet } from "../components/BalanceShareLinkSheet";
 import { SendClaimLinkSheet, type SendClaimLinkTarget } from "../components/SendClaimLinkSheet";
@@ -340,7 +341,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const [showCurrencySettings, setShowCurrencySettings] = useState<boolean>(false);
   const [showDefaultSplit, setShowDefaultSplit] = useState(false);
   const [defaultSplitError, setDefaultSplitError] = useState<string | null>(null);
-  const [showBudget, setShowBudget] = useState(false);
+  const [budgetEditor, setBudgetEditor] = useState<{ groupId: string; initial: GroupBudget | null } | null>(null);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [editDialogVisible, setEditDialogVisible] = useState(false);
   const [editName, setEditName] = useState(initialGroup.name);
@@ -735,9 +736,6 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   });
   const updateDefaultSplitMutation = useUpdateGroupDefaultSplit();
   const updateBudgetMutation = useUpdateGroupBudget();
-  const { data: budgetStatus } = useGroupBudget(initialGroup.id, {
-    enabled: !isHiddenLedger(initialGroup.kind),
-  });
   const updateGroupMutation = useUpdateGroup(() => {
     void refetchGroup();
   });
@@ -1732,6 +1730,16 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       )
     : group.user_status === "active");
 
+  const budgetEligible = isActiveMember && !isHiddenLedger(group.kind);
+  const budgetQuery = useGroupBudget(group.id, { enabled: budgetEligible });
+  const budgetEnabled = budgetEligible && isGroupBudgetsEnabled(budgetQuery.data);
+  const budgetStatus = budgetEnabled ? budgetQuery.data?.budget : null;
+  const editingBudget = budgetEditor?.groupId === group.id ? budgetEditor : null;
+
+  useEffect(() => {
+    if (!budgetEnabled || budgetEditor?.groupId !== group.id) setBudgetEditor(null);
+  }, [budgetEnabled, budgetEditor?.groupId, group.id]);
+
   useEffect(() => {
     if (!isActiveMember) {
       setShowSettlePlan(false);
@@ -1805,6 +1813,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
     isDirect: group.kind === "direct",
     publicYouOweEnabled: publicYouOwe.enabled,
     canImportSplitwise: !!onImportSplitwise,
+    groupBudgetsEnabled: budgetEnabled && !budgetQuery.isError,
   };
   // One stable object, so the members list rows aren't rebuilt every render.
   // Absent (no "Send <name> a link") while the `invite_claim` server switch is off.
@@ -2055,8 +2064,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
   const handleSaveBudget = async (budget: GroupBudget | null) => {
     setBudgetError(null);
     try {
-      await updateBudgetMutation.mutate({ groupId: group.id, budget });
-      setShowBudget(false);
+      await updateBudgetMutation.mutate({ groupId: group.id, budget, hadBudget: !!editingBudget?.initial });
+      setBudgetEditor(null);
     } catch (err) {
       setBudgetError(getUserFriendlyErrorMessage(err));
     }
@@ -2064,7 +2073,7 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
 
   const openBudgetSheet = () => {
     setBudgetError(null);
-    setShowBudget(true);
+    setBudgetEditor({ groupId: group.id, initial: budgetStatus ?? null });
   };
 
   const handleCancelInvitation = async (invitationId: string) => {
@@ -2640,6 +2649,8 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
             setShowDefaultSplit(true);
           },
         };
+      case "budget":
+        return { title: "Budget", icon: "gauge", onPress: openBudgetSheet };
       case "balance-nudges":
         return {
           title: "Balance nudges",
@@ -3022,12 +3033,15 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
                 }}
                 onOpenCurrencySettings={() => setShowCurrencySettings(true)}
               />
-              {budgetStatus && !isHiddenLedger(group.kind) ? (
-                <GroupBudgetCard
-                  status={budgetStatus}
-                  onPress={isActiveMember ? openBudgetSheet : undefined}
-                />
-              ) : null}
+              {budgetStatus && (
+                budgetQuery.isFetching ? (
+                  <GroupBudgetCard state="loading" />
+                ) : budgetQuery.isError ? (
+                  <GroupBudgetCard state="error" onRetry={() => void budgetQuery.refetch()} />
+                ) : (
+                  <GroupBudgetCard state="ready" status={budgetStatus} onPress={openBudgetSheet} />
+                )
+              )}
               </>
               )}
 
@@ -3328,16 +3342,14 @@ export const GroupDetailsScreen: React.FC<GroupDetailsScreenProps> = ({
       />
 
       <GroupBudgetSheet
-        visible={showBudget}
+        visible={budgetEnabled && !!editingBudget}
         groupName={group.name}
-        budget={readGroupBudget(group)}
-        defaultCurrency={
-          groupSettings?.settlementCurrency || preferredCurrency || getDefaultCurrency()
-        }
+        budget={editingBudget?.initial ?? null}
+        defaultCurrency={defaultBudgetCurrency(groupSettings?.settlementCurrency, preferredCurrency, getDefaultCurrency())}
         saving={updateBudgetMutation.isLoading}
         error={budgetError}
         onDismiss={() => {
-          setShowBudget(false);
+          setBudgetEditor(null);
           setBudgetError(null);
         }}
         onSave={(budget) => {

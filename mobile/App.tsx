@@ -159,6 +159,7 @@ import {
 import { darkTheme, lightTheme } from "./theme";
 import { Group, GroupWithMembers, MyActivityKind } from "./types";
 import { getDefaultCurrency } from "./utils/currency";
+import { fetchGroupBudget, groupBudgetQueryKey } from "./hooks/useGroupBudget";
 import { isTransactionNotificationsEnabled } from "./utils/featureFlags";
 import {
   isTransactionFormCoveringGroupDetails,
@@ -787,6 +788,18 @@ function AppContent() {
       return;
     }
     if (destination.screen === "group") {
+      if (destination.fromBudgetAlert && currentUserId) {
+        // A notification can outlive the flag or the recipient's membership.
+        void queryClientInstance.fetchQuery({
+          queryKey: groupBudgetQueryKey(destination.groupId, currentUserId),
+          queryFn: () => fetchGroupBudget(destination.groupId),
+          staleTime: 0,
+        }).then((answer) => {
+          if (answer.feature_enabled && authUserIdRef.current === currentUserId) {
+            captureAnalyticsEvent(ANALYTICS_EVENTS.GROUP_BUDGET_PUSH_OPENED);
+          }
+        }).catch(() => { /* Navigation never depends on analytics. */ });
+      }
       void openGroupDeepLink(destination.groupId);
       return;
     }
@@ -800,7 +813,7 @@ function AppContent() {
       setSelectedNotificationId(null);
       setCurrentRoute("notifications");
     }
-  }, [closeFirstRun, notificationFeatureEnabled, openGroupDeepLink]);
+  }, [closeFirstRun, currentUserId, notificationFeatureEnabled, openGroupDeepLink, queryClientInstance]);
 
   useEffect(() => {
     if (!session?.user?.id || !hasAcceptedCurrentTerms || !notificationFeatureResolved) {
