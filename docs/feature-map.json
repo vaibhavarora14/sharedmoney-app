@@ -55,7 +55,9 @@
         "supabase/migrations/20261203120000_guest_start.sql",
         "mobile/utils/remoteFlags.ts",
         "mobile/utils/remoteFlagClient.ts",
-        "mobile/hooks/useRemoteFlag.ts"
+        "mobile/hooks/useRemoteFlag.ts",
+        "mobile/screens/AuthScreen.tsx",
+        "mobile/utils/remoteFlagStore.ts"
       ],
       "switches": [
         {
@@ -98,7 +100,14 @@
         "supabase/migrations/20261221140000_guard_guest_cleanup.sql",
         "mobile/utils/remoteFlags.ts",
         "mobile/utils/remoteFlagClient.ts",
-        "mobile/hooks/useRemoteFlag.ts"
+        "mobile/hooks/useRemoteFlag.ts",
+        "mobile/utils/remoteFlagStore.ts",
+        "mobile/hooks/useGuestFlags.ts",
+        "mobile/utils/guestMode.ts",
+        "mobile/screens/GroupsListScreen.tsx",
+        "supabase/functions/_shared/guest.ts",
+        "supabase/functions/_shared/guest-rules.ts",
+        "supabase/migrations/20261118130000_guest_mode.sql"
       ],
       "switches": [
         {
@@ -194,7 +203,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "mobile/App.tsx also reads oneoff_groups (useServerSwitch) to pick the Split path. App.tsx is left unmapped as a shared shell; review this entry when that read changes."
     },
     {
       "id": "participant-invite-links",
@@ -207,7 +217,13 @@
         "supabase/migrations/20261218090000_invite_claim_participant.sql",
         "supabase/migrations/20261218170000_invite_claim_claimed_name.sql",
         "mobile/utils/serverSwitch.ts",
-        "mobile/hooks/useServerSwitch.ts"
+        "mobile/hooks/useServerSwitch.ts",
+        "mobile/utils/inviteHandoff.ts",
+        "mobile/hooks/useGroupInvitations.ts",
+        "mobile/components/InvitationsList.tsx",
+        "mobile/components/MembersList.tsx",
+        "mobile/screens/GroupDetailsScreen.tsx",
+        "mobile/screens/PersonScreen.tsx"
       ],
       "switches": [
         {
@@ -241,7 +257,10 @@
         "mobile/hooks/useBalanceShareLinks.ts",
         "web/src/components/YouOwePage.tsx",
         "web/src/youOweApi.ts",
-        "supabase/migrations/20261121120000_public_you_owe_links.sql"
+        "supabase/migrations/20261121120000_public_you_owe_links.sql",
+        "mobile/utils/groupMenu.ts",
+        "mobile/screens/GroupDetailsScreen.tsx",
+        "supabase/functions/balances/index.ts"
       ],
       "switches": [
         {
@@ -280,7 +299,10 @@
         "supabase/migrations/20260818100000_wake_transaction_notification_worker.sql",
         "supabase/migrations/20260818130000_supersede_redundant_notifications.sql",
         "supabase/functions/_shared/posthog-feature-flags.ts",
-        "mobile/utils/featureFlags.ts"
+        "mobile/utils/featureFlags.ts",
+        "mobile/screens/GroupsListScreen.tsx",
+        "mobile/screens/ProfileSetupScreen.tsx",
+        "supabase/functions/notifications/index.ts"
       ],
       "switches": [
         {
@@ -303,7 +325,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "mobile/App.tsx also reads the flag (isTransactionNotificationsEnabled) to gate notification UI in the shell. App.tsx is left unmapped as a shared shell; review this entry when that read changes."
     },
     {
       "id": "whatsapp-otp-login",
@@ -315,7 +338,10 @@
         "supabase/functions/_shared/whatsapp-otp-account.ts",
         "supabase/functions/_shared/whatsapp.ts",
         "supabase/migrations/20261020120000_whatsapp_otp_challenges.sql",
-        "supabase/migrations/20261028160000_whatsapp_otp_sends.sql"
+        "supabase/migrations/20261028160000_whatsapp_otp_sends.sql",
+        "mobile/screens/AuthScreen.tsx",
+        "mobile/contexts/AuthContext.tsx",
+        "mobile/components/guest/GuestSessionHost.tsx"
       ],
       "switches": [
         {
@@ -343,7 +369,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "mobile/index.js and mobile/WhatsAppOtpPreviewApp.tsx also read EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN, only for the design-preview entry point; they are not mapped."
     },
     {
       "id": "whatsapp-monthly-reminders",

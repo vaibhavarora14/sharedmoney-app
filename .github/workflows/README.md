@@ -143,7 +143,7 @@ The repository is public. Record only repo paths or public `https://` pages as `
 
 - Changed a file an entry maps: review the entry against the change and update it. The smallest update is bumping its `checked` date; if it was already checked today, change its `note`. Comment-only, formatting and refactor edits count too.
 - Files on the `exclude` list (tests, snapshots, Markdown docs) never need an update. Changes to `exclude` in a pull request apply from the next pull request.
-- `mobile/version.json`, and a `version-config.ts` diff that touches only the `LATEST_VERSION:` line (PR Version Sync), are ignored.
+- `mobile/version.json`, and a `version-config.ts` diff that only replaces the `LATEST_VERSION:` line in place (PR Version Sync), are ignored.
 - After verifying a release or deploy, record it in `surfaces.*` with its public source and date. iOS and Android use the store version (`ota`, `otaSource` and `otaChecked` for a live production update); web and server use a full commit from `main`.
 - `checked` dates are calendar dates without a time zone. A date counts as in the future only when it is later than today's date in UTC+14, so anyone can record their local today.
 
@@ -151,7 +151,7 @@ The repository is public. Record only repo paths or public `https://` pages as `
 
 1. The map parses, matches schema v1 (allowed fields and values only, no duplicate JSON keys), and every `source`, `evidence` and switch `ref` is a tracked repo path or an `https://` URL.
 2. Feature ids and names are unique.
-3. Every `paths` glob (`*` within a folder, `**` across folders) matches a tracked file.
+3. Every `paths` glob (`*` within a folder, `**` as a whole segment across folders) matches a tracked file.
 4. No glob covers the map or `mobile/version.json`, `mobile/app.json`, `mobile/package.json`.
 5. Every key in `REMOTE_FLAG_KEYS` (`mobile/utils/remoteFlags.ts`) is mapped as a `client-flag` switch.
 6. Live versions are `unknown` or come with a source and date. Store versions are no higher than `mobile/version.json` on the base tip or head. Web and server commits are on `main`. `ota` is on `main` or a tag.
@@ -171,7 +171,7 @@ The base-side copies run through two frozen commands. Their arguments, output an
 | `drift-v1 --repo <dir> --ref <merge-base> --head <head>` | `{"interface":"drift-v1","affected":[{"id","files","updated"}],"drift":[{"id","files"}]}` | 0 none, 1 drift |
 | `newer-v1 --repo <dir> --base <base tip> --ref <merge-base> --head <head>` | `{"interface":"newer-v1","newer":[{"id","files"}]}` | 0 none, 1 hit |
 
-On an error both print `{"interface":"<name>","error":"<message>"}` and exit 2, which fails the job. They read only `features[].id`, `features[].paths` and `exclude` and never validate other fields, so a schema change that restructures those three fields lands in two steps.
+On an error both exit 2, which fails the job. Once the arguments parse they also print `{"interface":"<name>","error":"<message>"}`; missing or unknown arguments give a usage message on stderr instead. They read only `features[].id`, `features[].paths` and `exclude` and never validate other fields, so a schema change that restructures those three fields lands in two steps.
 
 ### When the map on the base branch is broken
 

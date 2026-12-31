@@ -17,7 +17,9 @@
 //              drift-v1 → {"interface":"drift-v1","affected":[{"id","files","updated"}],"drift":[{"id","files"}]}
 //              newer-v1 → {"interface":"newer-v1","newer":[{"id","files"}]}
 //              on error → {"interface":"<name>","error":"<message>"}
-//            Exit 0: nothing found. 1: drift / newer entries hit. 2: cannot decide.
+//            Exit 0: nothing found. 1: drift / newer entries hit. 2: cannot decide
+//            (with the JSON error line once the arguments parse; a usage
+//            message on stderr otherwise).
 //            Both read only features[].id, features[].paths and exclude, and
 //            never validate other fields. "Updated" compares the whole parsed
 //            entry (object key order ignored, array order kept).
@@ -123,10 +125,11 @@ function taggedContains(repo, sha) {
   return Boolean(out && out.trim());
 }
 
-// PR Version Sync only rewrites `LATEST_VERSION:` in version-config.ts.
+// PR Version Sync only rewrites the `LATEST_VERSION:` line in version-config.ts.
 function versionConfigOnlyLatest(repo, from, to) {
   const diff = git(repo, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", from, to, "--", VERSION_CONFIG]);
-  let changed = 0;
+  let removed = 0;
+  let added = 0;
   let inHunks = false;
   for (const line of diff.split("\n")) {
     if (!inHunks) {
@@ -137,9 +140,11 @@ function versionConfigOnlyLatest(repo, from, to) {
     }
     if (line.startsWith("@@") || line.startsWith("\\ ") || line === "") continue;
     if (!/^[+-]\s*LATEST_VERSION:\s*["'][^"']*["'],?\s*$/.test(line)) return false;
-    changed++;
+    if (line.startsWith("+")) added++;
+    else removed++;
   }
-  return changed > 0;
+  // PR Version Sync replaces the one line in place.
+  return added === 1 && removed === 1;
 }
 
 /** Changed files for the drift rule: version files written by PR Version Sync are ignored. */
@@ -176,6 +181,7 @@ export function globProblem(glob) {
   if (/[?[\]{}!\\]/.test(glob)) return "may use only * and ** wildcards";
   if (glob.startsWith("/") || glob.startsWith("./")) return "must be relative to the repository root";
   if (glob.split("/").some((s) => s === "" || s === "." || s === "..")) return "has an empty, . or .. segment";
+  if (glob.split("/").some((s) => s.includes("**") && s !== "**")) return "may use ** only as a whole path segment";
   return null;
 }
 

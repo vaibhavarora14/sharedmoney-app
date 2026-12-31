@@ -3,13 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   canonical,
   findDuplicateKeys,
+  globProblem,
   globToRegExp,
   latestAllowedDate,
   parseRemoteFlagKeys,
@@ -17,6 +18,7 @@ import {
 
 const VALIDATOR = fileURLToPath(new URL("./feature-map-check.mjs", import.meta.url));
 const VALIDATOR_SOURCE = readFileSync(VALIDATOR, "utf8");
+const WORKFLOW = fileURLToPath(new URL("../../.github/workflows/pr-check.yml", import.meta.url));
 const NOW = "2026-12-31T00:00:00Z";
 const DAY = "2026-12-01";
 
@@ -199,12 +201,41 @@ scenario("S5 indentation-only or comment-only edits still need a map update", (m
   fails(repo.gate(), /- alpha: /);
 });
 
+scenario("S1b a mode-only change to a mapped file still needs a map update", (make) => {
+  const repo = make();
+  chmodSync(path.join(repo.dir, "app/alpha.ts"), 0o755);
+  repo.commit();
+  fails(repo.gate(), /- alpha: app\/alpha\.ts changed/);
+});
+
+scenario("S3b adding an entry for the changed file, or removing its entry, counts as the update", (make) => {
+  const repo = make();
+  repo.write("app/other.ts", "export const other = 2;\n");
+  repo.editMap((m) => { m.features.push({ id: "other", name: "Other", paths: ["app/other.ts"], switches: "none", surfaces: unknown(), checked: DAY }); }).commit();
+  const res = repo.gate();
+  passes(res);
+  assert.match(res.summary, /- other: app\/other\.ts/);
+  repo.checkout("-q", "-B", "feature", "main");
+  repo.write("app/beta/one.ts", "export const one = 2;\n");
+  repo.editMap((m) => { m.features.splice(1, 1); }).commit();
+  passes(repo.gate());
+});
+
 scenario("S6 PR Version Sync changes (version.json and LATEST_VERSION only) pass", (make) => {
   const repo = make();
   repo.write("mobile/version.json", '{\n  "version": "2.1.0",\n  "buildNumber": 2\n}\n')
     .write("supabase/functions/_shared/version-config.ts", VERSION_CONFIG("1.0.0", "2.1.0"))
     .commit("chore: auto-sync version with PR title [bot]");
   passes(repo.gate());
+});
+
+scenario("S6c deleting or duplicating the LATEST_VERSION line is not a version sync", (make) => {
+  const repo = make();
+  repo.write("supabase/functions/_shared/version-config.ts", VERSION_CONFIG("1.0.0", "2.0.0").replace(/ {2}LATEST_VERSION.*\n/, "")).commit();
+  fails(repo.gate(), /- upgrade: supabase\/functions\/_shared\/version-config\.ts changed/);
+  repo.checkout("-q", "-B", "feature", "main");
+  repo.write("supabase/functions/_shared/version-config.ts", VERSION_CONFIG("1.0.0", "2.0.0").replace(/( {2}LATEST_VERSION.*\n)/, "$1  LATEST_VERSION: \"2.1.0\",\n")).commit();
+  fails(repo.gate(), /- upgrade: /);
 });
 
 scenario("S6b a content line that looks like a diff header is not ignored in version-config.ts", (make) => {
@@ -258,6 +289,7 @@ scenario("S10 schema violations each fail", (make) => {
     ["unknown field", (m) => { m.features[0].owner = "x"; }, /unknown field "owner"/],
     ["non-kebab id", (m) => { m.features[0].id = "Alpha_1"; }, /\.id must be kebab-case/],
     ["unsupported glob", (m) => { m.features[0].paths = ["app/alph?.ts"]; }, /may use only \* and \*\* wildcards/],
+    ["** inside a segment", (m) => { m.features[1].paths = ["app/b**"]; }, /may use \*\* only as a whole path segment/],
   ];
   for (const [label, fn, pattern] of variants) {
     repo.checkout("-q", "-B", "feature", "main");
@@ -585,6 +617,69 @@ scenario("histories without a merge-base fail closed", (make) => {
   fails(repo.gate({ head: "unrelated" }), /No merge-base between the base branch and this branch/);
 });
 
+// ---------------------------------------------------------------- workflow step
+
+/** The "Find the feature-map check" step's shell script, as written in pr-check.yml. */
+function findCheckScript() {
+  const lines = readFileSync(WORKFLOW, "utf8").split("\n");
+  const start = lines.findIndex((l) => l.trim() === "- name: Find the feature-map check");
+  assert.ok(start >= 0, "step not found in pr-check.yml");
+  const run = lines.findIndex((l, k) => k > start && l.trim() === "run: |");
+  const body = [];
+  const indent = lines[run + 1].match(/^ */)[0].length;
+  for (let k = run + 1; k < lines.length; k++) {
+    const l = lines[k];
+    if (l.trim() !== "" && l.match(/^ */)[0].length < indent) break;
+    body.push(l.slice(indent));
+  }
+  return body.join("\n");
+}
+
+function runFindCheck(repo) {
+  repo.git("update-ref", "refs/remotes/origin/main", "main");
+  const output = path.join(repo.dir, "..", `${path.basename(repo.dir)}-output`);
+  writeFileSync(output, "");
+  const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", findCheckScript()],
+    { cwd: repo.dir, env: { ...GIT_ENV, BASE_REF: "main", GITHUB_OUTPUT: output }, encoding: "utf8" });
+  const out = readFileSync(output, "utf8");
+  rmSync(output);
+  return { code: r.status, out: `${r.stdout}${r.stderr}`, output: out };
+}
+
+scenario("workflow step: branches without the check get a clear message instead of a crash", (make) => {
+  let r = runFindCheck(make());
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.output, /present=true/);
+
+  const old = make({ withMap: false });
+  old.rm("scripts/ci/feature-map-check.mjs").commit("old branch");
+  old.checkout("main");
+  old.map(baseMap()).commit("map lands on main");
+  old.checkout("feature");
+  r = runFindCheck(old);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /This branch predates the feature-map check\. Merge or rebase on the base branch/);
+
+  const missing = make();
+  missing.rm("scripts/ci/feature-map-check.mjs").commit();
+  r = runFindCheck(missing);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /feature-map-check\.mjs is missing on this branch/);
+
+  const deleted = make();
+  deleted.rm("scripts/ci/feature-map-check.mjs").rm("docs/feature-map.json").commit();
+  r = runFindCheck(deleted);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /were deleted on this branch/);
+
+  const none = make({ withMap: false });
+  none.rm("scripts/ci/feature-map-check.mjs").commit();
+  r = runFindCheck(none);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.output, /present=false/);
+  assert.match(r.out, /No feature map on this base/);
+});
+
 // ---------------------------------------------------------------- helpers
 
 test("glob matcher: * stays within a segment, ** spans segments", () => {
@@ -597,6 +692,9 @@ test("glob matcher: * stays within a segment, ** spans segments", () => {
   assert.ok(globToRegExp("a/**/b.ts").test("a/b.ts"));
   assert.ok(globToRegExp("a/**/b.ts").test("a/x/y/b.ts"));
   assert.ok(!globToRegExp("app/a.ts").test("app/a_ts"));
+  assert.equal(globProblem("app/**"), null);
+  assert.match(globProblem("app/x**"), /whole path segment/);
+  assert.match(globProblem("**.ts"), /whole path segment/);
 });
 
 test("duplicate keys are found at any depth; key order is ignored by canonical()", () => {
