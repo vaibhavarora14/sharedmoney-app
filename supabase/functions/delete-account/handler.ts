@@ -1,6 +1,3 @@
-import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
-import { verifyAuth } from '../_shared/auth.ts';
-import { SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL } from '../_shared/env.ts';
 import { createErrorResponse, handleError } from '../_shared/error-handler.ts';
 import { log } from '../_shared/logger.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
@@ -36,26 +33,34 @@ export async function revokeAlertInstallationsForDeletedAccount(
   }
 }
 
+type DbResult = PromiseLike<{ error: unknown }>;
+
+/**
+ * Minimal service client surface so Deno tests at the repo root do not need
+ * supabase-js (see _shared/user-profiles.ts). The service-role
+ * SupabaseClient built in index.ts satisfies it.
+ */
+export interface DeleteAccountServiceClient extends RevokeRpcClient {
+  from(table: string): {
+    update(values: Record<string, unknown>): {
+      eq(column: string, value: string): DbResult;
+    };
+  };
+  auth: {
+    admin: {
+      deleteUser(id: string, shouldSoftDelete?: boolean): DbResult;
+    };
+  };
+}
+
 export interface DeleteAccountDeps {
   serviceRoleConfigured: () => boolean;
   verifyAuth: (req: Request) => Promise<{ user: { id: string } }>;
-  createServiceClient: () => SupabaseClient;
+  createServiceClient: () => DeleteAccountServiceClient;
 }
 
-export const defaultDeleteAccountDeps: DeleteAccountDeps = {
-  serviceRoleConfigured: () => Boolean(SUPABASE_SERVICE_ROLE_KEY),
-  verifyAuth,
-  createServiceClient: () =>
-    createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY!, {
-      auth: {
-        persistSession: false,
-        autoRefreshToken: false,
-      },
-    }),
-};
-
 export function createDeleteAccountHandler(
-  deps: DeleteAccountDeps = defaultDeleteAccountDeps,
+  deps: DeleteAccountDeps,
 ): (req: Request) => Promise<Response> {
   return (req: Request) => handleDeleteAccount(req, deps);
 }

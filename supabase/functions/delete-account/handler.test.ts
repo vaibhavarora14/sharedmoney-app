@@ -1,5 +1,4 @@
 import { assert, assertEquals } from 'jsr:@std/assert@1';
-import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
 // env.ts reads these at import time.
 Deno.env.set('SUPABASE_URL', Deno.env.get('SUPABASE_URL') || 'http://127.0.0.1:54321');
@@ -57,7 +56,7 @@ function setup(options: Options = {}) {
       if (options.authThrows) return Promise.reject(new Error('Unauthorized'));
       return Promise.resolve({ user: USER });
     },
-    createServiceClient: () => client as unknown as SupabaseClient,
+    createServiceClient: () => client,
   });
 
   return { handler, calls };
