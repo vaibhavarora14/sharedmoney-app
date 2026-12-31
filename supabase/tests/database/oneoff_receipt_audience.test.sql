@@ -8,7 +8,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(64);
+SELECT plan(73);
 
 -- O owner, K Kabir, L later joiner, A Asha's account, D Dev's account,
 -- M Meera's account, G guest, P the guest's permanent account.
@@ -104,7 +104,8 @@ SELECT is(
         'capture_oneoff_ledger_receipt_audience', 'link_receipt_audience_seat',
         'release_unvouched_receipt_seat', 'record_oneoff_bill_origin',
         'set_transaction_receipt_audience', 'sync_receipt_audience_seat',
-        'enforce_transaction_receipt_limit', 'merge_participant_into_canonical'
+        'enforce_transaction_receipt_limit', 'merge_participant_into_canonical',
+        'repair_participant_duplicates'
       )
       AND (has_function_privilege('authenticated', p.oid, 'EXECUTE')
         OR has_function_privilege('anon', p.oid, 'EXECUTE'))
@@ -149,6 +150,23 @@ SELECT is(
   '5 / 2 / 3',
   'the bill lists two accounts and three people without one'
 );
+
+SAVEPOINT roster;
+UPDATE public.participants SET type = 'former', left_at = now()
+WHERE group_id = current_setting('t.g')::uuid AND full_name = 'Dev';
+INSERT INTO public.transactions (amount, description, date, type, user_id, group_id, currency, paid_by_participant_id)
+SELECT 5, 'Snacks', '2027-01-01', 'expense', '82600000-0000-4000-8000-000000000004', p.group_id, 'USD', p.id
+FROM public.participants p
+WHERE p.group_id = current_setting('t.g')::uuid AND p.user_id = '82600000-0000-4000-8000-000000000001';
+SELECT is(
+  (SELECT count(*)::integer || ' / ' || count(b.participant_id) || ' / '
+      || count(*) FILTER (WHERE b.user_id = '82600000-0000-4000-8000-000000000004')
+   FROM public.oneoff_bill_receipt_baselines b JOIN public.transactions t ON t.id = b.transaction_id
+   WHERE t.group_id = current_setting('t.g')::uuid AND t.description = 'Snacks'),
+  '5 / 2 / 1',
+  'a bill leaves out a former person and includes whoever created it'
+);
+ROLLBACK TO SAVEPOINT roster;
 
 SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000002');
 SET LOCAL ROLE authenticated;
@@ -211,7 +229,7 @@ SELECT throws_ok(
   format('INSERT INTO public.transaction_receipts (transaction_id, group_id, storage_path, content_type, created_by)
           VALUES (%s, %L, %L, %L, auth.uid())', current_setting('t.b3'), current_setting('t.g'),
     pg_temp.path(current_setting('t.g'), current_setting('t.b1'), 3), 'image/jpeg'),
-  '42501', 'Permission denied: you cannot attach receipts to this bill',
+  '42501', 'Receipt file does not belong to this bill',
   'or attach a file from its folder to a newer bill');
 SELECT throws_ok(
   format('UPDATE public.transactions SET group_id = NULL WHERE id = %s', current_setting('t.b1')),
@@ -259,6 +277,8 @@ SELECT throws_ok(
           VALUES (%s, %L, %L, %L, %L)', current_setting('t.b2'), current_setting('t.g'),
     pg_temp.path(current_setting('t.g'), current_setting('t.b2'), 120), 'image/jpeg', '82600000-0000-4000-8000-000000000001'),
   'P0001', 'A transaction can have at most 8 receipts', 'a bill still has at most 8 receipts');
+SELECT ok((SELECT prosecdef FROM pg_proc WHERE oid = 'public.enforce_transaction_receipt_limit()'::regprocedure),
+  'the limit counts every receipt, not only those the caller sees');
 
 -- ---------------------------------------------------------------------------
 -- People without an account who get one
@@ -340,6 +360,38 @@ SET LOCAL ROLE authenticated;
 SELECT is(pg_temp.receipts(current_setting('t.b1')), 0, 'the account with that contact does not see earlier receipts');
 RESET ROLE;
 ROLLBACK TO SAVEPOINT contact;
+
+SAVEPOINT contact_phone;
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
+SET LOCAL ROLE authenticated;
+UPDATE public.participants SET phone = '+919811000826' WHERE id = current_setting('t.dev')::uuid;
+RESET ROLE;
+SELECT is(
+  (SELECT count(*)::integer FROM public.oneoff_bill_receipt_baselines WHERE participant_id = current_setting('t.dev')::uuid),
+  0, 'the same goes for a phone number');
+ROLLBACK TO SAVEPOINT contact_phone;
+
+-- Rows that share a saved email, but not an account's own email.
+SAVEPOINT same_email;
+SELECT pg_temp.act_as('');
+INSERT INTO public.participants (id, group_id, type, role, full_name, email) VALUES
+  ('82620000-0000-4000-8000-000000000011', current_setting('t.g')::uuid, 'member', 'member', 'Noor', 'ra-noor@example.com');
+INSERT INTO public.oneoff_bill_receipt_baselines (transaction_id, group_id, participant_id)
+VALUES (current_setting('t.b1')::integer, current_setting('t.g')::uuid, '82620000-0000-4000-8000-000000000011');
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
+SET LOCAL ROLE authenticated;
+UPDATE public.participants SET type = 'former', email = 'RA-Noor@example.com'
+WHERE group_id = current_setting('t.g')::uuid AND user_id = auth.uid();
+INSERT INTO public.participants (id, group_id, type, role, full_name, email) VALUES
+  ('82620000-0000-4000-8000-000000000012', current_setting('t.g')::uuid, 'member', 'member', 'N', 'ra-noor@Example.com');
+SELECT public.connect_group_participant('82620000-0000-4000-8000-000000000012', '82600000-0000-4000-8000-000000000002');
+SELECT is(pg_temp.receipts(current_setting('t.b1')) || ' / ' || pg_temp.files(current_setting('t.b1')), '0 / 0',
+  'a matching saved email alone does not open earlier receipts');
+RESET ROLE;
+SELECT is(
+  (SELECT count(*)::integer FROM public.participants WHERE id = '82620000-0000-4000-8000-000000000011'),
+  0, 'though the rows did become one');
+ROLLBACK TO SAVEPOINT same_email;
 
 SAVEPOINT contact2;
 SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000001');
@@ -494,6 +546,41 @@ SELECT is(
   pg_temp.n(format('DELETE FROM public.transaction_receipts WHERE transaction_id = %s', current_setting('t.b5'))),
   1, 'and can delete them, as before');
 RESET ROLE;
+
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000001');
+SET LOCAL ROLE authenticated;
+SELECT is(pg_temp.attach('82610000-0000-4000-8000-000000000003', current_setting('t.b5'), 11), current_setting('t.b5')::integer,
+  'another ordinary receipt');
+SELECT throws_ok(
+  format('INSERT INTO public.transaction_receipts (transaction_id, group_id, storage_path, content_type, created_by)
+          VALUES (%s, %L, %L, %L, auth.uid())', current_setting('t.b5'), '82610000-0000-4000-8000-000000000003',
+    pg_temp.path(current_setting('t.gd'), current_setting('t.b6'), 12), 'image/jpeg'),
+  '42501', 'Receipt file does not belong to this bill', 'a receipt names a file in its own bill''s folder');
+RESET ROLE;
+SAVEPOINT left_member;
+SELECT pg_temp.act_as('');
+UPDATE public.group_members SET status = 'left', left_at = now()
+WHERE group_id = '82610000-0000-4000-8000-000000000003' AND user_id = '82600000-0000-4000-8000-000000000003';
+UPDATE public.group_members SET status = 'left', left_at = now()
+WHERE group_id = '82610000-0000-4000-8000-000000000002' AND user_id = '82600000-0000-4000-8000-000000000008';
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
+SET LOCAL ROLE authenticated;
+SELECT ok(
+  pg_temp.receipts(current_setting('t.b5')) = 1
+  AND NOT public.can_write_transaction_receipt(current_setting('t.b5')::integer, '82610000-0000-4000-8000-000000000003')
+  AND NOT public.can_delete_expense_receipt_object(pg_temp.path('82610000-0000-4000-8000-000000000003', current_setting('t.b5'), 11))
+  AND pg_temp.n(format('DELETE FROM public.transaction_receipts WHERE transaction_id = %s', current_setting('t.b5'))) = 0,
+  'someone who left an ordinary group can read but not add or delete, as before');
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000008');
+SELECT ok(
+  pg_temp.receipts(current_setting('t.b4')) = 1
+  AND NOT public.can_write_transaction_receipt(current_setting('t.b4')::integer, '82610000-0000-4000-8000-000000000002')
+  AND NOT public.can_delete_expense_receipt_object(pg_temp.path('82610000-0000-4000-8000-000000000002', current_setting('t.b4'), 7))
+  AND pg_temp.n(format('DELETE FROM public.transaction_receipts WHERE transaction_id = %s', current_setting('t.b4'))) = 0,
+  'the same for someone on a one-off bill');
+RESET ROLE;
+ROLLBACK TO SAVEPOINT left_member;
+DELETE FROM public.transaction_receipts WHERE transaction_id = current_setting('t.b5')::integer;
 
 -- An ordinary bill moved into a one-off ledger takes that ledger's people.
 SELECT pg_temp.act_as('');

@@ -13,7 +13,8 @@
 --   * reading, adding and deleting receipts (rows and files) needs group
 --     membership as before and, for these bills, a place on that list.
 --
--- Receipts in standard groups and direct ledgers work as before. No bill,
+-- Receipts in standard groups and direct ledgers work as before. A receipt row
+-- must name a file in its own bill's folder, as the app always does. No bill,
 -- split, payer, settlement or balance changes.
 --
 -- Rollback: do not restore the earlier receipt policies while any
@@ -123,9 +124,11 @@ AS $$
 $$;
 
 -- Records the bill's origin and the ledger's current people. Does nothing for
--- a bill that already has its list. FOR KEY SHARE makes a seat that is being
--- linked, merged or removed at the same moment settle first; it does not wait
--- for other changes to the person or the group.
+-- a bill that already has its list. The seats are locked first, so one that is
+-- being linked, merged or removed at the same moment settles; the people are
+-- then read in a new statement, which sees the result (an account that has just
+-- taken a seat included). FOR KEY SHARE does not wait for other changes to the
+-- person or the group.
 CREATE FUNCTION public.capture_oneoff_bill_receipt_audience(
   p_transaction_id INTEGER,
   p_group_id UUID,
@@ -144,13 +147,18 @@ BEGIN
     RETURN;
   END IF;
 
-  WITH seats AS MATERIALIZED (
+  PERFORM 1
+  FROM public.participants p
+  WHERE p.group_id = p_group_id
+    AND p.type IS DISTINCT FROM 'former'
+  ORDER BY p.id
+  FOR KEY SHARE;
+
+  WITH seats AS (
     SELECT p.id, p.user_id
     FROM public.participants p
     WHERE p.group_id = p_group_id
       AND p.type IS DISTINCT FROM 'former'
-    ORDER BY p.id
-    FOR KEY SHARE
   ),
   accounts AS (
     SELECT gm.user_id
@@ -300,8 +308,14 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_kind TEXT;
-  v_path_transaction_id INTEGER := public.expense_receipt_object_transaction_id(NEW.storage_path);
 BEGIN
+  -- A receipt's file is always in its own bill's folder.
+  IF public.expense_receipt_object_transaction_id(NEW.storage_path) IS DISTINCT FROM NEW.transaction_id
+     OR public.expense_receipt_object_group_id(NEW.storage_path) IS DISTINCT FROM NEW.group_id THEN
+    RAISE EXCEPTION 'Receipt file does not belong to this bill'
+      USING ERRCODE = '42501';
+  END IF;
+
   SELECT g.kind INTO v_kind
   FROM public.groups g
   WHERE g.id = NEW.group_id
@@ -310,14 +324,11 @@ BEGIN
   NEW.audience_restricted := COALESCE(v_kind = 'oneoff', false) OR EXISTS (
     SELECT 1
     FROM public.oneoff_bill_origins o
-    WHERE o.transaction_id IN (NEW.transaction_id, v_path_transaction_id)
+    WHERE o.transaction_id = NEW.transaction_id
   );
 
-  IF NEW.audience_restricted AND (
-    v_path_transaction_id IS DISTINCT FROM NEW.transaction_id
-    OR public.expense_receipt_object_group_id(NEW.storage_path) IS DISTINCT FROM NEW.group_id
-    OR NOT public.is_in_oneoff_bill_audience(NEW.transaction_id, NEW.created_by)
-  ) THEN
+  IF NEW.audience_restricted
+     AND NOT public.is_in_oneoff_bill_audience(NEW.transaction_id, NEW.created_by) THEN
     RAISE EXCEPTION 'Permission denied: you cannot attach receipts to this bill'
       USING ERRCODE = '42501';
   END IF;
@@ -508,6 +519,82 @@ END;
 $function$;
 
 REVOKE ALL ON FUNCTION public.merge_participant_into_canonical(UUID, UUID) FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.repair_participant_duplicates(p_target_group_id uuid DEFAULT NULL::uuid, p_target_email text DEFAULT NULL::text)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+AS $function$
+DECLARE
+  rec RECORD;
+  v_merged_count INTEGER := 0;
+  v_target_email_norm TEXT := LOWER(TRIM(p_target_email));
+BEGIN
+  FOR rec IN
+    WITH user_rows AS (
+      SELECT
+        p.id,
+        p.group_id,
+        p.type,
+        COALESCE(LOWER(TRIM(p.email)), LOWER(TRIM(u.email))) AS normalized_email,
+        p.created_at
+      FROM public.participants p
+      LEFT JOIN auth.users u ON u.id = p.user_id
+      WHERE p.user_id IS NOT NULL
+    ),
+    canonical_user_rows AS (
+      SELECT
+        ur.*,
+        ROW_NUMBER() OVER (
+          PARTITION BY ur.group_id, ur.normalized_email
+          ORDER BY
+            CASE
+              WHEN ur.type = 'member' THEN 0
+              WHEN ur.type = 'former' THEN 1
+              ELSE 2
+            END,
+            ur.created_at ASC
+        ) AS rn
+      FROM user_rows ur
+      WHERE ur.normalized_email IS NOT NULL
+    )
+    SELECT
+      c.group_id,
+      c.normalized_email,
+      c.id AS canonical_id,
+      p.id AS duplicate_id
+    FROM canonical_user_rows c
+    JOIN public.participants p
+      ON p.group_id = c.group_id
+     AND p.user_id IS NULL
+     AND p.email IS NOT NULL
+     AND LOWER(TRIM(p.email)) = c.normalized_email
+     AND p.id <> c.id
+    WHERE c.rn = 1
+      AND (p_target_group_id IS NULL OR c.group_id = p_target_group_id)
+      AND (v_target_email_norm IS NULL OR c.normalized_email = v_target_email_norm)
+  LOOP
+    -- Earlier receipts follow the seat to the account that really has its
+    -- email. Any other match needs a caller who can see them.
+    IF NOT EXISTS (
+      SELECT 1
+      FROM public.participants c
+      JOIN auth.users u ON u.id = c.user_id
+      WHERE c.id = rec.canonical_id
+        AND LOWER(TRIM(u.email)) = rec.normalized_email
+    ) THEN
+      PERFORM public.release_unvouched_receipt_seat(rec.duplicate_id, auth.uid());
+    END IF;
+
+    PERFORM public.merge_participant_into_canonical(rec.canonical_id, rec.duplicate_id);
+    v_merged_count := v_merged_count + 1;
+  END LOOP;
+
+  RETURN v_merged_count;
+END;
+$function$;
+
+REVOKE ALL ON FUNCTION public.repair_participant_duplicates(UUID, TEXT) FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.connect_group_participant(p_participant_id uuid, p_user_id uuid, p_role text DEFAULT 'member'::text, p_contact_email text DEFAULT NULL::text, p_contact_phone text DEFAULT NULL::text)
  RETURNS uuid
