@@ -574,8 +574,8 @@ BEGIN
       AND (p_target_group_id IS NULL OR c.group_id = p_target_group_id)
       AND (v_target_email_norm IS NULL OR c.normalized_email = v_target_email_norm)
   LOOP
-    -- Earlier receipts follow the seat to the account that really has its
-    -- email. Any other match needs a caller who can see them.
+    -- Earlier receipts follow the seat only to the account that really has its
+    -- email.
     IF NOT EXISTS (
       SELECT 1
       FROM public.participants c
@@ -583,7 +583,7 @@ BEGIN
       WHERE c.id = rec.canonical_id
         AND LOWER(TRIM(u.email)) = rec.normalized_email
     ) THEN
-      PERFORM public.release_unvouched_receipt_seat(rec.duplicate_id, auth.uid());
+      PERFORM public.release_unvouched_receipt_seat(rec.duplicate_id, NULL);
     END IF;
 
     PERFORM public.merge_participant_into_canonical(rec.canonical_id, rec.duplicate_id);
@@ -716,6 +716,8 @@ BEGIN
   IF NOT v_trusted_caller THEN
     PERFORM public.release_unvouched_receipt_seat(p_participant_id, v_caller);
   END IF;
+  -- They go to the chosen account before any matching by email below.
+  PERFORM public.link_receipt_audience_seat(p_participant_id, p_user_id);
 
   SELECT LOWER(TRIM(email))
   INTO v_user_email

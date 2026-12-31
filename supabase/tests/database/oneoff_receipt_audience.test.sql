@@ -8,7 +8,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(73);
+SELECT plan(75);
 
 -- O owner, K Kabir, L later joiner, A Asha's account, D Dev's account,
 -- M Meera's account, G guest, P the guest's permanent account.
@@ -392,6 +392,28 @@ SELECT is(
   (SELECT count(*)::integer FROM public.participants WHERE id = '82620000-0000-4000-8000-000000000011'),
   0, 'though the rows did become one');
 ROLLBACK TO SAVEPOINT same_email;
+
+-- An original person connects someone whose saved email is also on another row.
+SAVEPOINT chosen_account;
+SELECT pg_temp.act_as('');
+INSERT INTO public.participants (id, group_id, type, role, full_name, email) VALUES
+  ('82620000-0000-4000-8000-000000000013', current_setting('t.g')::uuid, 'member', 'member', 'Noor', 'ra-noor@example.com');
+INSERT INTO public.oneoff_bill_receipt_baselines (transaction_id, group_id, participant_id)
+VALUES (current_setting('t.b1')::integer, current_setting('t.g')::uuid, '82620000-0000-4000-8000-000000000013');
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
+SET LOCAL ROLE authenticated;
+UPDATE public.participants SET type = 'former', email = 'RA-Noor@example.com'
+WHERE group_id = current_setting('t.g')::uuid AND user_id = auth.uid();
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000001');
+SELECT public.connect_group_participant('82620000-0000-4000-8000-000000000013', '82600000-0000-4000-8000-000000000005',
+  'member', 'ra-dev@example.com');
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000005');
+SELECT is(pg_temp.receipts(current_setting('t.b1')), 1, 'the account an original person chose sees earlier receipts');
+SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
+SELECT is(pg_temp.receipts(current_setting('t.b1')) || ' / ' || pg_temp.files(current_setting('t.b1')), '0 / 0',
+  'and the other row''s account does not');
+RESET ROLE;
+ROLLBACK TO SAVEPOINT chosen_account;
 
 SAVEPOINT contact2;
 SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000001');
