@@ -2,8 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthClient, createClient } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 import {
-  ISOLATED_STORAGE_PREFIX,
   isolatedAuthClientOptions,
+  isolatedSeedFor,
+  primaryAuthOptions,
   SessionCoordinator,
   type LockManagerLike,
   type SyncStorageLike,
@@ -63,17 +64,10 @@ export const sessionCoordinator = new SessionCoordinator({
   sessionStore: browserGlobal('sessionStorage'),
 });
 
+// Fenced storage, app-owned refreshes, callbacks completed by AuthContext
+// (see primaryAuthOptions).
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    storageKey: AUTH_STORAGE_KEY,
-    // Fenced: writes for a replaced identity throw, confirmed sessions are never removed.
-    storage: sessionCoordinator.storageAdapter(),
-    // Refreshes are app-owned (refresh controller) so a pending choice never holds one.
-    autoRefreshToken: false,
-    persistSession: true,
-    // OAuth callbacks are completed by AuthContext through the coordinator.
-    detectSessionInUrl: false,
-  },
+  auth: primaryAuthOptions(sessionCoordinator),
 });
 
 /**
@@ -94,6 +88,4 @@ export function createIsolatedAuthClient(
 }
 
 /** Seed for an isolated client that acts as the current identity (link, metadata). */
-export function isolatedSeedFor(attemptId: string, sessionJson: string): Record<string, string> {
-  return { [`${ISOLATED_STORAGE_PREFIX}${attemptId}`]: sessionJson };
-}
+export { isolatedSeedFor };

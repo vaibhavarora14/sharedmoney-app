@@ -5,9 +5,13 @@
  * @supabase/auth-js client runs against the stub (zero provider calls).
  *
  * Modules that import react-native (supabase.ts, guestUpgrade.ts,
- * AuthContext, api.ts, useDeleteAccount) cannot load under Deno, so their
- * sequences are mirrored here step by step on top of the real coordinator
- * primitives they call (see `guestReturn`, `logout`, `deleteAccount`).
+ * AuthContext, api.ts, useDeleteAccount) cannot load under Deno. Their
+ * decision logic lives in sessionCoordinator.ts (`primaryAuthOptions`,
+ * `returnToStashedGuest`, `replaceRecoveryStash`, `runSameIdentityChange`,
+ * `finishAccountDeletion`, `settleAuthenticatedResponse`) and logoutFlow.ts,
+ * and both the modules and these tests call those same functions. The few
+ * remaining sequences (guest-start dispatch, GuestSessionHost's trailing
+ * stash clears) are listed with reasons in the evidence scenario map.
  */
 import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
 import { AuthClient } from "@supabase/supabase-js";
@@ -97,16 +101,15 @@ function makeCoordinator(w: World, origin: string, sessionStore: MemoryStorage, 
   });
 }
 
-async function openTab(w: World, origin: string, sessionStore = new MemoryStorage()): Promise<Tab> {
-  const coord = makeCoordinator(w, origin, sessionStore);
+async function openTab(w: World, origin: string, sessionStore = new MemoryStorage(), now?: () => number): Promise<Tab> {
+  const coord = makeCoordinator(w, origin, sessionStore, now);
+  // The same auth options supabase.ts gives the primary client.
+  const options = C.primaryAuthOptions(coord);
   const primary = new AuthClient({
     url: AUTH_URL,
     headers: { apikey: ANON_KEY, Authorization: `Bearer ${ANON_KEY}` },
-    storageKey: STORAGE_KEY,
-    storage: coord.storageAdapter() as Any,
-    persistSession: true,
-    autoRefreshToken: false,
-    detectSessionInUrl: false,
+    ...options,
+    storage: options.storage as Any,
     fetch: w.server.fetch,
   });
   await primary.initialize();
@@ -218,17 +221,10 @@ function refOf(stash: Stash): C.StashRef {
   return { guestUserId: stash.guestUserId, token: stash.token };
 }
 
-function isTransientAuthFailure(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { name?: unknown; status?: unknown };
-  if (record.name === "AuthRetryableFetchError") return true;
-  if (record.name === "TypeError" || record.name === "AbortError") return true;
-  return typeof record.status === "number" && (record.status === 0 || record.status >= 500);
-}
-
 /**
- * Mirror of guestUpgrade.restoreStashedGuestSession plus the trailing
- * explicit-stashRef clear. Hooks pause at the spec's stages.
+ * guestUpgrade.restoreStashedGuestSession: the same shared
+ * `returnToStashedGuest` (including the matching-stash clear after a commit).
+ * Hooks pause at the spec's stages.
  */
 async function guestReturn(
   tab: Tab,
@@ -240,49 +236,32 @@ async function guestReturn(
     fetchImpl?: typeof fetch;
   } = {},
 ): Promise<void> {
-  const ref = refOf(stash);
-  const outcome = await C.runFencedSignIn({
+  await C.returnToStashedGuest({
     coordinator: tab.coord,
-    intent: "guest-return",
-    state: "guest-return",
-    expectedUserId: stash.guestUserId,
-    stashRef: ref,
+    stash,
     createClient: isolated(tab.world, hooks.fetchImpl),
-    run: async (client: Client) => {
+    refresh: async (client: Client, refreshToken: string) => {
       await hooks.afterSave?.();
-      const { data, error } = await client.refreshSession({ refresh_token: stash.refreshToken });
+      const { data, error } = await client.refreshSession({ refresh_token: refreshToken });
       if (error) return { session: null, error };
       await hooks.beforeCommit?.();
       return { session: data.session as Any, error: null };
     },
+    readStash: async () => tab.world.storage.getItem(C.GUEST_STASH_KEY),
+    afterCommit: hooks.afterCommit,
   });
-  if (outcome.status === "committed") {
-    await hooks.afterCommit?.();
-    await tab.coord.clearStashIfMatches(ref);
-    return;
-  }
-  if (outcome.status !== "error") throw new C.GuestReturnStaleError();
-  if (outcome.error instanceof C.GuestRecoveryUnavailableError) throw outcome.error;
-  const current = JSON.parse(tab.world.storage.getItem(C.GUEST_STASH_KEY) ?? "null") as Stash | null;
-  const intact = !!current && current.guestUserId === stash.guestUserId && current.token === stash.token &&
-    current.refreshToken === stash.refreshToken;
-  if (isTransientAuthFailure(outcome.error) && intact) throw new C.GuestReturnTransientError(outcome.error);
-  throw new C.GuestRecoveryUnavailableError();
 }
 
-/** Mirror of mintAndStashGuestUpgrade with a synthetic minted token. */
+/** guestUpgrade.mintAndStashGuestUpgrade (shared `replaceRecoveryStash`) with a synthetic minted token. */
 async function replaceStash(tab: Tab, token: string) {
   const session = await tab.coord.readActiveSession();
   assert(session, "replace needs an active session");
-  const ticket = await tab.coord.beginIntent({ intent: "replace-recovery", expectedUserId: session.user.id });
-  const value: Stash = {
-    guestUserId: session.user.id,
-    refreshToken: session.refresh_token ?? "",
-    token,
-    groupCount: 0,
-    expenseCount: 0,
-  };
-  return await tab.coord.commitStashIfCurrent(ticket, JSON.stringify(value));
+  const saved = await C.replaceRecoveryStash({
+    coordinator: tab.coord,
+    session,
+    mint: async () => ({ token, group_count: 0, expense_count: 0 }),
+  });
+  return saved !== null;
 }
 
 /** Mirror of AuthContext.signOut through logoutFlow. */
@@ -299,22 +278,13 @@ async function logout(tab: Tab, cleanupGate?: Promise<void>) {
   });
 }
 
-/** Mirror of useDeleteAccount.onSuccess. */
+/** useDeleteAccount.onSuccess after `queryClient.clear()`: the shared `finishAccountDeletion`. */
 async function deleteAccount(tab: Tab, revoke: (token: string) => Promise<void>) {
-  const outgoing = await tab.coord.readActiveSession();
-  const tombstone = await tab.coord.commitTombstone().catch(() => null);
-  if (outgoing?.access_token) {
-    try {
-      await revoke(outgoing.access_token);
-    } catch {
-      // The account is already deleted; a failed revoke never blocks sign-out.
-    }
-  }
-  if (!tombstone) {
-    await tab.primary.signOut();
-  } else if (await tab.coord.isTombstoneCurrent(tombstone.epoch)) {
-    await tab.primary.signOut({ scope: "local" });
-  }
+  await C.finishAccountDeletion({
+    coordinator: tab.coord,
+    revokeGlobal: revoke,
+    signOut: (options) => tab.primary.signOut(options),
+  });
 }
 
 function refreshDeps(tab: Tab, overrides: Partial<C.RefreshDeps> = {}): C.RefreshDeps {
@@ -854,6 +824,91 @@ Deno.test("D4a PKCE code callback under a tombstone is fenced; a current one com
   assertEquals(w.storage.getItem(`${STORAGE_KEY}-code-verifier`), null);
 });
 
+function redirectClient(w: World) {
+  return (id: string, seed?: Record<string, string>) =>
+    new AuthClient(C.isolatedAuthClientOptions({ url: AUTH_URL, anonKey: ANON_KEY, attemptId: id, seed, fetch: w.server.fetch }).options);
+}
+
+for (const mode of ["web-locks", "web-nolocks"] as Mode[]) {
+  Deno.test(`D4a [${mode}] sign-up confirmation in a new tab after a cancelled attempt signs in`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-new"));
+    const tab1 = await openTab(w, "tab-1");
+    // Sign-up that needs email confirmation: begin, then no session (cancelled).
+    const signUp = await C.runFencedSignIn({
+      coordinator: tab1.coord,
+      intent: "signed-in",
+      state: "signed-in",
+      allowNoSession: true,
+      createClient: isolated(w),
+      run: () => Promise.resolve({ session: null, error: null }),
+    });
+    assertEquals(signUp.status, "no-session");
+    assert(journalOf(w).epoch > journalOf(w).confirmed.epoch, "the cancelled attempt raised the journal epoch");
+    // The confirmation link opens in a brand-new tab: no saved redirect base.
+    const tokens = w.server.issue("user-new");
+    const result = await C.completeOAuthRedirect({
+      coordinator: makeCoordinator(w, "tab-new", new MemoryStorage()),
+      callback: { status: "tokens", accessToken: tokens.access_token, refreshToken: tokens.refresh_token },
+      attemptId: "callback-new",
+      createClient: redirectClient(w),
+    });
+    assertEquals(result.status, "committed");
+    assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-new", "user-new"]);
+    assertEquals(journalOf(w).pending, null);
+  });
+
+  Deno.test(`D4a [${mode}] another tab cancelled an attempt during a same-tab redirect; the callback still signs in`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    w.server.addUser(fakeUser("user-oauth"));
+    const tabStore = new MemoryStorage();
+    const tab1 = await openTab(w, "tab-1", tabStore);
+    const tab2 = await openTab(w, "tab-2");
+    await signInAs(tab1, "user-A");
+    const ticket = await tab1.coord.beginIntent({ intent: "signed-in", leaseMs: C.OAUTH_LEASE_MS });
+    tab1.coord.rememberRedirectBase(ticket);
+    ticket.release(); // tab 1 leaves for Google
+    // Tab 2 starts a choice and cancels it while tab 1 is away.
+    const other = await tab2.coord.beginIntent({ intent: "signed-in", leaseMs: C.RPC_LEASE_MS });
+    await tab2.coord.cancelIntent(other);
+    const tokens = w.server.issue("user-oauth");
+    const result = await C.completeOAuthRedirect({
+      coordinator: makeCoordinator(w, "tab-1-reload", tabStore),
+      callback: { status: "tokens", accessToken: tokens.access_token, refreshToken: tokens.refresh_token },
+      attemptId: "callback-1",
+      createClient: redirectClient(w),
+    });
+    assertEquals(result.status, "committed");
+    assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-oauth", "user-oauth"]);
+  });
+
+  Deno.test(`D4a [${mode}] a newer live attempt in another tab fences a same-tab redirect`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    w.server.addUser(fakeUser("user-oauth"));
+    const tabStore = new MemoryStorage();
+    const tab1 = await openTab(w, "tab-1", tabStore);
+    const tab2 = await openTab(w, "tab-2");
+    await signInAs(tab1, "user-A");
+    const ticket = await tab1.coord.beginIntent({ intent: "signed-in", leaseMs: C.OAUTH_LEASE_MS });
+    tab1.coord.rememberRedirectBase(ticket);
+    ticket.release();
+    const live = await tab2.coord.beginIntent({ intent: "signed-in", leaseMs: C.RPC_LEASE_MS });
+    const tokens = w.server.issue("user-oauth");
+    const result = await C.completeOAuthRedirect({
+      coordinator: makeCoordinator(w, "tab-1-reload", tabStore),
+      callback: { status: "tokens", accessToken: tokens.access_token, refreshToken: tokens.refresh_token },
+      attemptId: "callback-1",
+      createClient: redirectClient(w),
+    });
+    assertEquals(result.status, "stale");
+    assertEquals(storedUser(w), "user-A");
+    assertEquals(journalOf(w).pending?.attemptId, live.attemptId);
+    await tab2.coord.cancelIntent(live);
+  });
+}
+
 Deno.test("D4b web: a closed redirect tab leaves an orphaned pending that never blocks refresh or new choices", async () => {
   for (const startAs of ["signed-out", "guest"] as const) {
     const w = makeWorld("web-locks");
@@ -1147,6 +1202,59 @@ for (const mode of MODES) {
     assertEquals(w2.storage.snapshot(), before);
   });
 
+  for (const kind of ["corrupt", "mismatched"] as const) {
+    for (const ending of ["cancel", "lease expiry"] as const) {
+      Deno.test(`E2(b)/(c) [${mode}] ${kind} journal + preserved guest: begin then ${ending} returns to withhold, nothing deleted`, async () => {
+        const w = makeWorld(mode);
+        let clock = Date.now();
+        w.storage.setItem(
+          C.SESSION_JOURNAL_KEY,
+          kind === "corrupt" ? "{not json" : journalValue({ state: "signed-in", userId: "user-other", epoch: 3 }),
+        );
+        const guest = fakeSession(fakeUser("guest-kept", { anonymous: true }));
+        w.storage.setItem(STORAGE_KEY, JSON.stringify(guest));
+        w.storage.setItem(`${STORAGE_KEY}-user`, JSON.stringify({ user: guest.user }));
+        w.storage.setItem(`${STORAGE_KEY}-code-verifier`, "verifier-synthetic");
+        w.storage.setItem(C.GUEST_STASH_KEY, JSON.stringify({ guestUserId: "guest-kept", refreshToken: "rt", token: "t" }));
+        const keys = [STORAGE_KEY, `${STORAGE_KEY}-user`, `${STORAGE_KEY}-code-verifier`, C.GUEST_STASH_KEY];
+        const bytes = () => keys.map((key) => w.storage.getItem(key));
+        const before = bytes();
+        const tab = await openTab(w, "restart", new MemoryStorage(), () => clock);
+        assertEquals((await tab.coord.readView()).state, "withhold");
+        // The user starts Google or email sign-in, which is cancelled or never returns.
+        const ticket = await tab.coord.beginIntent({ intent: "signed-in", leaseMs: C.OAUTH_LEASE_MS });
+        if (ending === "cancel") {
+          await tab.coord.cancelIntent(ticket);
+        } else {
+          ticket.release();
+          clock += C.OAUTH_LEASE_MS + 1;
+          await tab.coord.clearInactivePending();
+        }
+        assertEquals((await tab.coord.readView()).state, "withhold");
+        assertEquals(await tab.coord.captureIdentity(), null);
+        // The SDK may ask to remove the auth keys; the adapter refuses while withheld.
+        const adapter = tab.coord.storageAdapter();
+        for (const key of keys.slice(0, 3)) await adapter.removeItem(key);
+        await tab.primary.getSession();
+        await tab.gate.run();
+        assertEquals(tab.applied.at(-1) ?? null, null);
+        assertEquals(bytes(), before);
+        assertEquals(w.storage.writes.filter((x) => x.op === "remove").length, 0);
+        if (mode !== "native") {
+          const attrs = shellAttrs(w.storage);
+          assertEquals([attrs.auth, attrs.profile, attrs.join], [true, false, true]);
+        }
+        // "Try it without an account" still restores the same guest locally.
+        const callsBefore = w.server.calls.length;
+        const started = await startGuest(tab, "guest-new");
+        assertEquals([started.status, started.userId], ["adopted", "guest-kept"]);
+        assertEquals(w.server.calls.length, callsBefore);
+        assertEquals([journalOf(w).confirmed.state, journalOf(w).confirmed.userId], ["guest-start", "guest-kept"]);
+        assertEquals(bytes(), before);
+      });
+    }
+  }
+
   Deno.test(`E2(d) [${mode}] upgrade from an older build: adopt once at epoch 1 and wrap the plain label once`, async () => {
     const w = makeWorld(mode);
     w.storage.setItem(STORAGE_KEY, JSON.stringify(fakeSession(fakeUser("user-A"))));
@@ -1213,35 +1321,116 @@ for (const mode of MODES) {
     assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-B", "user-B"]);
   });
 
+  Deno.test(`E3 [${mode}] the API call for A after a switch to B rejects "Unauthorized", is superseded, and never signs out`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-A"));
+    w.server.addUser(fakeUser("user-B"));
+    const tab = await openTab(w, "tab-1");
+    await signInAs(tab, "user-A");
+    const identityA = (await tab.coord.captureIdentity())!;
+    const sentA = C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!.access_token;
+    await signInAs(tab, "user-B");
+    let signOutCalls = 0;
+    const signOutLocal = () => {
+      signOutCalls += 1;
+      return Promise.resolve({ error: null });
+    };
+    for (const method of ["GET", "POST"]) {
+      const error = await C.settleAuthenticatedResponse({
+        status: 401,
+        method,
+        identity: identityA,
+        sentAccessToken: sentA,
+        coordinator: tab.coord,
+        handleUnauthorized: (shouldSignOut) => handleUnauthorizedResponse("sign-out-local", signOutLocal, shouldSignOut),
+      }).then(() => null, (e: unknown) => e);
+      // Today's error: a plain Error whose message is "Unauthorized"...
+      assert(error instanceof Error, `${method} rejects`);
+      assertEquals([error.name, error.message], ["Error", "Unauthorized"]);
+      // ...that query retry recognises as superseded, so it retries once under
+      // B and never reaches B's screen as an error.
+      assert(C.isSupersededSessionError(error));
+      assertEquals([C.supersededAwareRetry(0, error), C.supersededAwareRetry(1, error)], [true, false]);
+    }
+    assertEquals(signOutCalls, 0);
+    assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-B", "user-B"]);
+    // A genuine 401 for B's own stored token still signs out and is not superseded.
+    const identityB = (await tab.coord.captureIdentity())!;
+    const sentB = C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!.access_token;
+    const own = await C.settleAuthenticatedResponse({
+      status: 401,
+      method: "GET",
+      identity: identityB,
+      sentAccessToken: sentB,
+      coordinator: tab.coord,
+      handleUnauthorized: (shouldSignOut) =>
+        handleUnauthorizedResponse("sign-out-local", () => tab.primary.signOut({ scope: "local" }), shouldSignOut),
+    }).then(() => null, (e: unknown) => e as Error);
+    assertEquals(own?.message, "Unauthorized");
+    assert(!C.isSupersededSessionError(own));
+    assertEquals([journalOf(w).confirmed.state, storedUser(w)], ["signed-out", null]);
+  });
+
+  Deno.test(`D3/H [${mode}] a same-identity save never fails a read in flight for the same user; a switch still does`, async () => {
+    const w = makeWorld(mode);
+    w.server.addUser(fakeUser("user-B"));
+    const tab = await openTab(w, "tab-1");
+    assertEquals((await startGuest(tab, "guest-U1")).status, "committed");
+    const identity = (await tab.coord.captureIdentity())!;
+    const current = (await tab.coord.readActiveSession())!;
+    // The guest saves the account (link) while a read is in flight.
+    const ticket = await tab.coord.beginIntent({ intent: "link", expectedUserId: "guest-U1" });
+    const saved = await tab.coord.commitSameIdentityIfCurrent(
+      ticket,
+      { userId: "guest-U1", startingRefreshToken: current.refresh_token ?? null },
+      { ...current, user: { ...current.user, is_anonymous: false } },
+    );
+    assert(saved.ok);
+    assert((await tab.coord.captureIdentity())!.epoch !== identity.epoch, "the save advanced the epoch");
+    const settle = (status: number, method: string) =>
+      C.settleAuthenticatedResponse({
+        status,
+        method,
+        identity,
+        sentAccessToken: current.access_token,
+        coordinator: tab.coord,
+        handleUnauthorized: (shouldSignOut) =>
+          handleUnauthorizedResponse("sign-out-local", () => Promise.resolve({ error: null }), shouldSignOut),
+      });
+    await settle(200, "GET");
+    await settle(200, "HEAD");
+    // A real switch to another person still fails the in-flight read once.
+    assertEquals((await signInAs(tab, "user-B")).status, "committed");
+    await assertRejects(() => settle(200, "GET"), C.StaleSessionWriteError);
+    // Writes are never failed after the fact.
+    await settle(200, "POST");
+  });
+
   Deno.test(`E4 [${mode}] linkIdentity and updateUser keep U1, flip is_anonymous, drop a stale SIGNED_OUT`, async () => {
     const w = makeWorld(mode);
     w.server.addUser(fakeUser("user-B"));
     const tab = await openTab(w, "tab-1");
     assertEquals((await startGuest(tab, "guest-U1")).status, "committed");
     const stash = seedStash(w, "guest-U1", "link-stash");
-    // linkIdentity (id token) on an isolated client seeded with the current session.
-    const current = (await tab.coord.readActiveSession())!;
-    const ticket = await tab.coord.beginIntent({ intent: "link", expectedUserId: "guest-U1" });
-    const iso = C.isolatedAuthClientOptions({
-      url: AUTH_URL,
-      anonKey: ANON_KEY,
-      attemptId: ticket.attemptId,
-      seed: { [`${C.ISOLATED_STORAGE_PREFIX}${ticket.attemptId}`]: JSON.stringify(current) },
-      fetch: w.server.fetch,
+    // linkIdentity (id token) through the shared runSameIdentityChange that
+    // guestUpgrade.linkGuestProvider / linkGuestEmail call.
+    const isolated = (attemptId: string, seed: Record<string, string>) =>
+      new AuthClient(
+        C.isolatedAuthClientOptions({ url: AUTH_URL, anonKey: ANON_KEY, attemptId, seed, fetch: w.server.fetch })
+          .options,
+      );
+    const readSession = async (client: Client) => (await client.getSession()).data.session as Any;
+    const committed = await C.runSameIdentityChange({
+      coordinator: tab.coord,
+      createClient: isolated,
+      run: (client) =>
+        client.linkIdentity({
+          provider: "google",
+          token: fakeJwt({ sub: "guest-U1", exp: nowSeconds() + 600 }),
+        } as Any),
+      readSession,
     });
-    const linker = new AuthClient(iso.options);
-    const { error } = await linker.linkIdentity({
-      provider: "google",
-      token: fakeJwt({ sub: "guest-U1", exp: nowSeconds() + 600 }),
-    } as Any);
-    assertEquals(error, null);
-    const linked = (await linker.getSession()).data.session as Any;
-    const committed = await tab.coord.commitSameIdentityIfCurrent(
-      ticket,
-      { userId: "guest-U1", startingRefreshToken: current.refresh_token ?? null },
-      linked,
-    );
-    assert(committed.ok);
+    assertEquals(committed.status, "committed");
     const stored = C.parseStoredSession(w.storage.getItem(STORAGE_KEY))!;
     assertEquals([stored.user.id, stored.user.is_anonymous], ["guest-U1", false]);
     assertEquals(journalOf(w).confirmed.state, "link");
@@ -1250,24 +1439,17 @@ for (const mode of MODES) {
     assertEquals(C.decideAuthEvent(await tab.coord.readView(), null, "SIGNED_OUT"), "ignore");
     assertEquals(C.decideAuthEvent(await tab.coord.readView(), "guest-U1", "USER_UPDATED"), "apply-view");
     // updateUser (email save) on a seeded isolated client, then a stale one after a switch.
-    const cur2 = (await tab.coord.readActiveSession())!;
-    const t2 = await tab.coord.beginIntent({ intent: "link", expectedUserId: "guest-U1" });
-    const iso2 = C.isolatedAuthClientOptions({
-      url: AUTH_URL,
-      anonKey: ANON_KEY,
-      attemptId: t2.attemptId,
-      seed: { [`${C.ISOLATED_STORAGE_PREFIX}${t2.attemptId}`]: JSON.stringify(cur2) },
-      fetch: w.server.fetch,
+    const late = await C.runSameIdentityChange({
+      coordinator: tab.coord,
+      createClient: isolated,
+      run: async (client) => {
+        const result = await client.updateUser({ data: { full_name: "Saved Name" } });
+        await signInAs(tab, "user-B");
+        return result;
+      },
+      readSession,
     });
-    const updater = new AuthClient(iso2.options);
-    await updater.updateUser({ data: { full_name: "Saved Name" } });
-    await signInAs(tab, "user-B");
-    const late = await tab.coord.commitSameIdentityIfCurrent(
-      t2,
-      { userId: "guest-U1", startingRefreshToken: cur2.refresh_token ?? null },
-      (await updater.getSession()).data.session as Any,
-    );
-    assertEquals(late.ok, false);
+    assertEquals(late.status, "stale");
     assertEquals(storedUser(w), "user-B");
   });
 }
@@ -1390,6 +1572,11 @@ function journalCases(): Array<string | null> {
     "{not json",
     JSON.stringify({ v: 2 }),
     journalValue({ state: "signed-out", userId: null, epoch: 2 }),
+    journalValue({ state: "withheld", userId: null, epoch: 2 }),
+    journalValue({ state: "withheld", userId: null, epoch: 2 }, {
+      epoch: 3, attemptId: "w", ownerOrigin: "o", intent: "signed-in", status: "pending",
+      expectedUserId: null, stashRef: null, startedAt: 1, expiresAt: 2,
+    }, 3),
     journalValue({ state: "signed-in", userId: "user-A", epoch: 2 }),
     journalValue({ state: "signed-in", userId: "user-B", epoch: 2 }),
     journalValue({ state: "guest-start", userId: "guest-G", epoch: 2, isAnonymous: true }),
@@ -1443,7 +1630,7 @@ Deno.test("H inline shell JS matches decideSessionView, decideProfileLabel and s
       }
     }
   }
-  assertEquals(checked, 10 * 5 * 6);
+  assertEquals(checked, 12 * 5 * 6);
   // The blocked-storage branch of the inline copy withholds like the table.
   const blocked = new MemoryStorage();
   blocked.setItem(STORAGE_KEY, "x");

@@ -2,18 +2,17 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { Session } from "@supabase/supabase-js";
 import {
   createIsolatedAuthClient,
-  isolatedSeedFor,
   sessionCoordinator,
   supabase,
 } from "../supabase";
 import { fetchWithAuth } from "./api";
 import { guestUpgradePath, type GuestUpgradePath } from "./guestMode";
 import {
-  GuestRecoveryUnavailableError,
-  GuestReturnStaleError,
-  GuestReturnTransientError,
   OAUTH_LEASE_MS,
+  replaceRecoveryStash,
+  returnToStashedGuest,
   runFencedSignIn,
+  runSameIdentityChange,
   type StashRef,
   type StoredSession,
 } from "./sessionCoordinator";
@@ -79,26 +78,11 @@ async function postGuestAccount(body: Record<string, unknown>): Promise<unknown>
  * replaced the guest meanwhile; the stash is then left as it was.
  */
 export async function mintAndStashGuestUpgrade(session: Session): Promise<StashedGuestUpgrade | null> {
-  const ticket = await sessionCoordinator.beginIntent({
-    intent: "replace-recovery",
-    expectedUserId: session.user.id,
+  return await replaceRecoveryStash({
+    coordinator: sessionCoordinator,
+    session,
+    mint: async () => await postGuestAccount({ action: "token" }) as MintResult,
   });
-  let minted: MintResult;
-  try {
-    minted = await postGuestAccount({ action: "token" }) as MintResult;
-  } catch (error) {
-    await sessionCoordinator.cancelIntent(ticket);
-    throw error;
-  }
-  const stashed: StashedGuestUpgrade = {
-    guestUserId: session.user.id,
-    refreshToken: session.refresh_token,
-    token: minted.token,
-    groupCount: minted.group_count ?? 0,
-    expenseCount: minted.expense_count ?? 0,
-  };
-  const saved = await sessionCoordinator.commitStashIfCurrent(ticket, JSON.stringify(stashed));
-  return saved ? stashed : null;
 }
 
 export async function previewGuestMerge(stash: StashedGuestUpgrade): Promise<GuestMergePreview> {
@@ -129,55 +113,24 @@ export async function deleteOwnGuestData(): Promise<void> {
   await postGuestAccount({ action: "delete" });
 }
 
-function isTransientAuthFailure(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { name?: unknown; status?: unknown };
-  if (record.name === "AuthRetryableFetchError") return true;
-  if (record.name === "TypeError" || record.name === "AbortError") return true;
-  return typeof record.status === "number" && (record.status === 0 || record.status >= 500);
-}
-
-async function stashStillIntact(stash: StashedGuestUpgrade): Promise<boolean> {
-  try {
-    const current = await readStashedGuestUpgrade();
-    return !!current &&
-      current.guestUserId === stash.guestUserId &&
-      current.token === stash.token &&
-      current.refreshToken === stash.refreshToken;
-  } catch {
-    return false;
-  }
-}
-
 /**
- * Return to the saved guest. Commits only if no newer choice began meanwhile.
+ * Return to the saved guest. Commits only if no newer choice began meanwhile,
+ * then clears the stash only if it still matches (spec A1).
  * Throws GuestReturnStaleError (a newer choice won: abort silently),
  * GuestRecoveryUnavailableError (stash missing, invalid or for another user)
  * or GuestReturnTransientError (network trouble, stash verified intact).
  */
 export async function restoreStashedGuestSession(stash: StashedGuestUpgrade): Promise<void> {
-  if (!stash?.guestUserId || !stash.refreshToken || !stash.token) {
-    throw new GuestRecoveryUnavailableError();
-  }
-  const outcome = await runFencedSignIn({
+  await returnToStashedGuest({
     coordinator: sessionCoordinator,
-    intent: "guest-return",
-    state: "guest-return",
-    expectedUserId: stash.guestUserId,
-    stashRef: stashRefOf(stash),
+    stash,
     createClient: (attemptId) => createIsolatedAuthClient(attemptId),
-    run: async (client) => {
-      const { data, error } = await client.refreshSession({ refresh_token: stash.refreshToken });
+    refresh: async (client, refreshToken) => {
+      const { data, error } = await client.refreshSession({ refresh_token: refreshToken });
       return { session: (data?.session ?? null) as StoredSession | null, error: error ?? null };
     },
+    readStash: () => AsyncStorage.getItem(STASH_KEY),
   });
-  if (outcome.status === "committed") return;
-  if (outcome.status !== "error") throw new GuestReturnStaleError();
-  if (outcome.error instanceof GuestRecoveryUnavailableError) throw outcome.error;
-  if (isTransientAuthFailure(outcome.error) && await stashStillIntact(stash)) {
-    throw new GuestReturnTransientError(outcome.error);
-  }
-  throw new GuestRecoveryUnavailableError();
 }
 
 /**
@@ -202,43 +155,20 @@ export async function signInExistingAccountWithIdToken(input: {
   return outcome.status === "committed" ? "committed" : outcome.status === "error" ? "error" : "stale";
 }
 
-type SameIdentityScope = {
-  userId: string;
-  session: StoredSession;
-  client: ReturnType<typeof createIsolatedAuthClient>;
-  ticket: Awaited<ReturnType<typeof sessionCoordinator.beginIntent>>;
-};
+type IsolatedClient = ReturnType<typeof createIsolatedAuthClient>;
 
-/** Open a link scope: a pending intent plus an isolated client acting as the current user. */
-async function beginSameIdentityScope(): Promise<SameIdentityScope | null> {
-  const session = await sessionCoordinator.readActiveSession();
-  if (!session?.user?.id) return null;
-  const ticket = await sessionCoordinator.beginIntent({
-    intent: "link",
-    expectedUserId: session.user.id,
+/**
+ * A same-identity change on an isolated client acting as the current user;
+ * commits only if this identity is still the confirmed one.
+ */
+function sameIdentityChange(run: (client: IsolatedClient) => Promise<{ error: unknown | null }>) {
+  return runSameIdentityChange<IsolatedClient>({
+    coordinator: sessionCoordinator,
+    createClient: (attemptId, seed) => createIsolatedAuthClient(attemptId, seed),
+    run,
+    readSession: async (client) => ((await client.getSession()).data?.session ?? null) as StoredSession | null,
+    state: "link",
   });
-  const client = createIsolatedAuthClient(
-    ticket.attemptId,
-    isolatedSeedFor(ticket.attemptId, JSON.stringify(session)),
-  );
-  return { userId: session.user.id, session, client, ticket };
-}
-
-/** Commit the scope's result; null when a newer choice replaced this identity. */
-async function commitSameIdentityScope(scope: SameIdentityScope): Promise<StoredSession | null> {
-  const { data } = await scope.client.getSession();
-  const next = (data?.session ?? null) as StoredSession | null;
-  if (!next) {
-    await sessionCoordinator.cancelIntent(scope.ticket);
-    return null;
-  }
-  const committed = await sessionCoordinator.commitSameIdentityIfCurrent(
-    scope.ticket,
-    { userId: scope.userId, startingRefreshToken: scope.session.refresh_token ?? null },
-    next,
-    "link",
-  );
-  return committed.ok ? committed.session : null;
 }
 
 interface LinkError {
@@ -289,31 +219,22 @@ export async function linkGuestProvider(input: {
       stillAnonymous: true,
     });
   }
-  const scope = await beginSameIdentityScope();
-  // No current identity: nothing to link, no error UI.
-  if (!scope) return "failed";
-  const linked: { error: LinkError | null } = { error: null };
-  try {
-    linked.error = (await (scope.client as unknown as LinkAuth).linkIdentity({
+  const outcome = await sameIdentityChange(async (client) => ({
+    error: (await (client as unknown as LinkAuth).linkIdentity({
       provider: input.provider,
       token: input.token,
       nonce: input.nonce,
-    })).error;
-  } catch (thrown) {
-    await sessionCoordinator.cancelIntent(scope.ticket);
-    throw thrown;
-  }
-  const error = linked.error;
-  if (!error) {
-    const committed = await commitSameIdentityScope(scope);
-    // A newer choice replaced this identity: drop the result, no error UI.
-    if (!committed) return "failed";
+    })).error,
+  }));
+  if (outcome.status === "committed") {
     return guestUpgradePath({
       sameUserId: true,
-      stillAnonymous: committed.user.is_anonymous === true,
+      stillAnonymous: outcome.session.user.is_anonymous === true,
     });
   }
-  await sessionCoordinator.cancelIntent(scope.ticket);
+  // No current identity, or a newer choice replaced it: drop the result, no error UI.
+  if (outcome.status !== "error") return "failed";
+  const error = outcome.error as LinkError;
   return guestUpgradePath({
     errorCode: error.code ?? null,
     errorMessage: error.message ?? null,
@@ -323,28 +244,20 @@ export async function linkGuestProvider(input: {
 }
 
 export async function linkGuestEmail(email: string, password: string): Promise<GuestUpgradePath> {
-  const scope = await beginSameIdentityScope();
-  if (!scope) return "failed";
-  const updated: { error: Error | null } = { error: null };
-  try {
-    updated.error = (await scope.client.updateUser({ email, password })).error;
-  } catch (thrown) {
-    await sessionCoordinator.cancelIntent(scope.ticket);
-    throw thrown;
-  }
-  const error = updated.error;
-  if (!error) {
-    const committed = await commitSameIdentityScope(scope);
-    if (!committed) return "failed";
-    const user = committed.user as { is_anonymous?: boolean; email?: string };
+  const outcome = await sameIdentityChange(async (client) => ({
+    error: (await client.updateUser({ email, password })).error,
+  }));
+  if (outcome.status === "committed") {
+    const user = outcome.session.user as { is_anonymous?: boolean; email?: string };
     return guestUpgradePath({
       sameUserId: true,
       stillAnonymous: user.is_anonymous !== false && !user.email,
     });
   }
-  await sessionCoordinator.cancelIntent(scope.ticket);
+  if (outcome.status !== "error") return "failed";
+  const error = outcome.error as Error & LinkError;
   return guestUpgradePath({
-    errorCode: (error as LinkError).code ?? null,
+    errorCode: error.code ?? null,
     errorMessage: error.message,
     sameUserId: false,
     stillAnonymous: true,

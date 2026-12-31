@@ -25,12 +25,27 @@ export function pendingLockName(attemptId: string): string {
   return `sharedmoney:pending:${attemptId}`;
 }
 
+/**
+ * `withheld`: the journal was unreadable when a new choice began. No user is
+ * confirmed and nothing may be deleted; every surface withholds until a
+ * choice commits, the user signs out, or a preserved guest is adopted. Only
+ * an explicit sign-out or delete ever writes `signed-out`.
+ */
 export type ConfirmedState =
   | "signed-out"
+  | "withheld"
   | "signed-in"
   | "guest-start"
   | "guest-return"
   | "link";
+
+/** States a committed identity choice may record. */
+export type CommittedState = Exclude<ConfirmedState, "signed-out" | "withheld">;
+
+/** True for the two states that carry no user. */
+function isUserlessState(state: ConfirmedState | string): boolean {
+  return state === "signed-out" || state === "withheld";
+}
 
 export type PendingIntent =
   | "signed-in"
@@ -141,6 +156,7 @@ export function supersededAwareRetry(failureCount: number, error: unknown): bool
 
 const CONFIRMED_STATES: readonly string[] = [
   "signed-out",
+  "withheld",
   "signed-in",
   "guest-start",
   "guest-return",
@@ -199,7 +215,7 @@ export function parseJournal(raw: string | null | undefined): JournalRead {
   if (!c || typeof c !== "object") return { status: "corrupt" };
   if (typeof c.state !== "string" || !CONFIRMED_STATES.includes(c.state)) return { status: "corrupt" };
   if (!isFiniteNumber(c.epoch)) return { status: "corrupt" };
-  if (c.state !== "signed-out" && (typeof c.userId !== "string" || !c.userId)) {
+  if (!isUserlessState(c.state) && (typeof c.userId !== "string" || !c.userId)) {
     return { status: "corrupt" };
   }
   const pending = parsePending(j.pending);
@@ -211,7 +227,7 @@ export function parseJournal(raw: string | null | undefined): JournalRead {
       epoch: j.epoch,
       confirmed: {
         state: c.state as ConfirmedState,
-        userId: c.state === "signed-out" ? null : (c.userId as string),
+        userId: isUserlessState(c.state) ? null : (c.userId as string),
         isAnonymous: typeof c.isAnonymous === "boolean" ? c.isAnonymous : null,
         epoch: c.epoch,
         ownerOrigin: typeof c.ownerOrigin === "string" ? c.ownerOrigin : "",
@@ -285,6 +301,7 @@ export interface SessionView {
     | "tombstone"
     | "no-token"
     | "corrupt-journal"
+    | "withheld"
     | "mismatch";
   /** The confirmed user (journal), or the token user for a legacy adopt. */
   userId: string | null;
@@ -308,6 +325,7 @@ function tokenUserIdOf(raw: string): string | null {
  * - token: first key containing "auth-token" whose value contains "access_token"
  * - no journal: active if a token exists (one-time legacy adopt), else signed out
  * - unreadable journal: withhold (nothing is deleted)
+ * - confirmed withheld (a choice began over an unreadable journal): withhold
  * - confirmed signed-out: signed out, leftover keys are never adopted
  * - no token: signed out
  * - token user differs from the confirmed user: withhold
@@ -350,6 +368,9 @@ export function decideSessionView(
     return { ...base, state: "withhold", reason: "corrupt-journal", userId: null, journal: "corrupt" };
   }
   const confirmed = read.journal.confirmed;
+  if (confirmed.state === "withheld") {
+    return { ...base, state: "withhold", reason: "withheld", userId: null, journal: "ok" };
+  }
   if (confirmed.state === "signed-out") {
     return { ...base, state: "signed-out", reason: "tombstone", userId: null, journal: "ok" };
   }
@@ -376,12 +397,13 @@ export const SESSION_VIEW_INLINE_JS =
   `var tokenUserId=null;if(tokenRaw){try{var t=JSON.parse(tokenRaw);var u=(t&&t.user)||(t&&t.currentSession&&t.currentSession.user);if(u&&typeof u.id==="string"&&u.id)tokenUserId=u.id;}catch(err){}}` +
   `if(!hasJournal||journalRaw===null){return tokenRaw?{state:"active",userId:tokenUserId,tokenUserId:tokenUserId,journal:"missing",tokenRaw:tokenRaw}:{state:"signed-out",userId:null,tokenUserId:tokenUserId,journal:"missing",tokenRaw:null};}` +
   `var j=null;try{j=JSON.parse(journalRaw);}catch(err){j=null;}` +
-  `var states={"signed-out":1,"signed-in":1,"guest-start":1,"guest-return":1,"link":1};` +
+  `var states={"signed-out":1,"withheld":1,"signed-in":1,"guest-start":1,"guest-return":1,"link":1};` +
   `var intents={"signed-in":1,"guest-start":1,"guest-return":1,"link":1,"replace-recovery":1};` +
   `function num(n){return typeof n==="number"&&isFinite(n);}` +
-  `var c=j&&typeof j==="object"?j.confirmed:null;var ok=!!(j&&typeof j==="object"&&j.v===1&&num(j.epoch)&&c&&typeof c==="object"&&typeof c.state==="string"&&states.hasOwnProperty(c.state)&&num(c.epoch)&&(c.state==="signed-out"||(typeof c.userId==="string"&&c.userId)));` +
+  `var c=j&&typeof j==="object"?j.confirmed:null;var ok=!!(j&&typeof j==="object"&&j.v===1&&num(j.epoch)&&c&&typeof c==="object"&&typeof c.state==="string"&&states.hasOwnProperty(c.state)&&num(c.epoch)&&(c.state==="signed-out"||c.state==="withheld"||(typeof c.userId==="string"&&c.userId)));` +
   `if(ok&&j.pending!==null&&j.pending!==undefined){var p=j.pending;ok=typeof p==="object"&&num(p.epoch)&&typeof p.attemptId==="string"&&!!p.attemptId&&typeof p.intent==="string"&&intents.hasOwnProperty(p.intent)&&(p.status==="pending"||p.status==="cancelled")&&num(p.expiresAt);}` +
   `if(!ok)return {state:"withhold",userId:null,tokenUserId:tokenUserId,journal:"corrupt",tokenRaw:null};` +
+  `if(c.state==="withheld")return {state:"withhold",userId:null,tokenUserId:tokenUserId,journal:"ok",tokenRaw:null};` +
   `if(c.state==="signed-out")return {state:"signed-out",userId:null,tokenUserId:tokenUserId,journal:"ok",tokenRaw:null};` +
   `if(!tokenRaw)return {state:"signed-out",userId:c.userId,tokenUserId:null,journal:"ok",tokenRaw:null};` +
   `if(tokenUserId!==c.userId)return {state:"withhold",userId:c.userId,tokenUserId:tokenUserId,journal:"ok",tokenRaw:null};` +
@@ -558,6 +580,8 @@ export interface SessionCoordinatorOptions {
 
 export interface IntentTicket {
   epoch: number;
+  /** The confirmed choice's epoch when this attempt began (redirect base). */
+  confirmedEpoch: number;
   attemptId: string;
   intent: PendingIntent;
   release(): void;
@@ -566,6 +590,12 @@ export interface IntentTicket {
 export interface CapturedIdentity {
   epoch: number;
   userId: string;
+}
+
+/** Where a web redirect sign-in left from (see `rememberRedirectBase`). */
+export interface RedirectBase {
+  confirmedEpoch: number;
+  attemptId: string | null;
 }
 
 export type CommitResult =
@@ -851,6 +881,16 @@ export class SessionCoordinator {
     return !!current && current.userId === identity.userId && current.epoch === identity.epoch;
   }
 
+  /**
+   * Same user still confirmed, whatever the epoch. A same-identity save
+   * (link, guest save, metadata) moves the epoch but keeps the user, so
+   * reads in flight for that user stay valid.
+   */
+  async isSameUserCurrent(identity: CapturedIdentity): Promise<boolean> {
+    const current = await this.captureIdentity();
+    return !!current && current.userId === identity.userId;
+  }
+
   // ---- listeners --------------------------------------------------------
 
   subscribe(listener: CoordinatorListener): () => void {
@@ -964,7 +1004,7 @@ export class SessionCoordinator {
       });
       void this.locks.request(pendingLockName(attemptId), () => held).catch(() => undefined);
     }
-    const epoch = await this.transact(this.journalKeys, (tx) => {
+    const epochs = await this.transact(this.journalKeys, (tx) => {
       let read: JournalRead;
       try {
         read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
@@ -1002,8 +1042,11 @@ export class SessionCoordinator {
           )
           : this.confirmedRecord("signed-out", null, null, nextEpoch - 1);
       } else {
-        // Unreadable journal: the session stays withheld until this choice commits.
-        confirmed = this.confirmedRecord("signed-out", null, null, nextEpoch - 1);
+        // Unreadable journal: record an explicit withheld state, never a
+        // tombstone. A cancel, failure or lease expiry leaves the view
+        // withheld and the stored keys untouched; only an explicit sign-out
+        // or delete writes signed-out.
+        confirmed = this.confirmedRecord("withheld", null, null, nextEpoch - 1);
       }
       const now = this.now();
       this.writeJournal(tx, {
@@ -1022,13 +1065,19 @@ export class SessionCoordinator {
           expiresAt: now + leaseMs,
         },
       });
-      return nextEpoch;
+      return { epoch: nextEpoch, confirmedEpoch: confirmed.epoch };
     }).catch((error) => {
       releaseLock();
       throw error;
     });
     void this.notifyExternalChange();
-    return { epoch, attemptId, intent: input.intent, release: releaseLock };
+    return {
+      epoch: epochs.epoch,
+      confirmedEpoch: epochs.confirmedEpoch,
+      attemptId,
+      intent: input.intent,
+      release: releaseLock,
+    };
   }
 
   async cancelIntent(ticket: IntentTicket): Promise<void> {
@@ -1060,7 +1109,7 @@ export class SessionCoordinator {
   async commitSessionIfCurrent(
     ticket: IntentTicket,
     session: StoredSession,
-    state: Exclude<ConfirmedState, "signed-out">,
+    state: CommittedState,
   ): Promise<CommitResult> {
     try {
       const result = await this.transact(this.journalKeys, (tx): CommitResult => {
@@ -1103,7 +1152,7 @@ export class SessionCoordinator {
     ticket: IntentTicket,
     input: { userId: string; startingRefreshToken: string | null },
     session: StoredSession,
-    state: Exclude<ConfirmedState, "signed-out"> = "link",
+    state: CommittedState = "link",
   ): Promise<CommitResult> {
     try {
       const result = await this.transact(this.journalKeys, (tx): CommitResult => {
@@ -1181,19 +1230,27 @@ export class SessionCoordinator {
 
   // ---- redirects (web OAuth) -------------------------------------------
 
+  /**
+   * Remember, for this tab, the confirmed choice a redirect sign-in left
+   * from. The callback commits only while that is still the confirmed choice.
+   */
   rememberRedirectBase(ticket: IntentTicket): void {
     try {
       this.sessionStore?.setItem(
         BASE_CONFIRMED_EPOCH_KEY,
-        JSON.stringify({ epoch: ticket.epoch, attemptId: ticket.attemptId }),
+        JSON.stringify({ confirmedEpoch: ticket.confirmedEpoch, attemptId: ticket.attemptId }),
       );
     } catch {
       // Blocked sessionStorage: the callback falls back to the journal.
     }
   }
 
-  /** Read and clear this tab's redirect base. Falls back to the journal epochs. */
-  async takeRedirectBase(): Promise<{ epoch: number; attemptId: string | null } | null> {
+  /**
+   * Read and clear this tab's redirect base. Without one (a new tab, or
+   * blocked sessionStorage) the base is the journal's current confirmed
+   * epoch and pending attempt.
+   */
+  async takeRedirectBase(): Promise<RedirectBase | null> {
     let raw: string | null = null;
     try {
       raw = this.sessionStore?.getItem(BASE_CONFIRMED_EPOCH_KEY) ?? null;
@@ -1203,9 +1260,12 @@ export class SessionCoordinator {
     }
     if (raw) {
       try {
-        const parsed = JSON.parse(raw) as { epoch?: unknown; attemptId?: unknown };
-        if (isFiniteNumber(parsed.epoch)) {
-          return { epoch: parsed.epoch, attemptId: typeof parsed.attemptId === "string" ? parsed.attemptId : null };
+        const parsed = JSON.parse(raw) as { confirmedEpoch?: unknown; attemptId?: unknown };
+        if (isFiniteNumber(parsed.confirmedEpoch)) {
+          return {
+            confirmedEpoch: parsed.confirmedEpoch,
+            attemptId: typeof parsed.attemptId === "string" ? parsed.attemptId : null,
+          };
         }
       } catch {
         // fall through
@@ -1214,20 +1274,42 @@ export class SessionCoordinator {
     const read = await this.readJournal();
     if (read.status !== "ok") return null;
     return {
-      epoch: read.journal.pending?.epoch ?? read.journal.confirmed.epoch,
+      confirmedEpoch: read.journal.confirmed.epoch,
       attemptId: read.journal.pending?.attemptId ?? null,
     };
   }
 
-  /** Commit a redirect result only if no newer choice began since the redirect left. */
+  /**
+   * Commit a redirect result only if (a) the confirmed choice is still the
+   * one the redirect left from, and (b) no newer attempt is still live. A
+   * cancelled or failed attempt raises the journal epoch but leaves the
+   * confirmed choice unchanged, so it never drops a legitimate callback.
+   */
   async commitRedirectSession(
-    base: { epoch: number; attemptId: string | null },
+    base: RedirectBase,
     session: StoredSession,
   ): Promise<CommitResult> {
+    const before = await this.readJournal();
+    const foreign = before.status === "ok" && before.journal.pending &&
+        before.journal.pending.attemptId !== base.attemptId
+      ? before.journal.pending
+      : null;
+    const foreignInactive = foreign ? !(await this.isPendingActive(foreign)) : false;
     try {
       const result = await this.transact(this.journalKeys, (tx): CommitResult => {
         const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
-        if (read.status !== "ok" || read.journal.epoch !== base.epoch) return { ok: false, reason: "stale" };
+        if (read.status !== "ok" || read.journal.confirmed.epoch !== base.confirmedEpoch) {
+          return { ok: false, reason: "stale" };
+        }
+        const pending = read.journal.pending;
+        if (
+          pending && pending.attemptId !== base.attemptId && pending.status === "pending" &&
+          this.now() < pending.expiresAt &&
+          !(foreignInactive && foreign && pending.attemptId === foreign.attemptId)
+        ) {
+          return { ok: false, reason: "stale" };
+        }
+        const epoch = this.nextEpoch(read);
         const confirmed = read.journal.confirmed;
         const state: ConfirmedState = confirmed.state !== "signed-out" && confirmed.userId === session.user.id
           ? "link"
@@ -1239,8 +1321,8 @@ export class SessionCoordinator {
         tx.write(this.storageKey, JSON.stringify(session));
         this.writeJournal(tx, {
           v: 1,
-          epoch: read.journal.epoch,
-          confirmed: this.confirmedRecord(state, session.user.id, session.user.is_anonymous === true, base.epoch),
+          epoch,
+          confirmed: this.confirmedRecord(state, session.user.id, session.user.is_anonymous === true, epoch),
           pending: null,
         });
         return { ok: true, session };
@@ -1573,7 +1655,7 @@ export function isolatedAuthClientOptions(input: IsolatedClientInput) {
 export async function runFencedSignIn<C>(input: {
   coordinator: SessionCoordinator;
   intent: Exclude<PendingIntent, "replace-recovery" | "link">;
-  state: Exclude<ConfirmedState, "signed-out">;
+  state: CommittedState;
   leaseMs?: number;
   expectedUserId?: string | null;
   stashRef?: StashRef | null;
@@ -1623,6 +1705,216 @@ export async function runFencedSignIn<C>(input: {
     return { status: "error", error: new GuestRecoveryUnavailableError() };
   }
   return { status: "stale" };
+}
+
+// ---------------------------------------------------------------------------
+// Shared flows. The app modules (supabase.ts, guestUpgrade.ts,
+// useDeleteAccount.ts) import react-native and cannot load under Deno, so
+// their decision logic lives here and both the modules and the tests call it.
+
+/** Options for the primary auth client (supabase.ts). */
+export function primaryAuthOptions(coordinator: SessionCoordinator) {
+  return {
+    storageKey: coordinator.storageKey,
+    // Fenced: writes for a replaced identity throw, confirmed sessions are never removed.
+    storage: coordinator.storageAdapter(),
+    // Refreshes are app-owned (refresh controller) so a pending choice never holds one.
+    autoRefreshToken: false,
+    persistSession: true,
+    // OAuth callbacks are completed by AuthContext through the coordinator.
+    detectSessionInUrl: false,
+  };
+}
+
+/** Seed for an isolated client that acts as the current identity (link, metadata). */
+export function isolatedSeedFor(attemptId: string, sessionJson: string): Record<string, string> {
+  return { [`${ISOLATED_STORAGE_PREFIX}${attemptId}`]: sessionJson };
+}
+
+/** Network trouble (not a rejected token) while returning to the saved guest. */
+export function isTransientAuthFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { name?: unknown; status?: unknown };
+  if (record.name === "AuthRetryableFetchError") return true;
+  if (record.name === "TypeError" || record.name === "AbortError") return true;
+  return typeof record.status === "number" && (record.status === 0 || record.status >= 500);
+}
+
+/** The persisted recovery stash (guestUpgrade's `StashedGuestUpgrade`). */
+export interface GuestRecoveryStash {
+  guestUserId: string;
+  refreshToken: string;
+  token: string;
+  groupCount: number;
+  expenseCount: number;
+}
+
+function stashStillIntact(raw: string | null, stash: Pick<GuestRecoveryStash, "guestUserId" | "token" | "refreshToken">) {
+  if (!raw) return false;
+  try {
+    const current = JSON.parse(raw) as Partial<GuestRecoveryStash> | null;
+    return !!current &&
+      current.guestUserId === stash.guestUserId &&
+      current.token === stash.token &&
+      current.refreshToken === stash.refreshToken;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Return to the saved guest (guestUpgrade.restoreStashedGuestSession). The
+ * return commits only if no newer choice began meanwhile and the stash is
+ * still the saved one; after a commit the stash is cleared only if it still
+ * matches (spec A1: "stash cleared with matching stashRef"). Throws
+ * GuestReturnStaleError (a newer choice won: abort silently),
+ * GuestRecoveryUnavailableError (stash missing, invalid or for another user)
+ * or GuestReturnTransientError (network trouble, stash verified intact).
+ */
+export async function returnToStashedGuest<Cl>(input: {
+  coordinator: SessionCoordinator;
+  stash: Pick<GuestRecoveryStash, "guestUserId" | "token" | "refreshToken"> | null | undefined;
+  createClient: (attemptId: string) => Cl;
+  refresh: (client: Cl, refreshToken: string) => Promise<{ session: StoredSession | null; error: unknown | null }>;
+  /** Raw persisted stash, read when classifying a failure. */
+  readStash: () => Promise<string | null>;
+  /** Test seam: runs after the commit, before the stash clear. */
+  afterCommit?: () => Promise<void>;
+}): Promise<void> {
+  const { stash, coordinator } = input;
+  if (!stash?.guestUserId || !stash.refreshToken || !stash.token) {
+    throw new GuestRecoveryUnavailableError();
+  }
+  const ref: StashRef = { guestUserId: stash.guestUserId, token: stash.token };
+  const outcome = await runFencedSignIn({
+    coordinator,
+    intent: "guest-return",
+    state: "guest-return",
+    expectedUserId: stash.guestUserId,
+    stashRef: ref,
+    createClient: input.createClient,
+    run: (client) => input.refresh(client, stash.refreshToken),
+  });
+  if (outcome.status === "committed") {
+    await input.afterCommit?.();
+    // The stash's refresh token is spent and the guest is now the active
+    // choice; a later sign-in from the guest mints a fresh stash.
+    await coordinator.clearStashIfMatches(ref);
+    return;
+  }
+  if (outcome.status !== "error") throw new GuestReturnStaleError();
+  if (outcome.error instanceof GuestRecoveryUnavailableError) throw outcome.error;
+  if (isTransientAuthFailure(outcome.error)) {
+    const raw = await input.readStash().catch(() => null);
+    if (stashStillIntact(raw, stash)) throw new GuestReturnTransientError(outcome.error);
+  }
+  throw new GuestRecoveryUnavailableError();
+}
+
+/**
+ * Mint and save a replacement recovery stash (guestUpgrade.mintAndStashGuestUpgrade).
+ * Returns null if a newer choice replaced the guest meanwhile; the stash is
+ * then left as it was. A failed mint cancels the attempt and rethrows.
+ */
+export async function replaceRecoveryStash(input: {
+  coordinator: SessionCoordinator;
+  session: { user: { id: string }; refresh_token?: string | null };
+  mint: () => Promise<{ token: string; group_count?: number | null; expense_count?: number | null }>;
+}): Promise<GuestRecoveryStash | null> {
+  const { coordinator, session } = input;
+  const ticket = await coordinator.beginIntent({
+    intent: "replace-recovery",
+    expectedUserId: session.user.id,
+  });
+  let minted: Awaited<ReturnType<typeof input.mint>>;
+  try {
+    minted = await input.mint();
+  } catch (error) {
+    await coordinator.cancelIntent(ticket);
+    throw error;
+  }
+  const stashed: GuestRecoveryStash = {
+    guestUserId: session.user.id,
+    refreshToken: session.refresh_token ?? "",
+    token: minted.token,
+    groupCount: minted.group_count ?? 0,
+    expenseCount: minted.expense_count ?? 0,
+  };
+  const saved = await coordinator.commitStashIfCurrent(ticket, JSON.stringify(stashed));
+  return saved ? stashed : null;
+}
+
+/**
+ * A same-identity change (link, email save) on an isolated client seeded
+ * with the current session. Commits only if this identity is still the
+ * confirmed one; a thrown error cancels the attempt and rethrows.
+ */
+export async function runSameIdentityChange<Cl>(input: {
+  coordinator: SessionCoordinator;
+  createClient: (attemptId: string, seed: Record<string, string>) => Cl;
+  run: (client: Cl) => Promise<{ error: unknown | null }>;
+  readSession: (client: Cl) => Promise<StoredSession | null>;
+  state?: CommittedState;
+}): Promise<
+  | { status: "no-identity" }
+  | { status: "error"; error: unknown }
+  | { status: "stale" }
+  | { status: "committed"; session: StoredSession }
+> {
+  const { coordinator } = input;
+  const session = await coordinator.readActiveSession();
+  if (!session?.user?.id) return { status: "no-identity" };
+  const userId = session.user.id;
+  const ticket = await coordinator.beginIntent({ intent: "link", expectedUserId: userId });
+  const client = input.createClient(ticket.attemptId, isolatedSeedFor(ticket.attemptId, JSON.stringify(session)));
+  let error: unknown | null;
+  try {
+    ({ error } = await input.run(client));
+  } catch (thrown) {
+    await coordinator.cancelIntent(ticket);
+    throw thrown;
+  }
+  if (error) {
+    await coordinator.cancelIntent(ticket);
+    return { status: "error", error };
+  }
+  const next = await input.readSession(client);
+  if (!next) {
+    await coordinator.cancelIntent(ticket);
+    return { status: "stale" };
+  }
+  const committed = await coordinator.commitSameIdentityIfCurrent(
+    ticket,
+    { userId, startingRefreshToken: session.refresh_token ?? null },
+    next,
+    input.state ?? "link",
+  );
+  return committed.ok ? { status: "committed", session: committed.session } : { status: "stale" };
+}
+
+/**
+ * After the server deleted the account (useDeleteAccount.onSuccess): record
+ * the signed-out choice before the remote revoke, so no tab or process can
+ * keep using the account, then clear local auth only while that choice is
+ * still current. A failed revoke never blocks the sign-out.
+ */
+export async function finishAccountDeletion(input: {
+  coordinator: SessionCoordinator;
+  revokeGlobal: (accessToken: string) => Promise<unknown>;
+  signOut: (options?: { scope: "local" }) => Promise<unknown>;
+}): Promise<void> {
+  const { coordinator } = input;
+  const outgoing = await coordinator.readActiveSession().catch(() => null);
+  const tombstone = await coordinator.commitTombstone().catch(() => null);
+  if (outgoing?.access_token) {
+    await input.revokeGlobal(outgoing.access_token).catch(() => undefined);
+  }
+  if (!tombstone) {
+    await input.signOut().catch(() => undefined);
+    return;
+  }
+  const current = await coordinator.isTombstoneCurrent(tombstone.epoch).catch(() => false);
+  if (current) await input.signOut({ scope: "local" }).catch(() => undefined);
 }
 
 // ---------------------------------------------------------------------------
@@ -1678,6 +1970,60 @@ export async function refreshCurrentIdentity(
     return { session: await coordinator.readStoredSessionFor(identity.userId), error: null, signedOut: false };
   }
   return { session: null, error: result.error, signedOut: false };
+}
+
+// ---------------------------------------------------------------------------
+// Authenticated API responses (fetchWithAuth)
+
+/**
+ * Decide what an authenticated API response means once the session may have
+ * changed while it was in flight.
+ * - A read (GET/HEAD) answered after a switch to another user rejects as
+ *   superseded, so it retries once under the winner. A same-identity save
+ *   (same user, newer epoch) never fails it.
+ * - A 401 always rejects with today's error from `handleUnauthorized` (a
+ *   plain `Error("Unauthorized")`). When the request's user is no longer
+ *   confirmed it never signs out and the error is marked superseded, so the
+ *   query retry policy never shows it on the winner's screen. Otherwise the
+ *   scoped sign-out runs only if the identity, epoch and sent token are all
+ *   still current.
+ */
+export async function settleAuthenticatedResponse(input: {
+  status: number;
+  method?: string;
+  identity: CapturedIdentity | null;
+  sentAccessToken: string | null;
+  coordinator: Pick<SessionCoordinator, "isSameUserCurrent" | "commitSignOutIfCurrent">;
+  handleUnauthorized: (shouldSignOut: () => Promise<boolean>) => Promise<never>;
+}): Promise<void> {
+  const { identity, coordinator } = input;
+  const method = (input.method ?? "GET").toUpperCase();
+  const sameUser = async () =>
+    identity ? await coordinator.isSameUserCurrent(identity).catch(() => true) : true;
+  if (input.status !== 401) {
+    if (identity && (method === "GET" || method === "HEAD") && !(await sameUser())) {
+      throw new StaleSessionWriteError("A newer sign-in choice replaced this request.");
+    }
+    return;
+  }
+  const superseded = !(await sameUser());
+  try {
+    await input.handleUnauthorized(
+      superseded ? async () => false : async () => {
+        if (!identity) return false;
+        const result = await coordinator.commitSignOutIfCurrent({
+          identity,
+          sentAccessToken: input.sentAccessToken,
+        });
+        return result.ok;
+      },
+    );
+  } catch (error) {
+    if (superseded && error instanceof Error) {
+      Object.assign(error, { supersededSession: true });
+    }
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------

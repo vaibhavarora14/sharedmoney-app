@@ -3,7 +3,7 @@ import { sessionCoordinator, supabase } from "../supabase";
 import { isFatalRefreshFailure } from "./authSessionRecovery";
 import {
   getCoordinatedAccessToken,
-  StaleSessionWriteError,
+  settleAuthenticatedResponse,
   type CapturedIdentity,
   type StoredSession,
 } from "./sessionCoordinator";
@@ -170,40 +170,30 @@ export async function fetchWithAuth(
     );
   }
 
-  // #818 D3/H: a read (or any 401) answered after a newer sign-in choice
-  // replaced this identity is superseded. It rejects once with a typed error
-  // that query retry and error UI treat as "not for this screen".
-  const method = (options.method ?? "GET").toUpperCase();
-  if (
-    identity &&
-    (response.status === 401 || method === "GET" || method === "HEAD") &&
-    !(await sessionCoordinator.isIdentityCurrent(identity).catch(() => true))
-  ) {
-    throw new StaleSessionWriteError("A newer sign-in choice replaced this request.");
-  }
-
-  if (response.status === 401) {
-    try {
-      return await handleUnauthorizedResponse(
-        explicitToken ? "throw" : unauthorizedPolicy,
-        (options) => supabase.auth.signOut(options),
-        // §2.9: only if this identity is still confirmed, the app-owned refresh
-        // settled, and the token sent is still the stored one.
-        async () => {
-          if (!identity) return false;
-          const result = await sessionCoordinator.commitSignOutIfCurrent({
-            identity,
-            sentAccessToken: token,
-          });
-          return result.ok;
-        },
-      );
-    } catch (error) {
-      if (error instanceof Error) {
-        attachApiErrorMetadata(error, { status: 401 });
-      }
-      throw error;
+  // #818 D3/H and E3: a read answered after a switch to another user, or a
+  // 401 for a user who is no longer confirmed, is superseded (retried once
+  // under the winner, never shown as error UI) and never signs out. A 401
+  // keeps today's "Unauthorized" error; the scoped sign-out runs only if
+  // this identity, its epoch and the token sent are all still current.
+  try {
+    await settleAuthenticatedResponse({
+      status: response.status,
+      method: options.method,
+      identity,
+      sentAccessToken: token,
+      coordinator: sessionCoordinator,
+      handleUnauthorized: (shouldSignOut) =>
+        handleUnauthorizedResponse(
+          explicitToken ? "throw" : unauthorizedPolicy,
+          (options) => supabase.auth.signOut(options),
+          shouldSignOut,
+        ),
+    });
+  } catch (error) {
+    if (response.status === 401 && error instanceof Error) {
+      attachApiErrorMetadata(error, { status: 401 });
     }
+    throw error;
   }
 
   // Handle 426 Upgrade Required - app version is too old
