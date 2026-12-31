@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Migration -> rollback -> migration round trip for
-# 20261231120000_budget_alert_installations.sql (#828).
+# 20261231160000_budget_alert_installations.sql (#828).
 #
 # Local temporary databases only. Expects a freshly reset local stack
 # (`supabase db reset`) so every migration, including this one, is applied.
@@ -15,7 +15,7 @@ case "$DB_URL" in
   *) echo "refusing: roundtrip runs only against a local database" >&2; exit 2 ;;
 esac
 
-MIGRATION=migrations/20261231120000_budget_alert_installations.sql
+MIGRATION=migrations/20261231160000_budget_alert_installations.sql
 ROLLBACK=manual/budget_alert_installations_rollback.sql
 PGTAP=tests/database/budget_alert_installations.test.sql
 

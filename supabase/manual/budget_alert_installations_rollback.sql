@@ -1,4 +1,4 @@
--- Undo for 20261231120000_budget_alert_installations.sql (#828).
+-- Undo for 20261231160000_budget_alert_installations.sql (#828).
 --
 -- Removes only objects that migration created. No existing table, column,
 -- row or policy is touched; push_tokens keeps every row. Bindings and the

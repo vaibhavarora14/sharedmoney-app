@@ -851,7 +851,7 @@
       "id": "budget-alert-installations",
       "name": "Budget alert installation binding and delivery",
       "paths": [
-        "supabase/migrations/20261231120000_budget_alert_installations.sql",
+        "supabase/migrations/20261231160000_budget_alert_installations.sql",
         "supabase/functions/alert-installation-revoke/**",
         "supabase/functions/_shared/alert-installation.ts",
         "supabase/functions/_shared/alert-installation-revoke.ts",
@@ -862,12 +862,12 @@
         {
           "key": "delivery_enabled",
           "type": "runtime-config",
-          "ref": "supabase/migrations/20261231120000_budget_alert_installations.sql"
+          "ref": "supabase/migrations/20261231160000_budget_alert_installations.sql"
         },
         {
           "key": "ios_delivery_mode",
           "type": "runtime-config",
-          "ref": "supabase/migrations/20261231120000_budget_alert_installations.sql"
+          "ref": "supabase/migrations/20261231160000_budget_alert_installations.sql"
         }
       ],
       "surfaces": {

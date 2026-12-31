@@ -9,7 +9,7 @@ role has (for example, ownership of `realtime.*` tables).
 | File | Purpose |
 | --- | --- |
 | [`realtime_messages_group_sync_rls.sql`](./realtime_messages_group_sync_rls.sql) | SELECT policy on `realtime.messages` so only active group members can receive private `group-sync:<groupId>` broadcasts |
-| [`budget_alert_installations_rollback.sql`](./budget_alert_installations_rollback.sql) | Undo for `20261231120000_budget_alert_installations.sql`: removes the budget alert installation tables, functions, `push_tokens` trigger and cleanup schedule. Leaves every existing table and row. Tested by `supabase/tests/budget_alert_installations_roundtrip.sh` |
+| [`budget_alert_installations_rollback.sql`](./budget_alert_installations_rollback.sql) | Undo for `20261231160000_budget_alert_installations.sql`: removes the budget alert installation tables, functions, `push_tokens` trigger and cleanup schedule. Leaves every existing table and row. Tested by `supabase/tests/budget_alert_installations_roundtrip.sh` |
 
 ## Private Realtime channels checklist
 
