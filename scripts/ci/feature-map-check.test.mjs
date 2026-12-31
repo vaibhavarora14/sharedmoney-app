@@ -588,6 +588,16 @@ scenario("frozen drift-v1 and newer-v1 interfaces: JSON line and exit codes", (m
   assert.equal(JSON.parse(r.stdout).interface, "drift-v1");
   assert.ok(JSON.parse(r.stdout).error);
   assert.equal(run("drift-v1", "--repo", repo.dir).status, 2);
+  // --repo defaults to the current directory; other --name value pairs are ignored.
+  r = spawnSync(process.execPath, [VALIDATOR, "drift-v1", "--ref", ref, "--head", head, "--later-option", "x"],
+    { cwd: repo.dir, env: GIT_ENV, encoding: "utf8" });
+  assert.equal(r.status, 1, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).drift, [{ id: "alpha", files: ["app/alpha.ts"] }]);
+  // An argument that isn't a --name value pair: usage on stderr, nothing on stdout.
+  r = run("newer-v1", "--repo", repo.dir, "--base", ref, "--ref", ref, "--head", head, "stray");
+  assert.equal(r.status, 2);
+  assert.equal(r.stdout, "");
+  assert.match(r.stderr, /usage: feature-map-check\.mjs/);
 });
 
 scenario("the drift decision comes from the merge-base copy, newer entries from the base-tip copy", (make) => {
@@ -615,6 +625,21 @@ scenario("histories without a merge-base fail closed", (make) => {
   repo.git("checkout", "-q", "--orphan", "unrelated");
   repo.commit("unrelated");
   fails(repo.gate({ head: "unrelated" }), /No merge-base between the base branch and this branch/);
+});
+
+scenario("an unexpected error in the gate fails with an annotation and a summary", (make) => {
+  const crashing = VALIDATOR_SOURCE.replace("export function gate(opts) {", "export function gate(opts) {\n  throw new Error(\"boom\");");
+  assert.notEqual(crashing, VALIDATOR_SOURCE, "fixture must inject the crash");
+  const repo = make();
+  const crashFile = path.join(repo.dir, "..", `${path.basename(repo.dir)}-crash.mjs`);
+  writeFileSync(crashFile, crashing);
+  try {
+    const res = repo.gate({ validator: crashFile });
+    assert.equal(res.code, 1, res.out);
+    assert.match(res.out, /::error title=Feature map::The check couldn't decide/);
+    assert.match(res.summary, /the check couldn't decide \(unexpected error: Error: boom/);
+    assert.match(res.summary, /Feature map: FAILED/);
+  } finally { rmSync(crashFile); }
 });
 
 // ---------------------------------------------------------------- workflow step
@@ -669,6 +694,15 @@ scenario("workflow step: branches without the check get a clear message instead 
   const deleted = make();
   deleted.rm("scripts/ci/feature-map-check.mjs").rm("docs/feature-map.json").commit();
   r = runFindCheck(deleted);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /were deleted on this branch/);
+
+  const baseDeleted = make();
+  baseDeleted.rm("scripts/ci/feature-map-check.mjs").rm("docs/feature-map.json").commit("branch drops the map");
+  baseDeleted.checkout("main");
+  baseDeleted.rm("scripts/ci/feature-map-check.mjs").rm("docs/feature-map.json").commit("main drops the map too");
+  baseDeleted.checkout("feature");
+  r = runFindCheck(baseDeleted);
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /were deleted on this branch/);
 

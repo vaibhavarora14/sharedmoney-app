@@ -149,7 +149,7 @@ The repository is public. Record only repo paths or public `https://` pages as `
 
 ### What the job checks
 
-1. The map parses, matches schema v1 (allowed fields and values only, no duplicate JSON keys), and every `source`, `evidence` and switch `ref` is a tracked repo path or an `https://` URL.
+1. The map parses, matches schema v1 (allowed fields and values only, no duplicate JSON keys), every `source` and `evidence` is a tracked repo path or an `https://` URL, and every switch `ref` is a tracked repo path.
 2. Feature ids and names are unique.
 3. Every `paths` glob (`*` within a folder, `**` as a whole segment across folders) matches a tracked file.
 4. No glob covers the map or `mobile/version.json`, `mobile/app.json`, `mobile/package.json`.
@@ -168,10 +168,10 @@ The base-side copies run through two frozen commands. Their arguments, output an
 
 | Command | Output (one JSON line on stdout) | Exit |
 |---|---|---|
-| `drift-v1 --repo <dir> --ref <merge-base> --head <head>` | `{"interface":"drift-v1","affected":[{"id","files","updated"}],"drift":[{"id","files"}]}` | 0 none, 1 drift |
-| `newer-v1 --repo <dir> --base <base tip> --ref <merge-base> --head <head>` | `{"interface":"newer-v1","newer":[{"id","files"}]}` | 0 none, 1 hit |
+| `drift-v1 [--repo <dir>] --ref <merge-base> --head <head>` | `{"interface":"drift-v1","affected":[{"id","files","updated"}],"drift":[{"id","files"}]}` | 0 none, 1 drift |
+| `newer-v1 [--repo <dir>] --base <base tip> --ref <merge-base> --head <head>` | `{"interface":"newer-v1","newer":[{"id","files"}]}` | 0 none, 1 hit |
 
-On an error both exit 2, which fails the job. Once the arguments parse they also print `{"interface":"<name>","error":"<message>"}`; missing or unknown arguments give a usage message on stderr instead. They read only `features[].id`, `features[].paths` and `exclude` and never validate other fields, so a schema change that restructures those three fields lands in two steps.
+On an error both exit 2, which fails the job. Once the arguments parse they also print `{"interface":"<name>","error":"<message>"}`; a missing required argument, or an argument that isn't a `--name value` pair, gives a usage message on stderr instead. `--repo` defaults to the current directory, and other `--name value` pairs are ignored, so later callers can pass extra options. They read only `features[].id`, `features[].paths` and `exclude` and never validate other fields, so a schema change that restructures those three fields lands in two steps.
 
 ### When the map on the base branch is broken
 

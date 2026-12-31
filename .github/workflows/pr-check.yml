@@ -129,6 +129,11 @@ jobs:
             echo "::error title=Feature map::scripts/ci/feature-map-check.mjs is missing on this branch. Restore it, or merge or rebase on the base branch, then push again."
             exit 1
           fi
+          mb="$(git merge-base "origin/${BASE_REF}" HEAD)" || mb=""
+          if [ -n "$mb" ] && [ -n "$(git ls-tree --name-only "$mb" -- docs/feature-map.json)" ]; then
+            echo "::error title=Feature map::docs/feature-map.json and its check were deleted on this branch. Restore them; the feature map is required once it exists."
+            exit 1
+          fi
           base_map="$(git ls-tree --name-only "origin/${BASE_REF}" -- docs/feature-map.json)" || {
             echo "::error title=Feature map::Couldn't read the base branch, so the check can't decide."
             exit 1
@@ -138,12 +143,7 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          mb="$(git merge-base "origin/${BASE_REF}" HEAD)" || mb=""
-          if [ -n "$mb" ] && [ -n "$(git ls-tree --name-only "$mb" -- docs/feature-map.json)" ]; then
-            echo "::error title=Feature map::docs/feature-map.json and its check were deleted on this branch. Restore them; the feature map is required once it exists."
-          else
-            echo "::error title=Feature map::This branch predates the feature-map check. Merge or rebase on the base branch, then push again."
-          fi
+          echo "::error title=Feature map::This branch predates the feature-map check. Merge or rebase on the base branch, then push again."
           exit 1
 
       - name: Run feature-map check tests

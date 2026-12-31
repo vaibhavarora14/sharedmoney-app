@@ -7,8 +7,8 @@
 //            [--summary <file>] [--now <iso-datetime>]
 //            Runs the whole check. Exit 0 pass, 1 fail, 2 usage error.
 //
-//   drift-v1 --repo <dir> --ref <commit> --head <commit>
-//   newer-v1 --repo <dir> --base <commit> --ref <commit> --head <commit>
+//   drift-v1 [--repo <dir>] --ref <commit> --head <commit>
+//   newer-v1 [--repo <dir>] --base <commit> --ref <commit> --head <commit>
 //            Frozen interfaces. `gate` runs drift-v1 from the merge-base copy
 //            of this file and newer-v1 from the base-branch-tip copy, so their
 //            arguments, output and exit codes must never change. A different
@@ -19,7 +19,8 @@
 //              on error → {"interface":"<name>","error":"<message>"}
 //            Exit 0: nothing found. 1: drift / newer entries hit. 2: cannot decide
 //            (with the JSON error line once the arguments parse; a usage
-//            message on stderr otherwise).
+//            message on stderr otherwise). --repo defaults to the current
+//            directory; other --name value pairs are ignored.
 //            Both read only features[].id, features[].paths and exclude, and
 //            never validate other fields. "Updated" compares the whole parsed
 //            entry (object key order ignored, array order kept).
@@ -784,8 +785,8 @@ function parseArgs(argv) {
 }
 
 const USAGE = "usage: feature-map-check.mjs gate --base <ref> --head <ref> [--repo <dir>] [--main-ref <ref>] [--summary <file>] [--now <iso>]\n"
-  + "       feature-map-check.mjs drift-v1 --repo <dir> --ref <commit> --head <commit>\n"
-  + "       feature-map-check.mjs newer-v1 --repo <dir> --base <commit> --ref <commit> --head <commit>";
+  + "       feature-map-check.mjs drift-v1 [--repo <dir>] --ref <commit> --head <commit>\n"
+  + "       feature-map-check.mjs newer-v1 [--repo <dir>] --base <commit> --ref <commit> --head <commit>";
 
 function frozen(command, fn) {
   try {
@@ -822,7 +823,12 @@ export function main(argv) {
       return gate({ repo, base: opts.base, head: opts.head, mainRef: opts["main-ref"] || "origin/main", summary: opts.summary, nowMs });
     } catch (e) {
       const message = e instanceof CheckError ? e.message : `unexpected error: ${e && e.stack}`;
-      console.log(`Feature map: the check couldn't decide (${message}). It never passes in that case.\nFeature map: FAILED`);
+      const text = `Feature map: the check couldn't decide (${message}). It never passes in that case.\nFeature map: FAILED`;
+      console.log(text);
+      console.log("::error title=Feature map::The check couldn't decide; see the job summary.");
+      if (opts.summary) {
+        try { appendFileSync(opts.summary, `## Feature map\n\n\`\`\`text\n${text}\n\`\`\`\n`); } catch { /* summary is optional */ }
+      }
       return 1;
     }
   }

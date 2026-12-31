@@ -566,9 +566,16 @@
         "mobile/utils/invitePrompt*.ts",
         "mobile/utils/inviteShare*.ts",
         "mobile/utils/webJoinShell.ts",
-        "mobile/utils/resolveGroupEntry.ts"
+        "mobile/utils/resolveGroupEntry.ts",
+        "mobile/plugins/withStripAssociatedDomains.js"
       ],
-      "switches": "none",
+      "switches": [
+        {
+          "key": "EXPO_PUBLIC_ENABLE_ASSOCIATED_DOMAINS",
+          "type": "build-env",
+          "ref": "mobile/plugins/withStripAssociatedDomains.js"
+        }
+      ],
       "surfaces": {
         "web": {
           "state": "unknown"
@@ -583,7 +590,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "iOS build setting decides whether invite links open the app. mobile/app.config.js also reads it and stays unmapped as shared app config."
     },
     {
       "id": "expenses",
