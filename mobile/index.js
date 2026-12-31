@@ -1,5 +1,7 @@
 import 'expo-insights';
 import { registerRootComponent } from 'expo';
+// Defines the iOS silent budget push task before the app registers (#828).
+import './services/budgetAlertTask';
 
 // Local design-review only. Never set in Production store/OTA builds.
 const whatsappPreview = process.env.EXPO_PUBLIC_WHATSAPP_OTP_UI_PREVIEW;
