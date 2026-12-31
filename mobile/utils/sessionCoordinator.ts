@@ -638,6 +638,7 @@ interface Tx {
 }
 
 class StorageReadError extends Error {}
+class StorageWriteError extends Error {}
 
 function defaultRandomId(): string {
   const cryptoLike = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
@@ -714,7 +715,9 @@ export class SessionCoordinator {
   private async rawGet(key: string): Promise<string | null> {
     if (this.sync) {
       try {
-        return this.sync.getItem(key);
+        const value = this.sync.getItem(key);
+        this.memoryFallback.delete(key);
+        return value;
       } catch {
         throw new StorageReadError("storage unreadable");
       }
@@ -815,11 +818,16 @@ export class SessionCoordinator {
   private runSync<T>(decide: (tx: Tx) => T): T {
     const storage = this.sync!;
     const writes = new Map<string, string | null>();
+    let prevJournal: string | null | undefined = undefined;
     const tx: Tx = {
       read: (key) => {
         if (writes.has(key)) return writes.get(key)!;
         try {
-          return storage.getItem(key);
+          const value = storage.getItem(key);
+          if (key === SESSION_JOURNAL_KEY && prevJournal === undefined) {
+            prevJournal = value;
+          }
+          return value;
         } catch {
           throw new StorageReadError("storage unreadable");
         }
@@ -830,30 +838,37 @@ export class SessionCoordinator {
     };
     const result = decide(tx);
     const journalWrite = writes.get(SESSION_JOURNAL_KEY);
-    let useMemoryFallback = false;
+    let journalLanded = false;
     if (journalWrite !== undefined && journalWrite !== null) {
+      if (prevJournal === undefined) {
+        try {
+          prevJournal = storage.getItem(SESSION_JOURNAL_KEY);
+        } catch {
+          prevJournal = undefined;
+        }
+      }
       try {
         storage.setItem(SESSION_JOURNAL_KEY, journalWrite);
         this.memoryFallback.delete(SESSION_JOURNAL_KEY);
+        journalLanded = true;
       } catch {
-        // Single-tab in-memory fallback: never partially write real storage
-        // when the journal write itself failed.
-        useMemoryFallback = true;
-        this.memoryFallback.set(SESSION_JOURNAL_KEY, journalWrite);
+        // Nothing landed in real storage; fail loudly without partial writes.
+        throw new StorageWriteError("storage unwritable");
       }
-      if (!useMemoryFallback && !this.locks) {
+      if (!this.locks) {
         // No cross-tab lock: if another tab's journal landed with a higher
         // (epoch, updatedAt, ownerOrigin), it wins and our other writes drop.
-        let after: JournalRead = { status: "missing" };
+        let after: JournalRead | null = null;
         try {
           after = parseJournal(storage.getItem(SESSION_JOURNAL_KEY));
         } catch {
-          useMemoryFallback = true;
-          this.memoryFallback.set(SESSION_JOURNAL_KEY, journalWrite);
+          // Our journal write already landed; continue with paired writes so
+          // real storage stays consistent (rollback runs if a paired write fails).
+          after = null;
         }
         const mine = parseJournal(journalWrite);
         if (
-          !useMemoryFallback &&
+          after &&
           after.status === "ok" && mine.status === "ok" &&
           compareJournals(after.journal, mine.journal) > 0
         ) {
@@ -861,26 +876,31 @@ export class SessionCoordinator {
         }
       }
     }
+    const rollbackJournal = () => {
+      if (!journalLanded || typeof prevJournal !== "string") return;
+      try {
+        storage.setItem(SESSION_JOURNAL_KEY, prevJournal);
+      } catch {
+        // Best-effort rollback only; never delete the journal key.
+      }
+    };
     for (const [key, value] of writes) {
       if (key === SESSION_JOURNAL_KEY) continue;
-      if (useMemoryFallback) {
-        if (value === null) this.memoryFallback.delete(key);
-        else this.memoryFallback.set(key, value);
-        continue;
-      }
       if (value === null) {
         try {
           storage.removeItem(key);
           this.memoryFallback.delete(key);
         } catch {
-          this.memoryFallback.delete(key);
+          rollbackJournal();
+          throw new StorageWriteError("storage unwritable");
         }
       } else {
         try {
           storage.setItem(key, value);
           this.memoryFallback.delete(key);
         } catch {
-          this.memoryFallback.set(key, value);
+          rollbackJournal();
+          throw new StorageWriteError("storage unwritable");
         }
       }
     }
@@ -1645,7 +1665,7 @@ export class SessionCoordinator {
         try {
           raw = await this.rawGet(key);
         } catch {
-          return key === this.storageKey ? null : (this.memoryFallback.get(key) ?? null);
+          return this.isPrimaryAuthKey(key) ? null : (this.memoryFallback.get(key) ?? null);
         }
         if (key !== this.storageKey) return raw;
         if (raw === null) return null;
@@ -1658,6 +1678,7 @@ export class SessionCoordinator {
           return;
         }
         let outcome: "stale" | "kept" | "written";
+        let tokenToRetire: string | null = null;
         try {
           outcome = await this.transact(this.journalKeys, (tx) => {
             const read = parseJournal(tx.read(SESSION_JOURNAL_KEY));
@@ -1682,7 +1703,7 @@ export class SessionCoordinator {
               return "kept" as const;
             }
             if (stored?.refresh_token && stored.refresh_token !== incoming.refresh_token) {
-              this.retiredRefreshTokens.add(stored.refresh_token);
+              tokenToRetire = stored.refresh_token;
             }
             tx.write(
               this.storageKey,
@@ -1691,10 +1712,13 @@ export class SessionCoordinator {
             return "written" as const;
           });
         } catch (error) {
-          if (error instanceof StorageReadError) return;
+          if (error instanceof StorageReadError || error instanceof StorageWriteError) {
+            throw new StaleSessionWriteError();
+          }
           throw error;
         }
         if (outcome === "stale") throw new StaleSessionWriteError();
+        if (tokenToRetire) this.retiredRefreshTokens.add(tokenToRetire);
       },
       removeItem: async (key: string) => {
         if (!this.isPrimaryAuthKey(key)) {

@@ -2031,9 +2031,10 @@ Deno.test("deleteAccount: tombstone before the revoke; a newer sign-in during th
   assertEquals([journalOf(w).confirmed.userId, storedUser(w)], ["user-B", "user-B"]);
 });
 
-Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync never throw or delete", async () => {
+Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync fail closed without split-brain", async () => {
   const real = new MemoryStorage();
-  const initialSession = JSON.stringify(fakeSession(fakeUser("user-A")));
+  const initialSessionObj = fakeSession(fakeUser("user-A"));
+  const initialSession = JSON.stringify(initialSessionObj);
   real.setItem(STORAGE_KEY, initialSession);
   const realJournal = journalValue({ state: "signed-in", userId: "user-A", epoch: 3 });
   real.setItem(C.SESSION_JOURNAL_KEY, realJournal);
@@ -2041,6 +2042,7 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync nev
   let throwGet = true;
   let throwSet = true;
   let throwRemove = true;
+  let throwSetSessionKey = false;
   let throwJournalReadAfterWrite = false;
   let journalWrites = 0;
   const throwingStorage = {
@@ -2053,7 +2055,9 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync nev
     },
     setItem(key: string, value: string): void {
       if (key === C.SESSION_JOURNAL_KEY) journalWrites += 1;
-      if (throwSet) throw new Error("SecurityError: setItem");
+      if (throwSet || (throwSetSessionKey && key === STORAGE_KEY)) {
+        throw new Error("SecurityError: setItem");
+      }
       real.setItem(key, value);
     },
     removeItem(key: string): void {
@@ -2073,22 +2077,36 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync nev
   });
   const adapter = coord.storageAdapter();
   assertEquals(await adapter.getItem(STORAGE_KEY), null);
-  await adapter.setItem(STORAGE_KEY, JSON.stringify(fakeSession(fakeUser("user-B"))));
+  assertEquals(await adapter.getItem(`${STORAGE_KEY}-user`), null);
+  assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), null);
+  let setErr: unknown = null;
+  try {
+    await adapter.setItem(STORAGE_KEY, JSON.stringify(fakeSession(fakeUser("user-B"))));
+  } catch (error) {
+    setErr = error;
+  }
+  assert(setErr instanceof C.StaleSessionWriteError);
   await adapter.removeItem(STORAGE_KEY);
   assertEquals(coord.blockedRemovals, 1);
 
-  // Primary verifier key falls back in memory; removal stays blocked when unreadable.
+  // Primary verifier key is withheld on read throw and removal stays blocked.
   await adapter.setItem(`${STORAGE_KEY}-code-verifier`, "verifier-1");
-  assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), "verifier-1");
+  assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), null);
   await adapter.removeItem(`${STORAGE_KEY}-code-verifier`);
   assertEquals(coord.blockedRemovals, 2);
-  assertEquals(await adapter.getItem(`${STORAGE_KEY}-code-verifier`), "verifier-1");
 
   // Non-primary keys support set/get/remove in single-tab in-memory storage.
   await adapter.setItem("other-non-primary-key", "val-1");
   assertEquals(await adapter.getItem("other-non-primary-key"), "val-1");
   await adapter.removeItem("other-non-primary-key");
   assertEquals(await adapter.getItem("other-non-primary-key"), null);
+
+  // Recovery clears stale non-primary memoryFallback so it cannot resurface.
+  await adapter.setItem("recover-key", "mem-stale");
+  throwGet = false;
+  assertEquals(await adapter.getItem("recover-key"), null);
+  throwGet = true;
+  assertEquals(await adapter.getItem("recover-key"), null);
 
   // sessionStore throwing on setItem/getItem/removeItem stays safe.
   coord.rememberRedirectBase({ attemptId: "att-1", epoch: 4, confirmedEpoch: 3, intent: "signed-in", release: () => {} });
@@ -2098,23 +2116,62 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync nev
   assertEquals(real.getItem(STORAGE_KEY), initialSession);
   assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), realJournal);
 
-  // Reads work, writes/removes throw: runSync must not partially mutate real storage.
+  // Reads work, writes/removes throw: beginIntent rejects (no false-success ticket),
+  // and real storage is untouched.
   throwGet = false;
   throwSet = true;
   throwRemove = true;
   const writesBefore = real.writes.length;
-  const ticket = await coord.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
-  assert(ticket.attemptId.length > 0);
-  await coord.commitSessionIfCurrent(ticket, fakeSession(fakeUser("user-B")) as unknown as C.StoredSession, "signed-in");
+  let beginErr: unknown = null;
+  try {
+    await coord.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
+  } catch (error) {
+    beginErr = error;
+  }
+  assert(beginErr instanceof Error);
   assertEquals(real.writes.length, writesBefore);
   assertEquals(real.getItem(STORAGE_KEY), initialSession);
   assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), realJournal);
 
-  // No-locks post-write journal re-read throwing must not reject or corrupt.
+  // Finding 2: failed storageAdapter().setItem(STORAGE_KEY) fails closed and must
+  // NOT retire the still-stored refresh token.
+  const rotated1 = { ...initialSessionObj, access_token: "acc-r1", refresh_token: "rt-r1" };
+  let adapterWriteErr: unknown = null;
+  try {
+    await adapter.setItem(STORAGE_KEY, JSON.stringify(rotated1));
+  } catch (error) {
+    adapterWriteErr = error;
+  }
+  assert(adapterWriteErr instanceof C.StaleSessionWriteError);
   throwSet = false;
   throwRemove = false;
-  throwJournalReadAfterWrite = true;
-  journalWrites = 0;
+  // Simulate another tab having written rt-r2 directly, then confirm the
+  // original refresh token was NOT added to retiredRefreshTokens by the failed write.
+  const rotated2 = { ...initialSessionObj, access_token: "acc-r2", refresh_token: "rt-r2" };
+  real.setItem(STORAGE_KEY, JSON.stringify(rotated2));
+  await adapter.setItem(STORAGE_KEY, JSON.stringify(initialSessionObj));
+  assertEquals(JSON.parse(real.getItem(STORAGE_KEY)!).refresh_token, initialSessionObj.refresh_token);
+
+  // Finding 1B: journalWrite succeeds, paired STORAGE_KEY write throws ->
+  // journal rolls back to its pre-write value and commit returns reason: "storage".
+  const preJournal = real.getItem(C.SESSION_JOURNAL_KEY)!;
+  const preSession = real.getItem(STORAGE_KEY)!;
+  const ticket1b = await coord.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
+  const preCommitJournal = real.getItem(C.SESSION_JOURNAL_KEY)!;
+  throwSetSessionKey = true;
+  const res1b = await coord.commitSessionIfCurrent(
+    ticket1b,
+    fakeSession(fakeUser("user-B")) as unknown as C.StoredSession,
+    "signed-in",
+  );
+  throwSetSessionKey = false;
+  assertEquals(res1b, { ok: false, reason: "storage" });
+  assertEquals(real.getItem(STORAGE_KEY), preSession);
+  assertEquals(real.getItem(C.SESSION_JOURNAL_KEY), preCommitJournal);
+  assert(preJournal !== preCommitJournal);
+
+  // Finding 1A: no-locks post-write journal re-read throws during a paired
+  // commit -> paired STORAGE_KEY write still lands so real storage stays consistent.
   const coord2 = new C.SessionCoordinator({
     storageKey: STORAGE_KEY,
     mode: "web",
@@ -2122,8 +2179,19 @@ Deno.test("G blocked storage: adapter getItem/setItem/removeItem and runSync nev
     locks: null,
     runtimeOrigin: "tab-reread",
   });
-  await coord2.commitTombstone();
-  assertEquals(parseJournalHelper(real.getItem(C.SESSION_JOURNAL_KEY)).confirmed.state, "signed-out");
+  const ticket1a = await coord2.beginIntent({ intent: "signed-in", leaseMs: 10_000 });
+  throwJournalReadAfterWrite = true;
+  journalWrites = 0;
+  const res1a = await coord2.commitSessionIfCurrent(
+    ticket1a,
+    fakeSession(fakeUser("user-C")) as unknown as C.StoredSession,
+    "signed-in",
+  );
+  throwJournalReadAfterWrite = false;
+  assertEquals(res1a.ok, true);
+  assertEquals((await coord2.readView()).state, "active");
+  assertEquals((await coord2.readView()).userId, "user-C");
+  assertEquals(JSON.parse(real.getItem(STORAGE_KEY)!).user.id, "user-C");
 });
 
 Deno.test("G throwing sessionStore removeItem still returns read redirect base", async () => {
