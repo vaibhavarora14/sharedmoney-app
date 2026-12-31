@@ -1,0 +1,38 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.budgetalertstore'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.budgetalertstore"
+}
+
+dependencies {
+  // BudgetAlertMessagingService extends expo-notifications' messaging service
+  // and posts through its notification service, so both share one contract.
+  // Expo SDK 58 publishes expo-notifications to its local-maven-repo unless
+  // built from source, so support both modes.
+  def notificationsProject = rootProject.findProject(':expo-notifications')
+  if (notificationsProject != null) {
+    implementation notificationsProject
+  } else {
+    def notificationsPkgFile = [
+      new File(projectDir, '../../../node_modules/expo-notifications/package.json'),
+      new File(rootDir.parentFile, 'node_modules/expo-notifications/package.json'),
+      new File(rootDir.parentFile.parentFile, 'node_modules/expo-notifications/package.json'),
+    ].find { it.exists() }
+    if (notificationsPkgFile == null) {
+      throw new GradleException('Could not locate expo-notifications/package.json for :budget-alert-store')
+    }
+    def notificationsVersion = new groovy.json.JsonSlurper().parse(notificationsPkgFile).version
+    implementation "host.exp.exponent:expo.modules.notifications:${notificationsVersion}"
+  }
+  implementation 'com.google.firebase:firebase-messaging:25.0.1'
+
+  testImplementation 'junit:junit:4.13.2'
+  // org.json is stubbed in plain JVM unit tests; use the real implementation.
+  testImplementation 'org.json:json:20240303'
+}

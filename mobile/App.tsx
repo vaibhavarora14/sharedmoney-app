@@ -156,6 +156,7 @@ import {
   subscribeToPushTokenChanges,
   subscribeToReceivedNotifications,
 } from "./services/pushNotifications";
+import { budgetAlertsOnForeground } from "./services/budgetAlerts";
 import { darkTheme, lightTheme } from "./theme";
 import { Group, GroupWithMembers, MyActivityKind } from "./types";
 import { getDefaultCurrency } from "./utils/currency";
@@ -898,6 +899,14 @@ function AppContent() {
     queryClientInstance,
     session?.user?.id,
   ]);
+
+  // Budget alert confirm and queued revokes run on foreground, signed in or not (#828).
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") budgetAlertsOnForeground();
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (!notificationFeatureResolved || notificationFeatureEnabled) return;

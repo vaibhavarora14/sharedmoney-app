@@ -80,3 +80,16 @@ Deno.test("local token clear still runs when native revocation fails", async () 
   assertEquals(result.failureStages, ["native"]);
   assertEquals(fixture.calls.at(-1), "clear-token");
 });
+
+Deno.test("push cleanup is unchanged when it runs after the budget alert wipe", async () => {
+  const { createFakeNative, SECRET_A } = await import("./budgetAlertFakes.test.ts");
+  const native = createFakeNative();
+  native.hintSecret = SECRET_A;
+  native.wipe();
+  const fixture = dependencies({ token: "ExponentPushToken[test]", serverError: new Error("offline") });
+  const result = await cleanupPushRegistration(fixture.dependencies);
+  // Same order and stages as without budget alerts; the wipe touches none of them.
+  assertEquals(fixture.calls, ["read-token", "server-delete", "native-revoke", "clear-token"]);
+  assertEquals(result.failureStages, ["server"]);
+  assertEquals(native.hintSecret, null);
+});

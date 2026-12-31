@@ -18,6 +18,10 @@ import React, {
 import { AppState, Platform } from "react-native";
 import { AUTH_TIMEOUTS } from "../constants/auth";
 import { unregisterCurrentPushToken } from "../services/pushNotifications";
+import {
+  budgetAlertsHandleSessionChange,
+  budgetAlertsWipeForSignOut,
+} from "../services/budgetAlerts";
 import { supabase } from "../supabase";
 import { getConfiguredWebAppPath } from "../utils/inviteLinks";
 import { log, logError } from "../utils/logger";
@@ -359,6 +363,11 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
   // Helper to update auth state and sync with Sentry
   // Wrapped in useCallback to maintain stable reference for useEffect dependency
   const updateAuthState = useCallback((nextSession: Session | null) => {
+    // Synchronous: a different or absent account wipes local budget alert state first.
+    budgetAlertsHandleSessionChange(
+      nextSession?.user?.id ?? null,
+      nextSession?.user?.is_anonymous === true,
+    );
     sessionRef.current = nextSession;
     const previousUserId = previousAuthUserIdRef.current;
     const nextUserId = nextSession?.user?.id ?? null;
@@ -1168,6 +1177,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
    */
   const signOut = useCallback(async () => {
     const result = await performLocalLogout({
+      wipeLocalAlerts: budgetAlertsWipeForSignOut,
       cleanupPushToken: unregisterCurrentPushToken,
       signOut: (options) => supabase.auth.signOut(options),
       clearAuthState: () => updateAuthState(null),

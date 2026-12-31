@@ -14,6 +14,7 @@ import {
 import { formatNetworkErrorMessage } from "./networkErrors";
 import { handleUpgradeRequired } from "./upgradeRequired";
 import { requestGuestSignIn } from "./guestGate";
+import { budgetAlertsWipeForSignOut } from "../services/budgetAlerts";
 import { guestSignInCopy, type GuestSignInAction } from "./guestMode";
 
 const TOKEN_REFRESH_BUFFER_SECONDS = 60;
@@ -164,6 +165,7 @@ export async function fetchWithAuth(
       return await handleUnauthorizedResponse(
         unauthorizedPolicy,
         (options) => supabase.auth.signOut(options),
+        budgetAlertsWipeForSignOut,
       );
     } catch (error) {
       if (error instanceof Error) {

@@ -9,17 +9,26 @@ import {
   cleanupPushRegistration,
   type PushTokenCleanupResult,
 } from "../utils/pushTokenCleanup";
+import {
+  budgetAlertsOnPushDisabled,
+  budgetAlertsOnPushRegistered,
+  decideNotificationPresentation,
+} from "./budgetAlerts";
 
 const TOKEN_STORAGE_KEY = "registered-expo-push-token";
 const CHANNEL_ID = "expense_activity";
 
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (notification) => {
+    // Budget alerts are shown only after verification; everything else is unchanged.
+    const show = decideNotificationPresentation(notification) ?? true;
+    return {
+      shouldShowBanner: show,
+      shouldShowList: show,
+      shouldPlaySound: show,
+      shouldSetBadge: show,
+    };
+  },
 });
 
 async function updatePreference(
@@ -68,6 +77,7 @@ async function registerGrantedPushToken(
   });
   if (!response.ok) throw new Error("Unable to register this device for notifications");
   await AsyncStorage.setItem(TOKEN_STORAGE_KEY, token);
+  budgetAlertsOnPushRegistered(token, devicePushToken ? "rotation" : "launch");
 }
 
 export async function enablePushNotifications(): Promise<NotificationPreference> {
@@ -76,7 +86,10 @@ export async function enablePushNotifications(): Promise<NotificationPreference>
 
   let permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) permission = await Notifications.requestPermissionsAsync();
-  if (!permission.granted) return updatePreference(false, "denied");
+  if (!permission.granted) {
+    budgetAlertsOnPushDisabled();
+    return updatePreference(false, "denied");
+  }
 
   await registerGrantedPushToken();
   return updatePreference(true, "granted");
@@ -100,6 +113,7 @@ export async function unregisterCurrentPushToken(): Promise<PushTokenCleanupResu
 }
 
 export async function disablePushNotifications(): Promise<NotificationPreference> {
+  budgetAlertsOnPushDisabled();
   await unregisterCurrentPushToken();
   const permission = await Notifications.getPermissionsAsync();
   return updatePreference(false, permission.granted ? "granted" : "denied");
@@ -109,6 +123,7 @@ export async function syncEnabledPushRegistration(): Promise<void> {
   if (!Device.isDevice) return;
   const permission = await Notifications.getPermissionsAsync();
   if (!permission.granted) {
+    budgetAlertsOnPushDisabled();
     await updatePreference(false, "denied");
     return;
   }
