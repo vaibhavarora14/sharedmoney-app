@@ -179,6 +179,7 @@
         "mobile/utils/splitFastPathDraft.ts",
         "mobile/utils/oneoffGroup.ts",
         "supabase/migrations/20261218140000_oneoff_groups.sql",
+        "supabase/migrations/20270101100000_oneoff_receipt_audience.sql",
         "mobile/utils/serverSwitch.ts",
         "mobile/hooks/useServerSwitch.ts"
       ],
