@@ -453,6 +453,8 @@
         "mobile/screens/GroupDetailsScreen.tsx",
         "mobile/screens/AddMemberScreen.tsx",
         "supabase/functions/groups/**",
+        "supabase/migrations/20270102100000_group_people_count_column.sql",
+        "supabase/migrations/20270102110000_group_people_count_maintain.sql",
         "supabase/functions/group-members/**",
         "supabase/functions/participants/**",
         "supabase/functions/_shared/add-group-member.ts",

@@ -9,6 +9,7 @@ role has (for example, ownership of `realtime.*` tables).
 | File | Purpose |
 | --- | --- |
 | [`realtime_messages_group_sync_rls.sql`](./realtime_messages_group_sync_rls.sql) | SELECT policy on `realtime.messages` so only active group members can receive private `group-sync:<groupId>` broadcasts |
+| [`group_people_count_rollback.sql`](./group_people_count_rollback.sql) | Undo for `20270102110000_group_people_count_maintain.sql`: stops maintaining `groups.people_count`. Run it only when no deployed function reads the column |
 
 ## Private Realtime channels checklist
 
