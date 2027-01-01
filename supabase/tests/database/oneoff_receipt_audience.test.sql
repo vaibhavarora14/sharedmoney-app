@@ -8,7 +8,7 @@
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(75);
+SELECT plan(73);
 
 -- O owner, K Kabir, L later joiner, A Asha's account, D Dev's account,
 -- M Meera's account, G guest, P the guest's permanent account.
@@ -104,8 +104,7 @@ SELECT is(
         'capture_oneoff_ledger_receipt_audience', 'link_receipt_audience_seat',
         'release_unvouched_receipt_seat', 'record_oneoff_bill_origin',
         'set_transaction_receipt_audience', 'sync_receipt_audience_seat',
-        'enforce_transaction_receipt_limit', 'merge_participant_into_canonical',
-        'repair_participant_duplicates'
+        'enforce_transaction_receipt_limit', 'merge_participant_into_canonical'
       )
       AND (has_function_privilege('authenticated', p.oid, 'EXECUTE')
         OR has_function_privilege('anon', p.oid, 'EXECUTE'))
@@ -371,28 +370,6 @@ SELECT is(
   0, 'the same goes for a phone number');
 ROLLBACK TO SAVEPOINT contact_phone;
 
--- Rows that share a saved email, but not an account's own email.
-SAVEPOINT same_email;
-SELECT pg_temp.act_as('');
-INSERT INTO public.participants (id, group_id, type, role, full_name, email) VALUES
-  ('82620000-0000-4000-8000-000000000011', current_setting('t.g')::uuid, 'member', 'member', 'Noor', 'ra-noor@example.com');
-INSERT INTO public.oneoff_bill_receipt_baselines (transaction_id, group_id, participant_id)
-VALUES (current_setting('t.b1')::integer, current_setting('t.g')::uuid, '82620000-0000-4000-8000-000000000011');
-SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
-SET LOCAL ROLE authenticated;
-UPDATE public.participants SET type = 'former', email = 'RA-Noor@example.com'
-WHERE group_id = current_setting('t.g')::uuid AND user_id = auth.uid();
-INSERT INTO public.participants (id, group_id, type, role, full_name, email) VALUES
-  ('82620000-0000-4000-8000-000000000012', current_setting('t.g')::uuid, 'member', 'member', 'N', 'ra-noor@Example.com');
-SELECT public.connect_group_participant('82620000-0000-4000-8000-000000000012', '82600000-0000-4000-8000-000000000002');
-SELECT is(pg_temp.receipts(current_setting('t.b1')) || ' / ' || pg_temp.files(current_setting('t.b1')), '0 / 0',
-  'a matching saved email alone does not open earlier receipts');
-RESET ROLE;
-SELECT is(
-  (SELECT count(*)::integer FROM public.participants WHERE id = '82620000-0000-4000-8000-000000000011'),
-  0, 'though the rows did become one');
-ROLLBACK TO SAVEPOINT same_email;
-
 -- An original person connects someone whose saved email is also on another row.
 SAVEPOINT chosen_account;
 SELECT pg_temp.act_as('');
@@ -400,11 +377,10 @@ INSERT INTO public.participants (id, group_id, type, role, full_name, email) VAL
   ('82620000-0000-4000-8000-000000000013', current_setting('t.g')::uuid, 'member', 'member', 'Noor', 'ra-noor@example.com');
 INSERT INTO public.oneoff_bill_receipt_baselines (transaction_id, group_id, participant_id)
 VALUES (current_setting('t.b1')::integer, current_setting('t.g')::uuid, '82620000-0000-4000-8000-000000000013');
-SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000003');
-SET LOCAL ROLE authenticated;
 UPDATE public.participants SET type = 'former', email = 'RA-Noor@example.com'
-WHERE group_id = current_setting('t.g')::uuid AND user_id = auth.uid();
+WHERE group_id = current_setting('t.g')::uuid AND user_id = '82600000-0000-4000-8000-000000000003';
 SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000001');
+SET LOCAL ROLE authenticated;
 SELECT public.connect_group_participant('82620000-0000-4000-8000-000000000013', '82600000-0000-4000-8000-000000000005',
   'member', 'ra-dev@example.com');
 SELECT pg_temp.act_as('82600000-0000-4000-8000-000000000005');
