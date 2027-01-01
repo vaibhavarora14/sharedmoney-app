@@ -235,6 +235,145 @@ try the flow:
   - web flow sets the session
   - native never calls the server
 
+## Recovery (#817)
+
+Recovery lets a client find out what happened to a guest start whose reply
+was lost (network drop, app killed, failed local save), instead of starting
+a second guest. It is **inert**: off until
+`public.guest_runtime_config.recovery_enabled` is true, and the mobile
+adapter (`mobile/utils/guestStartRecovery.ts`) is not wired into the app yet
+(integration waits on #818). Without the new body fields, `guest-start`
+behaves exactly as above.
+
+Flow (client ECDH P-256, all WebCrypto):
+
+1. `guest-start-lookup` `{action:"claim"}` with the installation proof,
+   a fresh attempt id and the SHA-256 of a fresh attempt proof. The server
+   returns a claim window `{issuedAt, keyId, sig}`: Postgres `now()` in epoch
+   ms, HMAC-SHA256 signed with `GUEST_START_RECOVERY_CLAIM_KEY`. No row is
+   written. The client journals the attempt (attempt proof, claim window,
+   per-attempt ECDH private key) locally before creating anything.
+2. `guest-start` with the captcha token plus `attemptId`,
+   `installationProof`, `attemptProofHash`, `claimWindow`,
+   `wrappingPublicKey` (SPKI). After Turnstile,
+   `claim_and_reserve_guest_start` claims the attempt and reserves the
+   ticket in one transaction (same 5/IP, 300 global caps). The reply is an
+   encrypted receipt `{status:"created", guestId, encryptedReceipt}`, never
+   plaintext tokens. The same ciphertext is stored for 15 minutes.
+3. On a lost reply, `{action:"lookup"}` returns `created` (same receipt),
+   `not-created` (authoritative: nothing was created) or `unknown`. Neither
+   `not-created` nor `unknown` starts another guest on the same tap.
+4. After the session is saved and read back, `{action:"ack"}` deletes the
+   ciphertext and the client clears its journal.
+
+Data and limits:
+
+- `guest_start_recoveries`: hashes only (installation, attempt proof,
+  ticket), status, guest user id, and the receipt ciphertext. The server
+  cannot decrypt a receipt (ephemeral key, never exported). Ciphertext
+  expires after 15 minutes; rows are kept 24 hours as tombstones so a
+  replayed attempt is refused, then pruned (200 per call, watermark).
+- `guest_start_lookup_hits`: salted IP hash per action. Claim 15/IP and
+  600 global per hour; lookup and ack 30/IP and 1200 global. Separate from
+  the creation caps.
+- Lock order in every RPC: watermark → recoveries → attempts. The two
+  advisory locks (creation, lookup) are never held together.
+- All new tables: RLS on, no policies, no grants to `anon` /
+  `authenticated`. All new RPCs: `SECURITY DEFINER`, empty `search_path`,
+  `service_role` only.
+
+New secret: `GUEST_START_RECOVERY_CLAIM_KEY`, comma-separated
+`keyId:secret` (keyId `[A-Za-z0-9_-]{1,32}`, secret ≥ 32 chars). The first
+entry signs; later entries only verify. To rotate, prepend the new key and
+keep the old one for at least 24 hours. Missing or malformed → 503.
+
+| Endpoint | HTTP | `code` | When |
+|---|---|---|---|
+| lookup | 200 | — | `claimed`, `created`, `not-created`, `unknown`, `acked` |
+| lookup (claim) | 404 | `GUEST_START_UNAVAILABLE` | start or recovery gate off |
+| lookup (lookup/ack) | 503 | `RECOVERY_UNAVAILABLE` | recovery off, secret missing, no client IP, RPC error |
+| lookup | 429 | `GUEST_START_RATE_LIMITED` | per-action cap |
+| lookup | 400 / 413 | `VALIDATION_ERROR` | bad body or fields |
+| guest-start (recovery) | 404 | `GUEST_START_UNAVAILABLE` | recovery off |
+| guest-start (recovery) | 400 | `VALIDATION_ERROR` | partial fields, bad key, bad signature |
+| guest-start (recovery) | 409 | `GUEST_START_FAILED` | claim window older than the prune watermark (or in the future), or attempt already used |
+| guest-start (recovery) | 502 | `GUEST_START_FAILED` | sign-up failed, or the receipt could not be recorded |
+
+A wrong signature or a wrong attempt proof on lookup or ack answers
+`unknown` without writing anything. The mobile client maps every error to the
+existing guest messages; there is no new copy.
+
+Tests (no Docker): `supabase/tests/guest_start_recovery.test.cjs` (PGlite,
+real migration and rollback), `supabase/functions/_shared/guest-start-recovery.test.ts`,
+`supabase/functions/guest-start-lookup/index.test.ts`,
+`supabase/functions/guest-start/recovery.test.ts`,
+`mobile/utils/guestStartRecovery.test.ts`,
+`tests/guestStartRecoveryInterop.test.ts` (real adapter ↔ real handlers).
+
+Real-stack tests (opt-in, throwaway local stack only; each file's header
+lists its variables and they skip when unset):
+
+- `supabase/tests/guest_start_recovery_race.test.ts`: many Postgres
+  connections at once (every migration applied, GoTrue schema). Duplicate
+  create, lookup racing create, prune racing lookup and create (LIMIT,
+  watermark), and the `auth.users` ticket trigger racing cancellation, each
+  with lock-wait checks and randomized stress; optional real GoTrue sign-up.
+- `supabase/tests/guest_start_recovery_edge.test.ts` with
+  `supabase/tests/guest_start_edge_gateway.ts`: the real mobile adapter
+  against the real `guest-start` and `guest-start-lookup` entrypoints,
+  PostgREST and GoTrue over HTTP (siteverify answered locally). Lost reply,
+  replay, Turnstile rejection, flag gates, legacy body and
+  cross-installation isolation.
+
+Running them: start a throwaway stack on this machine (Supabase Postgres
+image with every migration applied, GoTrue and PostgREST sharing one JWT
+secret). The files refuse any URL whose host is not `127.0.0.1` or
+`localhost` (`supabase/tests/guest_start_local_guard.ts`). Run from the repo root
+with `DENO_NO_PACKAGE_JSON=1` (so Deno ignores the root `package.json`) and
+`--no-lock`:
+
+```sh
+# Race suite: GUEST_START_RACE_DB_URL (and optionally _AUTH_DB_URL, _GOTRUE_URL)
+DENO_NO_PACKAGE_JSON=1 deno test --no-lock --allow-env --allow-net=127.0.0.1,localhost \
+  --allow-read --allow-sys supabase/tests/guest_start_recovery_race.test.ts
+
+# Edge suite: start the gateway (variables in its header) and wait until it
+# answers, then run the tests with GUEST_START_EDGE_URL and GUEST_START_RACE_DB_URL
+# both set (either missing skips every Edge test)
+DENO_NO_PACKAGE_JSON=1 deno run --no-lock --allow-env --allow-net=127.0.0.1 \
+  --allow-read supabase/tests/guest_start_edge_gateway.ts &
+until curl -s -o /dev/null http://127.0.0.1:55400/__gateway/siteverify-calls; do sleep 1; done
+GUEST_START_EDGE_URL=http://127.0.0.1:55400 DENO_NO_PACKAGE_JSON=1 deno test --no-lock \
+  --allow-env --allow-net=127.0.0.1,localhost --allow-read --allow-sys \
+  supabase/tests/guest_start_recovery_edge.test.ts
+```
+
+Use a fresh database: the suites leave rows behind and the Edge setup ages
+rate-limit rows instead of raising caps. Neither runs in CI.
+
+Still needed before enabling: a check on the hosted project itself (hosted
+gateway, secrets and IP header).
+
+### Recovery rollback
+
+1. `UPDATE public.guest_runtime_config SET recovery_enabled = false WHERE singleton;`
+   (also `start_enabled = false` if creations are affected). Clients fall
+   back to their previous behavior; legacy `guest-start` keeps working.
+2. Revert `guest-start` and `guest-start-lookup` to the previous version
+   (or leave `guest-start-lookup` deployed: it is inert while the flag is
+   off). Remove `GUEST_START_RECOVERY_CLAIM_KEY` only after the revert.
+3. Wait more than 120 seconds (ticket TTL), then run
+   `supabase/manual/guest_start_recovery_rollback.sql` as a privileged role.
+   It refuses while recovery is on or a cancelled ticket is unexpired,
+   restores the previous ticket trigger, and drops the recovery RPCs,
+   tables and columns in one transaction.
+4. Remove `[functions.guest-start-lookup]` from `supabase/config.toml` in
+   the revert commit.
+
+Steps 1–2 alone fully disable recovery; step 3 is only needed to remove the
+schema. Dropping the tables deletes unexpired receipts (at most 15 minutes
+of in-flight attempts), which then resolve as a normal failed start.
+
 ## Caveats
 
 - The trigger depends on GoTrue setting `is_anonymous` before the INSERT
