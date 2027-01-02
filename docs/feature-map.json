@@ -100,7 +100,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "Lost-reply recovery (#817) adds guest-start-lookup behind recovery_enabled, off by default; its mobile adapter is not wired into the app yet. See docs/guest-start.md#recovery-817."
+      "note": "Lost-reply recovery (#817) adds guest-start-lookup behind recovery_enabled, off by default; its mobile adapter is not wired into the app yet. See docs/guest-start.md#recovery-817. Since #818, mobile/components/guest/GuestSessionHost.tsx signs in to an existing account through mobile/utils/guestUpgrade.ts and the session coordinator (mobile/utils/sessionCoordinator.ts), and clears only the saved guest link it prepared."
     },
     {
       "id": "guest-cleanup",
@@ -178,7 +178,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Since #818, mobile/utils/guestUpgrade.ts signs in to an existing account through the session coordinator (mobile/utils/sessionCoordinator.ts) and clears a saved guest link only when it is still the one it prepared."
     },
     {
       "id": "oneoff-bills",
@@ -337,7 +338,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "mobile/App.tsx also reads the flag (isTransactionNotificationsEnabled) to gate notification UI in the shell. App.tsx is left unmapped as a shared shell; review this entry when that read changes."
+      "note": "mobile/App.tsx also reads the flag (isTransactionNotificationsEnabled) to gate notification UI in the shell. App.tsx is left unmapped as a shared shell; review this entry when that read changes. #818: sign-out passes its captured token to unregisterCurrentPushToken."
     },
     {
       "id": "whatsapp-otp-login",
@@ -381,7 +382,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "mobile/index.js and mobile/WhatsAppOtpPreviewApp.tsx also read EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN, only for the design-preview entry point; they are not mapped."
+      "note": "mobile/index.js and mobile/WhatsAppOtpPreviewApp.tsx also read EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN, only for the design-preview entry point; they are not mapped. #818: AuthContext.tsx keeps a session only while it is the newest choice in mobile/utils/sessionCoordinator.ts."
     },
     {
       "id": "whatsapp-monthly-reminders",
@@ -436,7 +437,8 @@
         "mobile/hooks/useSignInBackoff.ts",
         "mobile/utils/logoutFlow.ts",
         "mobile/utils/webAuthShell.ts",
-        "mobile/utils/authFunnelEvents.ts"
+        "mobile/utils/authFunnelEvents.ts",
+        "mobile/utils/sessionCoordinator.ts"
       ],
       "switches": "none",
       "surfaces": {
@@ -453,7 +455,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "#818: mobile/utils/sessionCoordinator.ts records the newest sign-in or sign-out choice across tabs and app processes; AuthContext.tsx, logoutFlow.ts and webAuthShell.ts use it. mobile/supabase.ts, utils/api.ts and utils/authenticatedFetchPolicy.ts also use it and stay unmapped."
     },
     {
       "id": "groups",
@@ -602,7 +605,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "iOS build setting decides whether invite links open the app. mobile/app.config.js also reads it and stays unmapped as shared app config."
+      "note": "iOS build setting decides whether invite links open the app. mobile/app.config.js also reads it and stays unmapped as shared app config. #818: webJoinShell.ts reads signed-in state from mobile/utils/sessionCoordinator.ts."
     },
     {
       "id": "expenses",
@@ -884,7 +887,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "#818: useProfile.ts caches a profile only for the user it was requested for and saves the web label with that user's id; webProfileShell.ts shows it only for the user mobile/utils/sessionCoordinator.ts confirms."
     },
     {
       "id": "first-run-onboarding",
@@ -1070,7 +1074,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Since #818, mobile/hooks/useDeleteAccount.ts records the signed-out choice through the session coordinator (mobile/utils/sessionCoordinator.ts) before the remote sign-out."
     },
     {
       "id": "forced-upgrade",

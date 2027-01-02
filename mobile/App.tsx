@@ -45,6 +45,7 @@ import {
 import { requestGuestSignIn } from "./utils/guestGate";
 import { guestSignInCopy, isGuestUser } from "./utils/guestMode";
 import { readStashedGuestUpgrade } from "./utils/guestUpgrade";
+import { supersededAwareRetry } from "./utils/sessionCoordinator";
 import { ExpenseFormOverlay } from "./components/ExpenseFormOverlay";
 import { ForceUpdateModal } from "./components/ForceUpdateModal";
 import { BannerNotice, InAppBanner } from "./components/InAppBanner";
@@ -307,6 +308,9 @@ const queryClient = new QueryClient({
       staleTime: 30_000,
       refetchOnWindowFocus: Platform.OS === "web",
       refetchOnReconnect: true,
+      // #818 D3/H: a superseded read retries once under the winning identity and
+      // never surfaces as an error on the winner's screen. Others keep the default 3.
+      retry: supersededAwareRetry,
     },
   },
 });
@@ -557,9 +561,12 @@ function AppContent() {
     try {
       const { data } = await supabase.auth.getSession();
       const id = data.session?.user?.id ?? null;
+      // A newer choice may have landed while this read was in flight.
+      if (authUserIdRef.current && authUserIdRef.current !== id) return null;
       if (id) authUserIdRef.current = id;
       return id;
     } catch {
+      // Includes coordination rejections: a superseded read yields no id and no error UI.
       return null;
     }
   }, []);

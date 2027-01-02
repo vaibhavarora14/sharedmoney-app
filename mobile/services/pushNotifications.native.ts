@@ -82,14 +82,18 @@ export async function enablePushNotifications(): Promise<NotificationPreference>
   return updatePreference(true, "granted");
 }
 
-export async function unregisterCurrentPushToken(): Promise<PushTokenCleanupResult> {
+/**
+ * `authToken` (#818): sign-out passes the token captured before its tombstone,
+ * so the server unregister still runs after the session stops being active.
+ */
+export async function unregisterCurrentPushToken(authToken?: string): Promise<PushTokenCleanupResult> {
   return cleanupPushRegistration({
     getStoredToken: () => AsyncStorage.getItem(TOKEN_STORAGE_KEY),
     unregisterServer: async (token) => {
       const response = await fetchWithAuth("/notifications", {
         method: "DELETE",
         body: JSON.stringify({ token }),
-      }, "throw");
+      }, "throw", undefined, authToken);
       if (!response.ok) {
         throw new Error("Unable to unregister this device from notifications");
       }
