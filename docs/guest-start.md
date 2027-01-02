@@ -138,6 +138,7 @@ Dashboard labels are as of Dec 2026; `config.toml` keys are in parentheses.
 | Web build env | `EXPO_PUBLIC_TURNSTILE_SITE_KEY` | the site key | unset |
 | Database | `UPDATE public.guest_runtime_config SET start_enabled = true WHERE singleton;` | true | false |
 | PostHog | `guest_mode` flag | on, **after** everything above | off |
+| PostHog | `guest_entry_v2` flag (#809) | on for versions that can finish a start; replaces `guest_mode`, which older phone versions read but can't use | off |
 
 Order matters. Set the secrets, deploy, and switch on anonymous sign-ins and
 the rate limit **before** `start_enabled`. Turn on `guest_mode` (which shows the
@@ -157,7 +158,7 @@ Existing guests keep working under all three.
 Turnstile is wired for web only, and the server always requires a verified
 token. Native therefore **cannot start a guest**. `canStartGuestSession`
 hides "Try it without an account" on iOS and Android, and on web without a
-site key, even when `guest_mode` is on. `startGuestSession` refuses before
+site key, even when `guest_mode` or `guest_entry_v2` is on. `startGuestSession` refuses before
 calling the server. Nothing on the server accepts a token-less request.
 
 A native path needs its own bot check before it is enabled. Options: Turnstile
@@ -240,10 +241,21 @@ try the flow:
 Recovery lets a client find out what happened to a guest start whose reply
 was lost (network drop, app killed, failed local save), instead of starting
 a second guest. It is **inert**: off until
-`public.guest_runtime_config.recovery_enabled` is true, and the mobile
-adapter (`mobile/utils/guestStartRecovery.ts`) is not wired into the app yet
-(integration waits on #818). Without the new body fields, `guest-start`
-behaves exactly as above.
+`public.guest_runtime_config.recovery_enabled` is true. Without the new body
+fields, `guest-start` behaves exactly as above.
+
+The web app uses it through `mobile/utils/guestStartFlow.ts` (#809):
+
+- `claim` answers 404 while recovery is off. The app then makes a plain start
+  with the same, still unused, browser check.
+- The session is committed by the session coordinator (#818) first, and the
+  attempt is acknowledged after that. A start whose commit is lost returns the
+  same guest on the next tap.
+- An attempt the server can no longer answer (`unknown`, or recovery turned
+  off) keeps its journal for 20 minutes, then it is dropped. That tap still
+  fails; the next one starts a new guest. Without this, that browser could
+  never start a guest again.
+- Without WebCrypto or local storage, the app makes a plain start.
 
 Flow (client ECDH P-256, all WebCrypto):
 

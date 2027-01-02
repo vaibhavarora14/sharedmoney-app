@@ -19,8 +19,11 @@ export const GUEST_STASH_KEY = "sharedmoney.guestUpgrade";
 export const BASE_CONFIRMED_EPOCH_KEY = "sharedmoney.sessionCoordinator.base";
 export const OAUTH_LEASE_MS = 120_000;
 export const RPC_LEASE_MS = 30_000;
-/** Guest start is an in-process RPC (captcha + server start), not a redirect. */
-export const GUEST_START_LEASE_MS = RPC_LEASE_MS;
+/**
+ * Guest start is an in-process RPC, not a redirect, but it has up to three
+ * 20 s stages (browser check, claim, start), so it outlives one RPC lease.
+ */
+export const GUEST_START_LEASE_MS = 90_000;
 /** Longest a scoped sign-out waits for in-flight refreshes before re-checking. */
 export const REFRESH_SETTLE_WAIT_MS = 10_000;
 export const COMMIT_LOCK_NAME = "sharedmoney:session-commit";
@@ -1893,7 +1896,7 @@ export async function runFencedSignIn<C>(input: {
 /**
  * Start (or adopt) a guest (AuthContext.signInAnonymously). A preserved
  * guest is adopted first; otherwise the guest start runs as a fenced choice
- * with the in-process RPC lease (captcha + server start, not a redirect).
+ * with its own in-process lease (captcha + claim + server start).
  */
 export async function startGuestChoice<Cl>(input: {
   coordinator: SessionCoordinator;

@@ -1303,8 +1303,8 @@ for (const mode of MODES) {
       lease = pending.expiresAt - pending.startedAt;
     });
     assertEquals([started.status, started.userId], ["committed", "guest-new"]);
-    assertEquals(lease, 30_000);
-    assertEquals([C.GUEST_START_LEASE_MS, C.RPC_LEASE_MS, C.OAUTH_LEASE_MS], [30_000, 30_000, 120_000]);
+    assertEquals(lease, 90_000);
+    assertEquals([C.GUEST_START_LEASE_MS, C.RPC_LEASE_MS, C.OAUTH_LEASE_MS], [90_000, 30_000, 120_000]);
   });
 
   Deno.test(`AC8 nit [${mode}] a failed tombstone after account deletion falls back to a local-only sign-out`, async () => {

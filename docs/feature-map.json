@@ -59,6 +59,7 @@
         "mobile/screens/AuthScreen.tsx",
         "mobile/utils/remoteFlagStore.ts",
         "mobile/utils/guestStartRecovery.ts",
+        "mobile/utils/guestStartFlow.ts",
         "supabase/functions/guest-start-lookup/**",
         "supabase/functions/_shared/guest-start-lookup.ts",
         "supabase/functions/_shared/guest-start-recovery.ts",
@@ -67,6 +68,11 @@
       "switches": [
         {
           "key": "guest_mode",
+          "type": "client-flag",
+          "ref": "mobile/utils/remoteFlags.ts"
+        },
+        {
+          "key": "guest_entry_v2",
           "type": "client-flag",
           "ref": "mobile/utils/remoteFlags.ts"
         },
@@ -100,7 +106,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "Lost-reply recovery (#817) adds guest-start-lookup behind recovery_enabled, off by default; its mobile adapter is not wired into the app yet. See docs/guest-start.md#recovery-817. Since #818, mobile/components/guest/GuestSessionHost.tsx signs in to an existing account through mobile/utils/guestUpgrade.ts and the session coordinator (mobile/utils/sessionCoordinator.ts), and clears only the saved guest link it prepared."
+      "note": "Lost-reply recovery (#817) adds guest-start-lookup behind recovery_enabled, off by default; the web start uses it when that gate is on (#809, mobile/utils/guestStartFlow.ts) and starts as before when it is off. guest_entry_v2 shows the entry on capable versions; phones ignore guest_mode. See docs/guest-start.md#recovery-817. Since #818, mobile/components/guest/GuestSessionHost.tsx signs in to an existing account through mobile/utils/guestUpgrade.ts and the session coordinator (mobile/utils/sessionCoordinator.ts), and clears only the saved guest link it prepared."
     },
     {
       "id": "guest-cleanup",

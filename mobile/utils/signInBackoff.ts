@@ -44,7 +44,7 @@ type Entry = { failures: number; blockedUntilMs: number };
 
 export interface SignInBackoffTracker {
   /** Count a failure now and return the wait in seconds. */
-  recordFailure(method: SignInBackoffMethod): number;
+  recordFailure(method: SignInBackoffMethod, minimumSeconds?: number): number;
   /** Count `result.error` only if it is a real failure. Returns the wait (0 if none). */
   recordResult(method: SignInBackoffMethod, result: { error: unknown }): number;
   /** Seconds left before `method` can be tapped again (0 when free). */
@@ -66,15 +66,17 @@ export function createSignInBackoffTracker(
   };
 
   const tracker: SignInBackoffTracker = {
-    recordFailure(method) {
+    recordFailure(method, minimumSeconds = 0) {
       const failures = (entries.get(method)?.failures ?? 0) + 1;
-      const wait = signInBackoffSeconds(failures);
+      const wait = Math.max(signInBackoffSeconds(failures), minimumSeconds);
       entries.set(method, { failures, blockedUntilMs: now() + wait * 1000 });
       notify();
       return wait;
     },
     recordResult(method, result) {
-      return isSignInFailure(result?.error) ? tracker.recordFailure(method) : 0;
+      if (!isSignInFailure(result?.error)) return 0;
+      const delay = method === "guest" ? (result.error as { retryAfterSeconds?: number }).retryAfterSeconds : undefined;
+      return tracker.recordFailure(method, delay && Number.isSafeInteger(delay) && delay > 0 ? delay : 0);
     },
     remainingSeconds(method) {
       const entry = entries.get(method);

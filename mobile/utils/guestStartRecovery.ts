@@ -3,8 +3,8 @@
  * ./guestStart against the guest-start and guest-start-lookup Edge
  * Functions.
  *
- * Not wired into startGuestSession or AuthContext: integration is gated on
- * #818 (cross-tab session coordination) and a separate rollout decision.
+ * Wired into the web guest start by guestStartFlow.ts (#809). The server gate
+ * (recovery_enabled, default off) decides whether it applies.
  * No UI, copy, or journey change; errors reuse the existing guest messages.
  *
  * Local storage (injected, e.g. Web Storage on web):
@@ -47,6 +47,9 @@ const ATTEMPT_PROOF_HASH_DOMAIN = "sharedmoney:guest-start-recovery:attempt:v1:"
 const RECEIPT_HKDF_INFO = "sharedmoney:guest-start-recovery:receipt:v1";
 const RECEIPT_ALG = "ECDH-P256+HKDF-SHA256+A256GCM";
 
+/** Receipts live 15 minutes on the server; the margin covers clock drift. */
+export const RECOVERY_WINDOW_MS = 20 * 60_000;
+
 const HEX64 = /^[0-9a-f]{64}$/;
 const KEY_ID = /^[A-Za-z0-9_-]{1,32}$/;
 const SIG = /^[A-Za-z0-9_-]{43}$/;
@@ -88,6 +91,7 @@ export interface GuestStartRecoveryOptions {
   isCurrent?: () => boolean;
   scope?: object;
   onUpgradeRequired?: UpgradeTrigger;
+  now?: () => number;
 }
 
 function failed(status: number | null = null): GuestStartError {
@@ -186,6 +190,7 @@ export function createGuestStartRecovery(options: GuestStartRecoveryOptions): Gu
   const fetchImpl = options.fetchImpl ?? fetch;
   const scope = options.scope ?? {};
   const isCurrent = options.isCurrent ?? (() => true);
+  const now = options.now ?? Date.now;
   // Outcomes learned on this tap. Never persisted.
   const receipts = new Map<string, GuestReceipt>();
   const notCreated = new Set<string>();
@@ -270,7 +275,7 @@ export function createGuestStartRecovery(options: GuestStartRecoveryOptions): Gu
     }
     if (!response.ok) {
       handleUpgradeRequired(response.status, payload, options.onUpgradeRequired);
-      throw guestStartErrorFromResponse(response.status, payload);
+      throw guestStartErrorFromResponse(response.status, payload, response.headers?.get("Retry-After"));
     }
     return payload;
   }
@@ -487,6 +492,18 @@ export function createGuestStartRecovery(options: GuestStartRecoveryOptions): Gu
       assertLive(signal);
       await storage.removeItem(PENDING_STORAGE_KEY);
       if ((await readJournal()).raw !== null) throw failed();
+      receipts.delete(id);
+      notCreated.delete(id);
+    },
+
+    async expired(id) {
+      const { journal } = await readJournal();
+      return journal?.attemptId === id &&
+        now() - journal.claimWindow.issuedAt > RECOVERY_WINDOW_MS;
+    },
+
+    async forget(id) {
+      if ((await pendingId()) === id) await storage.removeItem(PENDING_STORAGE_KEY);
       receipts.delete(id);
       notCreated.delete(id);
     },

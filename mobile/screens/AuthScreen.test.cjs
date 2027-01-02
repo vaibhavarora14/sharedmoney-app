@@ -48,6 +48,7 @@ function loadScreen(overrides = {}) {
   let cursor = 0;
   let effectsEnabled = true;
   const alerts = [];
+  const analytics = [];
   const calls = { google: 0, apple: 0, guest: 0 };
   const platform = overrides.platform ?? "ios";
   const theme = {
@@ -187,6 +188,7 @@ function loadScreen(overrides = {}) {
       if (id === "../utils/authFunnelEvents") return { mapAuthFailureReason: () => "unknown" };
       if (id === "../utils/posthogAnalytics") {
         return {
+          captureAnalyticsEvent: (...event) => analytics.push(event),
           captureAuthFailed: () => {},
           captureAuthMethodSelected: () => {},
           captureAuthScreenViewed: () => {},
@@ -228,6 +230,7 @@ function loadScreen(overrides = {}) {
 
   return {
     alerts,
+    analytics,
     calls,
     render() {
       cursor = 0;
@@ -318,6 +321,11 @@ test("failed guest start (web): error line and countdown on the guest link only"
   assert.equal(byId(tree, "auth-google-button").props.disabled, false);
   assert.equal(byId(tree, "auth-email-button").props.disabled, false);
   assert.equal(screen.calls.guest, 1);
+  const sent = screen.analytics.map(([event, props]) => [event, props?.reason_code]);
+  assert.deepEqual(sent.filter(([event]) => event !== "guest_entry_shown"), [
+    ["guest_start_tapped", undefined],
+    ["guest_start_failed", "GUEST_START_FAILED"],
+  ]);
 });
 
 const EXISTING_GUEST_MESSAGES = [
@@ -376,4 +384,21 @@ test("two taps in the same frame start Google, Apple and guest only once", async
   const guest = byId(tree, "guest-try-without-account");
   await Promise.all([guest.props.onPress(), guest.props.onPress()]);
   assert.equal(web.calls.guest, 1);
+});
+
+test("confirmed shutdown removes only guest entry and keeps the explanation", async () => {
+  const screen = loadScreen({ platform: "web", guestResult: {
+    error: Object.assign(new Error(), { code: "GUEST_START_UNAVAILABLE", status: 404, confirmedShutdown: true }),
+  } });
+  await byId(screen.render(), "guest-try-without-account").props.onPress();
+  const tree = screen.render();
+  assert.equal(nodes(tree).some(n => n.props.testID === "guest-try-without-account"), false);
+  assert.equal(textOf(byId(tree, "guest-start-error")), "Guest mode isn't available right now. Sign in to continue.");
+  assert.match(allText(tree), /Continue with email/);
+});
+
+test("signed-out upgrade response skips the guest countdown", async () => {
+  const screen = loadScreen({ platform: "web", guestResult: { error: Object.assign(new Error(), { status: 426 }) } });
+  await byId(screen.render(), "guest-try-without-account").props.onPress();
+  assert.doesNotMatch(allText(screen.render()), /Try again in/);
 });

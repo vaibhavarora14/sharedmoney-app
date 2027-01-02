@@ -63,9 +63,16 @@ import {
   GUEST_START_FAILED_MESSAGE,
   GuestStartError,
   requestGuestStart,
-  startGuestSession,
   type GuestStartFlowResult,
+  type GuestStartTokens,
+  type SavedGuest,
 } from "../utils/guestStart";
+import {
+  recoverableGuestStart,
+  toSavedGuest,
+  type RecoverableGuestStart,
+} from "../utils/guestStartFlow";
+import { createGuestStartRecovery } from "../utils/guestStartRecovery";
 import { tagGuestStartStage } from "../utils/guestStartMessage";
 import { signInBackoff } from "../utils/signInBackoff";
 import { APP_VERSION } from "../constants/version";
@@ -309,6 +316,30 @@ function clearWebOAuthCallbackParams() {
     document.title,
     `${url.pathname}${url.search}`,
   );
+}
+
+/** One guest start at a time in this tab. */
+const GUEST_RECOVERY_SCOPE = {};
+
+/** Recovery needs the browser's own storage and WebCrypto (#817). */
+function createWebGuestRecovery(input: {
+  readSession: () => Promise<SavedGuest | null>;
+  setSession: (tokens: GuestStartTokens) => Promise<{ error: Error | null }>;
+}) {
+  if (Platform.OS !== "web" || !globalThis.crypto?.subtle) return null;
+  let storage: Storage;
+  try {
+    storage = window.localStorage;
+  } catch {
+    return null;
+  }
+  return createGuestStartRecovery({
+    ...input,
+    apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    storage,
+    appVersion: APP_VERSION,
+    scope: GUEST_RECOVERY_SCOPE,
+  });
 }
 
 type IsolatedAuthClient = ReturnType<typeof createIsolatedAuthClient>;
@@ -764,13 +795,15 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         result: null,
         thrown: null,
       };
+      let start: RecoverableGuestStart | null = null;
       const outcome = await startGuestChoice<IsolatedAuthClient>({
         coordinator: sessionCoordinator,
         createClient: (attemptId) => createIsolatedAuthClient(attemptId),
         run: async (client) => {
           const started: { session: StoredSession | null } = { session: null };
           try {
-            flow.result = await startGuestSession({
+            const readIsolated = async () => toSavedGuest((await client.getSession()).data?.session);
+            start = recoverableGuestStart({
               platform: Platform.OS,
               siteKey: process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY,
               // Tag browser check failures so the screen shows the existing
@@ -792,7 +825,19 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
                 started.session = sessionOf(data, error).session;
                 return { error };
               },
+              createRecovery: (readSession) =>
+                createWebGuestRecovery({
+                  readSession,
+                  setSession: async (tokens) => {
+                    const { data, error } = await client.setSession(tokens);
+                    started.session = sessionOf(data, error).session;
+                    return { error };
+                  },
+                }),
+              readIsolated,
+              readCommitted: async () => toSavedGuest(await sessionCoordinator.readActiveSession()),
             });
+            flow.result = await start.start();
           } catch (error) {
             flow.thrown = error;
             throw error;
@@ -816,6 +861,9 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       // A newer choice won meanwhile: no error on the winner's screen.
       if (outcome.status === "stale") return { error: null };
       if (outcome.status === "committed") {
+        // The saved session no longer depends on this, so it must not hold
+        // the person on the sign-in screen.
+        void (start as RecoverableGuestStart | null)?.settle();
         await runGate();
         captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_STARTED, { platform: Platform.OS });
         return { error: null };

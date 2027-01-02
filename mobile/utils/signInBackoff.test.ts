@@ -172,3 +172,13 @@ Deno.test("no automatic retry: the tracker only reports, listeners hear changes"
   tracker.recordFailure("guest");
   assertEquals(notified, 2);
 });
+
+Deno.test("guest respects the longer wait without affecting other providers", () => {
+  const clock = fakeClock();
+  const tracker = createSignInBackoffTracker(clock.now);
+  assertEquals(tracker.recordResult("guest", { error: { retryAfterSeconds: 3600 } }), 3600);
+  assertEquals(formatSignInBackoffLabel(tracker.remainingSeconds("guest")), "Try again in 60:00");
+  assertEquals(tracker.remainingSeconds("google"), 0);
+  clock.advance(3600000);
+  assertEquals(tracker.recordResult("guest", { error: { retryAfterSeconds: 1 } }), 2);
+});

@@ -12,6 +12,7 @@ import { readFlagOverride } from "./guestMode";
 
 export const REMOTE_FLAG_KEYS = [
   "guest_mode",
+  "guest_entry_v2",
   "guest_cleanup",
 ] as const;
 
@@ -20,6 +21,7 @@ export type RemoteFlagKey = (typeof REMOTE_FLAG_KEYS)[number];
 /** Env var that overrides each flag. */
 export const REMOTE_FLAG_ENV: Readonly<Record<RemoteFlagKey, string>> = {
   guest_mode: "EXPO_PUBLIC_GUEST_MODE",
+  guest_entry_v2: "EXPO_PUBLIC_GUEST_ENTRY_V2",
   guest_cleanup: "EXPO_PUBLIC_GUEST_CLEANUP",
 };
 
@@ -33,6 +35,7 @@ type Env = Readonly<Record<string, string | undefined>>;
  */
 export function bundledFlagEnv(): Env {
   return {
+    EXPO_PUBLIC_GUEST_ENTRY_V2: process.env.EXPO_PUBLIC_GUEST_ENTRY_V2,
     EXPO_PUBLIC_GUEST_MODE: process.env.EXPO_PUBLIC_GUEST_MODE,
     EXPO_PUBLIC_GUEST_CLEANUP: process.env.EXPO_PUBLIC_GUEST_CLEANUP,
     EXPO_PUBLIC_POSTHOG_KEY: process.env.EXPO_PUBLIC_POSTHOG_KEY,

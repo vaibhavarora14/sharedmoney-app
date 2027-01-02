@@ -171,6 +171,12 @@ export const ANALYTICS_EVENTS = {
   QUICK_SETTLE_LINK_SHARED: "quick_settle_link_shared",
   /** Anonymous session created. Props: platform. */
   GUEST_STARTED: "guest_started",
+  /** "Try it without an account" was visible on a sign-in screen. Props: platform. */
+  GUEST_ENTRY_SHOWN: "guest_entry_shown",
+  /** It was tapped. Props: platform. */
+  GUEST_START_TAPPED: "guest_start_tapped",
+  /** The start failed. Props: platform, reason_code (guestStart error code). No messages or ids. */
+  GUEST_START_FAILED: "guest_start_failed",
   /** Sign-in sheet opened. Props: trigger, action. No names. */
   GUEST_SIGNIN_PROMPT_SHOWN: "guest_signin_prompt_shown",
   /** Guest chose a sign-in method. Props: method. */

@@ -1,6 +1,14 @@
 import { Platform } from "react-native";
 import { shouldRequestGuestCaptcha } from "./guestMode";
 
+import {
+  GuestStartError,
+  GUEST_START_CAPTCHA_MESSAGE,
+  GUEST_START_NETWORK_MESSAGE,
+  GUEST_START_TIMEOUT_MESSAGE,
+  GUEST_START_TIMEOUT_MS,
+} from "./guestStart";
+
 const TURNSTILE_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
 
 interface TurnstileApi {
@@ -11,8 +19,10 @@ interface TurnstileApi {
       size: "invisible";
       callback: (token: string) => void;
       "error-callback": () => void;
+      "expired-callback": () => void;
     },
-  ) => void;
+  ) => string;
+  remove: (id: string) => void;
 }
 
 function turnstileApi(): TurnstileApi | undefined {
@@ -20,51 +30,67 @@ function turnstileApi(): TurnstileApi | undefined {
   return (window as Window & { turnstile?: TurnstileApi }).turnstile;
 }
 
-function loadTurnstile(): Promise<void> {
-  if (turnstileApi()) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[src="${TURNSTILE_SRC}"]`);
-    if (existing) {
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("Captcha failed to load")));
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = TURNSTILE_SRC;
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Captcha failed to load"));
-    document.head.appendChild(script);
-  });
-}
-
-/**
- * Invisible Turnstile token for the guest-start Edge Function on web.
- * Returns undefined on native or when no site key is configured; the caller
- * then refuses to start a guest (the server always requires a token).
- */
-export async function anonymousCaptchaToken(): Promise<string | undefined> {
-  const siteKey = process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY;
-  if (!shouldRequestGuestCaptcha(siteKey, Platform.OS) || typeof document === "undefined") {
+/** One deadline covers script loading and the challenge, including a silent provider. */
+export async function anonymousCaptchaToken(timeoutMs = GUEST_START_TIMEOUT_MS): Promise<string | undefined> {
+  const siteKey = process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY?.trim();
+  if (!siteKey || !shouldRequestGuestCaptcha(siteKey, Platform.OS) || typeof document === "undefined") {
     return undefined;
   }
-  await loadTurnstile();
-  const turnstile = turnstileApi();
-  if (!turnstile) throw new Error("Captcha failed to load");
-  return new Promise((resolve, reject) => {
-    const host = document.createElement("div");
-    document.body.appendChild(host);
-    turnstile.render(host, {
-      sitekey: siteKey!.trim(),
-      size: "invisible",
-      callback: (token) => {
-        host.remove();
-        resolve(token);
-      },
-      "error-callback": () => {
-        host.remove();
-        reject(new Error("Captcha failed"));
-      },
+
+  let script: HTMLScriptElement | undefined;
+  let host: HTMLElement | undefined;
+  let widget: string | undefined;
+  let provider: TurnstileApi | undefined;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const fail = () =>
+        reject(
+          typeof navigator !== "undefined" && navigator.onLine === false
+            ? new GuestStartError(GUEST_START_NETWORK_MESSAGE, "NETWORK_ERROR")
+            : new GuestStartError(GUEST_START_CAPTCHA_MESSAGE, "CAPTCHA_FAILED"),
+        );
+      timer = setTimeout(() => reject(new GuestStartError(GUEST_START_TIMEOUT_MESSAGE, "TIMEOUT_ERROR")), timeoutMs);
+      const render = () => {
+        if (controller.signal.aborted || host) return;
+        provider = turnstileApi();
+        if (!provider) return fail();
+        try {
+          host = document.createElement("div");
+          document.body.appendChild(host);
+          widget = provider.render(host, {
+            sitekey: siteKey,
+            size: "invisible",
+            callback: token => token ? resolve(token) : fail(),
+            "error-callback": fail,
+            "expired-callback": fail,
+          });
+        } catch {
+          fail();
+        }
+      };
+      if (turnstileApi()) return render();
+      const existing = document.querySelector<HTMLScriptElement>(`script[src="${TURNSTILE_SRC}"]`);
+      const target = existing ?? document.createElement("script");
+      target.addEventListener("load", render, { signal: controller.signal });
+      target.addEventListener("error", fail, { signal: controller.signal });
+      if (!existing) {
+        script = target;
+        script.src = TURNSTILE_SRC;
+        script.async = true;
+        document.head.appendChild(script);
+      }
     });
-  });
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    if (!provider) script?.remove();
+    try {
+      if (widget) provider?.remove(widget);
+    } catch {
+      // Cleanup must not replace the verification result.
+    }
+    host?.remove();
+  }
 }

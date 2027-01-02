@@ -41,6 +41,8 @@ export type GuestStartClientErrorCode =
 export class GuestStartError extends Error {
   readonly code: GuestStartClientErrorCode;
   readonly status: number | null;
+  confirmedShutdown = false;
+  retryAfterSeconds?: number;
 
   constructor(message: string, code: GuestStartClientErrorCode, status: number | null = null) {
     super(message);
@@ -67,10 +69,29 @@ function readCode(body: unknown): string {
 }
 
 /** Map a non-2xx guest-start response to a user-facing error. */
-export function guestStartErrorFromResponse(status: number, body: unknown): GuestStartError {
+export function guestStartErrorFromResponse(
+  status: number,
+  body: unknown,
+  retryAfter?: string | null,
+): GuestStartError {
+  const error = errorForResponse(status, body);
+  const delay = retryAfter?.trim();
+  if (delay && error.code === "RATE_LIMITED") {
+    const seconds = /^\d+$/.test(delay) ? Number(delay)
+      : /GMT$/i.test(delay) ? Math.ceil((Date.parse(delay) - Date.now()) / 1000) : 0;
+    if (seconds > 0 && Number.isSafeInteger(seconds * 1000 + Date.now())) {
+      error.retryAfterSeconds = seconds;
+    }
+  }
+  return error;
+}
+
+function errorForResponse(status: number, body: unknown): GuestStartError {
   const code = readCode(body);
   if (code === "GUEST_START_UNAVAILABLE" || status === 404) {
-    return new GuestStartError(GUEST_START_UNAVAILABLE_MESSAGE, "GUEST_START_UNAVAILABLE", status);
+    const error = new GuestStartError(GUEST_START_UNAVAILABLE_MESSAGE, "GUEST_START_UNAVAILABLE", status);
+    error.confirmedShutdown = status === 404 && code === "GUEST_START_UNAVAILABLE";
+    return error;
   }
   if (code === "CAPTCHA_REQUIRED" || code === "CAPTCHA_FAILED") {
     return new GuestStartError(GUEST_START_CAPTCHA_MESSAGE, "CAPTCHA_FAILED", status);
@@ -140,6 +161,9 @@ export async function requestGuestStart(input: {
     try {
       payload = await response.json();
     } catch {
+      if (controller.signal.aborted) {
+        throw new GuestStartError(GUEST_START_TIMEOUT_MESSAGE, "TIMEOUT_ERROR");
+      }
       payload = null;
     }
 
@@ -147,7 +171,7 @@ export async function requestGuestStart(input: {
       // Too-old app: show the existing update screen (#804). The guest error
       // itself is unchanged.
       handleUpgradeRequired(response.status, payload, input.onUpgradeRequired);
-      throw guestStartErrorFromResponse(response.status, payload);
+      throw guestStartErrorFromResponse(response.status, payload, response.headers?.get("Retry-After"));
     }
     return parseGuestStartTokens(payload);
   } finally {
@@ -169,7 +193,8 @@ export type GuestStartLookupResult =
 
 /**
  * Guest start recovery (#817), implemented by utils/guestStartRecovery.ts.
- * Not wired into startGuestSession yet: integration is gated on #818.
+ * startGuestSession uses it on web; the server gate decides whether it
+ * applies (see withRecoveryFallback in guestStartFlow.ts).
  *
  * Local journal: the Turnstile proof and bearer session tokens are never
  * journaled. The per-attempt recovery proof, the server-signed claim window
@@ -200,6 +225,108 @@ export interface GuestStartRecovery {
     signal: AbortSignal,
   ): Promise<{ error: Error | null }>;
   finish(id: string, signal: AbortSignal): Promise<void>;
+  /** True once the server can no longer return this attempt's guest. */
+  expired?(id: string): Promise<boolean>;
+  /** Drop this attempt's local journal without telling the server. */
+  forget?(id: string): Promise<void>;
+}
+
+const activeStarts = new WeakSet<object>();
+
+function savedGuest(session: SavedGuest | null): session is SavedGuest {
+  return Boolean(session?.user?.is_anonymous === true && session.user.id &&
+    session.access_token && session.refresh_token);
+}
+
+async function recoverOrStart(
+  recovery: GuestStartRecovery,
+  verify: () => Promise<string | undefined>,
+): Promise<GuestStartFlowResult> {
+  const failed = (): GuestStartFlowResult => ({
+    ok: false, stage: "session",
+    error: new GuestStartError(GUEST_START_FAILED_MESSAGE, "GUEST_START_FAILED"),
+  });
+  if (activeStarts.has(recovery.scope)) return failed();
+  activeStarts.add(recovery.scope);
+  async function step<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (!recovery.isCurrent()) throw new Error("Stale guest attempt");
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new GuestStartError(GUEST_START_TIMEOUT_MESSAGE, "TIMEOUT_ERROR"));
+          controller.abort();
+        }, recovery.timeoutMs ?? GUEST_START_TIMEOUT_MS);
+      });
+      const value = await Promise.race([run(controller.signal), timeout]);
+      if (!recovery.isCurrent()) throw new Error("Stale guest attempt");
+      return value;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  try {
+    const pending = await step(() => recovery.pending());
+    const existing = await step(() => recovery.readSession());
+    if (existing && !savedGuest(existing)) return failed();
+    let id: string;
+    let receipt: GuestReceipt;
+    if (pending !== null) {
+      if (!pending) return failed();
+      id = pending;
+      // Never post again on this tap. Once the server can no longer return
+      // the guest, drop the attempt so a later manual tap can start afresh
+      // instead of failing forever.
+      const forgetIfExpired = async () => {
+        if (await recovery.expired?.(id)) await recovery.forget?.(id);
+      };
+      let result: GuestStartLookupResult;
+      try {
+        result = await step(signal => recovery.lookup(id, signal));
+      } catch (error) {
+        // Only an answer from the server counts, never being offline.
+        if (error instanceof GuestStartError && error.status !== null) await forgetIfExpired();
+        throw error;
+      }
+      if (result.status !== "created") {
+        if (result.status === "not-created" && !existing) await step(signal => recovery.finish(id, signal));
+        if (result.status === "unknown") await forgetIfExpired();
+        return failed();
+      }
+      receipt = result;
+    } else {
+      if (existing) return { ok: true };
+      const proof = await step(verify);
+      if (!proof) return failed();
+      const claimed = await step(signal => recovery.claim(signal));
+      if (!claimed || await step(() => recovery.pending()) !== claimed) return failed();
+      id = claimed;
+      receipt = await step(signal => recovery.create(id, proof, signal));
+    }
+
+    const { guestId, tokens } = receipt;
+    if (!guestId) return failed();
+    const pair = parseGuestStartTokens({ session: tokens });
+    const saved = await step(() => recovery.readSession());
+    if (await step(() => recovery.pending()) !== id) return failed();
+    if (!saved) {
+      const { error } = await step(signal => recovery.install(id, pair, guestId, signal));
+      if (error) return failed();
+    }
+    // A successful SDK call alone does not prove that the next launch can resume.
+    const readback = await step(() => recovery.readSession());
+    if (!savedGuest(readback) || readback.user.id !== guestId ||
+      readback.access_token !== pair.access_token || readback.refresh_token !== pair.refresh_token) return failed();
+    await step(signal => recovery.finish(id, signal));
+    return { ok: true };
+  } catch (error) {
+    // An ambiguous reply or persistence failure leaves the journal intact.
+    if (error instanceof GuestStartError) return { ok: false, stage: "server", error };
+    return failed();
+  } finally {
+    activeStarts.delete(recovery.scope);
+  }
 }
 
 /**
@@ -211,6 +338,7 @@ export async function startGuestSession(deps: {
   platform: string;
   siteKey: string | undefined;
   getCaptchaToken: () => Promise<string | undefined>;
+  recovery?: GuestStartRecovery;
   postGuestStart: (captchaToken: string) => Promise<GuestStartTokens>;
   setSession: (tokens: GuestStartTokens) => Promise<{ error: Error | null }>;
 }): Promise<GuestStartFlowResult> {
@@ -221,6 +349,8 @@ export async function startGuestSession(deps: {
   });
 
   if (!canStartGuestSession(deps.siteKey, deps.platform)) return unavailable();
+
+  if (deps.recovery) return recoverOrStart(deps.recovery, deps.getCaptchaToken);
 
   const captchaToken = await deps.getCaptchaToken();
   if (!captchaToken) return unavailable();
