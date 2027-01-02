@@ -27,7 +27,7 @@ Forks cannot receive that push. Commit `mobile/version.json` locally instead (`n
 
 **File**: `.github/workflows/cloudflare-web.yml`
 
-Uploads a preview of the website for each ready pull request, and deploys https://sharedmoney.app on every push to `main` that changes a file the site is built from. The deploy waits for **Deploy Supabase Edge Functions** to succeed. See `docs/cloudflare-web-cutover.md`.
+Uploads a preview of the website for each ready pull request, and deploys https://sharedmoney.app after each successful **Deploy Supabase Edge Functions** run on `main` if a file the site is built from differs from the live commit. See `docs/cloudflare-web-cutover.md`.
 
 ---
 

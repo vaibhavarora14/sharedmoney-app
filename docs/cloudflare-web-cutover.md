@@ -11,13 +11,15 @@ CI: `.github/workflows/cloudflare-web.yml` gates preview and production jobs on
 missing, those jobs skip and the workflow succeeds. Do not add the preview or
 production job names as required checks.
 
-Production deploys automatically on every push to `main` that changes a file the
-site is built from (see the workflow's `paths`). It goes live only after **Deploy
-Supabase Edge Functions** has succeeded. To deploy by hand, run the workflow on
-`main` with `deploy_production` ticked; that skips the wait for the server.
+Production deploys automatically. Every push to `main` runs **Deploy Supabase Edge
+Functions**; once that succeeds, the website deploys if a file it is built from
+(listed in `scripts/ci/website-changed.sh`) differs from the live commit, which is
+served at https://sharedmoney.app/deployed-commit.txt. A change that was held back by
+a failed deploy goes out with the next successful one. To deploy by hand, run the
+workflow on `main` with `deploy_production` ticked; that does not wait for the server.
 
 GitHub starts no workflows for merges made with its built-in token, so Dependabot
-auto-merges reach the site with the next deploy.
+auto-merges reach the site after the next push to `main`.
 
 Local deploy: build with `VITE_WEB_HOST=cloudflare npm run build --prefix web`,
 run `npm run export:web:sharedmoney --prefix mobile`, then

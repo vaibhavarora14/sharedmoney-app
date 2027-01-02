@@ -2,8 +2,11 @@ name: Cloudflare Web
 
 # Per-PR preview builds of the website (marketing site + /app) on Cloudflare Workers
 # (static assets), and the production deploy of https://sharedmoney.app.
-# Production deploys on every push to main that changes a file the website is built
-# from, once the server deploy has succeeded. It can also be started by hand.
+# Every push to main runs Deploy Supabase Edge Functions. When that succeeds, this
+# workflow deploys the same commit if a file the website is built from differs from the
+# commit that is live (https://sharedmoney.app/deployed-commit.txt). Comparing with the
+# live commit means a deploy that was blocked or failed is picked up by the next push.
+# It can also be started by hand.
 #
 # Deploy jobs run only when both CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 # are set (checked by the credentials job). If they are missing, those jobs skip
@@ -15,20 +18,10 @@ name: Cloudflare Web
 # An unset EXPO_PUBLIC_TURNSTILE_SITE_KEY is harmless: canStartGuestSession hides the button.
 
 on:
-  push:
+  workflow_run:
+    workflows: ['Deploy Supabase Edge Functions']
+    types: [completed]
     branches: [main]
-    # Everything the production build reads. Tests and Markdown never reach the site.
-    paths:
-      - 'web/**'
-      - 'mobile/**'
-      - 'shared/**'
-      - 'cloudflare/**'
-      - 'wrangler.jsonc'
-      - 'vercel.json' # inject-web-auth-shell.ts checks it during the build
-      - 'scripts/cf-prepare.sh'
-      - '.github/workflows/cloudflare-web.yml'
-      - '!**/*.test.*'
-      - '!**/*.md'
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -46,10 +39,10 @@ on:
         type: boolean
         default: false
 
+# Only a pull request's previews cancel each other. Production has its own group below.
 concurrency:
-  group: cloudflare-web-${{ github.event.pull_request.number || github.ref }}
-  # Only previews cancel each other. On main, a running deploy finishes and the newest waits.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: cloudflare-web-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -72,7 +65,7 @@ jobs:
     # Always succeeds. Downstream deploy jobs skip when the flag is false.
     # Do not add this workflow's preview/production jobs as required checks.
     if: >-
-      github.event_name == 'push' ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
@@ -140,23 +133,50 @@ jobs:
             if (prev) await github.rest.issues.updateComment({ ...context.repo, comment_id: prev.id, body });
             else await github.rest.issues.createComment({ ...context.repo, issue_number: context.issue.number, body });
 
-  production:
-    name: Production deploy
+  changes:
+    name: Check for website changes
     needs: credentials
-    # Skips cleanly when credentials are missing or a manual run leaves the input off.
     if: >-
       needs.credentials.outputs.has_creds == 'true' &&
-      (github.event_name == 'push' ||
-       (github.event_name == 'workflow_dispatch' && inputs.deploy_production)) &&
-      github.ref == 'refs/heads/main'
+      github.event_name == 'workflow_run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      deploy: ${{ steps.check.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - id: check
+        run: bash scripts/ci/website-changed.sh >> "$GITHUB_OUTPUT"
+
+  production:
+    name: Production deploy
+    needs: [credentials, changes]
+    # Skips cleanly when credentials are missing, nothing on the website changed, or a
+    # manual run leaves the input off. !cancelled() lets manual runs past the skipped check.
+    if: >-
+      !cancelled() &&
+      needs.credentials.outputs.has_creds == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (needs.changes.outputs.deploy == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy_production))
+    # A running deploy always finishes; the newest one waits.
+    concurrency:
+      group: cloudflare-web-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: cloudflare-production
     permissions:
       contents: read
-      actions: read # read the server deploy's result
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -168,28 +188,8 @@ jobs:
           VITE_WEB_HOST=cloudflare npm run build --prefix web
           EXPO_PUBLIC_WEB_HOST=cloudflare npm run export:web:sharedmoney --prefix mobile
           bash scripts/cf-prepare.sh
-      - name: Wait for the server deploy
-        # The same push deploys migrations and Edge Functions. Never put a website live
-        # that needs server changes which failed or are still running. The newest server
-        # run on main counts, because it includes this commit. Manual runs skip this.
-        if: github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for _ in $(seq 1 60); do
-            state="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow deploy-edge-functions.yml \
-              --branch main --limit 1 --json status,conclusion --jq '.[0] | "\(.status)/\(.conclusion)"')" || state="unavailable"
-            echo "Server deploy: $state"
-            case "$state" in
-              completed/success) exit 0 ;;
-              completed/*)
-                echo "::error::The server deploy did not succeed, so the website was not deployed. Fix or re-run it, then re-run this job."
-                exit 1 ;;
-            esac
-            sleep 10
-          done
-          echo "::error::The server deploy did not finish in 10 minutes, so the website was not deployed."
-          exit 1
+      - name: Record the commit
+        run: git rev-parse HEAD > web/dist/deployed-commit.txt
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
