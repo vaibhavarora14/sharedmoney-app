@@ -28,6 +28,12 @@ import {
   userGroupKey,
   type BalanceNudgeCadence,
 } from '../_shared/balance-nudges.ts';
+import {
+  captureEmptyGroupPushShown,
+  emptyGroupNudgeEnabled,
+  runEmptyGroupNudges,
+  sendEmptyGroupPush,
+} from '../_shared/empty-group-nudges.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 
 interface ReminderRunRow {
@@ -54,6 +60,8 @@ interface ReminderSummaryRecipient {
 }
 
 type SupabaseClient = any;
+
+const JOBS = ['monthly_emails', 'balance_nudges', 'empty_group_nudges'];
 
 const PAGE_SIZE = 1000;
 const RESEND_EMAIL_URL = 'https://api.resend.com/emails';
@@ -720,6 +728,8 @@ export async function sendBalanceNudgePush(
 // POST body { job: 'balance_nudges' } sends #417 per-group balance nudge
 // pushes (default cadence off). The existing monthly email path is unchanged
 // when job is omitted. WhatsApp is out of scope.
+// { job: 'empty_group_nudges' } sends the #657 push for groups that are still
+// empty a day later. An unknown job is refused, so it can't send the emails.
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return createEmptyResponse(200, req);
@@ -741,22 +751,26 @@ Deno.serve(async (req: Request) => {
 
     const url = new URL(req.url);
     const dryRun = url.searchParams.get('dry_run') === 'true';
-    let requestedJob = url.searchParams.get('job') === 'balance_nudges' ? 'balance_nudges' : 'monthly_emails';
+    let requestedJob = url.searchParams.get('job') ?? 'monthly_emails';
     let scheduledAt = new Date();
     if (req.method === 'POST') {
       const raw = await req.text();
       if (raw.trim()) {
-        let body: { job?: string; scheduled_at?: string };
+        let body: { job?: unknown; scheduled_at?: string };
         try {
-          body = JSON.parse(raw) as { job?: string; scheduled_at?: string };
+          body = JSON.parse(raw) as { job?: unknown; scheduled_at?: string };
         } catch {
           return createErrorResponse(400, 'Invalid JSON body', 'VALIDATION_ERROR', undefined, req);
         }
-        if (body.job === 'balance_nudges') requestedJob = 'balance_nudges';
+        if (body.job !== undefined) requestedJob = String(body.job);
         if (typeof body.scheduled_at === 'string' && !Number.isNaN(Date.parse(body.scheduled_at))) {
           scheduledAt = new Date(body.scheduled_at);
         }
       }
+    }
+
+    if (!JOBS.includes(requestedJob)) {
+      return createErrorResponse(400, 'Unknown job', 'VALIDATION_ERROR', undefined, req);
     }
 
     supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
@@ -769,6 +783,16 @@ Deno.serve(async (req: Request) => {
 
     if (requestedJob === 'balance_nudges') {
       const result = await runBalanceNudges(supabase, { dryRun, now: scheduledAt });
+      return createSuccessResponse(result, 200, 0, req);
+    }
+
+    if (requestedJob === 'empty_group_nudges') {
+      const result = await runEmptyGroupNudges({
+        supabase,
+        isEnabled: emptyGroupNudgeEnabled,
+        sendPush: sendEmptyGroupPush,
+        captureShown: captureEmptyGroupPushShown,
+      }, { dryRun, now: scheduledAt });
       return createSuccessResponse(result, 200, 0, req);
     }
 

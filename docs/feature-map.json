@@ -1006,8 +1006,45 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31",
-      "note": "Also covers per-group balance reminder pushes, which use the same active-device rule as notification-worker."
+      "checked": "2027-01-02",
+      "note": "Also covers per-group balance reminder pushes, which use the same active-device rule as notification-worker. The same function runs the empty-group reminder job and refuses unknown jobs."
+    },
+    {
+      "id": "empty-group-reminder",
+      "name": "Empty group reminder",
+      "paths": [
+        "shared/emptyGroupNudge.ts",
+        "supabase/functions/_shared/empty-group-nudges.ts",
+        "supabase/migrations/20270102120000_empty_group_nudges.sql"
+      ],
+      "switches": [
+        {
+          "key": "empty_group_nudge",
+          "type": "server-flag",
+          "ref": "supabase/functions/_shared/empty-group-nudges.ts"
+        },
+        {
+          "key": "empty_group_nudges",
+          "type": "server-switch",
+          "ref": "supabase/migrations/20270102120000_empty_group_nudges.sql"
+        }
+      ],
+      "surfaces": {
+        "web": {
+          "state": "unknown"
+        },
+        "server": {
+          "state": "unknown"
+        },
+        "ios": {
+          "state": "unknown"
+        },
+        "android": {
+          "state": "unknown"
+        }
+      },
+      "checked": "2027-01-02",
+      "note": "Server push only. The hourly schedule does nothing until the empty_group_nudges row in app_feature_flags is on; empty_group_nudge then picks the people. The Home card and the push tap are not built yet."
     },
     {
       "id": "reporting-moderation",
