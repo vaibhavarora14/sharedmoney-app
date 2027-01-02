@@ -28,6 +28,10 @@ import {
   userGroupKey,
   type BalanceNudgeCadence,
 } from '../_shared/balance-nudges.ts';
+import {
+  reportMonthlyReminderRun,
+  type MonthlyReminderRunResult,
+} from '../_shared/monthly-reminder-run-event.ts';
 import { createEmptyResponse, createSuccessResponse } from '../_shared/response.ts';
 
 interface ReminderRunRow {
@@ -731,6 +735,8 @@ Deno.serve(async (req: Request) => {
 
   let runId: string | null = null;
   let supabase: SupabaseClient | null = null;
+  // Set only for a real email run, so dry runs and balance nudges report nothing.
+  let runResult: MonthlyReminderRunResult | null = null;
 
   try {
     assertCronSecret(req);
@@ -773,6 +779,16 @@ Deno.serve(async (req: Request) => {
     }
 
     const periodKey = getPreviousMonthPeriodKey();
+    if (!dryRun) {
+      runResult = {
+        periodKey,
+        status: 'failed',
+        recipientCount: 0,
+        sentCount: 0,
+        failedCount: 0,
+        skippedCount: 0,
+      };
+    }
     const appUrl = requireSecret('APP_URL');
     const logoUrl = getOptionalSecret('REMINDER_LOGO_URL');
 
@@ -804,6 +820,7 @@ Deno.serve(async (req: Request) => {
       }, 200, 0, req);
     }
 
+    if (runResult) runResult.recipientCount = emails.length;
     runId = await createRun(supabase, periodKey);
     const existingDeliveries = await loadExistingDeliveries(supabase, periodKey);
     const recipients: ReminderSummaryRecipient[] = [];
@@ -891,6 +908,15 @@ Deno.serve(async (req: Request) => {
     };
 
     await finishRun(supabase, runId, 'completed', stats);
+    reportMonthlyReminderRun({
+      periodKey,
+      status: 'completed',
+      recipientCount: emails.length,
+      sentCount,
+      failedCount,
+      skippedCount: skippedDuplicateCount,
+    });
+    runResult = null;
 
     return createSuccessResponse({
       ...stats,
@@ -900,6 +926,7 @@ Deno.serve(async (req: Request) => {
     if (runId && supabase) {
       await finishRun(supabase, runId, 'failed', { error: sanitizeError(error) });
     }
+    if (runResult) reportMonthlyReminderRun(runResult);
     return handleError(error, 'monthly-reminders handler', req);
   }
 });

@@ -287,6 +287,21 @@ Set these in Supabase Dashboard > Project Settings > Edge Functions > Environmen
 - `REMINDER_FROM_EMAIL` - Verified Resend sender. Production must use exactly `SharedMoney <reminders@sharedmoney.app>` (also the code default). Issue #612 requires updating the hosted Supabase secret from the legacy sender; code changes do not update this setting. The issue's 10 Dec 2026 approval confirms the `sharedmoney.app` Resend DKIM and `send.sharedmoney.app` MX/SPF DNS records are configured.
 - `REMINDER_LOGO_URL` - Optional hosted logo URL for reminder emails; falls back to `${APP_URL}/icon.png`
 
+**Monthly reminder alerts:**
+
+After every real run (not a dry run), `monthly-reminders` sends the PostHog event
+`monthly_reminder_run_finished` with the period, status and recipient, sent,
+failed and skipped counts. It never includes names, emails, user ids or amounts,
+and needs `POSTHOG_PROJECT_TOKEN` (below). Two alerts in the `SharedMoney
+Production` project read [one saved query](https://us.posthog.com/project/563625/insights/OCTPwUAk)
+daily at 10:15 UTC and can only fire on the 1st to the 3rd of a month:
+
+- `SM: monthly balance emails failed`: the latest run had a failed email or stopped early.
+- `SM: monthly balance email job did not report`: no run has reported since the month began.
+
+Alerts never resend anything. A rerun retries failed emails and skips sent ones;
+the alert stops once the latest run reports no failures.
+
 **Transaction notification Edge Function configuration:**
 
 - `POSTHOG_PROJECT_TOKEN` - Public token for the dedicated PostHog `SharedMoney Production` project, used to evaluate the `transaction-notifications` flag.

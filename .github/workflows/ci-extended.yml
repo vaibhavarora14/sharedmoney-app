@@ -92,6 +92,9 @@ jobs:
       - name: Check local delivery logs without network access
         working-directory: supabase/functions
         run: deno test ../tests/local-providers.test.ts
+      - name: Check what the monthly email job reports
+        working-directory: supabase/functions
+        run: deno test ../tests/monthly-reminders-run.test.ts
       - name: deno lint (edge functions, report-only)
         continue-on-error: true
         run: deno lint supabase/functions/ --compact 2>&1 | tail -40
