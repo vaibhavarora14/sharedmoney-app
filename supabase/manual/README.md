@@ -9,6 +9,7 @@ role has (for example, ownership of `realtime.*` tables).
 | File | Purpose |
 | --- | --- |
 | [`realtime_messages_group_sync_rls.sql`](./realtime_messages_group_sync_rls.sql) | SELECT policy on `realtime.messages` so only active group members can receive private `group-sync:<groupId>` broadcasts |
+| [`guest_start_recovery_rollback.sql`](./guest_start_recovery_rollback.sql) | Removes the guest start recovery schema (#817). Only after the steps in `docs/guest-start.md` "Recovery rollback" |
 
 ## Private Realtime channels checklist
 

@@ -10,12 +10,30 @@
  *      and a single-use ticket that the auth.users trigger consumes
  *   6. anonymous sign-up carrying that ticket → session tokens
  *
+ * Recovery mode (#817): when the body also carries attemptId,
+ * installationProof, attemptProofHash, claimWindow and wrappingPublicKey,
+ * step 5 becomes claim_and_reserve_guest_start (claim + ticket in one
+ * transaction) and the reply is an encrypted receipt instead of a plain
+ * session. Without those fields the legacy path above is unchanged.
+ *
  * Pure module: no env reads at load and no Response objects, so tests
  * import it without SUPABASE_URL. index.ts wires env, fetch, and clients.
  *
  * Never log the captcha token, a secret, the raw IP, or the ticket.
  */
 import { extractClientIp, hashRequestIp } from './client-ip.ts';
+import {
+  type EncryptedReceipt,
+  encryptReceipt,
+  hashInstallationProof,
+  importWrappingPublicKey,
+  parseRecoveryCreateFields,
+  readClaimKeyRing,
+  type RecoveryCreateFields,
+  type StoredReceipt,
+  toEncryptedReceipt,
+  verifyClaimWindow,
+} from './guest-start-recovery.ts';
 import { validateBodySize } from './validation.ts';
 
 export const TURNSTILE_SITEVERIFY_URL =
@@ -54,8 +72,19 @@ export interface GuestStartSession {
   token_type: string;
 }
 
+/** What createAnonymousSession returns: tokens plus the new user's id. */
+export type GuestStartCreatedSession = GuestStartSession & { guest_user_id?: string };
+
+/** Recovery-mode success body. No plaintext session tokens. */
+export interface GuestStartReceiptBody {
+  status: 'created';
+  guestId: string;
+  encryptedReceipt: EncryptedReceipt;
+}
+
 export type GuestStartOutcome =
-  | { ok: true; status: 200; session: GuestStartSession }
+  | { ok: true; status: 200; session: GuestStartSession; receipt?: undefined }
+  | { ok: true; status: 200; receipt: GuestStartReceiptBody; session?: undefined }
   | { ok: false; status: number; code: GuestStartErrorCode; message: string };
 
 export type GuestStartReserveResult =
@@ -72,6 +101,52 @@ export interface GuestStartReserveInput {
   ticketTtlSeconds: number;
 }
 
+export type GuestStartClaimReserveResult =
+  | 'ok'
+  | 'ip_limited'
+  | 'global_limited'
+  | 'disabled'
+  | 'claim_expired'
+  | 'duplicate';
+
+export interface GuestStartClaimReserveInput extends GuestStartReserveInput {
+  installationHash: string;
+  attemptId: string;
+  attemptProofHash: string;
+  claimIssuedAtMs: number;
+}
+
+export type GuestStartRecordResult =
+  | 'recorded'
+  | 'not_in_flight'
+  | 'ticket_used'
+  | 'ticket_unused';
+
+export type GuestStartRecordInput =
+  | {
+    installationHash: string;
+    attemptId: string;
+    attemptProofHash: string;
+    outcome: 'created';
+    guestUserId: string;
+    receipt: StoredReceipt;
+  }
+  | {
+    installationHash: string;
+    attemptId: string;
+    attemptProofHash: string;
+    outcome: 'not_created';
+  };
+
+export interface GuestStartRecoveryDeps {
+  /** Reads guest_runtime_config.recovery_enabled. Throw on a read error. */
+  isRecoveryEnabled: () => Promise<boolean>;
+  /** Calls public.claim_and_reserve_guest_start. Throw on an RPC error. */
+  claimAndReserve: (input: GuestStartClaimReserveInput) => Promise<GuestStartClaimReserveResult>;
+  /** Calls public.record_guest_start_outcome. Throw on an RPC error. */
+  recordOutcome: (input: GuestStartRecordInput) => Promise<GuestStartRecordResult>;
+}
+
 interface GuestStartLogger {
   info: (message: string, context?: string, data?: Record<string, unknown>) => void;
   warn: (message: string, context?: string, data?: Record<string, unknown>) => void;
@@ -84,8 +159,13 @@ export interface GuestStartDeps {
   isStartEnabled: () => Promise<boolean>;
   /** Calls public.reserve_guest_start. Throw on an RPC error. */
   reserveStart: (input: GuestStartReserveInput) => Promise<GuestStartReserveResult>;
-  /** Anonymous sign-up carrying the ticket in user metadata. Throw on failure. */
-  createAnonymousSession: (ticket: string) => Promise<GuestStartSession>;
+  /**
+   * Anonymous sign-up carrying the ticket in user metadata. Throw on
+   * failure. Recovery mode also needs guest_user_id.
+   */
+  createAnonymousSession: (ticket: string) => Promise<GuestStartCreatedSession>;
+  /** Recovery mode (#817). Without it, recovery-mode bodies get 503. */
+  recovery?: GuestStartRecoveryDeps;
   fetchImpl?: typeof fetch;
   turnstileTimeoutMs?: number;
   randomTicket?: () => string;
@@ -147,6 +227,34 @@ export function readGuestStartIpSalt(
   const salt = readGuestStartSecret(env, GUEST_START_IP_SALT_ENV);
   if (!salt || salt.length < GUEST_START_IP_SALT_MIN_LENGTH) return null;
   return salt;
+}
+
+/** Narrow an RPC result to a known claim + reserve status. Unknown values throw. */
+export function parseGuestStartClaimReserveResult(value: unknown): GuestStartClaimReserveResult {
+  if (
+    value === 'ok'
+    || value === 'ip_limited'
+    || value === 'global_limited'
+    || value === 'disabled'
+    || value === 'claim_expired'
+    || value === 'duplicate'
+  ) {
+    return value;
+  }
+  throw new Error('Unexpected claim_and_reserve_guest_start result');
+}
+
+/** Narrow an RPC result to a known record status. Unknown values throw. */
+export function parseGuestStartRecordResult(value: unknown): GuestStartRecordResult {
+  if (
+    value === 'recorded'
+    || value === 'not_in_flight'
+    || value === 'ticket_used'
+    || value === 'ticket_unused'
+  ) {
+    return value;
+  }
+  throw new Error('Unexpected record_guest_start_outcome result');
 }
 
 /** Narrow an RPC result to a known reserve status. Unknown values throw. */
@@ -274,7 +382,7 @@ export async function verifyTurnstileToken(input: {
 }
 
 function readCaptchaToken(bodyText: string | null):
-  | { ok: true; token: string }
+  | { ok: true; token: string; body: unknown }
   | { ok: false; outcome: GuestStartOutcome } {
   const size = validateBodySize(bodyText, GUEST_START_MAX_BODY_BYTES);
   if (!size.valid) {
@@ -298,7 +406,69 @@ function readCaptchaToken(bodyText: string | null):
   if (token.length > CAPTCHA_TOKEN_MAX_LENGTH) {
     return { ok: false, outcome: fail(400, 'VALIDATION_ERROR', 'Captcha token too long') };
   }
-  return { ok: true, token };
+  return { ok: true, token, body: parsed };
+}
+
+function errorDetail(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 200) : 'unknown';
+}
+
+interface VerifiedRecovery {
+  deps: GuestStartRecoveryDeps;
+  fields: RecoveryCreateFields;
+  installationHash: string;
+  wrappingPublicKey: CryptoKey;
+}
+
+/**
+ * Recovery-mode checks that need no client IP and no Turnstile call:
+ * claim key configured, recovery gate on, fields well formed, public key
+ * valid, claim window signed for exactly this installation and attempt.
+ */
+async function verifyRecoveryRequest(
+  fields: RecoveryCreateFields,
+  deps: GuestStartDeps,
+  log: GuestStartLogger,
+): Promise<{ ok: true; value: VerifiedRecovery } | { ok: false; outcome: GuestStartOutcome }> {
+  const recovery = deps.recovery;
+  if (!recovery) {
+    log.error('Guest start recovery not wired', LOG_CONTEXT);
+    return { ok: false, outcome: fail(503, 'GUEST_START_UNAVAILABLE', UNAVAILABLE_MESSAGE) };
+  }
+  const ring = await readClaimKeyRing(deps.env).catch(() => null);
+  if (!ring) {
+    log.error('Guest start recovery secret missing or invalid', LOG_CONTEXT, {
+      secret: 'GUEST_START_RECOVERY_CLAIM_KEY',
+    });
+    return { ok: false, outcome: fail(503, 'GUEST_START_UNAVAILABLE', UNAVAILABLE_MESSAGE) };
+  }
+  let enabled: boolean;
+  try {
+    enabled = await recovery.isRecoveryEnabled();
+  } catch (error) {
+    log.warn('Guest start recovery config read failed', LOG_CONTEXT, { error: errorDetail(error) });
+    return { ok: false, outcome: fail(503, 'GUEST_START_UNAVAILABLE', UNAVAILABLE_MESSAGE) };
+  }
+  if (enabled !== true) {
+    return { ok: false, outcome: fail(404, 'GUEST_START_UNAVAILABLE', UNAVAILABLE_MESSAGE) };
+  }
+  const invalid = () => ({
+    ok: false as const,
+    outcome: fail(400, 'VALIDATION_ERROR', 'Invalid recovery request'),
+  });
+  const wrappingPublicKey = await importWrappingPublicKey(fields.wrappingPublicKey);
+  if (!wrappingPublicKey) return invalid();
+  const installationHash = await hashInstallationProof(fields.installationProof);
+  const signed = await verifyClaimWindow(ring, fields.claimWindow, {
+    installationHash,
+    attemptId: fields.attemptId,
+    attemptProofHash: fields.attemptProofHash,
+  });
+  if (!signed) {
+    log.info('Guest start recovery claim rejected', LOG_CONTEXT, { reason: 'signature' });
+    return invalid();
+  }
+  return { ok: true, value: { deps: recovery, fields, installationHash, wrappingPublicKey } };
 }
 
 export async function handleGuestStart(
@@ -344,6 +514,18 @@ export async function handleGuestStart(
   const captcha = readCaptchaToken(bodyText);
   if (!captcha.ok) return captcha.outcome;
 
+  // 3b. Recovery mode (#817): all recovery fields or none.
+  const mode = parseRecoveryCreateFields(captcha.body);
+  if (mode.mode === 'invalid') {
+    return fail(400, 'VALIDATION_ERROR', 'Invalid recovery request');
+  }
+  let recovery: VerifiedRecovery | null = null;
+  if (mode.mode === 'recovery') {
+    const verified = await verifyRecoveryRequest(mode.fields, deps, log);
+    if (!verified.ok) return verified.outcome;
+    recovery = verified.value;
+  }
+
   // The per-IP limit needs a platform-set IP. Without one, refuse.
   const clientIp = extractClientIp(req);
   if (!clientIp) {
@@ -375,6 +557,8 @@ export async function handleGuestStart(
 
   // 5. Rate limit + single-use ticket, in one locked RPC.
   const ticket = (deps.randomTicket ?? generateGuestStartTicket)();
+  if (recovery) return await startWithRecovery(recovery, ticket, clientIp, salt, deps, log);
+
   let reserve: GuestStartReserveResult;
   try {
     const [ipHash, ticketHash] = await Promise.all([
@@ -412,5 +596,117 @@ export async function handleGuestStart(
       error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
     });
     return fail(502, 'GUEST_START_FAILED', 'Could not start a guest session');
+  }
+}
+
+const SESSION_FAILED_MESSAGE = 'Could not start a guest session';
+
+/**
+ * Recovery-mode steps 5 and 6 (#817):
+ *   5. claim_and_reserve_guest_start: claim (installation, attempt) and
+ *      reserve the ticket in one transaction. Duplicate, tombstoned or
+ *      expired claims are refused without quota or a ticket.
+ *   6. anonymous sign-up → encrypt the receipt to the client's key →
+ *      record_guest_start_outcome('created'). If the sign-up throws, record
+ *      'not_created' (cancels the unredeemed ticket; a redeemed one stays
+ *      in_flight and resolves unknown). If recording fails after the user
+ *      exists, 502 and the row stays in_flight (lookup → unknown).
+ */
+async function startWithRecovery(
+  recovery: VerifiedRecovery,
+  ticket: string,
+  clientIp: string,
+  salt: string,
+  deps: GuestStartDeps,
+  log: GuestStartLogger,
+): Promise<GuestStartOutcome> {
+  const { fields, installationHash } = recovery;
+  const binding = {
+    installationHash,
+    attemptId: fields.attemptId,
+    attemptProofHash: fields.attemptProofHash,
+  };
+
+  let claim: GuestStartClaimReserveResult;
+  try {
+    const [ipHash, ticketHash] = await Promise.all([
+      hashRequestIp(clientIp, salt),
+      hashGuestStartTicket(ticket),
+    ]);
+    claim = await recovery.deps.claimAndReserve({
+      ...binding,
+      claimIssuedAtMs: fields.claimWindow.issuedAt,
+      ipHash,
+      ticketHash,
+      maxPerIp: GUEST_START_MAX_PER_IP_HOUR,
+      maxGlobal: GUEST_START_MAX_GLOBAL_HOUR,
+      ticketTtlSeconds: GUEST_START_TICKET_TTL_SECONDS,
+    });
+  } catch (error) {
+    log.warn('Guest start claim failed', LOG_CONTEXT, { error: errorDetail(error) });
+    return fail(503, 'GUEST_START_UNAVAILABLE', UNAVAILABLE_MESSAGE);
+  }
+  if (claim === 'disabled') {
+    return fail(404, 'GUEST_START_UNAVAILABLE', UNAVAILABLE_MESSAGE);
+  }
+  if (claim === 'ip_limited' || claim === 'global_limited') {
+    log.info('Guest start rate limited', LOG_CONTEXT, { limit: claim });
+    return fail(429, 'GUEST_START_RATE_LIMITED', 'Too many guest sessions. Try again later.');
+  }
+  if (claim === 'claim_expired' || claim === 'duplicate') {
+    log.info('Guest start claim refused', LOG_CONTEXT, { reason: claim });
+    return fail(409, 'GUEST_START_FAILED', SESSION_FAILED_MESSAGE);
+  }
+
+  let created: GuestStartCreatedSession;
+  try {
+    created = await deps.createAnonymousSession(ticket);
+  } catch (error) {
+    log.error('Guest session creation failed', LOG_CONTEXT, { error: errorDetail(error) });
+    try {
+      const result = await recovery.deps.recordOutcome({ ...binding, outcome: 'not_created' });
+      log.info('Guest start outcome recorded', LOG_CONTEXT, { outcome: 'not_created', result });
+    } catch (recordError) {
+      log.warn('Guest start outcome record failed', LOG_CONTEXT, {
+        outcome: 'not_created',
+        error: errorDetail(recordError),
+      });
+    }
+    return fail(502, 'GUEST_START_FAILED', SESSION_FAILED_MESSAGE);
+  }
+
+  // From here a user exists. Any failure leaves the row in_flight with the
+  // ticket redeemed, which lookup answers as unknown: never a second user.
+  try {
+    const session = toGuestStartSession(created);
+    const guestUserId = created.guest_user_id;
+    if (typeof guestUserId !== 'string' || !guestUserId) {
+      throw new Error('Anonymous sign-up returned no user id');
+    }
+    const receipt = await encryptReceipt({
+      wrappingPublicKey: recovery.wrappingPublicKey,
+      installationHash,
+      attemptId: fields.attemptId,
+      plaintext: { ...session, guest_user_id: guestUserId },
+    });
+    const result = await recovery.deps.recordOutcome({
+      ...binding,
+      outcome: 'created',
+      guestUserId,
+      receipt,
+    });
+    if (result !== 'recorded') {
+      log.error('Guest start receipt not recorded', LOG_CONTEXT, { result });
+      return fail(502, 'GUEST_START_FAILED', SESSION_FAILED_MESSAGE);
+    }
+    log.info('Guest session started', LOG_CONTEXT, { mode: 'recovery' });
+    return {
+      ok: true,
+      status: 200,
+      receipt: { status: 'created', guestId: guestUserId, encryptedReceipt: toEncryptedReceipt(receipt) },
+    };
+  } catch (error) {
+    log.error('Guest start receipt failed', LOG_CONTEXT, { error: errorDetail(error) });
+    return fail(502, 'GUEST_START_FAILED', SESSION_FAILED_MESSAGE);
   }
 }
