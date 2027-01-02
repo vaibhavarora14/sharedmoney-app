@@ -107,11 +107,6 @@ export function reportPostHogServerError(input: PostHogServerErrorInput): void {
       return;
     }
 
-    const host = (input.host !== undefined
-      ? input.host
-      : Deno.env.get('POSTHOG_HOST')?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/$/, '');
-    const fetchImpl = input.fetchImpl ?? fetch;
-    const timeoutMs = validTimeout(input.timeoutMs) ?? CAPTURE_TIMEOUT_MS;
     const payload = buildPostHogErrorCapturePayload(
       input,
       projectToken,
@@ -119,17 +114,35 @@ export function reportPostHogServerError(input: PostHogServerErrorInput): void {
     );
     if (!payload) return;
 
-    const work = fetchImpl(`${host}/capture/`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs),
-    }).then(() => undefined).catch(() => undefined);
-
-    scheduleBackgroundWork(work, 'posthog-server-error');
+    schedulePostHogCapture(payload, 'posthog-server-error', input);
   } catch {
     // Telemetry setup, fetch, and background scheduling must never affect the API.
   }
+}
+
+/**
+ * Post one capture payload in the background, bounded to two seconds.
+ * Delivery errors are swallowed.
+ */
+export function schedulePostHogCapture(
+  payload: unknown,
+  context: string,
+  options: { host?: string; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): void {
+  const host = (options.host !== undefined
+    ? options.host
+    : Deno.env.get('POSTHOG_HOST')?.trim() || DEFAULT_POSTHOG_HOST).replace(/\/$/, '');
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const timeoutMs = validTimeout(options.timeoutMs) ?? CAPTURE_TIMEOUT_MS;
+
+  const work = fetchImpl(`${host}/capture/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(timeoutMs),
+  }).then(() => undefined).catch(() => undefined);
+
+  scheduleBackgroundWork(work, context);
 }
 
 function sanitizePostHogErrorCode(value: unknown): string | undefined {

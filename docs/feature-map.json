@@ -989,6 +989,7 @@
       "paths": [
         "supabase/functions/monthly-reminders/**",
         "supabase/functions/_shared/monthly-reminders.ts",
+        "supabase/functions/_shared/monthly-reminder-run-event.ts",
         "supabase/functions/_shared/balance-nudges.ts"
       ],
       "switches": "none",
