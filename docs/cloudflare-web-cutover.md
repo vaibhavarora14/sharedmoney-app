@@ -1,15 +1,23 @@
-# Cloudflare web hosting (preview, not live)
+# Cloudflare web hosting (live)
 
 `share-money-web` is a Worker with static assets (`wrangler.jsonc`). `cloudflare/worker.js`
 handles SPA fallbacks for `/app/*`, `/app/join/:token`, `/split*`, `/owe/*`.
 `cloudflare/_redirects` and `cloudflare/_headers` mirror `vercel.json` and are copied into
-`web/dist` by `scripts/cf-prepare.sh`. Production still runs on Vercel until cutover.
+`web/dist` by `scripts/cf-prepare.sh`. It serves
+sharedmoney.app and www.sharedmoney.app.
 
 CI: `.github/workflows/cloudflare-web.yml` gates preview and production jobs on
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` being present. If they are
 missing, those jobs skip and the workflow succeeds. Do not add the preview or
-production job names as required checks. Production deploy is
-`workflow_dispatch` only.
+production job names as required checks.
+
+Production deploys automatically on every push to `main` that changes a file the
+site is built from (see the workflow's `paths`). It goes live only after **Deploy
+Supabase Edge Functions** has succeeded. To deploy by hand, run the workflow on
+`main` with `deploy_production` ticked; that skips the wait for the server.
+
+GitHub starts no workflows for merges made with its built-in token, so Dependabot
+auto-merges reach the site with the next deploy.
 
 Local deploy: build with `VITE_WEB_HOST=cloudflare npm run build --prefix web`,
 run `npm run export:web:sharedmoney --prefix mobile`, then
@@ -27,7 +35,7 @@ auto-renew is on) on Vercel; this is not a domain transfer, and the transfer
 lock can stay on. Auto-renew is currently off in Vercel on all three; that is
 unchanged here.
 
-Zone add, DNS copy, TTL, nameservers, Worker custom domains, and Vercel
-ignored-build all wait for Vaibhav's go. Do not change sharedmoney.app DNS,
-the Vercel project, Supabase redirect URLs, or Turnstile settings until then.
+The cutover is done: both hostnames are custom domains on the `share-money-web`
+Worker (checked 2 Jan 2027). Changes to sharedmoney.app DNS, the Vercel project,
+Supabase redirect URLs, or Turnstile settings still need Vaibhav's go.
 WhatsApp login stays off on the Cloudflare build; no Speed Insights replacement.
