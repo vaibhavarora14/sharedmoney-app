@@ -23,6 +23,14 @@ Forks cannot receive that push. Commit `mobile/version.json` locally instead (`n
 
 ---
 
+## Cloudflare Web
+
+**File**: `.github/workflows/cloudflare-web.yml`
+
+Uploads a preview of the website for each ready pull request, and deploys https://sharedmoney.app after each successful **Deploy Supabase Edge Functions** run on `main` if a file the site is built from differs from the live commit. See `docs/cloudflare-web-cutover.md`.
+
+---
+
 ## Deploy Supabase Edge Functions
 
 **File**: `.github/workflows/deploy-edge-functions.yml`
