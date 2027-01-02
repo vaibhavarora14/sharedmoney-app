@@ -55,6 +55,9 @@ jobs:
         with:
           ref: ${{ github.head_ref }}
           fetch-depth: 0
+          # Git sends a saved token before one in the push URL, so the built-in
+          # token must not be saved: the version commit is pushed as the App.
+          persist-credentials: false
 
       - name: Fetch main
         run: git fetch origin main
@@ -117,10 +120,36 @@ jobs:
             echo "changed=true" >> $GITHUB_OUTPUT
           fi
 
+      - name: Check version App settings
+        if: steps.repo.outputs.can_push == 'true' && steps.diff.outputs.changed == 'true'
+        env:
+          CLIENT_ID: ${{ vars.VERSION_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$CLIENT_ID" ] || [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::Could not get a token for the version commit. Check the repo variable VERSION_APP_CLIENT_ID and the secret VERSION_APP_PRIVATE_KEY, and that the version App is still installed on this repo."
+            exit 1
+          fi
+
+      - name: Get version App token
+        id: version-token
+        if: steps.repo.outputs.can_push == 'true' && steps.diff.outputs.changed == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.VERSION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.VERSION_APP_PRIVATE_KEY }}
+          # No owner or repositories input: the token covers this repo only.
+          permission-contents: write
+
+      - name: Explain version App token failure
+        if: failure() && steps.version-token.outcome == 'failure'
+        run: |
+          echo "::error::Could not get a token for the version commit. Check the repo variable VERSION_APP_CLIENT_ID and the secret VERSION_APP_PRIVATE_KEY, and that the version App is still installed on this repo."
+
       - name: Commit and push updated version
         if: steps.repo.outputs.can_push == 'true' && steps.diff.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.version-token.outputs.token }}
           REPO: ${{ github.repository }}
           HEAD_REF: ${{ github.head_ref }}
         run: |
@@ -134,9 +163,12 @@ jobs:
           git add mobile/version.json supabase/functions/_shared/version-config.ts
           # Do NOT add a skip-ci marker here: squash merges inherit it into the
           # merge commit message, which makes GitHub skip ALL push-triggered
-          # deploy workflows on main. Recursion is not a concern because this
-          # push uses the default GITHUB_TOKEN (such pushes never trigger new
-          # workflow runs), and the diff guard above is a no-op on re-runs.
+          # deploy workflows on main.
+          # Push with the version App's token: GitHub holds the runs for a push
+          # made with the built-in GITHUB_TOKEN until a person approves them,
+          # while a push by an installed App starts the checks at once. That
+          # also starts this workflow again, but the diff guard above then finds
+          # the version up to date and pushes nothing, so there is no loop.
           git commit -m "chore: auto-sync version with PR title [bot]"
           git push https://x-access-token:${GH_TOKEN}@github.com/${REPO} HEAD:${HEAD_REF}
 
