@@ -85,6 +85,7 @@ function createEditor(overrides = {}) {
 
 // Execute the form's real split handlers, validation, readiness and save payload
 // with an in-memory onSave boundary (never a backend write).
+const drafts = loadUtility("expenseDraft");
 function createForm(overrides = {}) {
   const source = readFileSync(path.join(__dirname, "../screens/TransactionFormScreen.tsx"), "utf8");
   const block = source.slice(source.indexOf("  const parsedTotalAmount ="), source.indexOf("  const filteredCurrencies ="));
@@ -95,14 +96,14 @@ function createForm(overrides = {}) {
   new Function("exports", compile(readFileSync(path.join(__dirname, "../utils/splits.ts"), "utf8")))(module.exports);
   const saved = [];
   const scope = {
-    ...module.exports, useMemo: (fn) => fn(), useCallback: (fn) => fn,
+    ...drafts, ...module.exports, useMemo: (fn) => fn(), useCallback: (fn) => fn,
     ...loadUtility("groupSplit"), ...loadUtility("expenseSaveSummary"),
     useEffect: (fn) => fn(),
     groupDefaultQuery: { isFetched: true, data: { default_split_mode: "equal" } },
     lastExpenseSplitQuery: { isFetched: true, data: ["a"] },
     defaultSplitAmong: ["a"], effectiveGroupId: "group", savedSummary: null,
     Keyboard: { dismiss() {} },
-    transaction: undefined, didDefaultSplitRef: {}, isPresetCategory: () => false,
+    transaction: undefined, earlySelection:{current:false}, automaticChange:{current:null}, didDefaultSplitRef: {}, isPresetCategory: () => false,
     amount: "100", splitAmong: ["a"], allParticipantIds: ["a", "b"],
     splitMode: "equal", splitAmounts: {}, splitShares: {}, splitAmongError: "",
     description: "Dinner", date: "2026-09-16", type: "expense", category: "",
@@ -119,8 +120,16 @@ function createForm(overrides = {}) {
     getUserFriendlyErrorMessage: (error) => String(error),
     receiptDrafts: [], removedReceiptIds: [],
     setReceiptDrafts() {}, setRemovedReceiptIds() {},
-    queryClient: {},
+    accountError:null,participantsError:null, fetchParticipants:async()=>scope.allParticipantIds.map(id=>({id,type:"member"})),
+    queryKeys:{participants:id=>[id],transactionsFeed:id=>[id]},setExpanded(){},currentExpenseReceipts:async()=>[],queryClient: {}, commitExpenseReceiptsToCache:async()=>{},
     initialDraftRef: { current: undefined },
+    restoring:{current:false}, attempted:{current:false}, confirmedBill:{current:undefined}, stillCurrent:{current:true},submitting:{current:false}, receiptRetry:null, others:[], needsGroup:false, solo:false,
+    editorOwner:{current:"user-a"}, discarded:{current:false}, pendingCreation:{current:null}, participants:[], mapping:{current:null}, ledgerRef:{current:undefined}, baseline:{current:null}, fingerprint:"initial",
+    setProblem:value=>{scope.problem=value;}, setKept:value=>{scope.kept=value;},
+    setReceiptRetry:value=>{scope.receiptRetry=value;}, fastPathFailureKind:e=>e.message==="offline"?"offline":"failed",
+    requestId:overrides.initialDraftRef?.current?.clientRequestId ?? "new-request",
+    persistExpense: async d=>{scope.keptDraft=d;return d;}, forgetExpense:async()=>{}, AsyncStorage:{},
+    onlineManager:{isOnline:()=>true}, releaseExpensePhotos:async()=>{}, isLoadingParticipants:false,
     normalizeTransactionReceipts: () => [],
     resolveExpensePayers: (tx) => {
       if (tx.payers?.length) return tx.payers;
@@ -152,6 +161,7 @@ function createForm(overrides = {}) {
         amounts: {},
       };
     },
+    onSaveConfirmed() {},
     onSave: async (payload) => saved.push(payload),
     ...overrides,
   };
@@ -161,6 +171,8 @@ function createForm(overrides = {}) {
     };
   }
   const render = new Function("scope", `with (scope) { ${compile(block)}; return { handleToggleSplitMember, handleToggleAllMembers, handleSplitModeChange, handleSplitAmountChange, handleShareChange, handleSplitRemaining, handlePayerRemaining, handlePayerAmountChange, handleSave, isSaveDisabled }; }`);
+  const interruption = source.slice(source.indexOf("  const selectionRef ="), source.indexOf("  const expireSolo="));
+  const interrupt = new Function("scope", `with (scope) { ${compile(block + interruption + source.slice(source.indexOf("  const cancelPicker ="),source.indexOf("  const handleBack = ()=>requestLeave")))}; return {selectionRef, discarded, cancelPicker}; }`);
   const loadBlock = source.slice(source.indexOf("  const loadTransactionData ="), source.indexOf("  // Handle loading transaction data for editing"));
   const load = new Function("scope", `with (scope) { ${compile(loadBlock)}; loadTransactionData(transaction); }`);
   if (scope.transaction) load(scope);
@@ -171,8 +183,18 @@ function createForm(overrides = {}) {
   scope.onExpenseSaved = overrides.onExpenseSaved ?? ((summary) => { scope.savedSummary = summary; });
   return {
     scope, saved, render: () => render({ ...scope }),
+    mountForInterruption() {
+      let unmount;
+      const refs = interrupt({
+        editorOwner: {current:scope.user.id}, showGroupPicker:false, earlyChanges:true,
+        useRef: current => ({current}),
+        React:{useLayoutEffect(fn) {unmount = fn();}},
+        ...scope,
+      });
+      return {...refs, unmount};
+    },
     initialize(participants) {
-      if (participants) Object.assign(scope, people({ ...scope, participants }));
+      if (participants) Object.assign(scope, {participants}, people({ ...scope, participants }));
       initialize({ ...scope });
     },
   };
@@ -245,19 +267,19 @@ test("editing keeps saved subset, amounts and former participants", () => {
   assert.ok(form.scope.availableParticipants.some((person) => person.id === "former"));
 });
 
-test("People shell Split asks for a group first, then saves into the picked group", async () => {
+test("People shell requires someone else or a group, then saves into the picked group", async () => {
   const events = [];
   const form = createForm({
-    isGlobalAddExpense: true, pickedGroupId: undefined,
+    isGlobalAddExpense: true, effectiveGroupId:undefined, pickedGroupId: undefined,
     setGroupPickError: (message) => events.push(["error", message]),
     setShowGroupPicker: (open) => events.push(["picker", open]),
     onDismiss: () => events.push("dismiss"),
   });
   await form.render().handleSave();
-  assert.deepEqual(events, [["error", "Choose a group, or split once without one"], ["picker", true]]);
+  assert.deepEqual(events, [["error", "A split needs at least one more person. Add who shared it."]]);
   assert.equal(form.saved.length, 0, "nothing is saved without a group");
 
-  form.scope.pickedGroupId = "goa";
+  form.scope.effectiveGroupId = form.scope.pickedGroupId = "goa";
   events.length = 0;
   await form.render().handleSave();
   assert.equal(form.saved.length, 1);
@@ -269,7 +291,7 @@ test("People shell Split asks for a group first, then saves into the picked grou
   assert.equal("group_id" in inGroup.saved[0], false, "in-group saves keep today's payload");
 });
 
-test("Pick a group instead: a bill carried from Split sends its client_request_id; other saves do not", async () => {
+test("All new bills send a stable request ID, including old Split drafts", async () => {
   const carried = createForm({
     isGlobalAddExpense: true, pickedGroupId: "goa",
     initialDraftRef: { current: { amount: "100", clientRequestId: "11111111-1111-4111-8111-111111111111" } },
@@ -280,7 +302,7 @@ test("Pick a group instead: a bill carried from Split sends its client_request_i
 
   const plain = createForm({ isGlobalAddExpense: true, pickedGroupId: "goa" });
   await plain.render().handleSave();
-  assert.equal("client_request_id" in plain.saved[0], false, "no carried bill: today's payload");
+  assert.equal(plain.saved[0].client_request_id,"new-request");
 });
 
 test("successful save hands persisted debt feedback to group details and dismisses immediately", async () => {
@@ -308,6 +330,7 @@ test("save confirmation stays hidden until the save finishes, including empty su
   assert.equal(form.scope.savedSummary, null);
   await form.render().handleSave(); // Loading prevents a duplicate save.
   assert.equal(form.render().isSaveDisabled, true);
+  await new Promise(resolve=>setImmediate(resolve));
   resolveSave(null);
   await saving;
   assert.deepEqual(form.scope.savedSummary, { named: "Saved · Asha owes you ₹250", aggregate: "Saved · you’re owed ₹250" });
@@ -327,8 +350,9 @@ test("receipt upload and cache work complete before feedback and dismissal", asy
   const saving = form.render().handleSave();
   await Promise.resolve();
   assert.deepEqual(events, []);
+  await new Promise(resolve=>setImmediate(resolve));
   resolveReceipts([]);
-  await Promise.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(events, []);
   assert.equal(form.scope.loading, true);
   resolveCache();
@@ -357,14 +381,16 @@ test("a failed save keeps the form open without a success summary", async () => 
   await form.render().handleSave();
   assert.equal(form.scope.savedSummary, null);
   assert.equal(dismissals, 0);
-  assert.equal(errors.length, 1);
+  assert.equal(errors.length, 0);
+  assert.equal(form.scope.kept,true);
+  assert.match(form.scope.problem,/kept on this phone/);
 });
 
 test("successful edits, income and solo expenses retain immediate dismissal", async () => {
   for (const overrides of [
     { allParticipantIds: ["a"] },
     { type: "income" },
-    { isGroupExpense: false },
+    { isGroupExpense: false, type:"income" },
     { transaction: { id: 10, description: "Lunch", date: "2026-12-01", amount: 100, paid_by_participant_id: "a", split_among_participant_ids: ["a"] } },
   ]) {
     let dismissals = 0;
@@ -715,7 +741,9 @@ test("a rejected transaction mutation reports once before the form shows the ale
       if (transaction) form.scope.transaction = transaction;
       await form.render().handleSave();
       assert.deepEqual(captures, [["expense_save_failed", operation]]);
-      assert.deepEqual(alerts, [["Error", "Error: Write failed"]]);
+      assert.deepEqual(alerts, []);
+      assert.match(form.scope.problem,operation==="edit"?/Write failed/:/kept on this phone/);
+      assert.equal(!!form.scope.kept,operation==="create");
       captures.length = 0;
       alerts.length = 0;
     }
@@ -729,15 +757,16 @@ test("a rejected transaction mutation reports once before the form shows the ale
 test("receipt sync failure still shows the error after the expense saves", async () => {
   const alerts = [];
   let saved = false;
+  let saves=0,uploads=0;
   const form = createForm({
-    receiptDrafts: [{}],
+    effectiveGroupId:"group-a", receiptDrafts: [{}],
     onSave: async () => {
-      saved = true;
+      saves++;saved = true;
       return { id: 1, group_id: "group-a" };
     },
     syncExpenseReceipts: async () => {
       assert.equal(saved, true);
-      throw new Error("Receipt upload failed");
+      uploads++;throw new Error("Receipt upload failed");
     },
     Alert: { alert: (...args) => alerts.push(args) },
     reportExpenseSaveValidationFailure: () => assert.fail("Receipt failure reported as a save failure"),
@@ -745,7 +774,11 @@ test("receipt sync failure still shows the error after the expense saves", async
     onDismiss: () => assert.fail("Receipt failure must keep form open"),
   });
   await form.render().handleSave();
-  assert.deepEqual(alerts, [["Error", "Error: Receipt upload failed"]]);
+  assert.deepEqual(alerts, []);
+  assert.ok(form.scope.receiptRetry);
+  await form.scope.receiptRetry.retry();
+  assert.equal(uploads,2);
+  assert.equal(saves,1);
   assert.equal(form.scope.loading, false);
 });
 
@@ -1344,4 +1377,330 @@ test("interacting with a tall section cancels its reveal before row keyboard res
     h.render({ height: 600 });
     assert.deepEqual(h.calls, ["dismiss", field, 384]);
   }
+});
+
+test("offline new group bill is durable before POST and retries reuse one ID", async()=>{
+  const form=createForm({onlineManager:{isOnline:()=>false},category:"Travel",receiptDrafts:[{kind:"local",id:"photo"}],
+    fastPathFailureKind:()=>"offline",splitMode:"shares",splitShares:{a:1,b:2},splitAmong:["a","b"]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.keptDraft.groupId,"group");
+  assert.equal(form.scope.keptDraft.category,"Travel");
+  assert.equal(form.scope.keptDraft.receipts[0].id,"photo");
+  assert.deepEqual(form.scope.keptDraft.splitShares,{a:1,b:2});
+  assert.match(form.scope.problem,/back online/);
+  form.scope.onlineManager.isOnline=()=>true;
+  form.scope.onSave=async payload=>{form.saved.push(payload);throw new Error("timeout");};
+  await form.render().handleSave();
+  await form.render().handleSave();
+  assert.deepEqual(form.saved.map(row=>row.client_request_id),["new-request","new-request"]);
+});
+
+test("switching accounts during draft persistence cannot submit the previous user's bill",async()=>{
+  const form=createForm({persistExpense:async draft=>{form.scope.stillCurrent.current=false;return draft;}});
+  await form.render().handleSave();
+  assert.deepEqual(form.saved,[]);
+});
+
+test("S8 Save first asks before a deliberate solo expense",async()=>{
+  const form=createForm({solo:true,setShowSolo:value=>form.scope.confirmSolo=value,setExpanded:()=>{}});
+  await form.render().handleSave(false);
+  assert.equal(form.scope.confirmSolo,true);
+  assert.equal(form.saved.length,0);
+  await form.render().handleSave(true);
+  assert.equal(form.saved[0].analytics.intentional_solo,true);
+});
+
+test("S39: hydrated payer wins over viewer default, including a warm participant cache",()=>{
+  const form=createForm({restoring:{current:true},date:"",paidBy:"",splitAmong:[]});
+  form.initialize(groupPeople);
+  assert.equal(form.scope.paidBy,"");
+  form.scope.date="2026-09-16";
+  form.scope.paidBy="b";
+  form.scope.splitAmong=["a","b"];
+  form.initialize(groupPeople);
+  form.initialize(groupPeople);
+  assert.equal(form.scope.paidBy,"b");
+});
+
+test("S17: a replay with a changed split must not clear the draft or send photos",async()=>{
+  const calls=[];
+  const lookup={select(){return this;},eq(){return this;},single:async()=>({data:{id:123,group_id:"group"}})};
+  const form=createForm({attempted:{current:true},receiptDrafts:[{id:"one"}],
+    onSave:async()=>({group_id:"group",id:123}),supabase:{from:()=>lookup},
+    matchesExpense:()=>false,forgetExpense:async()=>calls.push("removed"),
+    syncExpenseReceipts:async()=>calls.push("upload"),onDismiss:()=>calls.push("dismiss")});
+  await form.render().handleSave();
+  assert.deepEqual(calls,[]);
+  assert.match(form.scope.problem,/original bill is saved/);
+  assert.equal(form.scope.keptDraft.receipts[0].id,"one");
+  assert.equal(form.scope.keptDraft.confirmedBill.id,123);
+});
+
+test("S24: Done after a failed receipt reports the missing photo instead of ordinary success",async()=>{
+  const events=[];
+  const form=createForm({receiptDrafts:[{id:"one"}],
+    onSave:async()=>({group_id:"group",id:123}),
+    syncExpenseReceipts:async()=>{throw Error("offline")},
+    onExpenseSaved:()=>events.push("success"),onReceiptSkipped:()=>events.push("skipped"),
+    onDismiss:()=>events.push("dismiss")});
+  await form.render().handleSave();
+  await form.scope.receiptRetry.done();
+  assert.deepEqual(events,["skipped","dismiss"]);
+});
+
+test("uncached group offline preserves photos and waits for real participant IDs",async()=>{
+  const form=createForm({isGroupExpense:false,onlineManager:{isOnline:()=>false},paidBy:"",splitAmong:[],receiptDrafts:[{id:"r"}]});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft.awaitingPeople,true);
+  assert.equal(form.scope.keptDraft.receipts[0].id,"r");
+  assert.equal(form.saved.length,0);
+});
+
+test("a native online default cannot bypass persistence when the group has not loaded",async()=>{
+  const form=createForm({isGroupExpense:false,onlineManager:{isOnline:()=>true},paidBy:"",splitAmong:[],receiptDrafts:[{id:"r"}]});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft.awaitingPeople,true);
+  assert.equal(form.scope.keptDraft.receipts[0].id,"r");
+  assert.equal(form.saved.length,0);
+  assert.match(form.scope.problem,/kept on this phone/);
+});
+
+test("pending defaults keep the draft while deliberate deselection still blocks Save",async()=>{
+  for (const deliberate of [true,false]) {
+    const form=createForm({didDefaultSplitRef:{current:deliberate},groupDefaultQuery:{isFetched:false},splitAmong:[]});
+    await form.render().handleSave();
+    assert.equal(form.saved.length,0);
+    if(deliberate) assert.match(form.scope.splitAmongError,/select at least one/);
+    else assert.equal(form.scope.keptDraft.awaitingPeople,true);
+  }
+});
+test("permission errors preserve user input and do not present a network error",async()=>{
+  for (const metadata of [{status:403},{code:"PERMISSION_DENIED"}]){
+    const form=createForm({onSave:async()=>{throw Object.assign(Error("Not a member"),metadata)}});
+    await form.render().handleSave();
+    assert.equal(form.scope.problem,"You don't have permission to perform this action.");
+    assert.equal(form.scope.description,"Dinner");
+  }
+});
+
+test("denied participant lookup keeps the expense and explains the missing access",async()=>{
+  const form=createForm({participantsError:{status:403},isGroupExpense:false,paidBy:"",splitAmong:[]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.keptDraft.description,"Dinner");
+  assert.equal(form.scope.problem,"You don't have permission to perform this action.");
+});
+test("a 401 after persistence prompts the original account to sign in",async()=>{
+  const form=createForm({onSave:async()=>{throw Object.assign(Error("Unauthorized"),{status:401})}});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft.userId,"user-a");
+  assert.match(form.scope.problem,/Your session has expired. Please sign in again/);
+});
+test("partial and complete receipt retries always refresh current server attachments",async()=>{
+  const commits=[];
+  let tries=0;
+  const form=createForm({receiptDrafts:[{id:"old"}],onSave:async()=>({id:34,group_id:"group"}),
+    syncExpenseReceipts:async()=>{if(!(tries++)) throw Error("lost response");return [{id:"old"}]},
+    currentExpenseReceipts:async()=>[{id:"current"}],
+    commitExpenseReceiptsToCache:async(_q,_g,_id,list)=>commits.push(list)});
+  await form.render().handleSave();
+  await form.scope.receiptRetry.retry();
+  assert.deepEqual(commits,[[{id:"current"}],[{id:"current"}]]);
+});
+
+test("restored expense removes departed people and waits for explicit review",async()=>{
+  const form=createForm({attempted:{current:true},queryClient:{setQueryData(){}},splitAmong:["a","b"],paidBy:"b",
+    fetchParticipants:async()=>[{id:"a",type:"member"},{id:"b",type:"former"}]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.paidBy,"");
+  assert.deepEqual(form.scope.splitAmong,["a"]);
+  assert.match(form.scope.problem,/Someone left/);
+});
+test("cache refresh failure after upload cannot trigger another upload",async()=>{
+  let done=0;
+  const form=createForm({onSave:async()=>({id:42,group_id:"group"}),receiptDrafts:[{kind:"local"}],
+    syncExpenseReceipts:async()=>[],currentExpenseReceipts:async()=>{throw Error("offline")},onDismiss:()=>done++});
+  await form.render().handleSave();
+  assert.equal(done,1);
+  assert.equal(form.scope.receiptRetry,null);
+});
+
+test("in-place offline retry also rechecks members before POST",async()=>{
+  const form=createForm({onlineManager:{isOnline:()=>false},splitAmong:["a","b"],paidBy:"b",
+    queryClient:{setQueryData(){}},fetchParticipants:async()=>[{id:"a",type:"member"}]});
+  await form.render().handleSave();
+  form.scope.onlineManager.isOnline=()=>true;
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.paidBy,"");
+  assert.match(form.scope.problem,/Someone left/);
+});
+
+test("a failed weights request cannot silently turn into an equal saved split",async()=>{
+  const form=createForm({splitAmong:[],groupDefaultQuery:{error:Error("offline"),isFetched:true}});
+  form.initialize(groupPeople);
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.deepEqual(form.scope.keptDraft.splitAmong,[]);
+  form.render().handleSplitModeChange("equal");
+  await form.render().handleSave();
+  assert.equal(form.saved.length,1);
+});
+
+test("a refetch without settings cannot authorize equal fallback weights",async()=>{
+  const form=createForm({splitAmong:[],groupDefaultQuery:{error:Error("offline"),isFetched:true}});
+  form.initialize(groupPeople);
+  form.scope.groupDefaultQuery={isFetched:true,isFetching:true,error:null};
+  form.initialize(groupPeople);
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.deepEqual(form.scope.keptDraft.splitAmong,[]);
+});
+test("a departure before first save requires allocation review",async()=>{
+  const form=createForm({queryClient:{setQueryData(){}},splitAmong:["a","b"],paidBy:"b",
+    fetchParticipants:async()=>[{id:"a",type:"member"},{id:"b",type:"former"}]});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.paidBy,"");
+  assert.deepEqual(form.scope.splitAmong,["a"]);
+});
+
+test("session expiry during background profile refresh keeps the draft before reauthentication",async()=>{
+  const form=createForm({accountError:Object.assign(Error("Unauthorized"),{status:401})});
+  await form.render().handleSave();
+  assert.equal(form.saved.length,0);
+  assert.equal(form.scope.keptDraft.description,"Dinner");
+  assert.match(form.scope.problem,/session has expired/);
+});
+
+test("S29: a background 401 before Save keeps the original account's bill even across immediate sign-in",async()=>{
+  const rows=new Map();
+  const store={
+    getAllKeys:async()=>[...rows.keys()],getItem:async k=>rows.get(k)??null,
+    setItem:async(k,v)=>rows.set(k,v),removeItem:async k=>rows.delete(k),
+  };
+  let finishCopy;
+  const copy=new Promise(resolve=>{finishCopy=resolve;});
+  const form=createForm({
+    amount:"23.45", receiptDrafts:[{kind:"local",id:"photo",uri:"file:///test"}],
+    persistExpense:async d=>{await copy;await drafts.keepExpense(store,d);return d;},
+  });
+  const editor=form.mountForInterruption();
+  const response=Promise.resolve({status:401});
+  if ((await response).status===401) editor.unmount();
+  assert.equal(form.scope.stillCurrent.current,false);
+  assert.equal(form.saved.length,0);
+  const read=drafts.listExpenses(store,"user-a");
+  assert.deepEqual(await drafts.listExpenses(store,"user-b"),[]);
+  finishCopy();
+  const [bill]=await read;
+  assert.equal(bill.amount,"23.45");
+  assert.equal(bill.groupId,"group");
+  assert.equal(bill.clientRequestId,"new-request");
+  assert.deepEqual(bill.receipts,form.scope.receiptDrafts);
+  assert.deepEqual(await drafts.listExpenses(store,"user-b"),[]);
+});
+
+test("S29: expiry does not recreate saved, discarded, clean or edited expenses",()=>{
+  for (const options of [{submitting:{current:true}}, {transaction:{id:10,amount:10,date:"2026-09-16"}}, {baseline:{current:"initial"}}, {receiptRetry:{}}]) {
+    const form=createForm(options);
+    form.mountForInterruption().unmount();
+    assert.equal(form.scope.keptDraft,undefined);
+  }
+  const form=createForm();
+  const editor=form.mountForInterruption();
+  editor.discarded.current=true;
+  editor.unmount();
+  assert.equal(form.scope.keptDraft,undefined);
+});
+
+test("S29: background expiry in the picker retains selections and the partially created group",()=>{
+  const form=createForm({showGroupPicker:true,effectiveGroupId:undefined,
+    pendingCreation:{current:{group:{id:"g",name:"Trip"},ids:new Map([["a","p1"]])}},
+    paidBy:"b",splitAmong:["b","a","me"],allParticipantIds:["a","b","me"]});
+  const editor=form.mountForInterruption();
+  editor.selectionRef.current=[{key:"a",name:"A"},{key:"b",name:"B"}];
+  editor.unmount();
+  assert.deepEqual(form.scope.keptDraft.pendingCreation.ids,[["a","p1"]]);
+  assert.deepEqual(form.scope.keptDraft.splitAmong,["b","a","me"]);
+  assert.equal(form.scope.keptDraft.paidBy,"b");
+});
+
+test("S29: cancelling a partial picker keeps the original group on session expiry",()=>{
+  const form=createForm({showGroupPicker:true,effectiveGroupId:"original",
+    pendingCreation:{current:{group:{id:"partial",name:"Trip"},ids:new Map([["a","p1"]])}}});
+  const editor=form.mountForInterruption();
+  editor.selectionRef.current=[{key:"a",name:"A"},{key:"b",name:"B"}];
+  editor.cancelPicker();
+  editor.unmount();
+  assert.equal(form.scope.keptDraft.groupId,"original");
+  assert.equal(form.scope.keptDraft.pendingCreation,undefined);
+  assert.deepEqual(form.scope.keptDraft.others,[]);
+});
+
+test("S29: a retry lookup 401 offers Sign in and retains the confirmed bill and photos",async()=>{
+  for (const result of [{status:401,error:{message:"denied"}},{error:{message:"JWT expired"}}]) {
+    const lookup={select(){return this;},eq(){return this;},single:async()=>result};
+    const form=createForm({attempted:{current:true},receiptDrafts:[{id:"photo"}],
+      onSave:async()=>({group_id:"group",id:123}),supabase:{from:()=>lookup}});
+    await form.render().handleSave();
+    assert.match(form.scope.problem,/session has expired.*sign in again/i);
+    assert.equal(form.scope.keptDraft.confirmedBill.id,123);
+    assert.equal(form.scope.keptDraft.receipts[0].id,"photo");
+  }
+});
+
+test("S29: retrying a confirmed bill after a lookup 401 verifies it, opens its group and never sends it again",async()=>{
+  const results=[{status:401,error:{message:"denied"}},{data:{id:123,group_id:"group"}}];
+  const lookup={select(){return this;},eq(){return this;},single:async()=>results.shift()};
+  const events=[];
+  const form=createForm({attempted:{current:true},supabase:{from:()=>lookup},matchesExpense:()=>true,
+    availableParticipants:[{id:"a",type:"member",user_id:"user-a",full_name:"Alice"},{id:"b",type:"member",full_name:"Bob"}],
+    splitAmong:["a","b"],
+    onSave:async()=>{events.push("POST");return {group_id:"group",id:123};},
+    onSaveConfirmed:id=>events.push("confirmed "+id),onExpenseSaved:summary=>events.push(summary.named ?? summary.aggregate),
+    onDismiss:()=>events.push("dismiss")});
+  await form.render().handleSave();
+  assert.deepEqual(events,["POST"]);
+  await form.render().handleSave();
+  assert.deepEqual(events.slice(0,2),["POST","confirmed group"]);
+  assert.match(events[2],/Bob/);
+  assert.equal(events[3],"dismiss");
+});
+
+test("a kept bill without a group asks for its ledger again unless an earlier try saved it",async()=>{
+  const ledger=id=>({kind:"oneoff",groupId:id,viewerParticipantId:"a",byKey:{b:"b",c:"c"}});
+  for (const [kind,sent,expected] of [["oneoff",null,"fresh"],["oneoff",{id:9},"old"],["direct",null,"old"]]) {
+    const lookup={select(){return this;},eq(){return this;},maybeSingle:async()=>({data:sent}),
+      single:async()=>({data:{id:123,group_id:expected}})};
+    const form=createForm({attempted:{current:true},effectiveGroupId:undefined,isGlobalAddExpense:true,
+      others:[{key:"b",name:"Bob"},{key:"c",name:"Cara"}],splitAmong:["me","b"],paidBy:"me",allParticipantIds:["me","b","c"],
+      ledgerRef:{current:{...ledger("old"),kind}},supabase:{from:()=>lookup},matchesExpense:()=>true,
+      createOrGetDirectGroup(){},createOneoffGroup(){},openFastPathLedger:async()=>ledger("fresh"),
+      oneoffAutoName:()=>"Bob, Cara",fetchParticipants:async()=>["a","b","c"].map(id=>({id,type:"member"})),
+      onSave:async payload=>{form.saved.push(payload);return {id:123,group_id:payload.group_id};}});
+    await form.render().handleSave();
+    assert.equal(form.saved[0]?.group_id,expected,kind+" "+JSON.stringify(sent)+" "+form.scope.problem);
+    assert.equal(form.scope.keptDraft.ledger.groupId,expected);
+  }
+});
+
+test("S29: Save cannot move a previous account's draft across a direct switch",async()=>{
+  const form=createForm({user:{id:"other"}});
+  await form.render().handleSave();
+  assert.equal(form.scope.keptDraft,undefined);
+  assert.equal(form.saved.length,0);
+});
+
+test("S29: a late save cannot rewrite a draft after the next session discarded it",async()=>{
+  const writes=[];
+  const form=createForm({
+    persistExpense:async d=>{writes.push(d);return d;},
+    onSave:async()=>{form.scope.stillCurrent.current=false;return {id:123,group_id:"group"};},
+  });
+  await form.render().handleSave();
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].confirmedBill,undefined);
 });

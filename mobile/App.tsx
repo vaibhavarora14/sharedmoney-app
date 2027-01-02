@@ -88,14 +88,13 @@ import {
   redeemGroupInviteLinkRPC,
 } from "./hooks/useGroupInvitations";
 import { supabase } from "./supabase";
+import { handleUnauthorizedResponse } from "./utils/authenticatedFetchPolicy";
 import {
   useAddMember,
   useCreateGroup,
   useRemoveMember,
 } from "./hooks/useGroupMutations";
 import { useDeferUntilIdle } from "./hooks/useDeferUntilIdle";
-import { useServerSwitch } from "./hooks/useServerSwitch";
-import { globalExpenseModeFor, ONEOFF_GROUPS_SWITCH } from "./utils/serverSwitch";
 import { fetchGroupDetails, useGroupDetails, useGroups } from "./hooks/useGroups";
 import { useProfile } from "./hooks/useProfile";
 import {
@@ -119,20 +118,12 @@ import { GroupsHomeSkeleton, GroupsListScreen } from "./screens/GroupsListScreen
 import { PeopleActivityScreen } from "./screens/PeopleActivityScreen";
 import { hasActivePeopleGroups, PeopleHomeScreen } from "./screens/PeopleHomeScreen";
 import { PersonScreen } from "./screens/PersonScreen";
-import {
-  type FastPathPrefill,
-  type FastPathSavedResult,
-  SplitFastPathScreen,
-} from "./screens/SplitFastPathScreen";
 import { FastPathSavedNotice } from "./components/SplitFastPath";
-import { createOrGetDirectGroup } from "./utils/directGroup";
-import { createOneoffGroup, promoteErrorMessage, promoteOneoffGroup } from "./utils/oneoffGroup";
-import {
-  clearAllFastPathDrafts,
-  type FastPathDraft,
-  openFastPathLedger,
-  saveFastPathFallback,
-} from "./utils/splitFastPathDraft";
+import { KeptExpenses } from "./components/KeptExpenses";
+import type { ExpenseDraft } from "./utils/expenseDraft";
+import type { FastPathLedger } from "./utils/splitFastPathDraft";
+import { promoteErrorMessage, promoteOneoffGroup } from "./utils/oneoffGroup";
+type FastPathSavedResult = {ledger:FastPathLedger; autoName:string; message:string};
 import { peopleBalancesByCurrency } from "./utils/peopleBalances";
 import { peopleTabBadgeCount } from "./utils/peopleHome";
 import { NotificationBell } from "./components/NotificationBell";
@@ -366,12 +357,6 @@ function AppContent() {
   const dimensions = useWindowDimensions();
   const usesDesktopNotificationPanel = isDesktopWebViewport(Platform.OS, dimensions.width);
   const queryClientInstance = useQueryClient();
-  const {
-    data: profile,
-    isLoading: profileLoading,
-    error: profileError,
-    refetch: refetchProfile,
-  } = useProfile();
   const initialRouteRef = React.useRef(readInitialRoute());
   const [currentRoute, setCurrentRoute] = useState<string>(initialRouteRef.current);
   // Names from the last "Is that you?" step, for the confirmation banner only.
@@ -385,13 +370,14 @@ function AppContent() {
   const [activityKind, setActivityKind] = useState<MyActivityKind>("all");
   const activityScrollOffsetRef = React.useRef(0);
   const [globalExpenseOpen, setGlobalExpenseOpen] = useState(false);
-  // One-off bill fast path: Split opens Who's in → The bill; the expense form
-  // stays for "Pick a group instead".
-  const [globalExpenseMode, setGlobalExpenseMode] = useState<"form" | "fast">("form");
-  // Read at shell mount, so the switch is known before the first Split tap.
-  const oneoffGroupsOn = useServerSwitch(ONEOFF_GROUPS_SWITCH);
-  // "Pick a group instead": the fast path's bill carried into the expense form.
-  const [fastPathFallback, setFastPathFallback] = useState<FastPathPrefill | null>(null);
+  const editorOpen=globalExpenseOpen || currentRoute==="transaction-form";
+  const {
+    data: profile,
+    isLoading: profileLoading,
+    error: profileError,
+    refetch: refetchProfile,
+  } = useProfile(editorOpen);
+  const [resumeExpense,setResumeExpense] = useState<ExpenseDraft>();
   const [fastPathSaved, setFastPathSaved] = useState<FastPathSavedResult | null>(null);
   // Measured floating nav height; the shell tabs pad their lists by it + 16.
   const [peopleNavHeight, setPeopleNavHeight] = useState(FLOATING_NAV_HEIGHT);
@@ -401,12 +387,11 @@ function AppContent() {
       setGlobalExpenseOpen(false);
     }
   }, [globalExpenseOpen, currentRoute]);
+  const editorGeneration = React.useRef(0);
   const globalExpenseResultRef = React.useRef<{
     groupId: string;
     summary: ExpenseSaveSummary | null;
   } | null>(null);
-  // "Pick a group instead" found the bill already saved by the fast path.
-  const fastPathAlreadySavedRef = React.useRef<FastPathSavedResult | null>(null);
   // Groups, rates, and the notification inbox wait until Profile has painted.
   const profileHomeReleased = useDeferUntilIdle(
     Platform.OS === "web" && currentRoute === "profile",
@@ -525,12 +510,23 @@ function AppContent() {
   const [transactionFormDefaultCurrency, setTransactionFormDefaultCurrency] =
     useState(() => getDefaultCurrency());
   const [banner, setBanner] = useState<BannerNotice | null>(null);
+  React.useLayoutEffect(() => {
+    editorGeneration.current++;
+    globalExpenseResultRef.current=null;
+    setGlobalExpenseOpen(false);
+    setResumeExpense(undefined);
+    setBanner(null);
+    setExpenseSavedFeedback(null);
+    setFastPathSaved(null);
+  },[currentUserId]);
   const dismissBanner = React.useCallback(() => setBanner(null), []);
   const [statsContext, setStatsContext] = useState<{
     groupId: string;
     mode: GroupStatsMode;
   } | null>(null);
   const prevSessionRef = React.useRef<Session | null>(null);
+  const switchingEditorOwner = editorOpen && !!prevSessionRef.current &&
+    prevSessionRef.current.user.id !== currentUserId;
   const groupsListRefetchRef = React.useRef<(() => void) | null>(null);
   const lastLoggedStateRef = React.useRef<string | null>(null);
   const stuckTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -629,8 +625,7 @@ function AppContent() {
     if (!previousUserId) return;
     signedInUserIdRef.current = null;
     void clearSavedGroupMoney(previousUserId, AsyncStorage);
-    // Unsaved Split bills hold other people's names and contacts.
-    void clearAllFastPathDrafts(AsyncStorage).catch(() => {});
+    // Kept expenses are partitioned by account and survive session expiry.
   }, [queryClientInstance, session?.user?.id]);
 
   // Ask storage once per sign-in, after the cold-start URL has been saved or
@@ -666,23 +661,61 @@ function AppContent() {
     // `user` changes on every token refresh; only its identity matters here.
   }, [currentUserId, initialUrlProcessed, devForceFirstRun]);
 
+  // Queue incoming links behind either expense editor so the host screen
+  // remains mounted until Save or the normal discard decision.
+  const editorOpenRef=React.useRef(editorOpen);
+  editorOpenRef.current=editorOpen;
+  const deferredLink=React.useRef<{owner:string;url:string}|null>(null);
+  const delayedInviteOwner=React.useRef<string|null>(null);
+  const linkHandler=React.useRef<(url:string)=>Promise<void>>(async()=>{});
+  useEffect(()=>{
+    const pending = deferredLink.current;
+    if (pending && pending.owner !== currentUserId) deferredLink.current = null;
+    if (delayedInviteOwner.current !== currentUserId) delayedInviteOwner.current = null;
+    if (editorOpen) return;
+    if (pending && pending.owner === currentUserId) {
+      deferredLink.current = null;
+      void linkHandler.current(pending.url).catch(()=>setBanner({type:"error",message:"Open the link again to retry."}));
+    }
+    if (delayedInviteOwner.current) {
+      delayedInviteOwner.current = null;
+      setInviteRevision(revision => revision + 1);
+    }
+  },[editorOpen,currentUserId]);
+
+  const deferredNavigation=React.useRef<{user:string|null;open:()=>void}|null>(null);
+  useEffect(()=>{
+    if (editorOpen) return;
+    const pending=deferredNavigation.current;
+    deferredNavigation.current=null;
+    if (pending && pending.user===currentUserId) pending.open();
+  },[editorOpen,currentUserId]);
+
   const openGroupDeepLink = React.useCallback(async (
     groupId: string,
     transactionId: number | null = null,
     canOpen: () => boolean = () => true,
   ) => {
+    const stillOwned = () => !!currentUserId && inviteAuthRef.current?.id === currentUserId && canOpen();
+    if (!stillOwned()) return false;
+    const deferGroup=()=>{
+      if (!editorOpenRef.current) return false;
+      deferredNavigation.current={user:currentUserId,open:()=>{
+        if (stillOwned()) void openGroupDeepLink(groupId,transactionId,canOpen);
+      }};
+      return true;
+    };
+    if (deferGroup()) return true;
     if (openingGroupDeepLinkRef.current === groupId) return;
     openingGroupDeepLinkRef.current = groupId;
     closeFirstRun();
 
     try {
-      const group = await queryClientInstance.fetchQuery({
-        queryKey: queryKeys.group(groupId),
-        queryFn: () => fetchGroupDetails(groupId),
-        staleTime: 60_000,
-      });
-
-      if (!canOpen()) return false;
+      // An account-independent cache hit cannot authorize a queued link.
+      const group = await fetchGroupDetails(groupId,true);
+      if (!stillOwned()) return false;
+      if (deferGroup()) return true;
+      queryClientInstance.setQueryData(queryKeys.group(groupId), group);
       setBanner(null);
       setShowAddMember(false);
       setEditingTransaction(null);
@@ -695,7 +728,17 @@ function AppContent() {
       setCurrentRoute("group-details");
       return true;
     } catch (err) {
-      if (!canOpen()) return false;
+      if (!stillOwned()) return false;
+      if ((err as {status?:number})?.status === 401) {
+        // Keep the existing local expiry policy only for the request owner.
+        await handleUnauthorizedResponse("sign-out-local", async options => {
+          const {data} = await supabase.auth.getSession();
+          if (!stillOwned() || data.session?.user.id !== currentUserId) return {error:null};
+          return supabase.auth.signOut(options);
+        }).catch(() => {});
+        return false;
+      }
+      if (deferGroup()) return true;
       logError(err, { context: "openGroupDeepLink", groupId });
       setSelectedGroup(null);
       setHighlightedTransactionId(null);
@@ -707,12 +750,9 @@ function AppContent() {
       });
       return false;
     } finally {
-      await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY).catch(
-        () => {}
-      );
       openingGroupDeepLinkRef.current = null;
     }
-  }, [closeFirstRun, queryClientInstance]);
+  }, [closeFirstRun, queryClientInstance,currentUserId]);
 
   const openNotificationGroup = React.useCallback((
     groupReference: NotificationGroupReference,
@@ -783,6 +823,10 @@ function AppContent() {
   }, [desktopNotificationRoute, usesDesktopNotificationPanel]);
 
   const handleNotificationResponse = React.useCallback((data: Record<string, unknown>) => {
+    if (editorOpenRef.current) {
+      deferredNavigation.current={user:currentUserId,open:()=>handleNotificationResponse(data)};
+      return;
+    }
     const destination = resolveNotificationRoute(data);
     if (!destination) return;
     if (destination.screen === "settle") {
@@ -800,7 +844,7 @@ function AppContent() {
       setSelectedNotificationId(null);
       setCurrentRoute("notifications");
     }
-  }, [closeFirstRun, notificationFeatureEnabled, openGroupDeepLink]);
+  }, [closeFirstRun, notificationFeatureEnabled, openGroupDeepLink,currentUserId]);
 
   useEffect(() => {
     if (!session?.user?.id || !hasAcceptedCurrentTerms || !notificationFeatureResolved) {
@@ -918,6 +962,11 @@ function AppContent() {
   // Handle deep links: initial URL (cold start / web navigation) + url events.
   useEffect(() => {
     const handleUrl = async (url: string | null) => {
+      if (url && editorOpenRef.current) {
+        const owner = inviteAuthRef.current?.id;
+        if (owner) deferredLink.current = {owner,url};
+        return;
+      }
       if (__DEV__ && url) {
         log("dev deep link received", { url }, "debug");
       }
@@ -987,6 +1036,7 @@ function AppContent() {
       }
     };
 
+    linkHandler.current=handleUrl;
     const subscription = Linking.addEventListener("url", (event) =>
       handleUrl(event.url).catch(() => {
         setBanner({ type: "error", message: "Couldn't save your invite. Open the invite link again to retry." });
@@ -1043,6 +1093,12 @@ function AppContent() {
   useEffect(() => {
     const userId = session?.user?.id;
     if (!userId || !hasAcceptedCurrentTerms || !initialUrlProcessed) return;
+    // Resume only an actual invite trigger delayed by editing. Closing an
+    // unrelated bill must not consume an invite previously left for Later.
+    if (editorOpenRef.current) {
+      delayedInviteOwner.current = userId;
+      return;
+    }
     // URL updates can replace this effect while an RPC is in flight. Only an
     // identity change/unmount invalidates the result, not a duplicate URL event.
     const isCurrent = () => inviteMountedRef.current && inviteAuthRef.current?.id === userId
@@ -1123,20 +1179,25 @@ function AppContent() {
           });
           return;
         }
-        closeFirstRun();
-        setSelectedGroup(null);
-        setStatsContext(null);
-        setCurrentRoute("groups");
-        if (failure.reason === "expired" || failure.reason === "invalid") {
-          // One generic screen: expired, used, cancelled and unknown links look the same.
-          inviteClaimPrompt.notice(INVITE_LINK_UNUSABLE);
-        } else if (failure.reason === "not_claimable") {
-          inviteClaimPrompt.notice(inviteClaimRefusal("not_claimable"));
-        } else if (failure.reason === "already_member") {
-          setBanner({ type: "error", message: inviteClaimRefusal("already_member").title });
-        } else {
-          setBanner({ type: "error", message: failure.message });
-        }
+        const showFailure = () => {
+          if (!isCurrent()) return;
+          closeFirstRun();
+          setSelectedGroup(null);
+          setStatsContext(null);
+          setCurrentRoute("groups");
+          if (failure.reason === "expired" || failure.reason === "invalid") {
+            // One generic screen: expired, used, cancelled and unknown links look the same.
+            inviteClaimPrompt.notice(INVITE_LINK_UNUSABLE);
+          } else if (failure.reason === "not_claimable") {
+            inviteClaimPrompt.notice(inviteClaimRefusal("not_claimable"));
+          } else if (failure.reason === "already_member") {
+            setBanner({ type: "error", message: inviteClaimRefusal("already_member").title });
+          } else {
+            setBanner({ type: "error", message: failure.message });
+          }
+        };
+        if (editorOpenRef.current) deferredNavigation.current={user:userId,open:showFailure};
+        else showFailure();
         captureIdentifiedAnalyticsEvent(userId, ANALYTICS_EVENTS.INVITE_JOIN_FAILED, {
           reason: failure.reason,
         });
@@ -1243,7 +1304,7 @@ function AppContent() {
 
   // After authentication and onboarding, open a profile link saved while logged out.
   useEffect(() => {
-    if (!session?.user?.id || !hasAcceptedCurrentTerms) return;
+    if (editorOpen || !session?.user?.id || !hasAcceptedCurrentTerms) return;
 
     let cancelled = false;
     (async () => {
@@ -1264,17 +1325,21 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id, hasAcceptedCurrentTerms, closeFirstRun]);
+  }, [editorOpen,session?.user?.id, hasAcceptedCurrentTerms, closeFirstRun]);
 
   // After authentication and onboarding, open any saved group deep link.
   useEffect(() => {
-    if (!session?.user?.id || !hasAcceptedCurrentTerms) return;
+    if (editorOpen || !session?.user?.id || !hasAcceptedCurrentTerms) return;
 
     let cancelled = false;
     (async () => {
       try {
         const groupId = await AsyncStorage.getItem(PENDING_GROUP_DEEP_LINK_KEY);
-        if (!groupId || cancelled) return;
+        if (!groupId || cancelled || inviteAuthRef.current?.id !== session.user.id) return;
+        // Claim once before any network work. Editor deferral stays in the
+        // account-bound in-memory queue, never a second persisted handoff.
+        await AsyncStorage.removeItem(PENDING_GROUP_DEEP_LINK_KEY);
+        if (inviteAuthRef.current?.id !== session.user.id) return;
         await openGroupDeepLink(groupId);
       } catch (err) {
         logError(err, { context: "pending group deep link processing" });
@@ -1284,7 +1349,7 @@ function AppContent() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id, hasAcceptedCurrentTerms, openGroupDeepLink]);
+  }, [editorOpen,session?.user?.id, hasAcceptedCurrentTerms, openGroupDeepLink]);
 
   useEffect(() => {
     if (session) dismissWebAuthShell();
@@ -1410,9 +1475,10 @@ function AppContent() {
   const removeMemberMutation = useRemoveMember(refetchSelectedGroup);
 
   // Transaction mutations
-  const createTx = useCreateTransaction();
-  const updateTx = useUpdateTransaction();
-  const deleteTx = useDeleteTransaction();
+  // The editor keeps the draft and offers local sign-out after a 401.
+  const createTx = useCreateTransaction(undefined, true);
+  const updateTx = useUpdateTransaction(undefined,true);
+  const deleteTx = useDeleteTransaction(undefined,true);
 
   // Reset navigation on logout, and on a login that did not open Profile.
   // A signed-in reload of /app/profile restores the session from null and must
@@ -1431,7 +1497,7 @@ function AppContent() {
     }
 
     if (
-      routeAfterSessionChange({
+      switchingEditorOwner || routeAfterSessionChange({
         hadSession,
         hasSession,
         initialRoute: initialRouteRef.current,
@@ -1444,7 +1510,7 @@ function AppContent() {
     }
 
     prevSessionRef.current = session;
-  }, [session]);
+  }, [session, switchingEditorOwner]);
 
   // Lightweight screen analytics for the custom (non-React-Navigation) router.
   useEffect(() => {
@@ -1754,59 +1820,33 @@ function AppContent() {
     return saved;
   };
 
-  // Split: the fast path (Who's in → The bill) while the `oneoff_groups` server
-  // switch is on; otherwise (off, still loading or failed) the expense form.
-  // "Pick a group instead" opens the form.
   const openGlobalExpense = () => {
+    editorGeneration.current++;
     globalExpenseResultRef.current = null;
-    fastPathAlreadySavedRef.current = null;
-    setFastPathFallback(null);
+    setResumeExpense(undefined);
     setFastPathSaved(null);
-    setGlobalExpenseMode(globalExpenseModeFor(oneoffGroupsOn));
     setGlobalExpenseOpen(true);
   };
 
-  const handleSaveGlobalTransaction = async (transactionData: any) => {
-    if (!transactionData.group_id) return;
-    const payload = {
-      ...transactionData,
-      currency: transactionData.currency || getDefaultCurrency(),
-    };
-    if (!fastPathFallback) {
-      const saved = await createTx.mutate(payload);
-      globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
-      return saved;
-    }
-    // A failed fast-path bill: the same client_request_id, so a bill the
-    // server already saved comes back instead of being saved twice.
-    const { saved, alreadySaved } = await saveFastPathFallback(
-      payload,
-      fastPathFallback.clientRequestId,
-      { storage: AsyncStorage, createExpense: (body) => createTx.mutate(body as any) },
-    );
-    if (alreadySaved) {
-      globalExpenseResultRef.current = null;
-      fastPathAlreadySavedRef.current = fastPathFallback.ifAlreadySaved ?? null;
-      void queryClientInstance.invalidateQueries({ queryKey: queryKeys.groups });
-    } else {
-      globalExpenseResultRef.current = { groupId: transactionData.group_id, summary: null };
-    }
-    return saved;
+  const resumeKept = (draft:ExpenseDraft)=>{
+    if (draft.userId !== currentUserId) return;
+    selectPeopleTab("people");
+    openGlobalExpense();
+    setResumeExpense(draft);
   };
 
-  const openFastPathLedgerForDraft = (draft: FastPathDraft) =>
-    openFastPathLedger(draft.others, {
-      viewerUserId: currentUserId ?? "",
-      openDirect: createOrGetDirectGroup,
-      openOneoff: (people) => createOneoffGroup(supabase, people),
-      fetchParticipants,
-    });
+  const handleSaveGlobalTransaction = async (transactionData: any) => {
+    if (!transactionData.group_id) throw new Error("Choose a group or people");
+    return createTx.mutate(transactionData);
+  };
 
-  const handleFastPathSaved = (result: FastPathSavedResult) => {
-    setGlobalExpenseOpen(false);
-    setGlobalExpenseMode("form");
-    setFastPathSaved(result);
-    void queryClientInstance.invalidateQueries({ queryKey: queryKeys.groups });
+  // Only a confirmed bill decides where closing the editor goes. A retry can
+  // confirm an earlier attempt without sending the bill again. The editor keeps
+  // the callback of the render it was opened in, so a late one is ignored.
+  const openEditorGeneration = editorGeneration.current;
+  const handleGlobalExpenseConfirmed = (groupId: string) => {
+    if (openEditorGeneration !== editorGeneration.current || currentUserId !== inviteAuthRef.current?.id) return;
+    globalExpenseResultRef.current = {groupId,summary:null};
   };
 
   const keepFastPathAsGroup = async (groupId: string, name: string) => {
@@ -1819,21 +1859,18 @@ function AppContent() {
   };
 
   const closeGlobalExpense = () => {
+    editorGeneration.current++;
     setGlobalExpenseOpen(false);
-    const alreadySaved = fastPathAlreadySavedRef.current;
-    fastPathAlreadySavedRef.current = null;
-    // Only the Split fast path sets this.
-    if (alreadySaved) {
-      handleFastPathSaved(alreadySaved);
-      selectPeopleTab("people");
-      return;
-    }
+    setResumeExpense(undefined);
     const result = globalExpenseResultRef.current;
     globalExpenseResultRef.current = null;
     if (!result) return;
     // Save returns to the group with the short "who owes whom" message.
     const group = homeGroups.find((item) => item.id === result.groupId);
-    if (!group) return;
+    if (!group) {
+      setBanner(current=>current ?? {type:"success",message:result.summary?.named ?? result.summary?.aggregate ?? "Saved"});
+      return;
+    }
     handleGroupPress(group);
     if (result.summary) {
       setExpenseSavedFeedback({ groupId: group.id, summary: result.summary });
@@ -1869,35 +1906,23 @@ function AppContent() {
 
   const peopleShellExpenseForm = globalExpenseOpen ? (
     <ExpenseFormOverlay backgroundColor={theme.colors.background}>
-      {globalExpenseMode === "fast" && currentUserId ? (
-        <SplitFastPathScreen
-          viewerUserId={currentUserId}
-          defaultCurrency={getDefaultCurrency()}
-          storage={AsyncStorage}
-          openLedger={openFastPathLedgerForDraft}
-          createExpense={(payload) => createTx.mutate(payload as any)}
-          onClose={closeGlobalExpense}
-          onSaved={(result) => {
-            handleFastPathSaved(result);
-            selectPeopleTab("people");
-          }}
-          onPickGroup={(prefill) => {
-            setFastPathFallback(prefill);
-            setGlobalExpenseMode("form");
-          }}
-        />
-      ) : (
-        <TransactionFormScreen
-          onSave={handleSaveGlobalTransaction}
-          onExpenseSaved={(summary) => {
-            if (globalExpenseResultRef.current) {
-              globalExpenseResultRef.current.summary = summary;
-            }
-          }}
-          onDismiss={closeGlobalExpense}
-          initialDraft={fastPathFallback ?? undefined}
-        />
-      )}
+      {currentUserId && (!resumeExpense || resumeExpense.userId===currentUserId) && <TransactionFormScreen
+        key={currentUserId}
+        onReceiptSkipped={(removal)=>setBanner(removal ? {type:"error",message:"Bill saved. Check the remaining receipts."}:{type:"success",message:"Saved without the receipt."})}
+        accountError={profileError}
+        onSave={handleSaveGlobalTransaction}
+        onSaveConfirmed={handleGlobalExpenseConfirmed}
+        onExpenseSaved={summary=>{if (globalExpenseResultRef.current) globalExpenseResultRef.current.summary=summary;}}
+        onPeopleSaved={result=>{
+          globalExpenseResultRef.current=null;
+          closeGlobalExpense();
+          setFastPathSaved(result);
+          selectPeopleTab("people");
+          void queryClientInstance.invalidateQueries({queryKey:queryKeys.groups});
+        }}
+        onDismiss={closeGlobalExpense}
+        initialDraft={resumeExpense}
+      />}
     </ExpenseFormOverlay>
   ) : null;
 
@@ -2017,11 +2042,13 @@ function AppContent() {
     hasSession: !!session,
     profileLoading,
     profileShellActive: Platform.OS === "web" && isWebProfileShellActive(),
-    profileFailed: !!profileError,
+    // Keep an existing editor mounted on a failed background refresh.
+    // A missing account, new session or pending terms still gates the shell.
+    profileFailed: !!profileError && !(editorOpen && profile && profile.id===session?.user?.id),
     needsTerms: !!profile && needsTermsAcceptance(profile),
     hasProfile: !!profile,
   });
-  if (startupChrome === "spinner") {
+  if (switchingEditorOwner || startupChrome === "spinner") {
     return (
       <View
         style={[
@@ -2225,6 +2252,7 @@ function AppContent() {
             setCurrentRoute("transaction-form");
           }}
         />
+        <InAppBanner notice={banner} onDismiss={dismissBanner} />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
@@ -2248,6 +2276,7 @@ function AppContent() {
             }
             collapsable={false}
           >
+            {!transactionFormVisible && currentUserId && <KeptExpenses key={currentUserId+groupToDisplay.id} userId={currentUserId} groupId={groupToDisplay.id} onResume={resumeKept}/>}
             <GroupDetailsScreen
               group={groupToDisplay}
               openStartedAtMs={groupDetailsOpenStartedAtMs ?? undefined}
@@ -2331,6 +2360,8 @@ function AppContent() {
             <ExpenseFormOverlay backgroundColor={theme.colors.background}>
               <TransactionFormScreen
                 transaction={editingTransaction}
+                onReceiptSkipped={(removal)=>setBanner(removal ? {type:"error",message:"Bill saved. Check the remaining receipts."}:{type:"success",message:"Saved without the receipt."})}
+                accountError={profileError}
                 onSave={handleSaveTransaction}
                 onExpenseSaved={(summary) => {
                   if ((transactionReturnRoute || "group-details") === "group-details") {
@@ -2345,6 +2376,7 @@ function AppContent() {
                 defaultCurrency={transactionFormDefaultCurrency}
                 groupId={selectedGroup.id}
                 groupName={selectedGroup.name}
+                groupKind={groupToDisplay.kind}
                 onSkipFirstRun={
                   firstRunPhase === "expense" ? handleFirstRunSkipExpense : undefined
                 }
@@ -2352,6 +2384,7 @@ function AppContent() {
             </ExpenseFormOverlay>
           )}
         </View>
+        <InAppBanner notice={banner} onDismiss={dismissBanner} />
         <StatusBar style={theme.dark ? "light" : "dark"} />
       </>
     );
@@ -2416,6 +2449,7 @@ function AppContent() {
   );
   return (
     <View style={styles.container}>
+      {peopleTab==="people" && !globalExpenseOpen && currentUserId && <KeptExpenses key={currentUserId} userId={currentUserId} onResume={resumeKept}/>}
       {peopleTab === "people" ? (
         <PeopleHomeScreen
           headerRight={peopleHeaderRight}
@@ -2470,6 +2504,7 @@ function AppContent() {
         />
       ) : (
         <GroupsListScreen
+          onSplitPress={openGlobalExpense}
           onGroupPress={handleGroupPress}
           onCreateGroup={handleCreateGroup}
           onRefetchReady={(refetch: () => Promise<void>) => {

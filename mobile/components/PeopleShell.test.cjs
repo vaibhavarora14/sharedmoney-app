@@ -463,7 +463,7 @@ test('App startup asks no flag: a neutral spinner, then the people shell or sign
   assert.ok(call.length > 0);
   assert.doesNotMatch(call, /peopleShell|flags/);
   assert.doesNotMatch(source, /ProfileBootSkeleton|startupChrome === "(groups|profile)-skeleton"/, 'no layout-guessing placeholder at startup');
-  const spinner = source.slice(source.indexOf('if (startupChrome === "spinner") {'), source.indexOf('if (startupChrome === "auth") {'));
+  const spinner = source.slice(source.indexOf('startupChrome === "spinner") {'), source.indexOf('if (startupChrome === "auth") {'));
   assert.match(spinner, /<ActivityIndicator/);
   assert.doesNotMatch(spinner, /Skeleton|BottomNavBar|GroupsListScreen/, 'the wait shows neither shell');
 });

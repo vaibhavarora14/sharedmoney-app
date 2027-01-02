@@ -20,14 +20,14 @@ export async function createOrGetDirectGroup(input: {
   email?: string | null;
   phone?: string | null;
 }): Promise<DirectGroupRef> {
-  const { data, error } = await supabase.rpc("create_or_get_direct_group", {
+  const { data, error, status } = await supabase.rpc("create_or_get_direct_group", {
     p_counterparty_user_id: input.counterpartyUserId || null,
     p_name: input.name || null,
     p_email: input.email || null,
     p_phone: input.phone || null,
   });
   if (error) {
-    throw new Error(error.message || "Could not open that person");
+    throw Object.assign(new Error(error.message || "Could not open that person"),{status});
   }
   const row = (data ?? {}) as DirectGroupRpc;
   if (!row.group_id || !row.viewer_participant_id || !row.counterparty_participant_id) {

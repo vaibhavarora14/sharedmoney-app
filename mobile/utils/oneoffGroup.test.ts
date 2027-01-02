@@ -44,3 +44,10 @@ Deno.test("promoteOneoffGroup renames the same ledger and checks the name first"
   assertEquals(promoteErrorMessage(new Error("GUEST_GROUP_CAP")), "Guest accounts can keep up to 5 groups. Sign in to keep more.");
   assertEquals(promoteErrorMessage(new Error("boom")), "Couldn't keep them as a group. Try again.");
 });
+
+Deno.test("expired one-off session keeps HTTP status for recovery",async()=>{
+  const error=await assertRejects(()=>createOneoffGroup({
+    rpc:()=>Promise.resolve({data:null,error:{message:"JWT expired"},status:401}),
+  },[]),Error,"JWT expired");
+  assertEquals((error as Error & {status?:number}).status,401);
+});

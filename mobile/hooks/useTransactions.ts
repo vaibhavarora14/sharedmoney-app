@@ -296,6 +296,7 @@ interface BaseTransactionInput extends Omit<Transaction, "created_at" | "user_id
 
 type CreateTransactionInput = Omit<BaseTransactionInput, "id"> & {
   client_request_id?: string;
+  recoveringDraft?: boolean;
   /** Stripped before the request. Debts from quick settle set source and group_kind. */
   analytics?: Record<string, string | number | boolean>;
 };
@@ -305,7 +306,7 @@ type UpdateTransactionInput = BaseTransactionInput & {
 };
 
 // Mutation hooks
-export function useCreateTransaction(onSuccess?: () => void) {
+export function useCreateTransaction(onSuccess?: () => void, recoverDraft = false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -322,11 +323,11 @@ export function useCreateTransaction(onSuccess?: () => void) {
     }
   >({
     mutationFn: async (transactionData) => {
-      const { analytics: _analytics, ...payload } = transactionData;
+      const { analytics: _analytics, recoveringDraft: _retry, ...payload } = transactionData;
       const response = await fetchWithAuth("/transactions", {
         method: "POST",
         body: JSON.stringify(payload),
-      });
+      }, recoverDraft && payload.client_request_id ? "throw" : "sign-out-local");
 
       if (!response.ok) {
         throw await createTransactionResponseError(
@@ -341,7 +342,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
     },
     onMutate: async (variables) => {
       const groupId = variables.group_id;
-      if (!groupId) return { groupId, previous: undefined };
+      if (!groupId || variables.recoveringDraft) return { groupId, previous: undefined };
 
       await queryClient.cancelQueries({ queryKey: queryKeys.transactionsFeed(groupId) });
       await queryClient.cancelQueries({
@@ -414,7 +415,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
       };
     },
     onError: (error, _variables, context) => {
-      if (context?.groupId) {
+      if (context?.groupId && !_variables.recoveringDraft) {
         if (context.previous) {
           queryClient.setQueryData(
             queryKeys.transactionsFeed(context.groupId),
@@ -441,6 +442,23 @@ export function useCreateTransaction(onSuccess?: () => void) {
     },
     onSuccess: (data, variables, context) => {
       const groupId = variables.group_id || context?.groupId;
+      if (variables.recoveringDraft || (data?.group_id && data.group_id!==groupId)) {
+        // A replay returns the original row. Never merge the submitted values
+        // or group into that row, or count the same expense twice.
+        for (const id of new Set([groupId,data?.group_id])) {
+          if (!id) continue;
+          if (context?.optimisticId && id===groupId) {
+            queryClient.setQueryData<InfiniteData<TransactionsPageResponse>>(
+              queryKeys.transactionsFeed(id), old=>replaceOptimisticTransactionInFeed(old,context.optimisticId!,null)
+            );
+          }
+          invalidateTransactionAdjacents(queryClient,id);
+          void queryClient.invalidateQueries({queryKey:queryKeys.transactionsFeed(id)});
+          void queryClient.invalidateQueries({queryKey:queryKeys.lastGroupTransactionCurrency(id)});
+          void queryClient.invalidateQueries({queryKey:queryKeys.lastGroupExpenseSplitAmong(id)});
+        }
+        return;
+      }
       const created = resolveCreatedTransaction(data, variables as Partial<Transaction>);
 
       // Replace temp optimistic id immediately so create → edit/delete
@@ -515,7 +533,7 @@ export function useCreateTransaction(onSuccess?: () => void) {
   };
 }
 
-export function useUpdateTransaction(onSuccess?: () => void) {
+export function useUpdateTransaction(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -530,7 +548,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
       const response = await fetchWithAuth("/transactions", {
         method: "PUT",
         body: JSON.stringify(payload),
-      });
+      },preserveEditor?"throw":"sign-out-local");
 
       if (!response.ok) {
         throw await createTransactionResponseError(
@@ -596,7 +614,7 @@ export function useUpdateTransaction(onSuccess?: () => void) {
   };
 }
 
-export function useDeleteTransaction(onSuccess?: () => void) {
+export function useDeleteTransaction(onSuccess?: () => void, preserveEditor=false) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
@@ -609,7 +627,7 @@ export function useDeleteTransaction(onSuccess?: () => void) {
     mutationFn: async (variables) => {
       const response = await fetchWithAuth(`/transactions?id=${variables.id}`, {
         method: "DELETE",
-      });
+      },preserveEditor?"throw":"sign-out-local");
 
       if (!response.ok) {
         throw new Error("Failed to delete transaction");

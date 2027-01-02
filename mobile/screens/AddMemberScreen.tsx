@@ -84,6 +84,7 @@ interface AddMemberScreenProps {
    * labelled Share invite tap before the share sheet opens.
    */
   soloGuardEntry?: boolean;
+  onEditorExpired?: () => void;
 }
 
 type SheetMode = "chooser" | "create" | "existing";
@@ -103,6 +104,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
   onAddMember,
   onDismiss,
   soloGuardEntry = false,
+  onEditorExpired,
 }) => {
   const [mode, setMode] = useState<SheetMode>("chooser");
   // Solo-guard entry only: a phone invite that is ready to share.
@@ -145,14 +147,27 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardOverlap(visible);
   const { signOut, user } = useAuth();
-  const { data: profile } = useProfile();
+  const { data: profile,error:profileError } = useProfile(soloGuardEntry);
   const createShareLink = useCreateGroupShareLink();
   const useNativeDriver = Platform.OS !== "web";
-  const { data: existingPeople, isLoading: existingPeopleLoading } =
+  const { data: existingPeople, isLoading: existingPeopleLoading,error:peopleError } =
     useExistingPeople(
       groupId,
-      visible && (mode === "existing" || soloGuardEntry),
+      visible && (mode === "existing" || soloGuardEntry),soloGuardEntry,
     );
+  const expiredCallback=useRef(onEditorExpired);
+  expiredCallback.current=onEditorExpired;
+  const reportedExpiry=useRef(false);
+  const expire=()=>{
+    if (reportedExpiry.current) return;
+    reportedExpiry.current=true;
+    expiredCallback.current?.();
+  };
+  useEffect(()=>{
+    if (visible && soloGuardEntry && [peopleError,profileError].some(error=>
+      (error as {status?:number}|null)?.status===401 || /^(Unauthorized|Not authenticated)$/i.test(error?.message??""))) expire();
+  },[peopleError,profileError,visible,soloGuardEntry]);
+  const onExpired=soloGuardEntry ? expire : signOut;
   // From the solo guard, never lead with an empty list.
   const showChooseExisting = !soloGuardEntry ||
     (!existingPeopleLoading && existingPeople.length > 0);
@@ -263,7 +278,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
       if (!/abort|cancel/i.test(message)) {
-        showErrorAlert(err, signOut, "Error sharing invite link");
+        showErrorAlert(err, onExpired, "Error sharing invite link");
       }
     } finally {
       setLoading(false);
@@ -349,7 +364,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
         { text: "OK", onPress: handleDismiss },
       ]);
     } catch (error) {
-      showErrorAlert(error, signOut, "Error");
+      showErrorAlert(error, onExpired, "Error");
     } finally {
       setLoading(false);
     }
@@ -369,7 +384,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
         { text: "OK", onPress: handleDismiss },
       ]);
     } catch (error) {
-      showErrorAlert(error, signOut, "Error adding person");
+      showErrorAlert(error, onExpired, "Error adding person");
     } finally {
       setLoading(false);
     }
@@ -383,7 +398,7 @@ export const AddMemberScreen: React.FC<AddMemberScreenProps> = ({
     } catch (err) {
       const message = err instanceof Error ? err.message : "";
       if (!/abort|cancel/i.test(message)) {
-        showErrorAlert(err, signOut, "Error sharing invite link");
+        showErrorAlert(err, onExpired, "Error sharing invite link");
       }
     } finally {
       setLoading(false);

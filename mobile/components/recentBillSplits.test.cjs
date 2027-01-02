@@ -139,7 +139,7 @@ test("summarizeUnsettledOneTimeBills hides settled and zero nets", () => {
       mode: "equal",
       identity: "Dinner",
       people_count: 2,
-      remembered_at: "2026-10-20T00:00:00.000Z",
+      remembered_at: new Date().toISOString(),
       settled: false,
       your_net_minor: 2100,
     },
@@ -150,7 +150,7 @@ test("summarizeUnsettledOneTimeBills hides settled and zero nets", () => {
       mode: "equal",
       identity: "Taxi",
       people_count: 2,
-      remembered_at: "2026-10-19T00:00:00.000Z",
+      remembered_at: new Date().toISOString(),
       settled: false,
       your_net_minor: -1425,
     },
@@ -223,4 +223,11 @@ test("settlementFromBillSession marks all-confirmed as settled", () => {
   });
   assert.equal(open.settled, false);
   assert.equal(open.your_net_minor, 2000);
+});
+
+test("the Groups row disappears when the last link expires",()=>{
+  const {summarizeUnsettledOneTimeBills}=loadRecent();
+  const row={currency:"USD",settled:false,your_net_minor:100,remembered_at:new Date(Date.now()-31*86400000).toISOString()};
+  assert.equal(summarizeUnsettledOneTimeBills([row]),null);
+  assert.equal(summarizeUnsettledOneTimeBills([row,{...row,remembered_at:new Date().toISOString()}]).unsettled_count,1);
 });

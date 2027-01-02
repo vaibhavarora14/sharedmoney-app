@@ -1687,3 +1687,116 @@ test('#749 SeparatedPieces is its own screen-reader stop by default (pending row
   assert.equal(subtitle.props.accessibilityRole, 'text');
   assert.match(subtitle.props.accessibilityLabel, /^Single use · expires /);
 });
+
+test("expense editor releases queued links only to their owner and respects Later", () => {
+  const full = appSource().getFullText();
+  const effect = full.slice(full.indexOf("    const pending = deferredLink.current;"),full.indexOf("  },[editorOpen,currentUserId]);"));
+  const release = new Function("state", "with(state){" + effect + "}");
+  const opened=[];
+  let revisions=0;
+  const state={
+    deferredLink:{current:{owner:"a",url:"invite-a"}}, delayedInviteOwner:{current:"a"},
+    linkHandler:{current:async url=>opened.push(url)}, editorOpen:true, currentUserId:"a",
+    setInviteRevision:fn=>{revisions=fn(revisions);},
+  };
+  release(state);
+  assert.deepEqual(opened,[]);
+  state.currentUserId=null;
+  release(state);
+  state.currentUserId="b";
+  state.editorOpen=false;
+  release(state);
+  assert.deepEqual(opened,[]);
+  assert.equal(revisions,0);
+  state.deferredLink.current={owner:"b",url:"invite-b"};
+  release(state);
+  release(state);
+  assert.deepEqual(opened,["invite-b"]);
+  assert.equal(revisions,0);
+  state.delayedInviteOwner.current="b";
+  release(state);
+  release(state);
+  assert.equal(revisions,1);
+});
+
+test("a group link cannot finish navigation after an account switch",async()=>{
+  const full=appSource().getFullText();
+  const start=full.indexOf("  const openGroupDeepLink = React.useCallback");
+  const code=ts.transpileModule(full.slice(start,full.indexOf("  const openNotificationGroup =",start)),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  for(const fail of [false,true]){
+    const inviteAuthRef={current:{id:"first"}};
+    const open=new Function("scope","with(scope){"+code+"; return openGroupDeepLink;}")({
+      React:{useCallback:fn=>fn}, currentUserId:"first",inviteAuthRef,
+      openingGroupDeepLinkRef:{current:null},editorOpenRef:{current:false},closeFirstRun(){},
+      queryKeys:{group:id=>[id]},queryClientInstance:{},fetchGroupDetails:async()=>{
+        inviteAuthRef.current={id:"second"};
+        if(fail)throw Error("unavailable");
+        return {id:"first-group"};
+      },
+    });
+    assert.equal(await open("first-group"),false);
+  }
+});
+
+function globalExpenseScope(overrides={}) {
+  const full=appSource().getFullText();
+  const code=ts.transpileModule(full.slice(full.indexOf("  const handleSaveGlobalTransaction ="),full.indexOf("  const keepFastPathAsGroup ="))
+    +full.slice(full.indexOf("  const closeGlobalExpense ="),full.indexOf("  const closeGlobalExpense =")
+      +full.slice(full.indexOf("  const closeGlobalExpense =")).indexOf("\n  };\n")+6),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const events=[];
+  const scope={
+    currentUserId:"a",inviteAuthRef:{current:{id:"a"}},editorGeneration:{current:1},globalExpenseResultRef:{current:null},
+    homeGroups:[{id:"g"}],setGlobalExpenseOpen(){},setResumeExpense(){},
+    setBanner:()=>events.push("banner"),handleGroupPress:group=>events.push("open "+group.id),
+    setExpenseSavedFeedback:value=>events.push(value),
+    createTx:{mutate:async()=>{events.push("POST");return {id:1,group_id:"g"};}},...overrides,
+  };
+  const handlers=new Function("scope","with(scope){"+code+"; return {handleSaveGlobalTransaction,handleGlobalExpenseConfirmed,closeGlobalExpense};}")(scope);
+  return {scope,events,handlers};
+}
+
+test("late saves cannot publish feedback to another editor or account",()=>{
+  for(const change of ["account","editor","none"]){
+    const {scope,handlers}=globalExpenseScope();
+    if(change==="account") scope.inviteAuthRef.current={id:"b"};
+    if(change==="editor") scope.editorGeneration.current++;
+    handlers.handleGlobalExpenseConfirmed("g");
+    assert.equal(scope.globalExpenseResultRef.current?.groupId,change==="none"?"g":undefined);
+  }
+});
+
+test("a sent bill opens its group only once it is confirmed, including without a second POST",async()=>{
+  const unconfirmed=globalExpenseScope();
+  await unconfirmed.handlers.handleSaveGlobalTransaction({group_id:"g"});
+  unconfirmed.handlers.closeGlobalExpense();
+  assert.deepEqual(unconfirmed.events,["POST"]);
+
+  const replay=globalExpenseScope();
+  replay.handlers.handleGlobalExpenseConfirmed("g");
+  replay.scope.globalExpenseResultRef.current.summary="Bob owes you $5";
+  replay.handlers.closeGlobalExpense();
+  assert.deepEqual(replay.events,["open g",{groupId:"g",summary:"Bob owes you $5"}]);
+});
+
+test("a delayed group 401 signs out only its original account",async()=>{
+  const full=appSource().getFullText();
+  const start=full.indexOf("  const openGroupDeepLink = React.useCallback");
+  const code=ts.transpileModule(full.slice(start,full.indexOf("  const openNotificationGroup =",start)),
+    {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  for(const id of ["first","second"]){
+    const calls=[];
+    const open=new Function("scope","with(scope){"+code+"; return openGroupDeepLink;}")({
+      React:{useCallback:fn=>fn}, currentUserId:"first",inviteAuthRef:{current:{id:"first"}},
+      openingGroupDeepLinkRef:{current:null},editorOpenRef:{current:false},closeFirstRun(){},
+      queryClientInstance:{},fetchGroupDetails:async(_,preserve)=>{
+        calls.push(preserve);throw Object.assign(Error("Unauthorized"),{status:401});
+      },
+      handleUnauthorizedResponse:async(policy,signOut)=>{calls.push(policy);await signOut({scope:"local"});},
+      supabase:{auth:{getSession:async()=>({data:{session:{user:{id}}}}),signOut:async opt=>calls.push(opt.scope)}},
+    });
+    assert.equal(await open("first-group"),false);
+    assert.deepEqual(calls,id==="first"?[true,"sign-out-local","local"]:[true,"sign-out-local"]);
+  }
+});

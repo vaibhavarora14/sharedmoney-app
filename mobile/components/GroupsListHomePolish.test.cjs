@@ -71,7 +71,8 @@ test("Archived and Former children stay compact divider rows, not cards", () => 
   assert.equal(styles.positionNumber.fontSize, 40);
 });
 
-function harnessWithFormer(loading = false) {
+function harnessWithFormer(loading = false, empty = false) {
+  let account='me';
   let stateIndex = 0;
   const state = [];
   const theme = {
@@ -117,9 +118,9 @@ function harnessWithFormer(loading = false) {
   });
   const overrides = {
     "@tanstack/react-query": { useQueryClient: () => ({}) },
-    "../contexts/AuthContext": { useAuth: () => ({ user: { id: "me" } }) },
+    "../contexts/AuthContext": { useAuth: () => ({ user: { id: account } }) },
     "../hooks/useGroups": {
-      useGroups: () => ({ data: loading ? [] : [active, plain, former], isLoading: loading }),
+      useGroups: () => ({ data: loading || empty ? [] : [active, plain, former], isLoading: loading }),
     },
     "../hooks/useBalances": {
       useBalances: () => ({
@@ -160,9 +161,9 @@ function harnessWithFormer(loading = false) {
     "../utils/notificationPermission": {},
     "../utils/groupListSections": {
       partitionGroupsBySection: () => ({
-        activeGroups: [active, plain],
+        activeGroups: empty ? [] : [active, plain],
         archivedGroups: [],
-        formerGroups: [former],
+        formerGroups: empty ? [] : [former],
       }),
     },
     "../utils/sentryTelemetry": { recordSentryListCounts: () => {} },
@@ -171,7 +172,7 @@ function harnessWithFormer(loading = false) {
     "../utils/posthogEvents": { ANALYTICS_EVENTS: {} },
     "../utils/recentBillSplits": {
       listRecentBillSplits: async () => [],
-      summarizeUnsettledOneTimeBills: () => null,
+      summarizeUnsettledOneTimeBills: rows => rows.length ? {unsettled_count:rows.length} : null,
       RECENT_BILLS_PREVIEW_COUNT: 3,
       formatRecentBillAmount: (minor, currency) => `$${(minor / 100).toFixed(2)}`,
       relativeBillDate: () => "Today",
@@ -198,6 +199,7 @@ function harnessWithFormer(loading = false) {
     "../components/DenseListCard": { DenseListCard: "DenseListCard" },
     "../components/PersonAvatar": { PersonAvatar: "PersonAvatar" },
     "../utils/groupListBalanceDisplay": {
+      shellGroupsWithoutBills: (_, partition) => ({...partition, noBillGroupIds:new Set()}),
       partitionActiveGroupsBySettlement: (groups) => ({
         openGroups: groups,
         settledGroups: [],
@@ -208,6 +210,7 @@ function harnessWithFormer(loading = false) {
     },
     "../utils/denseListTokens": { DENSE_AVATAR_SIZE: 40 },
     "../components/guest/GuestChrome": {
+      useGuestCleanupBannerDismiss: () => [false, () => {}],
       GuestCleanupBanner: "GuestCleanupBanner",
       GuestDeviceLine: "GuestDeviceLine",
       GuestSaveChip: "GuestSaveChip",
@@ -290,15 +293,17 @@ function harnessWithFormer(loading = false) {
   }
 
   return {
-    render() {
+    render(props = {}) {
       stateIndex = 0;
       return load(
         path.join(__dirname, "../screens/GroupsListScreen.tsx")
-      ).GroupsListScreen({});
+      ).GroupsListScreen(props);
     },
     skeleton() {
       return load(path.join(__dirname, "../screens/GroupsListScreen.tsx")).GroupsHomeSkeleton();
     },
+    switchTo(id) {account=id;},
+    setRecent(owner) { state[3] = {owner,rows:[{}]}; },
     setFormerExpanded(expanded) {
       // showCreateGroup, quickSettleOpen, quickSettleSource, showSplitBill,
       // splitBillToken, recentBills, formerGroupsExpanded
@@ -400,190 +405,30 @@ test("group rows drop the description and do not paint recency from cache", () =
 });
 
 test("Home empty state: Create a group primary + tertiary one-time split link", () => {
-  const overridesPath = path.join(__dirname, "../screens/GroupsListScreen.tsx");
-  // Reuse the former harness wiring but with an empty group list.
-  let stateIndex = 0;
-  const state = [];
-  const theme = {
-    colors: {
-      background: "#fff",
-      surface: "#f5f5f5",
-      onSurface: "#111",
-      onSurfaceVariant: "#666",
-      outlineVariant: "#ccc",
-      primary: "#0a7",
-    },
-    fonts: { titleMedium: { lineHeight: 24 }, bodySmall: { lineHeight: 16 } },
-  };
-  const paper = Object.fromEntries(
-    ["ActivityIndicator", "Button", "FAB", "Icon", "IconButton", "Surface", "Text", "TouchableRipple"]
-      .map((key) => [key, key])
-  );
-  Object.assign(paper, {
-    useTheme: () => theme,
-    Appbar: { Header: "Header", Content: "Content" },
-    Avatar: { Text: "Avatar.Text", Image: "Avatar.Image", Icon: "Avatar.Icon" },
-  });
-  const module = { exports: {} };
-  const code = ts.transpileModule(readFileSync(overridesPath, "utf8"), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.CommonJS,
-      jsx: ts.JsxEmit.ReactJSX,
-      esModuleInterop: true,
-    },
-  }).outputText;
-  new Function("require", "module", "exports", code)(
-    (id) => {
-      if (id === "react") {
-        return {
-          ...React,
-          useEffect: () => {},
-          useRef: (v) => ({ current: v }),
-          useState: (initial) => {
-            const index = stateIndex++;
-            if (!(index in state)) state[index] = initial;
-            return [state[index], (value) => {
-              state[index] = typeof value === "function" ? value(state[index]) : value;
-            }];
-          },
-        };
-      }
-      if (id === "react-native") {
-        return {
-          View: "View",
-          ScrollView: "ScrollView",
-          TouchableOpacity: "TouchableOpacity",
-          InteractionManager: { runAfterInteractions: (cb) => ({ cancel: () => {}, ...(cb(), {}) }) },
-          Platform: { OS: "android" },
-          Pressable: "Pressable",
-          useWindowDimensions: () => ({ width: 393, height: 851, fontScale: 1 }),
-          StyleSheet: { create: (x) => x, flatten, hairlineWidth: 1 },
-        };
-      }
-      if (id === "react-native-paper") return paper;
-      if (id === "@tanstack/react-query") return { useQueryClient: () => ({}) };
-      if (id === "../contexts/AuthContext") return { useAuth: () => ({ user: { id: "me" } }) };
-      if (id === "../hooks/useGroups") return { useGroups: () => ({ data: [], isLoading: false }) };
-      if (id === "../hooks/useBalances") return { useBalances: () => ({ data: { group_balances: [] }, isLoading: false }) };
-      if (id === "../hooks/useNotifications") {
-        return { useNotifications: () => ({}), useUpdateNotificationPreference: () => ({}) };
-      }
-      if (id === "../utils/featureFlags") return { isTransactionNotificationsEnabled: () => false };
-      if (id === "../utils/seenGroups") {
-        return { getSeenGroupIds: async () => new Set(), markGroupSeen: () => {} };
-      }
-      if (id === "../utils/groupListSections") {
-        return { partitionGroupsBySection: () => ({ activeGroups: [], archivedGroups: [], formerGroups: [] }) };
-      }
-      if (id === "../utils/recentBillSplits") {
-        return {
-          listRecentBillSplits: async () => [],
-          summarizeUnsettledOneTimeBills: () => null,
-          RECENT_BILLS_PREVIEW_COUNT: 3,
-          formatRecentBillAmount: () => "$0.00",
-          relativeBillDate: () => "Today",
-        };
-      }
-      if (id === "../utils/balanceRowLabels") {
-        return {
-          balanceAmountColor: () => "#0a7",
-          groupListBalanceWords: () => "Even",
-        };
-      }
-      if (id === "../utils/currency") {
-        return { formatCurrency: (amount) => `$${Number(amount).toFixed(2)}` };
-      }
-      if (id === "../utils/groupsListStatus") {
-        return { groupsListStatusLine: () => null };
-      }
-      if (id === "../utils/groupOpenCache") {
-        return { rememberAllBalances: async () => {} };
-      }
-      if (id === "../utils/homePosition") {
-        return {
-          homePosition: () => ({ kind: "unknown" }),
-          countGroupsWithViewerBalance: () => 0,
-          viewerOverallBalances: () => [],
-          homeBothPartsMutedLine: () => null,
-          homeDirectionParts: () => null,
-        };
-      }
-      if (id === "../utils/groupRecency") {
-        return { groupRecencyLine: () => null };
-      }
-      if (id === "../utils/networkErrors") {
-        return { isBenignConnectivityError: () => false };
-      }
-      if (id === "../utils/settleShareMessage") {
-        return { formatShareCurrency: (amount) => `$${Number(amount).toFixed(2)}` };
-      }
-      if (id === "../utils/sentryTelemetry") return { recordSentryListCounts: () => {} };
-      if (id === "../utils/posthogAnalytics") return { captureIdentifiedAnalyticsEvent: () => {} };
-      if (id === "../utils/posthogEvents") return { ANALYTICS_EVENTS: {} };
-      if (id === "../utils/errorHandling") return {};
-      if (id === "../utils/errorMessages") return {};
-      if (id === "../utils/logger") return {};
-      if (id === "../utils/notificationPermission") return {};
-      if (id === "../services/pushNotifications") return {};
-      if (id === "../components/NotificationBell") return { NotificationBell: "NotificationBell" };
-      if (id === "../components/Skeleton") return { Skeleton: "Skeleton", SkeletonGroup: "SkeletonGroup" };
-      if (id === "../components/GroupBalanceBadge") return { GroupBalanceBadge: "GroupBalanceBadge" };
-      if (id === "../components/GroupDenseCard") {
-        return {
-          GroupDenseCard: (props) =>
-            React.createElement("View", { testID: `group-card-${props.group.id}` }),
-        };
-      }
-      if (id === "../components/SettledFoldRow") return { SettledFoldRow: "SettledFoldRow" };
-      if (id === "../components/DenseListCard") return { DenseListCard: "DenseListCard" };
-      if (id === "../components/PersonAvatar") return { PersonAvatar: "PersonAvatar" };
-      if (id === "../utils/groupListBalanceDisplay") {
-        return {
-          partitionActiveGroupsBySettlement: (groups) => ({
-            openGroups: groups,
-            settledGroups: [],
-          }),
-        };
-      }
-      if (id === "../utils/denseListPeople") {
-        return { fallbackDensePerson: (key, name) => ({ key, name, avatarUrl: null }) };
-      }
-      if (id === "../utils/denseListTokens") return { DENSE_AVATAR_SIZE: 40 };
-      if (id === "../components/guest/GuestChrome") {
-        return {
-          GuestCleanupBanner: "GuestCleanupBanner",
-          GuestDeviceLine: "GuestDeviceLine",
-          GuestSaveChip: "GuestSaveChip",
-          GuestSnackbar: "GuestSnackbar",
-        };
-      }
-      if (id === "../utils/quickSettle") {
-        return { buildDirectHomeRows: () => [], directPeopleForHome: () => undefined };
-      }
-      if (id === "../hooks/useGuestFlags") return { useGuestFlags: () => ({ cleanupEnabled: false }) };
-      if (id === "../hooks/useProfile") return { useProfile: () => ({ data: null }) };
-      if (id === "../supabase") return { supabase: { from: () => ({ select: () => ({ eq: async () => ({ count: 0 }) }) }) } };
-      if (id === "./SplitBillScreen") return { SplitBillScreen: "SplitBillScreen" };
-      if (id === "./CreateGroupScreen") return { CreateGroupScreen: "CreateGroupScreen" };
-      if (id.startsWith(".")) {
-        const resolved = path.resolve(path.dirname(overridesPath), id);
-        const hit = [resolved, `${resolved}.tsx`, `${resolved}.ts`].find((candidate) => existsSync(candidate));
-        return require(hit || `${resolved}.ts`);
-      }
-      return require(id);
-    },
-    module,
-    module.exports
-  );
-  stateIndex = 0;
-  const tree = module.exports.GroupsListScreen({});
+  let opens = 0;
+  const tree = harnessWithFormer(false, true).render({onSplitPress: () => opens++});
   const empty = nodes(tree).find((n) => n.props?.testID === "groups-empty-state");
   assert.ok(empty);
   assert.equal(nodes(tree).some((n) => n.props?.testID === "split-bill-entry"), false);
   const link = nodes(empty).find((n) => n.props?.testID === "home-empty-one-time-split");
   assert.ok(link);
   assert.equal(link.props.children, "Split one bill");
+  link.props.onPress();
+  assert.equal(opens, 1);
   assert.equal(link.type, "Text");
   assert.ok(nodes(empty).some((n) => n.props?.testID === "groups-empty-create"));
+});
+
+test("empty groups retain a separate Recent entry only for this account", () => {
+  const app=harnessWithFormer(false,true);
+  const render=()=>app.render({onSplitPress:()=>assert.fail("opened editor for a recent bill")});
+  app.setRecent("other");
+  assert.equal(nodes(render()).some(n=>n.props?.testID==="one-time-bills-row"),false);
+  app.setRecent("me");
+  const row=nodes(render()).find(n=>n.props?.testID==="one-time-bills-row");
+  assert.ok(row);
+  row.props.onPress();
+  assert.ok(nodes(render()).some(n=>n.type==="SplitBillScreen"));
+  app.switchTo("other");
+  assert.equal(nodes(render()).some(n=>n.type==="SplitBillScreen"),false);
 });

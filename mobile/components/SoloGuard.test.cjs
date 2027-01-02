@@ -366,20 +366,21 @@ test("a phone invite from the guard opens the share sheet only after a separate,
 
 // ---------------------------------------------------------------- Item 3
 
-test("return state: after adding someone they show selected, the notice is gone and Save expense is back", async () => {
+test("return state: after adding someone they show selected, the notice is gone and Save is back", async () => {
   const source = readFileSync(path.join(mobileRoot, "screens/TransactionFormScreen.tsx"), "utf8");
-  const block = source.slice(source.indexOf("  const soloGuardActive = isGroupExpense"), source.indexOf("  const handleBack = useCallback"));
+  const block = source.slice(source.indexOf("  const solo = isGroupExpense"), source.indexOf("  const fingerprint ="));
   const guard = loadModule(path.join(mobileRoot, "utils/soloGuard.ts"), {}, React);
   const runner = hookRunner();
   const scope = {
     ...guard,
     useEffect: runner.react.useEffect,
     Platform: { OS: "web" }, Keyboard: { dismiss() {} },
-    isGroupExpense: true, soloGuardFlag: true, transaction: undefined, loading: false,
+    isGroupExpense: true, showSolo:true, soloGuardFlag: true, transaction: undefined, loading: false,
     splitAmong: ["me"], payerMode: "single", paidBy: "me", paidAmong: [],
     currentUserParticipantId: "me", activeParticipants: [me], effectiveGroupId: "group",
     soloPendingAddIds: [], splitAmongError: "", showSoloPeoplePicker: false, showSoloAddPeople: false,
     didDefaultSplitRef: { current: true }, soloAddAfterPickerRef: { current: false },
+    refreshParticipants:async()=>{},onlineManager:{isOnline:()=>false},
     addMember: { mutate: async () => ({ id: "asha", full_name: "Asha" }) },
   };
   for (const key of ["splitAmong", "splitAmongError", "soloPendingAddIds", "showSoloPeoplePicker", "showSoloAddPeople"]) {
@@ -397,6 +398,8 @@ test("return state: after adding someone they show selected, the notice is gone 
   form.handleAddWhoShared();
   assert.equal(scope.showSoloAddPeople, true, "with nobody else in the group, Add who shared it opens Create / Add people");
 
+  await assert.rejects(form.handleSoloAddMember({fullName:"Asha"}),/internet connection/);
+  scope.onlineManager.isOnline=()=>true;
   await form.handleSoloAddMember({ fullName: "Asha", email: null, phone: null, countryCode: "IN" });
   form = render();
   assert.equal(form.soloGuardActive, true, "still waiting for the participants list to refresh");
@@ -417,7 +420,7 @@ test("return state: after adding someone they show selected, the notice is gone 
   assert.equal(hasId(editor, "solo-guard-notice"), false);
 
   const footer = renderActions({ soloGuardActive: form.soloGuardActive, saveIntentionalSolo: form.saveIntentionalSolo });
-  assert.equal(text(byId(footer.tree, "save-expense-button")), "Save expense");
+  assert.equal(text(byId(footer.tree, "save-expense-button")), "Save");
   assert.equal(hasId(footer.tree, "solo-guard-add-people-button"), false);
   assert.equal(hasId(footer.tree, "solo-guard-just-mine-button"), false);
   byId(footer.tree, "save-expense-button").props.onPress();

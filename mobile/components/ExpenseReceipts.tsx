@@ -1,7 +1,7 @@
 import { Image } from "expo-image";
 import React, { useEffect, useState } from "react";
-import { Alert, Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
-import { IconButton, Text, useTheme } from "react-native-paper";
+import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
+import { Button, IconButton, Text, useTheme } from "react-native-paper";
 import {
   canAddReceipts,
   MAX_EXPENSE_RECEIPTS,
@@ -14,63 +14,49 @@ import {
 } from "../utils/expenseReceiptActions";
 
 export function ExpenseReceiptEditor({
+  group = true,
+  reserved=0,
   drafts,
   disabled,
   onChange,
 }: {
+  group?: boolean;
+  reserved?:number;
   drafts: ReceiptDraft[];
   disabled?: boolean;
   onChange: (drafts: ReceiptDraft[]) => void;
 }) {
   const theme = useTheme();
-  const canAdd = !disabled && canAddReceipts(drafts.length, 1);
+  const [error,setError]=useState("");
+  const [open,setOpen]=useState(false);
+  const canAdd = !disabled && canAddReceipts(drafts.length+reserved, 1);
 
   const addFrom = (source: "camera" | "library") => {
     void (async () => {
       try {
+        setError("");
         const picked = await pickExpenseReceipts(source);
         if (picked.length === 0) return;
-        const remaining = MAX_EXPENSE_RECEIPTS - drafts.length;
+        const remaining = Math.max(0,MAX_EXPENSE_RECEIPTS - drafts.length - reserved);
+        setOpen(false);
         onChange([...drafts, ...picked.slice(0, remaining)]);
       } catch (error) {
-        Alert.alert(
-          "Couldn’t add receipt",
-          error instanceof Error ? error.message : "Please try again.",
-        );
+        setError(error instanceof Error ? error.message : "Please try again.");
       }
     })();
   };
 
   return (
     <View testID="expense-receipts-editor">
-      <View style={styles.headerRow}>
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          Receipts
-        </Text>
-        <View style={styles.headerActions}>
-          <IconButton
-            icon="camera-outline"
-            size={20}
-            disabled={!canAdd}
-            accessibilityLabel="Photograph a receipt"
-            testID="receipt-add-camera"
-            onPress={() => addFrom("camera")}
-          />
-          <IconButton
-            icon="image-plus-outline"
-            size={20}
-            disabled={!canAdd}
-            accessibilityLabel="Choose receipt photos"
-            testID="receipt-add-library"
-            onPress={() => addFrom("library")}
-          />
-        </View>
-      </View>
-      {drafts.length === 0 ? (
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          Attach photos from the camera or your library. They stay private to the group.
-        </Text>
-      ) : (
+      {reserved>0 && <Text>{reserved} unavailable · kept for retry</Text>}
+      {canAdd && <Button icon="paperclip" onPress={()=>setOpen(!open)}>{drafts.length?"Add another":"Add receipt"}</Button>}
+      {open && canAdd && <>
+        <Button testID="receipt-add-camera" onPress={()=>addFrom("camera")}>Take a photo</Button>
+        <Button testID="receipt-add-library" onPress={()=>addFrom("library")}>Choose photos</Button>
+        <Text>{group?"Receipts stay private to the group.":"Receipts stay private to the people on this bill."}</Text>
+      </>}
+      {!!error && <Text style={{color:theme.colors.error}}>{error}</Text>}
+      {drafts.length>0 && (
         <ReceiptThumbnailRow
           items={drafts.map((draft) => ({
             key: draft.kind === "saved" ? draft.receipt.id : draft.id,

@@ -870,8 +870,9 @@ test('App keeps Activity in the same React slot only for its own iOS detail', ()
   const render = new Function('scope', 'with (scope) { ' + outputText + '; return render(); }')
     .bind(null, new Proxy(scope, { has: (_, name) => name !== 'render' }));
   const before = render();
-  const slot = tree => tree.props.children[0];
-  assert.equal(slot(before).type, 'PeopleActivityScreen');
+  const index = before.props.children.findIndex(child => child?.type === 'PeopleActivityScreen');
+  const slot = tree => tree.props.children[index];
+  assert.equal(slot(before)?.type, 'PeopleActivityScreen');
   slot(before).props.onOpenActivity({});
   const covered = render();
   assert.equal(covered.type, before.type);

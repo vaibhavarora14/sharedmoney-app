@@ -11,8 +11,9 @@ import { queryKeys } from "./queryKeys";
 
 export async function fetchParticipants(
   groupId: string,
+  recoverDraft = false,
 ): Promise<Participant[]> {
-  const response = await fetchWithAuth(`/participants?group_id=${groupId}`);
+  const response = await fetchWithAuth(`/participants?group_id=${groupId}`, {}, recoverDraft ? "throw" : "sign-out-local");
   if (!response.ok) {
     throw new Error(`Failed to fetch participants: ${response.status}`);
   }
@@ -21,7 +22,7 @@ export async function fetchParticipants(
 
 export function useParticipants(
   groupId: string | null,
-  options?: { enabled?: boolean },
+  options?: { enabled?: boolean; recoverDraft?: boolean },
 ) {
   const { user } = useAuth();
   const enabledOption = options?.enabled;
@@ -30,7 +31,7 @@ export function useParticipants(
     queryKey: groupId
       ? queryKeys.participants(groupId)
       : queryKeys.participants(""),
-    queryFn: () => fetchParticipants(groupId as string),
+    queryFn: () => fetchParticipants(groupId as string, options?.recoverDraft),
     enabled: !!user?.id && !!groupId && enabledOption !== false,
     placeholderData: [],
     staleTime: 60_000,
@@ -46,10 +47,10 @@ export function useParticipants(
 }
 
 export async function fetchExistingPeople(
-  groupId: string,
+  groupId: string, preserveEditor=false,
 ): Promise<ExistingPerson[]> {
   const response = await fetchWithAuth(
-    `/participants?available_for_group_id=${encodeURIComponent(groupId)}`,
+    `/participants?available_for_group_id=${encodeURIComponent(groupId)}`,{},preserveEditor?"throw":"sign-out-local",
   );
   if (!response.ok) {
     throw new Error(`Failed to fetch existing people: ${response.status}`);
@@ -57,11 +58,11 @@ export async function fetchExistingPeople(
   return response.json();
 }
 
-export function useExistingPeople(groupId: string | null, enabled = true) {
+export function useExistingPeople(groupId: string | null, enabled = true, preserveEditor=false) {
   const { user } = useAuth();
   const query = useQuery<ExistingPerson[], Error>({
     queryKey: ["existing-people", groupId],
-    queryFn: () => fetchExistingPeople(groupId as string),
+    queryFn: () => fetchExistingPeople(groupId as string,preserveEditor),
     enabled: Boolean(user?.id && groupId && enabled),
     placeholderData: [],
     staleTime: 60_000,
@@ -216,7 +217,7 @@ export interface UpdateParticipantContactInput {
   countryCode?: string | null;
 }
 
-export function useUpdateParticipantContact(onSuccess?: () => void) {
+export function useUpdateParticipantContact(onSuccess?: () => void, preserveEditor=false, deferRefresh?:(id:string)=>void) {
   const queryClient = useQueryClient();
 
   const mutation = useMutation<Participant, Error, UpdateParticipantContactInput>({
@@ -232,6 +233,7 @@ export function useUpdateParticipantContact(onSuccess?: () => void) {
       const response = await fetchWithAuth(
         `/participants/${variables.participantId}`,
         { method: "PATCH", body: JSON.stringify(body) },
+        preserveEditor?"throw":"sign-out-local",
       );
 
       if (!response.ok) {
@@ -252,7 +254,8 @@ export function useUpdateParticipantContact(onSuccess?: () => void) {
             person.id === updatedParticipant.id ? updatedParticipant : person
           ),
       );
-      invalidateParticipantAdjacents(queryClient, variables.groupId);
+      if (deferRefresh) deferRefresh(variables.groupId);
+      else invalidateParticipantAdjacents(queryClient, variables.groupId);
       onSuccess?.();
     },
   });

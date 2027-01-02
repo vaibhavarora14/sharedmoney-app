@@ -12,19 +12,8 @@ import {
   type TransactionReceipt,
 } from "./expenseReceipts";
 
-export type LocalReceiptDraft = {
-  kind: "local";
-  id: string;
-  uri: string;
-  mimeType: string;
-};
-
-export type SavedReceiptDraft = {
-  kind: "saved";
-  receipt: TransactionReceipt;
-};
-
-export type ReceiptDraft = LocalReceiptDraft | SavedReceiptDraft;
+import type { LocalReceiptDraft, ReceiptDraft } from "./expenseReceipts";
+export type { LocalReceiptDraft, ReceiptDraft, SavedReceiptDraft } from "./expenseReceipts";
 
 export async function pickExpenseReceipts(source: "camera" | "library"): Promise<LocalReceiptDraft[]> {
   const permission = source === "camera"
@@ -54,6 +43,9 @@ export async function pickExpenseReceipts(source: "camera" | "library"): Promise
   for (const asset of result.assets || []) {
     if (!asset.uri) continue;
     const compressed = await compressReceiptAsset(asset);
+    if ((await readUriAsArrayBuffer(compressed.uri)).byteLength > MAX_EXPENSE_RECEIPT_BYTES) {
+      throw new Error("That photo is too large. Try another or take a closer crop.");
+    }
     drafts.push({
       kind: "local",
       id: newReceiptId(),
@@ -83,7 +75,16 @@ export async function createReceiptSignedUrl(storagePath: string): Promise<strin
   return data?.signedUrl ?? null;
 }
 
-export async function uploadLocalReceipt(params: {
+type ReceiptOwner = { ownerId: string; isCurrent: () => boolean };
+async function verifyOwner(owner: ReceiptOwner) {
+  if (!owner.isCurrent()) throw new Error("Receipt upload interrupted.");
+  const {data,error}=await supabase.auth.getUser();
+  if (error || !owner.ownerId || data.user?.id!==owner.ownerId || !owner.isCurrent()) {
+    throw new Error("Sign back in to finish adding your photos.");
+  }
+}
+
+export async function uploadLocalReceipt(params: ReceiptOwner & {
   groupId: string;
   transactionId: number;
   draft: LocalReceiptDraft;
@@ -95,11 +96,34 @@ export async function uploadLocalReceipt(params: {
     throw new Error("That photo is too large. Try another or take a closer crop.");
   }
 
+  await verifyOwner(params);
   const { error: uploadError } = await supabase.storage
     .from(EXPENSE_RECEIPT_BUCKET)
     .upload(path, body, { contentType: "image/jpeg", upsert: false });
-  if (uploadError) throw uploadError;
+  // Reconcile both lost responses. Never overwrite an existing object or
+  // remove a photo whose metadata insert may already have committed.
+  const existing = async () => {
+    await verifyOwner(params);
+    const result = await supabase.from("transaction_receipts")
+      .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
+      .eq("id", params.draft.id).eq("group_id", params.groupId)
+      .eq("transaction_id", params.transactionId).eq("storage_path", path).maybeSingle();
+    if (result.error) throw result.error;
+    return result.data as TransactionReceipt | null;
+  };
+  if (uploadError) {
+    const receipt = await existing();
+    if (receipt) return receipt;
+    const url = await createReceiptSignedUrl(path);
+    if (!url) throw uploadError;
+    const response = await fetch(url);
+    if (!response.ok) throw uploadError;
+    const uploaded = new Uint8Array(await response.arrayBuffer());
+    const bytes = new Uint8Array(body);
+    if (uploaded.length !== bytes.length || !uploaded.every((byte,i)=>byte===bytes[i])) throw uploadError;
+  }
 
+  await verifyOwner(params);
   const { data, error } = await supabase
     .from("transaction_receipts")
     .insert({
@@ -110,31 +134,63 @@ export async function uploadLocalReceipt(params: {
       content_type: "image/jpeg",
       byte_size: body.byteLength,
       sort_order: params.sortOrder,
-      created_by: (await supabase.auth.getUser()).data.user?.id ?? null,
+      created_by: params.ownerId,
     })
     .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
     .single();
 
   if (error || !data) {
-    await supabase.storage.from(EXPENSE_RECEIPT_BUCKET).remove([path]).catch(() => undefined);
+    const receipt = await existing();
+    if (receipt) return receipt;
+    // Only clean up our own newly created object on definitive database
+    // rejection. A timeout or unconfirmed read must leave it recoverable.
+    const atLimit = error?.code === "P0001" && error.message === "A transaction can have at most 8 receipts";
+    if (!uploadError && error && (atLimit || /^(22|23|42501)/.test(error.code))) {
+      await verifyOwner(params);
+      await supabase.storage.from(EXPENSE_RECEIPT_BUCKET).remove([path]);
+    }
     throw error || new Error("Failed to save receipt");
   }
   return data as TransactionReceipt;
 }
 
-export async function deleteSavedReceipt(receiptId: string): Promise<void> {
-  const { error } = await supabase.from("transaction_receipts").delete().eq("id", receiptId);
-  if (error) throw error;
+export async function currentExpenseReceipts(params: ReceiptOwner & {
+  groupId:string;transactionId:number;
+}): Promise<TransactionReceipt[]> {
+  await verifyOwner(params);
+  const {data,error}=await supabase.from("transaction_receipts")
+    .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
+    .eq("transaction_id",params.transactionId).eq("group_id",params.groupId).order("sort_order");
+  if (error || !data) throw error ?? new Error("Could not check the saved receipts.");
+  await verifyOwner(params);
+  return data;
 }
 
-export async function syncExpenseReceipts(params: {
+export async function syncExpenseReceipts(params: ReceiptOwner & {
   groupId: string;
   transactionId: number;
   drafts: ReceiptDraft[];
   removedIds: string[];
+  onUploaded?: (index: number, receipt: TransactionReceipt) => void | Promise<void>;
 }): Promise<TransactionReceipt[]> {
-  for (const receiptId of params.removedIds) {
-    await deleteSavedReceipt(receiptId);
+  if (params.removedIds.length) {
+    for (const receiptId of params.removedIds) {
+      await verifyOwner(params);
+      await supabase.from("transaction_receipts").delete().eq("id",receiptId)
+        .eq("transaction_id",params.transactionId).eq("group_id",params.groupId)
+        .then(()=>undefined,()=>undefined);
+    }
+    // Even a successful DELETE may have matched no rows. The read also
+    // reconciles an interrupted response or a partial batch before retry.
+    await verifyOwner(params);
+    const {data,error}=await supabase.from("transaction_receipts")
+      .select("id, transaction_id, group_id, storage_path, content_type, byte_size, sort_order, created_at")
+      .eq("transaction_id",params.transactionId).eq("group_id",params.groupId).order("sort_order");
+    if (error || !data || data.some(row=>params.removedIds.includes(row.id))) {
+      const failure=Object.assign(new Error("Receipt removal not confirmed"),{removal:true,remaining:data});
+      throw failure;
+    }
+    params.removedIds.splice(0);
   }
 
   const saved: TransactionReceipt[] = [];
@@ -146,13 +202,17 @@ export async function syncExpenseReceipts(params: {
       continue;
     }
     saved.push(await uploadLocalReceipt({
+      ownerId:params.ownerId, isCurrent:params.isCurrent,
       groupId: params.groupId,
       transactionId: params.transactionId,
       draft,
       sortOrder,
     }));
+    await verifyOwner(params);
+    await params.onUploaded?.(sortOrder, saved[sortOrder]);
     sortOrder += 1;
   }
+  await verifyOwner(params);
   return saved;
 }
 
