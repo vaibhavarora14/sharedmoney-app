@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Sentry from "@sentry/react-native";
 import { Session, User } from "@supabase/supabase-js";
 import * as AppleAuthentication from "expo-apple-authentication";
@@ -18,7 +17,24 @@ import React, {
 import { AppState, Platform } from "react-native";
 import { AUTH_TIMEOUTS } from "../constants/auth";
 import { unregisterCurrentPushToken } from "../services/pushNotifications";
-import { supabase } from "../supabase";
+import {
+  createIsolatedAuthClient,
+  sessionCoordinator,
+  supabase,
+} from "../supabase";
+import {
+  completeOAuthRedirect,
+  createRefreshTicker,
+  createSessionGate,
+  decideAuthEvent,
+  type SessionGate,
+  OAUTH_LEASE_MS,
+  refreshCurrentIdentity,
+  runFencedSignIn,
+  SESSION_JOURNAL_KEY,
+  startGuestChoice,
+  type StoredSession,
+} from "../utils/sessionCoordinator";
 import { getConfiguredWebAppPath } from "../utils/inviteLinks";
 import { log, logError } from "../utils/logger";
 import {
@@ -43,7 +59,20 @@ import {
 import { captureAnalyticsEvent, captureAuthFailed, syncAnalyticsAuth } from "../utils/posthogAnalytics";
 import { setRemoteFlagUserId } from "../utils/remoteFlags";
 import { anonymousCaptchaToken } from "../utils/guestCaptcha";
-import { requestGuestStart, startGuestSession } from "../utils/guestStart";
+import {
+  GUEST_START_FAILED_MESSAGE,
+  GuestStartError,
+  requestGuestStart,
+  type GuestStartFlowResult,
+  type GuestStartTokens,
+  type SavedGuest,
+} from "../utils/guestStart";
+import {
+  recoverableGuestStart,
+  toSavedGuest,
+  type RecoverableGuestStart,
+} from "../utils/guestStartFlow";
+import { createGuestStartRecovery } from "../utils/guestStartRecovery";
 import { tagGuestStartStage } from "../utils/guestStartMessage";
 import { signInBackoff } from "../utils/signInBackoff";
 import { APP_VERSION } from "../constants/version";
@@ -78,13 +107,15 @@ import { verifyWhatsAppOtp } from "../utils/whatsappOtpApi";
 import { recordWhatsAppOtpFailure } from "../utils/whatsappOtpTelemetry";
 import {
   createSessionRefreshController,
-  decideSessionRecovery,
-  readPersistedAuthSession,
-  shouldApplyAuthEvent,
-  type SessionRecoveryDecision,
+  isFatalRefreshFailure,
 } from "../utils/authSessionRecovery";
-// Complete the auth session when browser closes
-WebBrowser.maybeCompleteAuthSession();
+// Complete the auth session when browser closes. Guarded so blocked web
+// localStorage cannot abort module load before the app mounts.
+try {
+  WebBrowser.maybeCompleteAuthSession();
+} catch {
+  // Blocked storage on web: OAuth redirects are handled by AuthContext.
+}
 
 function appleNonceDependencies() {
   return {
@@ -287,6 +318,62 @@ function clearWebOAuthCallbackParams() {
   );
 }
 
+/** One guest start at a time in this tab. */
+const GUEST_RECOVERY_SCOPE = {};
+
+/** Recovery needs the browser's own storage and WebCrypto (#817). */
+function createWebGuestRecovery(input: {
+  readSession: () => Promise<SavedGuest | null>;
+  setSession: (tokens: GuestStartTokens) => Promise<{ error: Error | null }>;
+}) {
+  if (Platform.OS !== "web" || !globalThis.crypto?.subtle) return null;
+  let storage: Storage;
+  try {
+    storage = window.localStorage;
+  } catch {
+    return null;
+  }
+  return createGuestStartRecovery({
+    ...input,
+    apiUrl: process.env.EXPO_PUBLIC_API_URL,
+    storage,
+    appVersion: APP_VERSION,
+    scope: GUEST_RECOVERY_SCOPE,
+  });
+}
+
+type IsolatedAuthClient = ReturnType<typeof createIsolatedAuthClient>;
+type FencedRun = (
+  client: IsolatedAuthClient,
+) => Promise<{ session: StoredSession | null; error: unknown | null }>;
+
+/**
+ * #818: every new identity choice runs on an isolated client and commits
+ * through the coordinator only if it is still the newest choice.
+ */
+function fencedSignIn(
+  intent: "signed-in" | "guest-start",
+  run: FencedRun,
+  options: { leaseMs?: number; allowNoSession?: boolean } = {},
+) {
+  return runFencedSignIn<IsolatedAuthClient>({
+    coordinator: sessionCoordinator,
+    intent,
+    state: intent,
+    leaseMs: options.leaseMs,
+    allowNoSession: options.allowNoSession,
+    createClient: (attemptId) => createIsolatedAuthClient(attemptId),
+    run,
+  });
+}
+
+function sessionOf(
+  data: { session?: unknown } | null | undefined,
+  error: unknown,
+): { session: StoredSession | null; error: unknown | null } {
+  return { session: (data?.session ?? null) as StoredSession | null, error: error ?? null };
+}
+
 /**
  * Authentication context type
  * Provides session state, user information, and authentication methods
@@ -358,7 +445,10 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
   // Helper to update auth state and sync with Sentry
   // Wrapped in useCallback to maintain stable reference for useEffect dependency
-  const updateAuthState = useCallback((nextSession: Session | null) => {
+  const updateAuthState = useCallback((
+    nextSession: Session | null,
+    options: { withheld?: boolean } = {},
+  ) => {
     sessionRef.current = nextSession;
     const previousUserId = previousAuthUserIdRef.current;
     const nextUserId = nextSession?.user?.id ?? null;
@@ -369,12 +459,14 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         recordSentryAuthSessionTransition(transition);
       }
     }
+    // A withheld session is kept on disk untouched, so its label stays too.
     if (
       Platform.OS === "web" &&
+      !options.withheld &&
       previousUserId &&
       previousUserId !== nextUserId
     ) {
-      forgetWebProfileLabel();
+      forgetWebProfileLabel(previousUserId);
     }
     previousAuthUserIdRef.current = nextUserId;
 
@@ -420,20 +512,54 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
     });
   }, []);
 
+  // #818: every auth signal funnels through one serialized gate that applies
+  // only the journal's confirmed session.
+  const gateRef = useRef<SessionGate | null>(null);
+  // The ticker effect runs before the gate applies the first session, so the
+  // gate re-ticks it on every applied session (an expiring token refreshes
+  // at once instead of waiting a full interval).
+  const tickerRef = useRef<{ tick(): Promise<void> } | null>(null);
+  const runGate = useCallback(
+    () => gateRef.current?.run() ?? Promise.resolve(),
+    [],
+  );
+
   useEffect(() => {
+    // App-owned refresh: counted and fenced by the coordinator, never held
+    // by a pending choice, and only a server-confirmed fatal for the still
+    // confirmed identity signs out.
+    const refreshNow = async () => {
+      const result = await refreshCurrentIdentity({
+        coordinator: sessionCoordinator,
+        refreshSession: () =>
+          supabase.auth.refreshSession() as unknown as Promise<{
+            data: { session: StoredSession | null };
+            error: unknown | null;
+          }>,
+        isFatalRefreshFailure,
+        signOutLocal: () => supabase.auth.signOut({ scope: "local" }),
+      });
+      if (result.signedOut || result.session) void runGate();
+      return result;
+    };
+    const ticker = createRefreshTicker({
+      getExpiresAt: () => sessionRef.current?.expires_at ?? null,
+      refresh: refreshNow,
+    });
+    tickerRef.current = ticker;
     const controller = createSessionRefreshController({
       refreshSession: async () => {
         if (!sessionRef.current?.refresh_token) {
           return { error: null };
         }
-        const { error } = await supabase.auth.refreshSession();
+        const { error } = await refreshNow();
         return { error };
       },
-      startAutoRefresh: () => supabase.auth.startAutoRefresh(),
-      stopAutoRefresh: () => supabase.auth.stopAutoRefresh(),
+      startAutoRefresh: () => ticker.start(),
+      stopAutoRefresh: () => ticker.stop(),
+      // The scoped sign-out already ran inside refreshCurrentIdentity.
       onFatalFailure: () => {
-        void supabase.auth.signOut({ scope: "local" });
-        updateAuthState(null);
+        void runGate();
       },
       getAccessTokenExpiresAt: () => sessionRef.current?.expires_at ?? null,
     });
@@ -441,173 +567,155 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
     const subscription = AppState.addEventListener("change", (nextState) => {
       controller.handleAppStateChange(nextState);
+      // Another process may have changed the choice while we were away.
+      if (nextState === "active") void sessionCoordinator.notifyExternalChange();
     });
     controller.handleAppStateChange(AppState.currentState);
 
     return () => {
       subscription.remove();
       controller.stop();
+      ticker.stop();
+      if (tickerRef.current === ticker) tickerRef.current = null;
       if (refreshControllerRef.current === controller) {
         refreshControllerRef.current = null;
       }
     };
-  }, [updateAuthState]);
+  }, [runGate]);
 
   useEffect(() => {
     let mounted = true;
-    let loadingReleased = false;
-    let suppressPersistedSession = false;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     const oauthCallback = getWebOAuthCallback();
 
-    const releaseLoading = () => {
-      if (!mounted || loadingReleased) return;
-      loadingReleased = true;
-      setLoading(false);
-    };
-
-    const applyRecovery = (decision: SessionRecoveryDecision) => {
-      if (!mounted) return;
-      switch (decision.action) {
-        case "use-session": {
-          const nextSession = (decision.session as Session | null) ?? null;
-          if (!nextSession && sessionRef.current) {
-            releaseLoading();
-            return;
+    const gate = createSessionGate({
+      coordinator: sessionCoordinator,
+      isActive: () => mounted,
+      afterApply: (stored) => {
+        if (stored) void tickerRef.current?.tick();
+      },
+      apply: (stored, view) => {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        const nextSession = stored as unknown as Session | null;
+        const current = sessionRef.current;
+        const initialised = previousAuthUserIdRef.current !== undefined;
+        if (
+          nextSession &&
+          current &&
+          current.user?.id === nextSession.user?.id &&
+          current.access_token === nextSession.access_token &&
+          current.user?.updated_at === nextSession.user?.updated_at &&
+          current.user?.is_anonymous === nextSession.user?.is_anonymous
+        ) {
+          setLoading(false);
+          return;
+        }
+        if (!nextSession && !current && initialised) {
+          setLoading(false);
+          return;
+        }
+        if (nextSession) {
+          if (initialised && previousAuthUserIdRef.current !== nextSession.user.id) {
+            // A sign-in worked: forget earlier sign-in button waits (#804).
+            signInBackoff.reset();
           }
+          // Commits made outside the SDK emit no SDK event, so realtime
+          // follows the confirmed token here.
+          void Promise.resolve(
+            supabase.realtime.setAuth(nextSession.access_token),
+          ).catch(() => undefined);
           updateAuthState(nextSession);
-          loadingReleased = true;
           return;
         }
-        case "keep-existing":
-          releaseLoading();
-          if (sessionRef.current) {
-            refreshControllerRef.current?.scheduleRetryAfterTransientFailure();
-          }
-          return;
-        case "sign-out":
-          suppressPersistedSession = true;
-          void supabase.auth.signOut({ scope: "local" });
-          updateAuthState(null);
-          loadingReleased = true;
-          return;
-        default: {
-          const _exhaustive: never = decision;
-          throw new Error(
-            `Unhandled session recovery action: ${String(_exhaustive)}`,
-          );
-        }
-      }
-    };
+        updateAuthState(null, { withheld: view.state === "withhold" });
+      },
+    });
+    gateRef.current = gate;
 
-    if (!oauthCallback) {
-      void readPersistedAuthSession(
-        (key) => AsyncStorage.getItem(key),
-        process.env.EXPO_PUBLIC_SUPABASE_URL ?? "",
-      ).then((cached) => {
-        if (!mounted || !cached || suppressPersistedSession) return;
-        if (sessionRef.current) return;
-        updateAuthState(cached as Session);
-        loadingReleased = true;
-      });
+    const unsubscribeCoordinator = sessionCoordinator.subscribe(() => {
+      void gate.run();
+    });
+
+    // Other tabs: a journal or session write there re-runs the gate here.
+    let removeStorageListener = () => undefined as void;
+    if (
+      Platform.OS === "web" &&
+      typeof window !== "undefined" &&
+      typeof window.addEventListener === "function"
+    ) {
+      const onStorage = (event: StorageEvent) => {
+        if (
+          event.key === null ||
+          event.key === SESSION_JOURNAL_KEY ||
+          event.key === sessionCoordinator.storageKey
+        ) {
+          void sessionCoordinator.notifyExternalChange();
+        }
+      };
+      window.addEventListener("storage", onStorage);
+      removeStorageListener = () => window.removeEventListener("storage", onStorage);
     }
 
-    const initialSessionPromise =
-      oauthCallback?.status === "tokens"
-        ? supabase.auth
-            .setSession({
-              access_token: oauthCallback.accessToken,
-              refresh_token: oauthCallback.refreshToken,
-            })
-            .finally(clearWebOAuthCallbackParams)
-        : oauthCallback?.status === "code"
-          ? supabase.auth
-              .exchangeCodeForSession(oauthCallback.code)
-              .finally(clearWebOAuthCallbackParams)
-          : supabase.auth.getSession();
-
-    // Get initial session. On web, also consume OAuth hash callbacks such as
-    // /app#access_token=... when Supabase does not auto-detect them in time.
-    // Timeouts and network errors must not clear a stored session.
-    initialSessionPromise
-      .then(({ data: { session: nextSession }, error }) => {
-        if (!mounted) return;
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-          timeoutId = null;
-        }
-
-        if (error) {
-          logError(error, {
-            context: "getSession",
-            errorType: "session_error",
+    const bootstrap = async () => {
+      if (oauthCallback?.status === "tokens" || oauthCallback?.status === "code") {
+        // Web OAuth return: complete on an isolated client, commit only if no
+        // newer choice began since the redirect left.
+        try {
+          const outcome = await completeOAuthRedirect({
+            coordinator: sessionCoordinator,
+            callback: oauthCallback,
+            attemptId: Crypto.randomUUID(),
+            createClient: (attemptId, seed) => createIsolatedAuthClient(attemptId, seed),
           });
+          if (outcome.status === "error") {
+            logError(outcome.error, {
+              context: "setSessionFromOAuthUrl",
+              errorType: "exception",
+            });
+          }
+        } finally {
+          clearWebOAuthCallbackParams();
         }
+      } else {
+        await sessionCoordinator.adoptIfMissing();
+        await sessionCoordinator.clearInactivePending();
+      }
+      await gate.run();
+    };
 
-        applyRecovery(
-          decideSessionRecovery({
-            source: "resolved",
-            session: nextSession,
-            error,
-          }),
-        );
-      })
-      .catch((err) => {
-        if (!mounted) return;
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-          timeoutId = null;
-        }
-
-        logError(err, {
-          context:
-            oauthCallback?.status === "tokens" || oauthCallback?.status === "code"
-              ? "setSessionFromOAuthUrl"
-              : "getSession",
-          errorType: "exception",
-        });
-        applyRecovery(
-          decideSessionRecovery({
-            source: "exception",
-            error: err,
-          }),
-        );
-      });
+    void bootstrap().catch((err) => {
+      if (!mounted) return;
+      logError(err, { context: "getSession", errorType: "exception" });
+      void gate.run();
+    });
 
     timeoutId = setTimeout(() => {
-      if (!mounted || loadingReleased) return;
+      if (!mounted) return;
+      timeoutId = null;
       log(
         "getSession timeout - keeping existing session",
         { context: "getSession" },
         "warn",
       );
-      applyRecovery(decideSessionRecovery({ source: "timeout" }));
+      setLoading(false);
     }, AUTH_TIMEOUTS.SESSION_FETCH_TIMEOUT);
 
-    // Listen for auth changes - this is the primary source of truth
-    // This includes TOKEN_REFRESHED events from Supabase's automatic token refresh
+    // SDK events are hints only: the gate re-reads the journal and applies
+    // the confirmed session, so a stale event changes nothing.
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
-      if (!mounted) return;
-
-      if (
-        !shouldApplyAuthEvent(event, nextSession, Boolean(sessionRef.current))
-      ) {
-        refreshControllerRef.current?.scheduleRetryAfterTransientFailure();
-        releaseLoading();
-        return;
-      }
-
-      if (event === "SIGNED_OUT") {
-        suppressPersistedSession = true;
-      }
-      if (event === "SIGNED_IN" && nextSession) {
-        // A sign-in worked: forget earlier sign-in button waits (#804).
-        signInBackoff.reset();
-      }
-      updateAuthState(nextSession);
-      loadingReleased = true;
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted || event === "INITIAL_SESSION") return;
+      void sessionCoordinator.readView().then((view) => {
+        if (!mounted) return;
+        if (decideAuthEvent(view, nextSession?.user?.id ?? null, event) === "ignore") {
+          return;
+        }
+        void gate.run();
+      });
     });
 
     return () => {
@@ -616,6 +724,9 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         clearTimeout(timeoutId);
       }
       subscription.unsubscribe();
+      unsubscribeCoordinator();
+      removeStorageListener();
+      if (gateRef.current === gate) gateRef.current = null;
     };
   }, [updateAuthState]);
 
@@ -633,17 +744,27 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
   const signIn = useCallback(async (email: string, password: string) => {
     try {
       pendingAuthMethodRef.current = "email";
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
+      const returned: { error: Error | null } = { error: null };
+      const outcome = await fencedSignIn("signed-in", async (client) => {
+        const { data, error } = await client.signInWithPassword({
+          email,
+          password,
+        });
+        returned.error = error;
+        return sessionOf(data, error);
       });
 
-      if (error) {
-        pendingAuthMethodRef.current = null;
-        return { error: mapAuthError(error, "signIn") };
+      if (outcome.status === "committed") {
+        await runGate();
+        return { error: null };
       }
-
-      return { error: null };
+      pendingAuthMethodRef.current = null;
+      // A newer choice won meanwhile: no error on the winner's screen.
+      if (outcome.status !== "error") return { error: null };
+      if (returned.error) {
+        return { error: mapAuthError(returned.error, "signIn") };
+      }
+      throw outcome.error;
     } catch (err) {
       pendingAuthMethodRef.current = null;
       if (err instanceof Error && isExpectedAuthError(err)) {
@@ -655,7 +776,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
           err instanceof Error ? err : new Error("Unknown error in signIn"),
       };
     }
-  }, []);
+  }, [runGate]);
 
   /**
    * Signs up a new user with email and password
@@ -665,57 +786,138 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
    */
   const signInAnonymously = useCallback(async () => {
     try {
-      // Server-side start behind Turnstile (#524). Web only; see guestStart.ts.
-      const result = await startGuestSession({
-        platform: Platform.OS,
-        siteKey: process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY,
-        // Tag browser check failures so the screen shows the existing
-        // captcha message, never raw Turnstile text (#804).
-        getCaptchaToken: () =>
-          anonymousCaptchaToken().catch((error: unknown) => {
-            throw tagGuestStartStage(error, "captcha");
-          }),
-        postGuestStart: (captchaToken) =>
-          requestGuestStart({
-            apiUrl: process.env.EXPO_PUBLIC_API_URL,
-            captchaToken,
-            appVersion: APP_VERSION,
-          }),
-        setSession: (tokens) => supabase.auth.setSession(tokens),
+      // #818 local pre-check (inside startGuestChoice), only while the
+      // session is withheld or no journal exists (never under a signed-out
+      // choice): reuse a complete guest session already on this device
+      // instead of minting another. Otherwise the server-side start behind
+      // Turnstile (#524, web only; see guestStart.ts) runs as a fenced choice.
+      const flow: { result: GuestStartFlowResult | null; thrown: unknown } = {
+        result: null,
+        thrown: null,
+      };
+      let start: RecoverableGuestStart | null = null;
+      const outcome = await startGuestChoice<IsolatedAuthClient>({
+        coordinator: sessionCoordinator,
+        createClient: (attemptId) => createIsolatedAuthClient(attemptId),
+        run: async (client) => {
+          const started: { session: StoredSession | null } = { session: null };
+          try {
+            const readIsolated = async () => toSavedGuest((await client.getSession()).data?.session);
+            start = recoverableGuestStart({
+              platform: Platform.OS,
+              siteKey: process.env.EXPO_PUBLIC_TURNSTILE_SITE_KEY,
+              // Tag browser check failures so the screen shows the existing
+              // captcha message, never raw Turnstile text (#804).
+              getCaptchaToken: () =>
+                anonymousCaptchaToken().catch((error: unknown) => {
+                  throw tagGuestStartStage(error, "captcha");
+                }),
+              postGuestStart: (captchaToken) =>
+                requestGuestStart({
+                  apiUrl: process.env.EXPO_PUBLIC_API_URL,
+                  captchaToken,
+                  appVersion: APP_VERSION,
+                }),
+              // Isolated client: the guest session commits only if it is
+              // still the newest choice when it arrives.
+              setSession: async (tokens) => {
+                const { data, error } = await client.setSession(tokens);
+                started.session = sessionOf(data, error).session;
+                return { error };
+              },
+              createRecovery: (readSession) =>
+                createWebGuestRecovery({
+                  readSession,
+                  setSession: async (tokens) => {
+                    const { data, error } = await client.setSession(tokens);
+                    started.session = sessionOf(data, error).session;
+                    return { error };
+                  },
+                }),
+              readIsolated,
+              readCommitted: async () => toSavedGuest(await sessionCoordinator.readActiveSession()),
+            });
+            flow.result = await start.start();
+          } catch (error) {
+            flow.thrown = error;
+            throw error;
+          }
+          const result = flow.result;
+          return result.ok
+            ? { session: started.session, error: null }
+            : { session: null, error: result.error };
+        },
       });
-      if (!result.ok) {
-        // Tag the original setSession error (keeps status/name) so the
-        // screen can pick an existing guest message from it (#804).
+      if (outcome.status === "adopted") {
+        updateAuthState(outcome.session as unknown as Session);
+        return { error: null };
+      }
+      if (outcome.status === "registered") {
+        // A withheld registered account is left untouched; fail closed.
         return {
-          error: result.stage === "session"
-            ? tagGuestStartStage(result.error, "session")
-            : result.error,
+          error: new GuestStartError(GUEST_START_FAILED_MESSAGE, "GUEST_START_FAILED"),
         };
       }
-      captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_STARTED, { platform: Platform.OS });
-      return { error: null };
+      // A newer choice won meanwhile: no error on the winner's screen.
+      if (outcome.status === "stale") return { error: null };
+      if (outcome.status === "committed") {
+        // The saved session no longer depends on this, so it must not hold
+        // the person on the sign-in screen.
+        void (start as RecoverableGuestStart | null)?.settle();
+        await runGate();
+        captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_STARTED, { platform: Platform.OS });
+        return { error: null };
+      }
+      if (flow.thrown) throw flow.thrown;
+      const result = flow.result;
+      if (!result || result.ok) {
+        throw outcome.status === "error" ? outcome.error : new Error("Could not start a guest session");
+      }
+      // Tag the original setSession error (keeps status/name) so the
+      // screen can pick an existing guest message from it (#804).
+      return {
+        error: result.stage === "session"
+          ? tagGuestStartStage(result.error, "session")
+          : result.error,
+      };
     } catch (err) {
       logError(err, { context: "signInAnonymously" });
       return {
         error: err instanceof Error ? err : new Error("Could not start a guest session"),
       };
     }
-  }, []);
+  }, [runGate, updateAuthState]);
 
   const signUp = useCallback(async (email: string, password: string) => {
     try {
       pendingAuthMethodRef.current = "email";
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-      });
+      const returned: { error: Error | null } = { error: null };
+      const outcome = await fencedSignIn(
+        "signed-in",
+        async (client) => {
+          const { data, error } = await client.signUp({
+            email,
+            password,
+          });
+          returned.error = error;
+          return sessionOf(data, error);
+        },
+        // Email confirmation: no session yet, nothing to commit.
+        { allowNoSession: true },
+      );
 
-      if (error) {
-        pendingAuthMethodRef.current = null;
-        return { error: mapAuthError(error, "signUp") };
+      if (outcome.status === "committed") {
+        await runGate();
+        return { error: null };
       }
-
-      return { error };
+      if (outcome.status === "no-session") return { error: null };
+      pendingAuthMethodRef.current = null;
+      // A newer choice won meanwhile: no error on the winner's screen.
+      if (outcome.status === "stale") return { error: null };
+      if (returned.error) {
+        return { error: mapAuthError(returned.error, "signUp") };
+      }
+      throw outcome.error;
     } catch (err) {
       pendingAuthMethodRef.current = null;
       logError(err, { context: "signUp" });
@@ -724,7 +926,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
           err instanceof Error ? err : new Error("Unknown error in signUp"),
       };
     }
-  }, []);
+  }, [runGate]);
 
   /**
    * Signs in a user with Google.
@@ -765,40 +967,28 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
         stage = "token_exchange";
         pendingAuthMethodRef.current = "google";
-        const { error: sessionError } = await supabase.auth.signInWithIdToken({
-          provider: "google",
-          token: nativeResult.idToken,
-          nonce: nativeResult.rawNonce,
+        const outcome = await fencedSignIn("signed-in", async (client) => {
+          const { data, error } = await client.signInWithIdToken({
+            provider: "google",
+            token: nativeResult.idToken,
+            nonce: nativeResult.rawNonce,
+          });
+          return sessionOf(data, error);
         });
 
-        if (sessionError) {
-          pendingAuthMethodRef.current = null;
-          return handleSocialAuthFailure(
-            "google",
-            stage,
-            sessionError,
-            attemptId,
-          );
+        if (outcome.status === "committed") {
+          await runGate();
+          return { error: null };
         }
-
-        stage = "session_verification";
-        const {
-          data: { session: verifySession },
-          error: verifyError,
-        } = await supabase.auth.getSession();
-
-        if (verifyError || !verifySession) {
-          pendingAuthMethodRef.current = null;
-          return handleSocialAuthFailure(
-            "google",
-            stage,
-            verifyError ||
-              new Error("Session was not created after native Google sign-in"),
-            attemptId,
-          );
-        }
-
-        return { error: null };
+        pendingAuthMethodRef.current = null;
+        // A newer choice won meanwhile: no error on the winner's screen.
+        if (outcome.status !== "error") return { error: null };
+        return handleSocialAuthFailure(
+          "google",
+          stage,
+          outcome.error,
+          attemptId,
+        );
       }
 
       // Browser OAuth fallback (web, iOS, Expo Go, or misconfigured Android).
@@ -823,170 +1013,180 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         redirectTo = "sharedmoney://auth/callback";
       }
 
-      // Get the OAuth URL from Supabase
-      const { data, error: urlError } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo,
-          skipBrowserRedirect: !isWeb,
-        },
-      });
-
-      if (urlError) {
-        return handleSocialAuthFailure(
-          "google",
-          stage,
-          urlError,
-          attemptId,
-        );
-      }
-
-      if (!data?.url) {
-        return handleSocialAuthFailure(
-          "google",
-          stage,
-          new Error("Failed to get OAuth URL"),
-          attemptId,
-        );
-      }
-
       if (isWeb) {
+        // The page leaves for the provider. Record this choice and its epoch
+        // so the callback commits only if nothing newer began meanwhile.
+        const ticket = await sessionCoordinator.beginIntent({
+          intent: "signed-in",
+          leaseMs: OAUTH_LEASE_MS,
+        });
+        sessionCoordinator.rememberRedirectBase(ticket);
+        let urlError: Error | null = null;
+        let url: string | undefined;
+        try {
+          const { data, error } = await supabase.auth.signInWithOAuth({
+            provider: "google",
+            options: {
+              redirectTo,
+              skipBrowserRedirect: false,
+            },
+          });
+          urlError = error;
+          url = data?.url ?? undefined;
+        } catch (error) {
+          await sessionCoordinator.cancelIntent(ticket);
+          throw error;
+        }
+        if (urlError || !url) {
+          await sessionCoordinator.cancelIntent(ticket);
+          return handleSocialAuthFailure(
+            "google",
+            stage,
+            urlError ?? new Error("Failed to get OAuth URL"),
+            attemptId,
+          );
+        }
         // On web, Supabase handles the redirect automatically if skipBrowserRedirect is false
         return { error: null };
       }
 
-      // Open browser for authentication (native platforms only).
-      // Android retries once with an explicit Custom Tabs package when the
-      // default resolver finds no browser activity.
-      stage = "browser_session";
-      const result = await openGoogleAuthSession(
-        data.url,
-        redirectTo,
-        {
-          openAuthSession: (url, redirectUrl, options) =>
-            WebBrowser.openAuthSessionAsync(url, redirectUrl, options),
-          listCustomTabsBrowsers: () =>
-            WebBrowser.getCustomTabsSupportingBrowsersAsync(),
+      // Native browser session on an isolated client: the result commits
+      // only if no newer choice began while the browser was open.
+      const early: { result: { error: Error | null } | null } = { result: null };
+      const fail = (
+        failStage: SocialAuthStage,
+        error: unknown,
+        cancelled = false,
+      ) => {
+        stage = failStage;
+        early.result = handleSocialAuthFailure(
+          "google",
+          failStage,
+          error,
+          attemptId,
+          cancelled,
+        );
+        return { session: null, error: early.result.error ?? new Error("cancelled") };
+      };
+      const outcome = await fencedSignIn(
+        "signed-in",
+        async (client) => {
+          // Get the OAuth URL from Supabase
+          const { data, error: urlError } = await client.signInWithOAuth({
+            provider: "google",
+            options: {
+              redirectTo,
+              skipBrowserRedirect: true,
+            },
+          });
+
+          if (urlError) return fail(stage, urlError);
+          if (!data?.url) return fail(stage, new Error("Failed to get OAuth URL"));
+
+          // Open browser for authentication (native platforms only).
+          // Android retries once with an explicit Custom Tabs package when the
+          // default resolver finds no browser activity.
+          stage = "browser_session";
+          const result = await openGoogleAuthSession(
+            data.url,
+            redirectTo,
+            {
+              openAuthSession: (url, redirectUrl, options) =>
+                WebBrowser.openAuthSessionAsync(url, redirectUrl, options),
+              listCustomTabsBrowsers: () =>
+                WebBrowser.getCustomTabsSupportingBrowsersAsync(),
+            },
+            Platform.OS,
+          );
+
+          if (result.type !== "success") {
+            const dismissal = reportAndroidGoogleDismissal(
+              Platform.OS,
+              result.type,
+              captureAnalyticsEvent,
+            );
+            if (dismissal) {
+              early.result = { error: dismissal };
+              return { session: null, error: dismissal };
+            }
+
+            const sessionKind = classifyGoogleAuthSessionResult(result.type);
+            if (sessionKind === "cancelled") {
+              pendingAuthMethodRef.current = null;
+              return fail(stage, new Error("Authentication was cancelled"), true);
+            }
+
+            return fail(
+              stage,
+              Object.assign(
+                new Error("Google sign-in did not complete. Please try again."),
+                { code: `WEB_BROWSER_${result.type.toUpperCase()}` },
+              ),
+            );
+          }
+
+          stage = "callback_parse";
+          const url = (result as { type: "success"; url: string }).url;
+          const callback = parseOAuthCallbackUrl(url);
+
+          switch (callback.status) {
+            case "tokens": {
+              stage = "token_exchange";
+              pendingAuthMethodRef.current = "google";
+              const { data: tokenData, error: sessionError } = await client.setSession({
+                access_token: callback.accessToken,
+                refresh_token: callback.refreshToken,
+              });
+              if (sessionError) {
+                pendingAuthMethodRef.current = null;
+                return fail(stage, sessionError);
+              }
+              return sessionOf(tokenData, null);
+            }
+            case "code": {
+              stage = "token_exchange";
+              pendingAuthMethodRef.current = "google";
+              const { data: codeData, error: sessionError } =
+                await client.exchangeCodeForSession(callback.code);
+              if (sessionError) {
+                pendingAuthMethodRef.current = null;
+                return fail(stage, sessionError);
+              }
+              return sessionOf(codeData, null);
+            }
+            case "error": {
+              const cancelled = callback.error === "access_denied";
+              return fail(
+                stage,
+                Object.assign(new Error(callback.error), {
+                  code: callback.error,
+                }),
+                cancelled,
+              );
+            }
+            case "missing":
+              return fail(stage, new Error("OAuth callback tokens were missing"));
+            default: {
+              const _exhaustive: never = callback;
+              return fail(stage, _exhaustive);
+            }
+          }
         },
-        Platform.OS,
+        { leaseMs: OAUTH_LEASE_MS },
       );
 
-      if (result.type === "success") {
-        stage = "callback_parse";
-        const url = (result as { type: "success"; url: string }).url;
-        const callback = parseOAuthCallbackUrl(url);
-
-        switch (callback.status) {
-          case "tokens": {
-            stage = "token_exchange";
-            pendingAuthMethodRef.current = "google";
-            const { error: sessionError } = await supabase.auth.setSession({
-              access_token: callback.accessToken,
-              refresh_token: callback.refreshToken,
-            });
-            if (sessionError) {
-              pendingAuthMethodRef.current = null;
-              return handleSocialAuthFailure(
-                "google",
-                stage,
-                sessionError,
-                attemptId,
-              );
-            }
-            break;
-          }
-          case "code": {
-            stage = "token_exchange";
-            pendingAuthMethodRef.current = "google";
-            const { error: sessionError } =
-              await supabase.auth.exchangeCodeForSession(callback.code);
-            if (sessionError) {
-              pendingAuthMethodRef.current = null;
-              return handleSocialAuthFailure(
-                "google",
-                stage,
-                sessionError,
-                attemptId,
-              );
-            }
-            break;
-          }
-          case "error": {
-            const cancelled = callback.error === "access_denied";
-            return handleSocialAuthFailure(
-              "google",
-              stage,
-              Object.assign(new Error(callback.error), {
-                code: callback.error,
-              }),
-              attemptId,
-              cancelled,
-            );
-          }
-          case "missing":
-            return handleSocialAuthFailure(
-              "google",
-              stage,
-              new Error("OAuth callback tokens were missing"),
-              attemptId,
-            );
-          default: {
-            const _exhaustive: never = callback;
-            return handleSocialAuthFailure(
-              "google",
-              stage,
-              _exhaustive,
-              attemptId,
-            );
-          }
-        }
-
-        stage = "session_verification";
-        const {
-          data: { session: verifySession },
-          error: verifyError,
-        } = await supabase.auth.getSession();
-
-        if (verifyError || !verifySession) {
-          pendingAuthMethodRef.current = null;
-          return handleSocialAuthFailure(
-            "google",
-            stage,
-            verifyError ||
-              new Error("Session was not created after setting tokens"),
-            attemptId,
-          );
-        }
-
+      if (outcome.status === "committed") {
+        await runGate();
         return { error: null };
       }
-
-      const dismissal = reportAndroidGoogleDismissal(
-        Platform.OS,
-        result.type,
-        captureAnalyticsEvent,
-      );
-      if (dismissal) return { error: dismissal };
-
-      const sessionKind = classifyGoogleAuthSessionResult(result.type);
-      if (sessionKind === "cancelled") {
-        pendingAuthMethodRef.current = null;
-        return handleSocialAuthFailure(
-          "google",
-          stage,
-          new Error("Authentication was cancelled"),
-          attemptId,
-          true,
-        );
-      }
-
+      pendingAuthMethodRef.current = null;
+      // A newer choice won meanwhile: no error on the winner's screen.
+      if (outcome.status !== "error") return { error: null };
+      if (early.result) return early.result;
       return handleSocialAuthFailure(
         "google",
         stage,
-        Object.assign(
-          new Error("Google sign-in did not complete. Please try again."),
-          { code: `WEB_BROWSER_${result.type.toUpperCase()}` },
-        ),
+        outcome.error,
         attemptId,
       );
     } catch (error) {
@@ -997,7 +1197,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         attemptId,
       );
     }
-  }, []);
+  }, [runGate]);
 
   /**
    * Exchanges a native Apple credential for a Supabase session. The credential
@@ -1023,61 +1223,61 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
 
         stage = "token_exchange";
         pendingAuthMethodRef.current = "apple";
-        const { error: sessionError } = await supabase.auth.signInWithIdToken({
-          provider: "apple",
-          token: credential.identityToken,
-          nonce: rawNonce,
+        const identityToken = credential.identityToken;
+        const fullName = formatAppleFullName(credential.fullName);
+        const metadata: { error: unknown | null } = { error: null };
+        const outcome = await fencedSignIn("signed-in", async (client) => {
+          const { data, error } = await client.signInWithIdToken({
+            provider: "apple",
+            token: identityToken,
+            nonce: rawNonce,
+          });
+          if (error || !data?.session || !fullName) {
+            return sessionOf(data, error);
+          }
+          // The name update runs on the same isolated client, so it is part of
+          // this choice and commits (or is discarded) together with it.
+          const { data: updated, error: metadataError } =
+            await client.updateUser({
+              data: {
+                full_name: fullName,
+                given_name: credential.fullName?.givenName ?? undefined,
+                family_name: credential.fullName?.familyName ?? undefined,
+              },
+            });
+          if (metadataError || !updated?.user) {
+            metadata.error = metadataError;
+            return sessionOf(data, null);
+          }
+          return {
+            session: {
+              ...(data.session as unknown as StoredSession),
+              user: updated.user,
+            } as unknown as StoredSession,
+            error: null,
+          };
         });
 
-        if (sessionError) {
-          pendingAuthMethodRef.current = null;
-          return handleSocialAuthFailure(
-            "apple",
-            stage,
-            sessionError,
-            attemptId,
-          );
-        }
-
-        const fullName = formatAppleFullName(credential.fullName);
-        if (fullName) {
-          stage = "profile_update";
-          const { error: metadataError } = await supabase.auth.updateUser({
-            data: {
-              full_name: fullName,
-              given_name: credential.fullName?.givenName ?? undefined,
-              family_name: credential.fullName?.familyName ?? undefined,
-            },
-          });
-
-          if (metadataError) {
+        if (outcome.status === "committed") {
+          if (metadata.error) {
             handleSocialAuthFailure(
               "apple",
-              stage,
-              metadataError,
+              "profile_update",
+              metadata.error,
               attemptId,
             );
           }
+          await runGate();
+          return { error: null };
         }
-
-        stage = "session_verification";
-        const {
-          data: { session: verifySession },
-          error: verifyError,
-        } = await supabase.auth.getSession();
-
-        if (verifyError || !verifySession) {
-          pendingAuthMethodRef.current = null;
-          return handleSocialAuthFailure(
-            "apple",
-            stage,
-            verifyError ||
-              new Error("Session was not created after Apple sign-in"),
-            attemptId,
-          );
-        }
-
-        return { error: null };
+        pendingAuthMethodRef.current = null;
+        if (outcome.status !== "error") return { error: null };
+        return handleSocialAuthFailure(
+          "apple",
+          stage,
+          outcome.error,
+          attemptId,
+        );
       } catch (error) {
         pendingAuthMethodRef.current = null;
         return handleSocialAuthFailure("apple", stage, error, attemptId);
@@ -1085,7 +1285,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         void prefetchAppleAuthNonce();
       }
     },
-    [],
+    [runGate],
   );
 
   /**
@@ -1127,28 +1327,26 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
       try {
         const result = await verifyWhatsAppOtp(phoneE164, code);
         pendingAuthMethodRef.current = "whatsapp";
-        const { error: sessionError } = await supabase.auth.setSession({
-          access_token: result.session.access_token,
-          refresh_token: result.session.refresh_token,
+        const outcome = await fencedSignIn("signed-in", async (client) => {
+          const { data, error } = await client.setSession({
+            access_token: result.session.access_token,
+            refresh_token: result.session.refresh_token,
+          });
+          return sessionOf(data, error);
         });
-        if (sessionError) {
-          pendingAuthMethodRef.current = null;
-          recordWhatsAppOtpFailure({ step: "verify", error: sessionError });
-          return { error: sessionError };
+        if (outcome.status === "committed") {
+          await runGate();
+          return { error: null };
         }
-        const {
-          data: { session: verifySession },
-          error: verifyError,
-        } = await supabase.auth.getSession();
-        if (verifyError || !verifySession) {
-          pendingAuthMethodRef.current = null;
-          const error =
-            verifyError ||
-            new Error("Session was not created after WhatsApp OTP sign-in");
-          recordWhatsAppOtpFailure({ step: "verify", error });
-          return { error };
-        }
-        return { error: null };
+        pendingAuthMethodRef.current = null;
+        // A newer choice won meanwhile: no error on the winner's screen.
+        if (outcome.status !== "error") return { error: null };
+        const error =
+          outcome.error instanceof Error
+            ? outcome.error
+            : new Error("Session was not created after WhatsApp OTP sign-in");
+        recordWhatsAppOtpFailure({ step: "verify", error });
+        return { error };
       } catch (err) {
         pendingAuthMethodRef.current = null;
         const error =
@@ -1159,7 +1357,7 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
         return { error };
       }
     },
-    [],
+    [runGate],
   );
 
   /**
@@ -1167,8 +1365,24 @@ const [loading, setLoading] = useState<boolean>(() => !isWebAuthShellActive());
    * Clears the session state and signs out from Supabase
    */
   const signOut = useCallback(async () => {
+    // Capture the outgoing token before the tombstone hides it from the SDK.
+    const outgoingToken = sessionRef.current?.access_token ?? null;
     const result = await performLocalLogout({
-      cleanupPushToken: unregisterCurrentPushToken,
+      commitTombstone: () => sessionCoordinator.commitTombstone(),
+      isTombstoneCurrent: (epoch) =>
+        sessionCoordinator.isTombstoneCurrent(epoch),
+      cleanupPushToken: async () => {
+        try {
+          return await unregisterCurrentPushToken(outgoingToken ?? undefined);
+        } finally {
+          // The SDK sees no session under the tombstone, so revoke explicitly.
+          if (outgoingToken) {
+            await supabase.auth.admin
+              .signOut(outgoingToken, "local")
+              .catch(() => undefined);
+          }
+        }
+      },
       signOut: (options) => supabase.auth.signOut(options),
       clearAuthState: () => updateAuthState(null),
     });

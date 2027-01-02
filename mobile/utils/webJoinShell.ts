@@ -21,6 +21,7 @@ import {
   INVITE_LANDING_SOURCE,
 } from "./inviteLandingAnalytics";
 import { ANALYTICS_EVENTS } from "./posthogEvents";
+import { decideSessionView, SESSION_VIEW_INLINE_JS } from "./sessionCoordinator";
 
 export const WEB_JOIN_SHELL_ATTR = "data-sm-join-shell";
 export const WEB_JOIN_SHELL_ID = "sm-join-shell";
@@ -95,7 +96,8 @@ export function shouldPaintWebJoinShell(input: {
 }): boolean {
   if (!isInviteJoinPath(input.pathname)) return false;
   if (hasOAuthCallback(input.search, input.hash)) return false;
-  if (hasStoredAuthSession(input.storageEntries)) return false;
+  // #818: the journal's confirmed identity decides, as in the app bootstrap.
+  if (decideSessionView(input.storageEntries).state === "active") return false;
   return true;
 }
 
@@ -106,15 +108,6 @@ function hasOAuthCallback(search: string, hash: string): boolean {
     hash.includes("access_token") ||
     hash.includes("refresh_token") ||
     hash.includes("error_description")
-  );
-}
-
-function hasStoredAuthSession(entries: readonly WebJoinShellStorageEntry[]): boolean {
-  return entries.some(
-    (entry) =>
-      entry.key.includes("auth-token") &&
-      typeof entry.value === "string" &&
-      entry.value.includes("access_token"),
   );
 }
 
@@ -161,7 +154,7 @@ export function webJoinShellHeadScript(): string {
   const allowed = `{${INVITE_LANDING_CTAS.map((cta) => `${JSON.stringify(cta)}:1`).join(",")}}`;
   const joinRe = regexLiteral(JOIN_PATH_SOURCE);
 
-  return `(function(){var ATTR=${JSON.stringify(WEB_JOIN_SHELL_ATTR)};var JOIN=${joinRe};function queue(event,cta){try{var props={source:${source}};if(cta)props.cta=cta;var capture=globalThis[${captureKey}];if(typeof capture==="function"){capture(event,props);return true;}var raw=sessionStorage.getItem(${queueKey});var list=[];try{list=raw?JSON.parse(raw):[];}catch(err){list=[];}if(!Array.isArray(list))list=[];if(list.length>=8)return false;var item={event:event};if(cta)item.cta=cta;list.push(item);sessionStorage.setItem(${queueKey},JSON.stringify(list));return true;}catch(err){return false;}}function paintTheme(){try{var pref=localStorage.getItem("sharedmoney.themePreference")||localStorage.getItem("owewho.themePreference");var landing=null;try{landing=sessionStorage.getItem("theme");}catch(err){}var theme=landing==="light"||landing==="dark"?landing:(pref==="light"||pref==="dark"?pref:null);if(theme==="dark")document.documentElement.classList.add("sm-join-dark");if(theme==="light")document.documentElement.classList.add("sm-join-light");}catch(err){}}function show(){document.documentElement.setAttribute(ATTR,"1");document.title=${title};paintTheme();if(!queue(${viewEvent}))document.documentElement.setAttribute(${pendingAttr},"1");document.addEventListener("click",function(ev){var node=ev.target;if(node&&node.nodeType===3)node=node.parentElement;var ctaNode=node&&node.closest?node.closest("[data-invite-cta]"):null;if(!ctaNode)return;var cta=ctaNode.getAttribute("data-invite-cta");var allowed=${allowed};if(!allowed[cta])return;queue(${clickEvent},cta);if(cta==="web_app"){if(ev.preventDefault)ev.preventDefault();document.documentElement.setAttribute(ATTR,"0");document.documentElement.setAttribute("data-sm-auth-shell","1");document.title="SharedMoney";var shell=document.getElementById(${JSON.stringify(WEB_JOIN_SHELL_ID)});if(shell&&shell.remove)shell.remove();}},true);}try{var path=location.pathname||"";var join=JOIN.test(path);var params=new URLSearchParams(location.search);var hash=location.hash||"";var oauth=params.has("code")||params.has("error")||hash.indexOf("access_token")!==-1||hash.indexOf("refresh_token")!==-1||hash.indexOf("error_description")!==-1;var hasSession=false;if(join&&!oauth){for(var i=0;i<localStorage.length;i++){var key=localStorage.key(i);if(!key||key.indexOf("auth-token")===-1)continue;var raw=localStorage.getItem(key);if(raw&&raw.indexOf("access_token")!==-1){hasSession=true;break;}}}var paint=join&&!oauth&&!hasSession;document.documentElement.setAttribute(ATTR,paint?"1":"0");if(!paint){if(hasSession&&join)document.title="SharedMoney";return;}show();}catch(e){try{if(JOIN.test(location.pathname||""))show();}catch(err){}}})();`;
+  return `(function(){${SESSION_VIEW_INLINE_JS}var ATTR=${JSON.stringify(WEB_JOIN_SHELL_ATTR)};var JOIN=${joinRe};function queue(event,cta){try{var props={source:${source}};if(cta)props.cta=cta;var capture=globalThis[${captureKey}];if(typeof capture==="function"){capture(event,props);return true;}var raw=sessionStorage.getItem(${queueKey});var list=[];try{list=raw?JSON.parse(raw):[];}catch(err){list=[];}if(!Array.isArray(list))list=[];if(list.length>=8)return false;var item={event:event};if(cta)item.cta=cta;list.push(item);sessionStorage.setItem(${queueKey},JSON.stringify(list));return true;}catch(err){return false;}}function paintTheme(){try{var pref=localStorage.getItem("sharedmoney.themePreference")||localStorage.getItem("owewho.themePreference");var landing=null;try{landing=sessionStorage.getItem("theme");}catch(err){}var theme=landing==="light"||landing==="dark"?landing:(pref==="light"||pref==="dark"?pref:null);if(theme==="dark")document.documentElement.classList.add("sm-join-dark");if(theme==="light")document.documentElement.classList.add("sm-join-light");}catch(err){}}function show(){document.documentElement.setAttribute(ATTR,"1");document.title=${title};paintTheme();if(!queue(${viewEvent}))document.documentElement.setAttribute(${pendingAttr},"1");document.addEventListener("click",function(ev){var node=ev.target;if(node&&node.nodeType===3)node=node.parentElement;var ctaNode=node&&node.closest?node.closest("[data-invite-cta]"):null;if(!ctaNode)return;var cta=ctaNode.getAttribute("data-invite-cta");var allowed=${allowed};if(!allowed[cta])return;queue(${clickEvent},cta);if(cta==="web_app"){if(ev.preventDefault)ev.preventDefault();document.documentElement.setAttribute(ATTR,"0");document.documentElement.setAttribute("data-sm-auth-shell","1");document.title="SharedMoney";var shell=document.getElementById(${JSON.stringify(WEB_JOIN_SHELL_ID)});if(shell&&shell.remove)shell.remove();}},true);}try{var path=location.pathname||"";var join=JOIN.test(path);var params=new URLSearchParams(location.search);var hash=location.hash||"";var oauth=params.has("code")||params.has("error")||hash.indexOf("access_token")!==-1||hash.indexOf("refresh_token")!==-1||hash.indexOf("error_description")!==-1;var hasSession=false;if(join&&!oauth){hasSession=smSessionView().state==="active";}var paint=join&&!oauth&&!hasSession;document.documentElement.setAttribute(ATTR,paint?"1":"0");if(!paint){if(hasSession&&join)document.title="SharedMoney";return;}show();}catch(e){try{if(JOIN.test(location.pathname||""))show();}catch(err){}}})();`;
 }
 
 export function webJoinShellBodyScript(): string {

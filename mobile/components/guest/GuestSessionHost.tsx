@@ -1,5 +1,5 @@
 import * as AppleAuthentication from "expo-apple-authentication";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
 import { Button, TextInput, useTheme } from "react-native-paper";
 import { useAuth } from "../../contexts/AuthContext";
@@ -15,6 +15,8 @@ import {
   previewGuestMerge,
   readStashedGuestUpgrade,
   restoreStashedGuestSession,
+  signInExistingAccountWithIdToken,
+  stashRefOf,
   type GuestMergePreview,
   type StashedGuestUpgrade,
 } from "../../utils/guestUpgrade";
@@ -25,8 +27,9 @@ import { aliasAnalyticsUser, captureAnalyticsEvent } from "../../utils/posthogAn
 import { ANALYTICS_EVENTS } from "../../utils/posthogEvents";
 import { sendWhatsAppOtp } from "../../utils/whatsappOtpApi";
 import { recordWhatsAppOtpFailure } from "../../utils/whatsappOtpTelemetry";
+import { isSupersededSessionError } from "../../utils/sessionCoordinator";
 import { supabase } from "../../supabase";
-import { GuestMergeSheet, GuestSignInSheet, GuestSnackbar } from "./GuestChrome";
+import { GuestMergeSheet, GuestSignInSheet, GuestSnackbar, type GuestPendingAction } from "./GuestChrome";
 
 type SheetStep = "methods" | "email" | "whatsapp";
 
@@ -49,7 +52,7 @@ export function GuestSessionHost() {
   const [busy, setBusy] = useState(false);
   const [merge, setMerge] = useState<GuestMergePreview | null>(null);
   const [stash, setStash] = useState<StashedGuestUpgrade | null>(null);
-  const [mergeFailed, setMergeFailed] = useState(false);
+  const [failedChoice, setFailedChoice] = useState<"preview" | "return" | "merge" | null>(null);
   const [kept, setKept] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
 
@@ -76,7 +79,8 @@ export function GuestSessionHost() {
       const saved = await readStashedGuestUpgrade();
       if (cancelled || !saved || !user || user.is_anonymous) return;
       if (user.id === saved.guestUserId) {
-        await clearStashedGuestUpgrade();
+        await clearStashedGuestUpgrade(stashRefOf(saved));
+        if (cancelled) return;
         captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_CONVERTED, { method: "link", path: "link" });
         captureAnalyticsEvent(ANALYTICS_EVENTS.AUTH_SUCCEEDED, {
           auth_provider: "link",
@@ -92,12 +96,12 @@ export function GuestSessionHost() {
         if (cancelled) return;
         setStash(saved);
         setMerge(preview);
-        setMergeFailed(false);
+        setFailedChoice(null);
       } catch {
         if (!cancelled) {
           setStash(saved);
           setMerge({ groups: [], group_count: saved.groupCount, expense_count: saved.expenseCount, payment_count: 0 });
-          setMergeFailed(true);
+          setFailedChoice("preview");
         }
       }
     })();
@@ -118,8 +122,8 @@ export function GuestSessionHost() {
     return mintAndStashGuestUpgrade(session);
   };
 
-  const finishLinked = async () => {
-    await clearStashedGuestUpgrade();
+  const finishLinked = async (prepared: StashedGuestUpgrade | null) => {
+    if (prepared) await clearStashedGuestUpgrade(stashRefOf(prepared));
     closeSheet();
     setKept(true);
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_CONVERTED, { method: "link", path: "link" });
@@ -129,7 +133,7 @@ export function GuestSessionHost() {
     setBusy(true);
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_SIGNIN_STARTED, { method: "google" });
     try {
-      if (isGuestUser(user)) await prepare();
+      const prepared = isGuestUser(user) ? await prepare() : null;
       if (isGuestUser(user) && canUseNativeGoogleSignIn()) {
         const native = await signInWithNativeGoogle();
         if (native.status !== "success") return;
@@ -139,11 +143,11 @@ export function GuestSessionHost() {
           nonce: native.rawNonce,
         });
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path === "merge") {
-          await supabase.auth.signInWithIdToken({
+          await signInExistingAccountWithIdToken({
             provider: "google",
             token: native.idToken,
             nonce: native.rawNonce,
@@ -159,7 +163,7 @@ export function GuestSessionHost() {
           : undefined;
         const path = await linkGuestProvider({ provider: "google", redirectTo });
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path !== "merge") return;
@@ -175,7 +179,7 @@ export function GuestSessionHost() {
     setBusy(true);
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_SIGNIN_STARTED, { method: "apple" });
     try {
-      if (isGuestUser(user)) await prepare();
+      const prepared = isGuestUser(user) ? await prepare() : null;
       if (isGuestUser(user) && Platform.OS === "ios") {
         const credential = await AppleAuthentication.signInAsync({
           requestedScopes: [
@@ -189,11 +193,11 @@ export function GuestSessionHost() {
           token: credential.identityToken,
         });
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path === "merge") {
-          await supabase.auth.signInWithIdToken({
+          await signInExistingAccountWithIdToken({
             provider: "apple",
             token: credential.identityToken,
           });
@@ -220,10 +224,10 @@ export function GuestSessionHost() {
     captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_SIGNIN_STARTED, { method: "email" });
     try {
       if (isGuestUser(user)) {
-        await prepare();
+        const prepared = await prepare();
         const path = await linkGuestEmail(email.trim(), password);
         if (path === "link") {
-          await finishLinked();
+          await finishLinked(prepared);
           return;
         }
         if (path === "merge") {
@@ -267,40 +271,98 @@ export function GuestSessionHost() {
     }
   };
 
+  // Lock synchronously: two presses can arrive before busy disables the sheet.
+  const choicePending = useRef(false);
+  const [pendingAction, setPendingAction] = useState<GuestPendingAction | null>(null);
+  const retryPreview = async () => {
+    if (!stash || busy || choicePending.current) return;
+    choicePending.current = true;
+    setPendingAction("primary");
+    try {
+      setMerge(await previewGuestMerge(stash));
+      setFailedChoice(null);
+    } catch {
+      setFailedChoice("preview");
+    } finally {
+      choicePending.current = false;
+      setPendingAction(null);
+    }
+  };
+
+  const onNotNow = async (action: "return" | "primary" = "return") => {
+    if (!stash || busy || choicePending.current) return;
+    choicePending.current = true;
+    setPendingAction(action);
+    try {
+      if (!user) return;
+      if (user.id !== stash.guestUserId || !user.is_anonymous) {
+        await restoreStashedGuestSession(stash);
+      }
+      await clearStashedGuestUpgrade(stash);
+      setMerge(null);
+      setStash(null);
+      setFailedChoice(null);
+      closeSheet();
+      setPassword("");
+      setCode("");
+    } catch (error) {
+      // A newer sign-in choice already won: close quietly and leave it alone.
+      if (isSupersededSessionError(error)) {
+        setMerge(null);
+        setStash(null);
+        return;
+      }
+      // Never promise data that is no longer saved on this device.
+      if (!(await readStashedGuestUpgrade().catch(() => stash))) {
+        setMerge(null);
+        setStash(null);
+        return;
+      }
+      setFailedChoice("return");
+    } finally {
+      choicePending.current = false;
+      setPendingAction(null);
+    }
+  };
+
   const onBringIn = async () => {
-    if (!stash) return;
-    setBusy(true);
+    if (!stash || busy || choicePending.current) return;
+    choicePending.current = true;
+    setPendingAction("primary");
+    // Captured before any await so a late completion clears only this stash.
+    const stashRef = stashRefOf(stash);
     try {
       await mergeStashedGuest(stash);
       aliasAnalyticsUser(stash.guestUserId);
       captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_CONVERTED, { method: "merge", path: "merge" });
-      await clearStashedGuestUpgrade();
+      await clearStashedGuestUpgrade(stashRef);
       setMerge(null);
       setStash(null);
       setKept(true);
     } catch {
-      setMergeFailed(true);
+      setFailedChoice("merge");
       captureAnalyticsEvent(ANALYTICS_EVENTS.GUEST_MERGE_FAILED, { reason_code: "merge_failed" });
-      try {
-        await restoreStashedGuestSession(stash);
-      } catch {
-        // The guest refresh token is still in storage for another try.
-      }
+      // Keep the signed-in destination for a manual merge retry. Only
+      // an explicit "Not now" switches back to the original guest.
     } finally {
-      setBusy(false);
+      choicePending.current = false;
+      setPendingAction(null);
     }
   };
 
   const onDiscard = async () => {
-    if (!stash) return;
-    setBusy(true);
+    if (!stash || busy || choicePending.current) return;
+    choicePending.current = true;
+    setPendingAction("discard");
+    const stashRef = stashRefOf(stash);
     try {
       await discardStashedGuest(stash);
-      await clearStashedGuestUpgrade();
+      await clearStashedGuestUpgrade(stashRef);
       setMerge(null);
       setStash(null);
     } finally {
-      setBusy(false);
+      choicePending.current = false;
+      setPendingAction(null);
     }
   };
 
@@ -348,11 +410,18 @@ export function GuestSessionHost() {
           expenses: merge?.expense_count,
           payments: merge?.payment_count,
         }}
-        busy={busy}
-        failed={mergeFailed}
+        busy={busy || pendingAction !== null}
+        pendingAction={pendingAction}
+        failed={failedChoice !== null}
+        returnFailed={failedChoice === "return"}
+        onNotNow={() => { void onNotNow(); }}
         onBringIn={() => { void onBringIn(); }}
         onDiscard={() => { void onDiscard(); }}
-        onRetry={() => { void onBringIn(); }}
+        onRetry={() => {
+          if (failedChoice === "return") void onNotNow("primary");
+          if (failedChoice === "preview") void retryPreview();
+          if (failedChoice === "merge") void onBringIn();
+        }}
       />
       {kept ? (
         <View style={styles.kept}>

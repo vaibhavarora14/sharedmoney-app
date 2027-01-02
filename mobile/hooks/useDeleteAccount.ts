@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { supabase } from "../supabase";
+import { sessionCoordinator, supabase } from "../supabase";
 import { fetchWithAuth } from "../utils/api";
+import { finishAccountDeletion } from "../utils/sessionCoordinator";
 
 export function useDeleteAccount() {
   const queryClient = useQueryClient();
@@ -22,7 +23,13 @@ export function useDeleteAccount() {
     },
     onSuccess: async () => {
       queryClient.clear();
-      await supabase.auth.signOut().catch(() => undefined);
+      // Capture the outgoing token, then record the signed-out choice before
+      // the remote revoke so no tab or process can keep using the account.
+      await finishAccountDeletion({
+        coordinator: sessionCoordinator,
+        revokeGlobal: (accessToken) => supabase.auth.admin.signOut(accessToken, "global"),
+        signOut: (options) => supabase.auth.signOut(options),
+      });
     },
   });
 }

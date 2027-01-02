@@ -57,7 +57,13 @@
         "mobile/utils/remoteFlagClient.ts",
         "mobile/hooks/useRemoteFlag.ts",
         "mobile/screens/AuthScreen.tsx",
-        "mobile/utils/remoteFlagStore.ts"
+        "mobile/utils/remoteFlagStore.ts",
+        "mobile/utils/guestStartRecovery.ts",
+        "mobile/utils/guestStartFlow.ts",
+        "supabase/functions/guest-start-lookup/**",
+        "supabase/functions/_shared/guest-start-lookup.ts",
+        "supabase/functions/_shared/guest-start-recovery.ts",
+        "supabase/migrations/20261231120000_guest_start_recovery.sql"
       ],
       "switches": [
         {
@@ -66,9 +72,19 @@
           "ref": "mobile/utils/remoteFlags.ts"
         },
         {
+          "key": "guest_entry_v2",
+          "type": "client-flag",
+          "ref": "mobile/utils/remoteFlags.ts"
+        },
+        {
           "key": "start_enabled",
           "type": "runtime-config",
           "ref": "supabase/migrations/20261203120000_guest_start.sql"
+        },
+        {
+          "key": "recovery_enabled",
+          "type": "runtime-config",
+          "ref": "supabase/migrations/20261231120000_guest_start_recovery.sql"
         }
       ],
       "surfaces": {
@@ -89,7 +105,8 @@
           "checked": "2026-12-31"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Lost-reply recovery (#817) runs on web when recovery_enabled is on; off by default (#809, guestStartFlow.ts). guest_entry_v2 shows the entry on capable versions; phones ignore guest_mode. Existing-account sign-in goes through the session coordinator (#818)."
     },
     {
       "id": "guest-cleanup",
@@ -140,7 +157,7 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2027-01-02"
     },
     {
       "id": "guest-account-linking",
@@ -167,7 +184,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Since #818, mobile/utils/guestUpgrade.ts signs in to an existing account through the session coordinator (mobile/utils/sessionCoordinator.ts) and clears a saved guest link only when it is still the one it prepared."
     },
     {
       "id": "oneoff-bills",
@@ -326,7 +344,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "mobile/App.tsx also reads the flag (isTransactionNotificationsEnabled) to gate notification UI in the shell. App.tsx is left unmapped as a shared shell; review this entry when that read changes."
+      "note": "mobile/App.tsx also reads the flag (isTransactionNotificationsEnabled) to gate notification UI in the shell. App.tsx is left unmapped as a shared shell; review this entry when that read changes. #818: sign-out passes its captured token to unregisterCurrentPushToken."
     },
     {
       "id": "whatsapp-otp-login",
@@ -370,7 +388,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "mobile/index.js and mobile/WhatsAppOtpPreviewApp.tsx also read EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN, only for the design-preview entry point; they are not mapped."
+      "note": "mobile/index.js and mobile/WhatsAppOtpPreviewApp.tsx also read EXPO_PUBLIC_ENABLE_WHATSAPP_OTP_LOGIN, only for the design-preview entry point; they are not mapped. #818: AuthContext.tsx keeps a session only while it is the newest choice in mobile/utils/sessionCoordinator.ts."
     },
     {
       "id": "whatsapp-monthly-reminders",
@@ -425,7 +443,8 @@
         "mobile/hooks/useSignInBackoff.ts",
         "mobile/utils/logoutFlow.ts",
         "mobile/utils/webAuthShell.ts",
-        "mobile/utils/authFunnelEvents.ts"
+        "mobile/utils/authFunnelEvents.ts",
+        "mobile/utils/sessionCoordinator.ts"
       ],
       "switches": "none",
       "surfaces": {
@@ -442,7 +461,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "#818: mobile/utils/sessionCoordinator.ts records the newest sign-in or sign-out choice across tabs and app processes; AuthContext.tsx, logoutFlow.ts and webAuthShell.ts use it. mobile/supabase.ts, utils/api.ts and utils/authenticatedFetchPolicy.ts also use it and stay unmapped."
     },
     {
       "id": "groups",
@@ -591,7 +611,7 @@
         }
       },
       "checked": "2026-12-31",
-      "note": "iOS build setting decides whether invite links open the app. mobile/app.config.js also reads it and stays unmapped as shared app config."
+      "note": "iOS build setting decides whether invite links open the app. mobile/app.config.js also reads it and stays unmapped as shared app config. #818: webJoinShell.ts reads signed-in state from mobile/utils/sessionCoordinator.ts."
     },
     {
       "id": "expenses",
@@ -873,7 +893,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "#818: useProfile.ts caches a profile only for the user it was requested for and saves the web label with that user's id; webProfileShell.ts shows it only for the user mobile/utils/sessionCoordinator.ts confirms."
     },
     {
       "id": "first-run-onboarding",
@@ -1059,7 +1080,8 @@
           "state": "unknown"
         }
       },
-      "checked": "2026-12-31"
+      "checked": "2026-12-31",
+      "note": "Since #818, mobile/hooks/useDeleteAccount.ts records the signed-out choice through the session coordinator (mobile/utils/sessionCoordinator.ts) before the remote sign-out."
     },
     {
       "id": "forced-upgrade",

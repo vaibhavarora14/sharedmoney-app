@@ -48,9 +48,10 @@ function flagsOn(...keys: string[]) {
 }
 
 Deno.test("registry has only the guest keys, each with an EXPO_PUBLIC_ override", () => {
-  assertEquals([...REMOTE_FLAG_KEYS], ["guest_mode", "guest_cleanup"]);
+  assertEquals([...REMOTE_FLAG_KEYS], ["guest_mode", "guest_entry_v2", "guest_cleanup"]);
   assertEquals(REMOTE_FLAG_ENV, {
     guest_mode: "EXPO_PUBLIC_GUEST_MODE",
+    guest_entry_v2: "EXPO_PUBLIC_GUEST_ENTRY_V2",
     guest_cleanup: "EXPO_PUBLIC_GUEST_CLEANUP",
   });
 });
@@ -249,6 +250,7 @@ Deno.test("one /flags request answers every flag; no usable answer is null, no k
   // Only the registry's keys are read; a leftover PostHog flag is ignored.
   assertEquals(await fetchRemoteFlags(deps), {
     guest_mode: true,
+    guest_entry_v2: false,
     guest_cleanup: false,
   });
   assertEquals(calls.length, 1);

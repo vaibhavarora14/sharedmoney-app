@@ -7,7 +7,7 @@ import {
   StyleSheet,
   View,
 } from "react-native";
-import { Button, Text, useTheme } from "react-native-paper";
+import { ActivityIndicator, Button, Text, useTheme } from "react-native-paper";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { guestMergeCopy, shortGuestId, type GuestMergeCounts } from "../../utils/guestMode";
 
@@ -246,13 +246,18 @@ export interface GuestMergeAccount {
   provider?: string | null;
 }
 
+export type GuestPendingAction = "primary" | "return" | "discard";
+
 export function GuestMergeSheet({
   visible,
   groups,
   account,
   counts,
   busy,
+  pendingAction,
   failed,
+  returnFailed,
+  onNotNow,
   onBringIn,
   onDiscard,
   onRetry,
@@ -262,7 +267,12 @@ export function GuestMergeSheet({
   account?: GuestMergeAccount;
   counts?: GuestMergeCounts;
   busy?: boolean;
+  pendingAction?: GuestPendingAction | null;
+  /** Any step failed: show a retry instead of the choices. */
   failed?: boolean;
+  /** That step was "Not now" (#813): only the return can be retried. */
+  returnFailed?: boolean;
+  onNotNow: () => void;
   onBringIn: () => void;
   onDiscard: () => void;
   onRetry: () => void;
@@ -276,7 +286,9 @@ export function GuestMergeSheet({
       <View style={[styles.sheet, { backgroundColor: theme.colors.surface, paddingBottom: 28 + insets.bottom }]} testID="guest-merge-sheet">
         <View style={[styles.handle, { backgroundColor: theme.colors.outline }]} />
         <Text variant="titleLarge" style={{ fontWeight: "700", marginBottom: 6 }}>
-          {failed ? "We couldn't move your guest data" : copy.title}
+          {returnFailed
+            ? "We couldn't go back to your guest data"
+            : failed ? "We couldn't move your guest data" : copy.title}
         </Text>
         <Text style={{ color: theme.colors.onSurfaceVariant, marginBottom: 16 }}>
           {failed
@@ -300,18 +312,29 @@ export function GuestMergeSheet({
         <Button
           mode="contained"
           onPress={failed ? onRetry : onBringIn}
-          loading={busy}
+          loading={pendingAction === "primary"}
           disabled={busy}
           contentStyle={styles.buttonHit}
           testID="guest-bring-it-in"
         >
           {failed ? "Try again" : "Bring it in"}
         </Button>
+        {returnFailed ? null : (
+          <Pressable testID="guest-not-now" accessibilityRole="button" onPress={onNotNow} disabled={busy} style={styles.notNow}>
+            {pendingAction === "return" ? <ActivityIndicator size={20} /> : (
+              <Text style={{ color: busy ? theme.colors.onSurfaceDisabled : theme.colors.primary, fontWeight: "600", textAlign: "center" }}>
+                Not now
+              </Text>
+            )}
+          </Pressable>
+        )}
         {failed ? null : (
-          <Pressable accessibilityRole="button" onPress={onDiscard} disabled={busy} style={styles.notNow}>
-            <Text style={{ color: theme.colors.error, fontWeight: "600", textAlign: "center" }}>
-              Discard this phone's data
-            </Text>
+          <Pressable testID="guest-discard" accessibilityRole="button" onPress={onDiscard} disabled={busy} style={styles.notNow}>
+            {pendingAction === "discard" ? <ActivityIndicator size={20} color={theme.colors.error} /> : (
+              <Text style={{ color: busy ? theme.colors.onSurfaceDisabled : theme.colors.error, fontWeight: "600", textAlign: "center" }}>
+                Discard this phone's data
+              </Text>
+            )}
           </Pressable>
         )}
       </View>
